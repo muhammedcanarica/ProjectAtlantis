@@ -15,3 +15,6 @@ MonoBehaviour:
   id: item.shark_sonar
   displayName: "Temel k\xF6pek bal\u0131\u011F\u0131 sonar\u0131"
   kind: 1
+  sonarRadius: 40
+  sonarCooldown: 8
+  signalDuration: 15

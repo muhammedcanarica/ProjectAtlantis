@@ -28,6 +28,11 @@ namespace Atlantis.Tests.EditMode
             const string path = "Assets/Atlantis/Content/Data/Creature_Manta.asset";
             var manta = AssetDatabase.LoadAssetAtPath<CreatureDefinition>(path);
             Assert.That(manta, Is.Not.Null, path);
+            Assert.That(manta.id, Is.EqualTo("creature.manta"));
+            Assert.That(manta.wanderSpeed, Is.EqualTo(1.5f));
+            Assert.That(manta.turnSpeedDegrees, Is.EqualTo(90f));
+            Assert.That(manta.arriveDistance, Is.EqualTo(1.5f));
+            Assert.That(manta.requiredEquipmentId, Is.Null.Or.Empty);
             Assert.That(manta.bondSteps, Is.EqualTo(3));
             Assert.That(manta.bondTimeout, Is.EqualTo(60f));
             Assert.That(manta.retryCooldown, Is.EqualTo(10f));
@@ -41,6 +46,51 @@ namespace Atlantis.Tests.EditMode
                 var item = AssetDatabase.LoadAssetAtPath<ItemDefinition>(itemPath);
                 if (item.id != manta.requiredMountItemId)
                     Assert.That(item.mountSpeed, Is.Zero, itemPath);
+            }
+        }
+
+        [Test]
+        public void SharkBondingMovementAndSonarEquipmentMatchDesign()
+        {
+            const string path = "Assets/Atlantis/Content/Data/Creature_Shark.asset";
+            var shark = AssetDatabase.LoadAssetAtPath<CreatureDefinition>(path);
+            Assert.That(shark, Is.Not.Null, path);
+            Assert.That(shark.id, Is.EqualTo("creature.shark"));
+            Assert.That(shark.wanderSpeed, Is.EqualTo(2f));
+            Assert.That(shark.turnSpeedDegrees, Is.EqualTo(120f));
+            Assert.That(shark.arriveDistance, Is.EqualTo(1.5f));
+            Assert.That(shark.swimSpeed, Is.EqualTo(5f));
+            Assert.That(shark.followDistance, Is.EqualTo(4f));
+            Assert.That(shark.bondSteps, Is.EqualTo(3));
+            Assert.That(shark.bondTimeout, Is.EqualTo(60f));
+            Assert.That(shark.retryCooldown, Is.EqualTo(10f));
+            Assert.That(shark.feedingPeriod, Is.EqualTo(2f));
+            Assert.That(shark.feedingWindowStart, Is.EqualTo(0.4f));
+            Assert.That(shark.feedingWindowEnd, Is.EqualTo(0.6f));
+            Assert.That(shark.requiredEquipmentId, Is.EqualTo("item.shark_sonar"));
+            AssertItemKind(shark.requiredEquipmentId, ItemKind.Equipment, shark.id);
+        }
+
+        [Test]
+        public void OnlySharkSonarItemHasSonarSettings()
+        {
+            const string sonarPath = "Assets/Atlantis/Content/Data/Item_SharkSonar.asset";
+            var sonar = AssetDatabase.LoadAssetAtPath<ItemDefinition>(sonarPath);
+            Assert.That(sonar, Is.Not.Null, sonarPath);
+            Assert.That(content.FindItem("item.shark_sonar"), Is.SameAs(sonar));
+            Assert.That(sonar.sonarRadius, Is.EqualTo(40f));
+            Assert.That(sonar.sonarCooldown, Is.EqualTo(8f));
+            Assert.That(sonar.signalDuration, Is.EqualTo(15f));
+
+            foreach (string guid in AssetDatabase.FindAssets("t:ItemDefinition", new[] { "Assets/Atlantis/Content/Data" }))
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                var item = AssetDatabase.LoadAssetAtPath<ItemDefinition>(path);
+                if (item == sonar)
+                    continue;
+                Assert.That(item.sonarRadius, Is.Zero, path);
+                Assert.That(item.sonarCooldown, Is.Zero, path);
+                Assert.That(item.signalDuration, Is.Zero, path);
             }
         }
 

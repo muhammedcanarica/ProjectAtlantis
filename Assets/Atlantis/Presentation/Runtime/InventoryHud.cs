@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Atlantis.Core;
+using Atlantis.Creatures;
 using Atlantis.Player;
 using UnityEngine;
 
@@ -42,8 +43,14 @@ namespace Atlantis.Presentation
                 ? string.Join(", ", state.Bank.Items.Select(item => $"{inventory.DisplayName(item.Key)} {item.Value}"))
                 : "—";
             GUILayout.Label($"Banka: {bank}", label);
+            SharkCreature shark = SharkCreature.FindOwnedBy(inventory);
+            if (shark != null)
+                DrawSharkStatus(shark);
             GUILayout.EndVertical();
             GUILayout.EndArea();
+
+            if (shark != null && shark.HasSonar)
+                DrawSonarSignals(shark, inventory.GetComponentInChildren<Camera>(), scale, margin);
 
             if (Cursor.lockState != CursorLockMode.Locked)
                 return;
@@ -60,5 +67,67 @@ namespace Atlantis.Presentation
 
         private string Names(HashSet<string> ids) =>
             ids.Count == 0 ? "—" : string.Join(", ", ids.Select(inventory.DisplayName));
+
+        private void DrawSharkStatus(SharkCreature shark)
+        {
+            string command = shark.CurrentCommand switch
+            {
+                CreatureCommand.Follow => "Takip",
+                CreatureCommand.Wait => "Bekle",
+                CreatureCommand.MoveTo => "Hedefe gidiyor",
+                CreatureCommand.Scan => "Tarıyor",
+                CreatureCommand.Return => "Dönüyor",
+                _ => string.Empty
+            };
+            GUILayout.Label($"Köpek balığı: {command}", label);
+            if (shark.HasSonar)
+            {
+                double remaining = shark.Sonar.CooldownRemaining(Time.timeAsDouble);
+                GUILayout.Label(remaining > 0 ? $"Sonar: {System.Math.Ceiling(remaining):0} sn" : "Sonar hazır",
+                    label);
+            }
+        }
+
+        private void DrawSonarSignals(SharkCreature shark, Camera camera, float scale, float margin)
+        {
+            if (camera == null || Event.current.type != EventType.Repaint)
+                return;
+
+            float width = Mathf.Min(230f * scale, Screen.width - 2f * margin);
+            float height = 32f * scale;
+            Vector2 center = new(Screen.width * 0.5f, Screen.height * 0.5f);
+            Vector2 bounds = center - new Vector2(width * 0.5f + margin, height * 0.5f + margin);
+            double now = Time.timeAsDouble;
+            foreach (SonarSignal signal in shark.RevealedSignals)
+            {
+                if (signal == null || !signal.isActiveAndEnabled || !shark.Sonar.IsVisible(signal.signalId, now))
+                    continue;
+
+                Vector3 world = signal.transform.position;
+                Vector3 screen = camera.WorldToScreenPoint(world);
+                Vector2 offset = new(screen.x - center.x, center.y - screen.y);
+                string icon = "◆";
+                if (screen.z <= 0f || Mathf.Abs(offset.x) > bounds.x || Mathf.Abs(offset.y) > bounds.y)
+                {
+                    if (screen.z <= 0f)
+                    {
+                        Vector3 local = camera.transform.InverseTransformPoint(world);
+                        offset = new Vector2(local.x, -local.y);
+                    }
+                    if (offset.sqrMagnitude < 0.0001f)
+                        offset = Vector2.up;
+
+                    float horizontal = Mathf.Abs(offset.x) / Mathf.Max(1f, bounds.x);
+                    float vertical = Mathf.Abs(offset.y) / Mathf.Max(1f, bounds.y);
+                    icon = horizontal > vertical ? (offset.x < 0f ? "←" : "→") : (offset.y < 0f ? "↑" : "↓");
+                    offset /= Mathf.Max(horizontal, vertical);
+                }
+
+                float distance = Vector3.Distance(camera.transform.position, world);
+                Vector2 position = center + offset;
+                GUI.Box(new Rect(position.x - width * 0.5f, position.y - height * 0.5f, width, height),
+                    $"{icon} {signal.displayName}  {distance:0} m", prompt);
+            }
+        }
     }
 }

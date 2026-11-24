@@ -8,6 +8,101 @@ namespace Atlantis.Tests.EditMode
         private const string SaddleId = "item.saddle";
 
         [Test]
+        public void SonarAcceptsFirstScanAndReopensAtEightSeconds()
+        {
+            var sonar = new SonarScanner(8, 15);
+            Assert.That(sonar.CooldownRemaining(20), Is.Zero);
+            Assert.That(sonar.TryScan(20), Is.True);
+            Assert.That(sonar.TryScan(20), Is.False);
+            Assert.That(sonar.CooldownRemaining(23), Is.EqualTo(5));
+            Assert.That(sonar.TryScan(27.999), Is.False);
+            Assert.That(sonar.TryScan(28), Is.True);
+            Assert.That(sonar.CooldownRemaining(28), Is.EqualTo(8));
+        }
+
+        [Test]
+        public void RevealedSignalExpiresAtFifteenSecondsButRemainsDiscovered()
+        {
+            const string signalId = "signal.tablet_cave";
+            var sonar = new SonarScanner(8, 15);
+            Assert.That(sonar.IsVisible(signalId, 20), Is.False);
+            Assert.That(sonar.WasRevealed(signalId), Is.False);
+            Assert.That(sonar.VisibleRemaining(signalId, 20), Is.Zero);
+
+            Assert.That(sonar.TryScan(20), Is.True);
+            sonar.Reveal(signalId, 20);
+            Assert.That(sonar.VisibleRemaining(signalId, 20), Is.EqualTo(15));
+            Assert.That(sonar.VisibleRemaining(signalId, 24), Is.EqualTo(11));
+            Assert.That(sonar.IsVisible(signalId, 34.999), Is.True);
+            Assert.That(sonar.IsVisible(signalId, 35), Is.False);
+            Assert.That(sonar.VisibleRemaining(signalId, 36), Is.Zero);
+            Assert.That(sonar.WasRevealed(signalId), Is.True);
+            Assert.That(sonar.WasRevealed("signal.outside"), Is.False);
+        }
+
+        [Test]
+        public void RouteReorientsTwiceAtTwoSecondIntervalsAndAbortsOnThirdStall()
+        {
+            var route = new RouteProgress();
+            Assert.That(route.Update(10f, 10), Is.EqualTo(RouteStatus.Progressing));
+            Assert.That(route.Update(10f, 11.999), Is.EqualTo(RouteStatus.Progressing));
+            Assert.That(route.Update(10f, 12), Is.EqualTo(RouteStatus.Reorient));
+            Assert.That(route.Attempts, Is.EqualTo(1));
+            Assert.That(route.Update(10f, 13.999), Is.EqualTo(RouteStatus.Progressing));
+            Assert.That(route.Update(10f, 14), Is.EqualTo(RouteStatus.Reorient));
+            Assert.That(route.Attempts, Is.EqualTo(2));
+            Assert.That(route.Update(10f, 15.999), Is.EqualTo(RouteStatus.Progressing));
+            Assert.That(route.Update(10f, 16), Is.EqualTo(RouteStatus.Abort));
+            Assert.That(route.Attempts, Is.EqualTo(3));
+            Assert.That(route.Update(8f, 17), Is.EqualTo(RouteStatus.Abort));
+
+            route.Reset(18);
+            Assert.That(route.Attempts, Is.Zero);
+            Assert.That(route.Update(12f, 18), Is.EqualTo(RouteStatus.Progressing));
+            Assert.That(route.Update(12f, 20), Is.EqualTo(RouteStatus.Reorient));
+        }
+
+        [Test]
+        public void RouteProgressRestartsStallIntervalButKeepsFailedAttempts()
+        {
+            var route = new RouteProgress();
+            route.Update(10f, 0);
+            Assert.That(route.Update(10f, 2), Is.EqualTo(RouteStatus.Reorient));
+            Assert.That(route.Update(9.75f, 3), Is.EqualTo(RouteStatus.Progressing));
+            Assert.That(route.Attempts, Is.EqualTo(1));
+            Assert.That(route.Update(9.75f, 4.999), Is.EqualTo(RouteStatus.Progressing));
+            Assert.That(route.Update(9.75f, 5), Is.EqualTo(RouteStatus.Reorient));
+            Assert.That(route.Update(9.5f, 6), Is.EqualTo(RouteStatus.Progressing));
+            Assert.That(route.Update(9.5f, 8), Is.EqualTo(RouteStatus.Abort),
+                "Small gains between stalls must not keep a blocked task alive.");
+        }
+
+        [TestCase(-0.01, false)]
+        [TestCase(0.0, false)]
+        [TestCase(0.79, false)]
+        [TestCase(0.8, true)]
+        [TestCase(1.0, true)]
+        [TestCase(1.2, true)]
+        [TestCase(1.21, false)]
+        [TestCase(2.0, false)]
+        [TestCase(2.75, false)]
+        [TestCase(3.0, true)]
+        [TestCase(5.0, true)]
+        public void FeedingTimingHonorsInclusiveWindowAndWrapsEveryTwoSeconds(double elapsed, bool expected)
+        {
+            Assert.That(FeedingTiming.IsInWindow(elapsed, 2, 0.4, 0.6), Is.EqualTo(expected));
+        }
+
+        [TestCase(0.8, 0)]
+        [TestCase(1.99, 0)]
+        [TestCase(2.0, 1)]
+        [TestCase(5.0, 2)]
+        public void FeedingCycleChangesOnlyAtPeriodBoundary(double elapsed, int expected)
+        {
+            Assert.That(FeedingTiming.GetCycle(elapsed, 2), Is.EqualTo(expected));
+        }
+
+        [Test]
         public void ThreeValidStepsAdvanceProgressAndPermanentlyBond()
         {
             var session = new BondingSession();

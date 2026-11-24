@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -21,7 +22,12 @@ namespace Atlantis.Player
         private InputAction releaseCursor;
         private InputAction lockCursor;
         private InputAction interact;
+        private InputAction command;
+        private InputAction sonar;
         private int menuClosedFrame = -1;
+
+        public event Action CommandPressed;
+        public event Action SonarPressed;
 
         public void ResumeAfterMenu()
         {
@@ -87,6 +93,11 @@ namespace Atlantis.Player
 
             if (Cursor.lockState == CursorLockMode.Locked && interact?.WasPressedThisFrame() == true)
                 interactor?.Interact();
+
+            if (isActiveAndEnabled && Cursor.lockState == CursorLockMode.Locked && command?.WasPressedThisFrame() == true)
+                CommandPressed?.Invoke();
+            if (isActiveAndEnabled && Cursor.lockState == CursorLockMode.Locked && sonar?.WasPressedThisFrame() == true)
+                SonarPressed?.Invoke();
         }
 
         private bool CacheActions()
@@ -106,6 +117,8 @@ namespace Atlantis.Player
             releaseCursor = map.FindAction("ReleaseCursor");
             lockCursor = map.FindAction("LockCursor");
             interact = map.FindAction("Interact");
+            command = map.FindAction("Command");
+            sonar = map.FindAction("Sonar");
             if (move == null || lookDelta == null || ascend == null || descend == null ||
                 sprint == null || releaseCursor == null || lockCursor == null)
             {

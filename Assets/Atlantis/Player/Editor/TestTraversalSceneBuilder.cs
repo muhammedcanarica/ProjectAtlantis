@@ -77,6 +77,14 @@ namespace Atlantis.Player.Editor
             if (manta == null || content.FindItem(manta.requiredMountItemId) is not ItemDefinition saddle ||
                 !float.IsFinite(saddle.mountSpeed) || saddle.mountSpeed <= 0f)
                 throw new InvalidOperationException("Expected Creature_Manta and its mount item with a positive speed.");
+            var shark = AssetDatabase.LoadAssetAtPath<CreatureDefinition>(DataFolder + "/Creature_Shark.asset");
+            if (shark == null || content.FindItem(shark.requiredEquipmentId) is not ItemDefinition sonar ||
+                sonar.kind != ItemKind.Equipment || !(sonar.sonarRadius > 0f) ||
+                !(sonar.sonarCooldown > 0f) || !(sonar.signalDuration > 0f))
+                throw new InvalidOperationException("Expected Creature_Shark and a configured sonar item in GameContent.");
+            Shader pulseShader = Shader.Find("Sprites/Default");
+            if (pulseShader == null)
+                throw new InvalidOperationException("The Sprites/Default sonar pulse shader is unavailable.");
 
             GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabPath);
             if (prefab == null)
@@ -90,6 +98,8 @@ namespace Atlantis.Player.Editor
             Material markerA = GetOrCreateMaterial("Traversal_MarkerA", shader, new Color(1f, 0.65f, 0.16f));
             Material markerB = GetOrCreateMaterial("Traversal_MarkerB", shader, new Color(0.21f, 0.87f, 1f));
             Material mantaMaterial = GetOrCreateMaterial("Traversal_Manta", shader, new Color(0.38f, 0.19f, 0.52f));
+            Material sharkMaterial = GetOrCreateMaterial("Traversal_Shark", shader, new Color(0.34f, 0.39f, 0.44f));
+            Material pulseMaterial = GetOrCreateMaterial("Traversal_SonarPulse", pulseShader, Color.white);
 
             foreach (GameObject root in scene.GetRootGameObjects())
                 Object.DestroyImmediate(root);
@@ -100,7 +110,8 @@ namespace Atlantis.Player.Editor
             BuildMarkers(markerA, markerB);
             BuildRefillStation("Camp", CampPosition, markerA);
             BuildRefillStation("Refill Station", new Vector3(12f, -15f, 12f), markerB);
-            BuildLagoon(arena, mantaMaterial, markerB, manta, content);
+            Transform lagoon = BuildLagoon(arena, mantaMaterial, markerB, manta, content);
+            BuildSharkArea(lagoon, shark, content, sharkMaterial, pulseMaterial, obstacle);
             BuildInventoryObjects(content, shader, obstacle, markerA);
             SpawnPlayer(prefab, scene);
             ConfigureLighting();
@@ -363,7 +374,7 @@ namespace Atlantis.Player.Editor
             CreateBox(parent, "North Wall", new Vector3(0f, midDepth, wallCenter), endWallSize, material);
         }
 
-        private static void BuildLagoon(Material arena, Material mantaMaterial, Material marker, CreatureDefinition definition,
+        private static Transform BuildLagoon(Material arena, Material mantaMaterial, Material marker, CreatureDefinition definition,
             GameContent content)
         {
             Transform lagoon = new GameObject("Lagoon").transform;
@@ -433,6 +444,86 @@ namespace Atlantis.Player.Editor
             serializedManta.FindProperty("route").objectReferenceValue = route;
             serializedManta.FindProperty("seat").objectReferenceValue = seat;
             serializedManta.ApplyModifiedPropertiesWithoutUndo();
+            return lagoon;
+        }
+
+        private static void BuildSharkArea(Transform lagoon, CreatureDefinition definition, GameContent content,
+            Material sharkMaterial, Material pulseMaterial, Material rock)
+        {
+            Vector3[] positions =
+            {
+                new(76f, -11f, -10f), new(83f, -9f, -8f),
+                new(90f, -12f, -6f), new(83f, -14f, -11f)
+            };
+            Transform routeRoot = new GameObject("Shark Waypoints").transform;
+            routeRoot.SetParent(lagoon, false);
+            WaypointRoute route = routeRoot.gameObject.AddComponent<WaypointRoute>();
+            route.points = new Transform[positions.Length];
+            for (int i = 0; i < positions.Length; i++)
+            {
+                Transform point = new GameObject($"Waypoint {i + 1}").transform;
+                point.SetParent(routeRoot, false);
+                point.localPosition = positions[i];
+                route.points[i] = point;
+            }
+
+            var shark = new GameObject("Shark");
+            shark.transform.SetParent(lagoon, false);
+            shark.transform.localPosition = positions[0];
+            CharacterController controller = shark.AddComponent<CharacterController>();
+            controller.radius = 0.75f;
+            controller.height = 1.5f;
+            controller.stepOffset = 0f;
+            controller.minMoveDistance = 0f;
+
+            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            body.name = "Shark Body";
+            body.transform.SetParent(shark.transform, false);
+            body.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            body.transform.localScale = new Vector3(1.4f, 1.7f, 1.2f);
+            body.GetComponent<Renderer>().sharedMaterial = sharkMaterial;
+            Object.DestroyImmediate(body.GetComponent<Collider>());
+            CreateBox(shark.transform, "Shark Fin", new Vector3(0f, 0.78f, -0.2f),
+                new Vector3(0.2f, 0.55f, 0.7f), sharkMaterial, collidable: false);
+
+            using var serializedShark = new SerializedObject(shark.AddComponent<SharkCreature>());
+            serializedShark.FindProperty("creatureId").stringValue = "creature.shark.traversal";
+            serializedShark.FindProperty("definition").objectReferenceValue = definition;
+            serializedShark.FindProperty("content").objectReferenceValue = content;
+            serializedShark.FindProperty("route").objectReferenceValue = route;
+            serializedShark.FindProperty("homePoint").objectReferenceValue = route.points[0];
+            serializedShark.FindProperty("pulseMaterial").objectReferenceValue = pulseMaterial;
+            serializedShark.ApplyModifiedPropertiesWithoutUndo();
+
+            Transform cave = new GameObject("Tablet Cave").transform;
+            cave.SetParent(lagoon, false);
+            cave.localPosition = new Vector3(94f, -13f, 8f);
+            CreateBox(cave, "Cave Back", new Vector3(4f, 0f, 0f), new Vector3(1f, 6f, 7f), rock);
+            CreateBox(cave, "Cave North", new Vector3(0f, 0f, 3.5f), new Vector3(8f, 6f, 1f), rock);
+            CreateBox(cave, "Cave South", new Vector3(0f, 0f, -3.5f), new Vector3(8f, 6f, 1f), rock);
+            CreateBox(cave, "Cave Roof", new Vector3(0f, 3f, 0f), new Vector3(8f, 1f, 7f), rock);
+            CreateBox(cave, "Cave Floor", new Vector3(0f, -3f, 0f), new Vector3(8f, 1f, 7f), rock);
+            CreateSonarSignal(cave, "Tablet Mağarası", "signal.tablet_cave",
+                new Vector3(-4.5f, 0f, 0f), hidden: true);
+
+            GameObject wreck = CreateBox(lagoon, "Lagoon Wreck", new Vector3(26f, -18.5f, -10f),
+                new Vector3(4f, 3f, 3f), rock);
+            CreateSonarSignal(lagoon, "Batık enkaz", "signal.lagoon_wreck",
+                wreck.transform.localPosition + Vector3.up * 2f, hidden: false);
+            CreateBox(lagoon, "Shark Route Wall", new Vector3(86f, -12f, 1f),
+                new Vector3(1.5f, 7f, 7f), rock);
+            CreateBox(lagoon, "Shark Route Rock", new Vector3(91f, -16f, -1f),
+                new Vector3(3f, 5f, 4f), rock);
+        }
+
+        private static void CreateSonarSignal(Transform parent, string label, string id, Vector3 position, bool hidden)
+        {
+            var signal = new GameObject(label).AddComponent<SonarSignal>();
+            signal.transform.SetParent(parent, false);
+            signal.transform.localPosition = position;
+            signal.signalId = id;
+            signal.displayName = label;
+            signal.hiddenUntilScanned = hidden;
         }
 
         private static void CreateFloorSection(Transform parent, string name, float west, float east,

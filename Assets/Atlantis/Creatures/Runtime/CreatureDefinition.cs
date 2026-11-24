@@ -13,5 +13,11 @@ namespace Atlantis.Creatures
         [Min(0f)] public float bondTimeout = 60f;
         [Min(0f)] public float retryCooldown = 10f;
         public string requiredMountItemId;
+        [Min(0f)] public float swimSpeed;
+        [Min(0f)] public float followDistance;
+        [Min(0.01f)] public float feedingPeriod = 2f;
+        [Range(0f, 1f)] public float feedingWindowStart = 0.4f;
+        [Range(0f, 1f)] public float feedingWindowEnd = 0.6f;
+        public string requiredEquipmentId;
     }
 }
