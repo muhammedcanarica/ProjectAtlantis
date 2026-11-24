@@ -1,6 +1,6 @@
 # AGENTS.md — Project Atlantis
 
-Bu dosya Codex ve diğer kodlama ajanları için ortak kuraldır. Tasarım kaynakları: `docs/GDD.md` (oyun kararları) ve `docs/TDD.md` (teknik kararlar).
+Bu dosya Codex ve diğer kodlama ajanları için ortak kuraldır. Tasarım kaynakları: `docs/GDD.pdf` (oyun kararları) ve `docs/TDD.md` (teknik kararlar).
 
 ## Önce oku
 

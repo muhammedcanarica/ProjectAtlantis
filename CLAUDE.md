@@ -5,7 +5,7 @@ Project Atlantis, Unity 6 ve C# ile geliştirilen bir PC oyunudur.
 ## Kaynaklar
 
 - Ortak kodlama kuralları: `AGENTS.md`. Önce bu dosyayı oku.
-- Oyun kararları: `docs/GDD.md`.
+- Oyun kararları: `docs/GDD.pdf`.
 - Teknik kararlar ve görev kartları: `docs/TDD.md`.
 
 ## Claude'un rolü
