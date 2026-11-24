@@ -23,7 +23,7 @@ namespace Atlantis.Player
         private InputAction interact;
         private int menuClosedFrame = -1;
 
-        internal void ResumeAfterMenu()
+        public void ResumeAfterMenu()
         {
             menuClosedFrame = Time.frameCount;
             enabled = true;

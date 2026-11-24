@@ -3,6 +3,7 @@
     "rootNamespace": "Atlantis.Tests.PlayMode",
     "references": [
         "Atlantis.Core",
+        "Atlantis.Creatures",
         "Atlantis.Player",
         "Atlantis.Presentation",
         "Unity.InputSystem",

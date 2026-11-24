@@ -37,7 +37,7 @@ namespace Atlantis.Player
 
         public string DisplayName(string id) => content != null ? content.DisplayName(id) : id;
 
-        internal void Report(string message, bool changed = false)
+        public void Report(string message, bool changed = false)
         {
             LastMessage = message;
             LastMessageTime = Time.unscaledTime;

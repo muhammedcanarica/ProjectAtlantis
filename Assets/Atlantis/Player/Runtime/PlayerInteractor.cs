@@ -10,30 +10,41 @@ namespace Atlantis.Player
 
         private PlayerInventory inventory;
 
-        public IInteractable Current { get; private set; }
+        private IInteractable current;
+
+        public IInteractable Override { get; set; }
+        public IInteractable Current => Override ?? current;
         public string CurrentPrompt => Current?.GetPrompt(inventory) ?? string.Empty;
 
         private Transform View => view != null ? view : Camera.main?.transform;
 
         private void Awake() => inventory = GetComponent<PlayerInventory>();
 
-        private void LateUpdate() => Current = FindTarget();
+        private void LateUpdate() => current = Override == null ? FindTarget() : null;
 
-        private void OnDisable() => Current = null;
+        private void OnDisable() => current = null;
 
         public void Interact()
         {
-            Current = FindTarget();
+            if (!isActiveAndEnabled)
+                return;
+
+            current = Override == null ? FindTarget() : null;
             if (inventory != null)
                 Current?.Interact(inventory);
-            Current = FindTarget();
+            current = Override == null ? FindTarget() : null;
         }
 
-        internal bool IsInRange(Collider target)
+        public bool IsInRange(Collider target)
         {
             Transform origin = View;
-            return origin != null && target != null &&
-                (target.ClosestPoint(origin.position) - origin.position).sqrMagnitude <= range * range;
+            if (origin == null || target == null)
+                return false;
+
+            Vector3 closest = target is CharacterController
+                ? target.bounds.ClosestPoint(origin.position)
+                : target.ClosestPoint(origin.position);
+            return (closest - origin.position).sqrMagnitude <= range * range;
         }
 
         private IInteractable FindTarget()

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Atlantis.Creatures;
 using Atlantis.Player;
 using NUnit.Framework;
 using UnityEditor;
@@ -19,6 +20,28 @@ namespace Atlantis.Tests.EditMode
             Assert.That(content, Is.Not.Null, ContentPath);
             Assert.That(content.items, Is.Not.Empty);
             Assert.That(content.recipes, Is.Not.Empty);
+        }
+
+        [Test]
+        public void MantaBondingAndMountEquipmentMatchDesign()
+        {
+            const string path = "Assets/Atlantis/Content/Data/Creature_Manta.asset";
+            var manta = AssetDatabase.LoadAssetAtPath<CreatureDefinition>(path);
+            Assert.That(manta, Is.Not.Null, path);
+            Assert.That(manta.bondSteps, Is.EqualTo(3));
+            Assert.That(manta.bondTimeout, Is.EqualTo(60f));
+            Assert.That(manta.retryCooldown, Is.EqualTo(10f));
+            Assert.That(manta.requiredMountItemId, Is.EqualTo("item.saddle"));
+            AssertItemKind(manta.requiredMountItemId, ItemKind.Equipment, manta.id);
+            Assert.That(content.FindItem(manta.requiredMountItemId).mountSpeed, Is.EqualTo(6f));
+
+            foreach (string guid in AssetDatabase.FindAssets("t:ItemDefinition", new[] { "Assets/Atlantis/Content/Data" }))
+            {
+                string itemPath = AssetDatabase.GUIDToAssetPath(guid);
+                var item = AssetDatabase.LoadAssetAtPath<ItemDefinition>(itemPath);
+                if (item.id != manta.requiredMountItemId)
+                    Assert.That(item.mountSpeed, Is.Zero, itemPath);
+            }
         }
 
         [Test]

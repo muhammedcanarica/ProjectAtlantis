@@ -15,3 +15,4 @@ MonoBehaviour:
   id: item.saddle
   displayName: Vatoz eyeri
   kind: 1
+  mountSpeed: 6

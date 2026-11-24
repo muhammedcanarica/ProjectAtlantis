@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using Atlantis.Core;
+using Atlantis.Creatures;
 using Atlantis.Player;
 using Atlantis.Presentation;
 using NUnit.Framework;
@@ -22,6 +23,7 @@ namespace Atlantis.Tests.PlayMode
         private const string ScenePath = "Assets/Atlantis/Scenes/Test_Traversal.unity";
         private const string ActionsPath = "Assets/Atlantis/Player/Input/AtlantisControls.inputactions";
 
+        private readonly PlayModeInputSettings inputSettings = new();
         private Scene traversalScene;
         private Keyboard keyboard;
         private InputActionAsset actions;
@@ -42,6 +44,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(actions, Is.Not.Null);
             if (actions.devices.HasValue)
                 previousDevices = actions.devices.Value.ToArray();
+            inputSettings.Apply();
             keyboard = InputSystem.AddDevice<Keyboard>();
             actions.devices = new InputDevice[] { keyboard };
 
@@ -58,6 +61,95 @@ namespace Atlantis.Tests.PlayMode
                 .Select(root => root.GetComponentInChildren<PlayerInputReader>())
                 .FirstOrDefault(candidate => candidate != null);
             Assert.That(reader, Is.Not.Null, "The traversal scene must contain a player input reader.");
+        }
+
+        [UnityTest]
+        public IEnumerator TraversalLagoonIsReachableAndSupportsKeyboardMountAndTravel()
+        {
+            GameObject lagoon = traversalScene.GetRootGameObjects().SingleOrDefault(root => root.name == "Lagoon");
+            Assert.That(lagoon, Is.Not.Null);
+            MantaCreature manta = lagoon.GetComponentInChildren<MantaCreature>();
+            Assert.That(manta, Is.Not.Null);
+            Assert.That(manta.isActiveAndEnabled, Is.True);
+            var mantaController = manta.GetComponent<CharacterController>();
+            Assert.That(mantaController, Is.Not.Null);
+            Assert.That(mantaController.enabled, Is.True);
+            RefillZone refill = lagoon.GetComponentInChildren<RefillZone>();
+            Assert.That(refill, Is.Not.Null);
+            Assert.That(refill.isActiveAndEnabled, Is.True);
+
+            using var serializedManta = new SerializedObject(manta);
+            var route = serializedManta.FindProperty("route").objectReferenceValue as WaypointRoute;
+            Assert.That(route, Is.Not.Null);
+            Assert.That(route.transform.IsChildOf(lagoon.transform), Is.True);
+            Assert.That(route.points.Length, Is.GreaterThanOrEqualTo(4));
+            Assert.That(route.points.All(point => point != null), Is.True);
+
+            var controller = reader.GetComponent<CharacterController>();
+            var swim = reader.GetComponent<PlayerSwimController>();
+            var inventory = reader.GetComponent<PlayerInventory>();
+            var interactor = reader.GetComponent<PlayerInteractor>();
+            using var serializedInteractor = new SerializedObject(interactor);
+            var view = serializedInteractor.FindProperty("view").objectReferenceValue as Transform;
+            Assert.That(view, Is.Not.Null);
+
+            // The doorway spans x = 20 to 21, centered at y = -10 and z = 0.
+            Quaternion faceLagoon = Quaternion.LookRotation(Vector3.right);
+            PlacePlayer(controller, new Vector3(17f, -10f, 0f), faceLagoon);
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+            float deadline = Time.time + 4f;
+            while (reader.transform.position.x < 24f && Time.time < deadline)
+                yield return null;
+
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            Assert.That(reader.transform.position.x, Is.GreaterThanOrEqualTo(24f),
+                "The player capsule must swim from the camp side through the opening into Lagoon.");
+            yield return new WaitForSeconds(0.75f);
+            Assert.That(swim.Velocity.magnitude, Is.LessThan(0.01f));
+
+            Vector3 pivotOffset = faceLagoon * reader.transform.InverseTransformPoint(view.position);
+            PlacePlayer(controller, mantaController.bounds.center - Vector3.right * 2.5f - pivotOffset, faceLagoon);
+            yield return null;
+            Assert.That(interactor.Current, Is.SameAs(manta));
+
+            yield return PressInteract();
+            Assert.That(manta.Bonding.State, Is.EqualTo(BondingState.Active));
+            for (int i = 0; i < 3; i++)
+                manta.Bonding.Submit(i, true, Time.timeAsDouble);
+            yield return null;
+            Assert.That(manta.State.IsBonded, Is.True);
+
+            inventory.State.Equipment.Add("item.saddle");
+            yield return PressInteract();
+            Assert.That(manta.State.Equipped, Does.Contain("item.saddle"));
+            Assert.That(manta.IsMounted, Is.False);
+            yield return PressInteract();
+            Assert.That(manta.IsMounted, Is.True);
+            Assert.That(interactor.Override, Is.SameAs(manta));
+            Assert.That(swim.enabled || controller.enabled, Is.False);
+
+            float startX = manta.transform.position.x;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+            yield return new WaitForSeconds(0.6f);
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            Assert.That(manta.transform.position.x - startX, Is.GreaterThan(0.4f));
+            Assert.That(manta.CurrentSpeed, Is.Positive);
+
+            yield return PressInteract();
+            Assert.That(manta.IsMounted, Is.False);
+            Assert.That(interactor.Override, Is.Null);
+            Assert.That(swim.enabled && controller.enabled, Is.True);
+        }
+
+        private IEnumerator PressInteract()
+        {
+            Cursor.lockState = CursorLockMode.Locked;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.E));
+            for (int frame = 0; frame < 3; frame++)
+                yield return null;
+            Assert.That(keyboard.eKey.isPressed, Is.True);
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return null;
         }
 
         [UnityTest]
@@ -429,6 +521,7 @@ namespace Atlantis.Tests.PlayMode
 
                 Cursor.lockState = previousCursorLock;
                 Cursor.visible = previousCursorVisibility;
+                inputSettings.Restore();
             }
         }
     }

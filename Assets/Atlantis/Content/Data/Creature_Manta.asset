@@ -1,0 +1,23 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 74a8c4c1a01d4dfc9a8c445ed4e45e42, type: 3}
+  m_Name: Creature_Manta
+  m_EditorClassIdentifier: Atlantis.Creatures::Atlantis.Creatures.CreatureDefinition
+  id: creature.manta
+  displayName: Manta vatozu
+  wanderSpeed: 1.5
+  turnSpeedDegrees: 90
+  arriveDistance: 1.5
+  bondSteps: 3
+  bondTimeout: 60
+  retryCooldown: 10
+  requiredMountItemId: item.saddle

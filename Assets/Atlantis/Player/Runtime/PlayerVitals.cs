@@ -48,7 +48,7 @@ namespace Atlantis.Player
             VitalsEvents events = Vitals.Tick(new VitalsInput
             {
                 DeltaTime = Time.deltaTime,
-                Sprinting = swim.IsSprinting,
+                Sprinting = swim.enabled && swim.IsSprinting,
                 Refilling = IsRefilling,
                 Depth = Depth
             });

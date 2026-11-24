@@ -2,6 +2,7 @@
     "name": "Atlantis.Player.Editor",
     "references": [
         "Atlantis.Core",
+        "Atlantis.Creatures",
         "Atlantis.Player",
         "Atlantis.Presentation",
         "Unity.InputSystem"

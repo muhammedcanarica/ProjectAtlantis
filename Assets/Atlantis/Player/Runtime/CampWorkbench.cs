@@ -44,12 +44,14 @@ namespace Atlantis.Player
                 return;
             }
 
-            if (!inventory.TryGetComponent(out reader))
+            if (!inventory.TryGetComponent(out PlayerInputReader targetReader) || !targetReader.isActiveAndEnabled ||
+                !inventory.TryGetComponent(out PlayerSwimController targetSwim) || !targetSwim.isActiveAndEnabled)
                 return;
 
             activeInventory = inventory;
             interactor = targetInteractor;
-            swim = inventory.GetComponent<PlayerSwimController>();
+            reader = targetReader;
+            swim = targetSwim;
             vitals = targetVitals;
             vitals.Died += Close;
 

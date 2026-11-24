@@ -1,5 +1,6 @@
 using System;
 using Atlantis.Core;
+using Atlantis.Creatures;
 using Atlantis.Presentation;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -52,7 +53,7 @@ namespace Atlantis.Player.Editor
 
             if (confirm && !Application.isBatchMode &&
                 !EditorUtility.DisplayDialog("Build Test_Traversal Scene",
-                    "This will regenerate the Player prefab and replace the contents of Test_Traversal.",
+                    "This will replace the contents of Test_Traversal.",
                     "Rebuild", "Cancel"))
                 return;
 
@@ -72,7 +73,14 @@ namespace Atlantis.Player.Editor
                 throw new InvalidOperationException("Missing Gameplay/Interact input action.");
 
             GameContent content = GetOrCreateGameContent();
-            GameObject prefab = BuildPlayerPrefab(actions, profile, content);
+            var manta = AssetDatabase.LoadAssetAtPath<CreatureDefinition>(DataFolder + "/Creature_Manta.asset");
+            if (manta == null || content.FindItem(manta.requiredMountItemId) is not ItemDefinition saddle ||
+                !float.IsFinite(saddle.mountSpeed) || saddle.mountSpeed <= 0f)
+                throw new InvalidOperationException("Expected Creature_Manta and its mount item with a positive speed.");
+
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabPath);
+            if (prefab == null)
+                prefab = BuildPlayerPrefab(actions, profile, content);
 
             if (!AssetDatabase.IsValidFolder(MaterialFolder))
                 AssetDatabase.CreateFolder(ContentPath, "Placeholder");
@@ -81,6 +89,7 @@ namespace Atlantis.Player.Editor
             Material obstacle = GetOrCreateMaterial("Traversal_Obstacle", shader, new Color(0.38f, 0.43f, 0.47f));
             Material markerA = GetOrCreateMaterial("Traversal_MarkerA", shader, new Color(1f, 0.65f, 0.16f));
             Material markerB = GetOrCreateMaterial("Traversal_MarkerB", shader, new Color(0.21f, 0.87f, 1f));
+            Material mantaMaterial = GetOrCreateMaterial("Traversal_Manta", shader, new Color(0.38f, 0.19f, 0.52f));
 
             foreach (GameObject root in scene.GetRootGameObjects())
                 Object.DestroyImmediate(root);
@@ -91,6 +100,7 @@ namespace Atlantis.Player.Editor
             BuildMarkers(markerA, markerB);
             BuildRefillStation("Camp", CampPosition, markerA);
             BuildRefillStation("Refill Station", new Vector3(12f, -15f, 12f), markerB);
+            BuildLagoon(arena, mantaMaterial, markerB, manta, content);
             BuildInventoryObjects(content, shader, obstacle, markerA);
             SpawnPlayer(prefab, scene);
             ConfigureLighting();
@@ -98,7 +108,7 @@ namespace Atlantis.Player.Editor
             if (!EditorSceneManager.SaveScene(scene))
                 throw new InvalidOperationException($"Could not save {ScenePath}.");
 
-            Debug.Log($"Built {PrefabPath} and {ScenePath}.");
+            Debug.Log($"Built {ScenePath} using {PrefabPath}.");
         }
 
         private static VitalsProfile GetOrCreateVitalsProfile()
@@ -337,9 +347,92 @@ namespace Atlantis.Player.Editor
 
             CreateBox(parent, "Ceiling", new Vector3(0f, WaterY + WallThickness / 2f, 0f), slabSize, material);
             CreateBox(parent, "West Wall", new Vector3(-wallCenter, midDepth, 0f), sideWallSize, material);
-            CreateBox(parent, "East Wall", new Vector3(wallCenter, midDepth, 0f), sideWallSize, material);
+            const float doorHalfWidth = 4f;
+            const float doorTop = -6f;
+            const float doorBottom = -14f;
+            float sideLength = outerEdge - doorHalfWidth;
+            float sideCenter = (outerEdge + doorHalfWidth) / 2f;
+            var eastSideSize = new Vector3(WallThickness, height, sideLength);
+            CreateBox(parent, "East Wall", new Vector3(wallCenter, midDepth, -sideCenter), eastSideSize, material);
+            CreateBox(parent, "East Wall North", new Vector3(wallCenter, midDepth, sideCenter), eastSideSize, material);
+            CreateBox(parent, "East Wall Above Door", new Vector3(wallCenter, (WaterY + doorTop) / 2f, 0f),
+                new Vector3(WallThickness, WaterY - doorTop, 2f * doorHalfWidth), material);
+            CreateBox(parent, "East Wall Below Door", new Vector3(wallCenter, (FloorY + doorBottom) / 2f, 0f),
+                new Vector3(WallThickness, doorBottom - FloorY, 2f * doorHalfWidth), material);
             CreateBox(parent, "South Wall", new Vector3(0f, midDepth, -wallCenter), endWallSize, material);
             CreateBox(parent, "North Wall", new Vector3(0f, midDepth, wallCenter), endWallSize, material);
+        }
+
+        private static void BuildLagoon(Material arena, Material mantaMaterial, Material marker, CreatureDefinition definition,
+            GameContent content)
+        {
+            Transform lagoon = new GameObject("Lagoon").transform;
+            const float west = HalfWidth + WallThickness;
+            const float east = 100f;
+            const float halfDepth = 15f;
+            float length = east - west;
+            float centerX = (west + east) / 2f;
+            float centerY = (FloorY + WaterY) / 2f;
+            float height = WaterY - FloorY;
+            var slab = new Vector3(length + WallThickness, WallThickness, 2f * (halfDepth + WallThickness));
+            CreateBox(lagoon, "Lagoon Floor", new Vector3(centerX + WallThickness / 2f, FloorY - WallThickness / 2f, 0f),
+                slab, arena);
+            CreateBox(lagoon, "Lagoon Ceiling", new Vector3(centerX + WallThickness / 2f, WaterY + WallThickness / 2f, 0f),
+                slab, arena);
+            CreateBox(lagoon, "Lagoon East Wall", new Vector3(east + WallThickness / 2f, centerY, 0f),
+                new Vector3(WallThickness, height, slab.z), arena);
+            var longWall = new Vector3(length, height, WallThickness);
+            float wallZ = halfDepth + WallThickness / 2f;
+            CreateBox(lagoon, "Lagoon North Wall", new Vector3(centerX, centerY, wallZ), longWall, arena);
+            CreateBox(lagoon, "Lagoon South Wall", new Vector3(centerX, centerY, -wallZ), longWall, arena);
+            BuildRefillStation("Lagoon Refill Station", new Vector3(60f, -10f, 7f), marker, lagoon);
+
+            var routeObject = new GameObject("Manta Waypoints");
+            routeObject.transform.SetParent(lagoon, false);
+            WaypointRoute route = routeObject.AddComponent<WaypointRoute>();
+            Vector3[] positions =
+            {
+                new(40f, -10f, 0f), new(48f, -8f, 8f), new(70f, -11f, 6f),
+                new(68f, -14f, -8f), new(46f, -12f, -9f)
+            };
+            route.points = new Transform[positions.Length];
+            for (int i = 0; i < positions.Length; i++)
+            {
+                Transform point = new GameObject($"Waypoint {i + 1}").transform;
+                point.SetParent(routeObject.transform, false);
+                point.localPosition = positions[i];
+                route.points[i] = point;
+            }
+
+            var manta = new GameObject("Manta");
+            manta.transform.SetParent(lagoon, false);
+            manta.transform.localPosition = positions[0];
+            CharacterController controller = manta.AddComponent<CharacterController>();
+            controller.radius = 1f;
+            // Preserve the original clearance below the manta and cover the rider above it.
+            controller.height = 4.2f;
+            controller.center = Vector3.up * 1.1f;
+            controller.stepOffset = 0f;
+            controller.minMoveDistance = 0f;
+
+            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            body.name = "Manta Body";
+            body.transform.SetParent(manta.transform, false);
+            body.transform.localScale = new Vector3(3.2f, 0.45f, 1.8f);
+            body.GetComponent<Renderer>().sharedMaterial = mantaMaterial;
+            Object.DestroyImmediate(body.GetComponent<Collider>());
+
+            Transform seat = new GameObject("Seat").transform;
+            seat.SetParent(manta.transform, false);
+            seat.localPosition = Vector3.up * 2f;
+
+            using var serializedManta = new SerializedObject(manta.AddComponent<MantaCreature>());
+            serializedManta.FindProperty("creatureId").stringValue = "creature.manta.traversal";
+            serializedManta.FindProperty("definition").objectReferenceValue = definition;
+            serializedManta.FindProperty("content").objectReferenceValue = content;
+            serializedManta.FindProperty("route").objectReferenceValue = route;
+            serializedManta.FindProperty("seat").objectReferenceValue = seat;
+            serializedManta.ApplyModifiedPropertiesWithoutUndo();
         }
 
         private static void CreateFloorSection(Transform parent, string name, float west, float east,
@@ -381,9 +474,10 @@ namespace Atlantis.Player.Editor
             }
         }
 
-        private static void BuildRefillStation(string name, Vector3 position, Material material)
+        private static void BuildRefillStation(string name, Vector3 position, Material material, Transform parent = null)
         {
             var station = new GameObject(name);
+            station.transform.SetParent(parent, false);
             station.transform.position = position;
             BoxCollider trigger = station.AddComponent<BoxCollider>();
             trigger.size = Vector3.one * 4f;

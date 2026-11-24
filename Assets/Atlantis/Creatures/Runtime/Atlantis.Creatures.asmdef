@@ -1,0 +1,9 @@
+{
+    "name": "Atlantis.Creatures",
+    "rootNamespace": "Atlantis.Creatures",
+    "references": [
+        "Atlantis.Core",
+        "Atlantis.Player",
+        "Unity.InputSystem"
+    ]
+}
