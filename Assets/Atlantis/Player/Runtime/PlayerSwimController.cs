@@ -21,6 +21,7 @@ namespace Atlantis.Player
         public Vector2 MoveInput { get; set; }
         public float VerticalInput { get; set; }
         public bool SprintInput { get; set; }
+        public bool IsSprinting => SprintInput && (MoveInput != Vector2.zero || VerticalInput != 0f);
 
         public Vector3 Velocity { get; private set; }
         public float SwimSpeed => swimSpeed;

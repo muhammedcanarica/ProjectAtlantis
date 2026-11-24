@@ -1,4 +1,5 @@
 using System;
+using Atlantis.Presentation;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -16,11 +17,16 @@ namespace Atlantis.Player.Editor
         private const string InputPath = "Assets/Atlantis/Player/Input/AtlantisControls.inputactions";
         private const string ContentPath = "Assets/Atlantis/Content";
         private const string MaterialFolder = ContentPath + "/Placeholder";
+        private const string VitalsProfilePath = ContentPath + "/Data/StartingVitals.asset";
 
         private const float HalfWidth = 20f;
         private const float FloorY = -20f;
         private const float WaterY = 0f;
         private const float WallThickness = 1f;
+        private const float ShaftX = 10f;
+        private const float ShaftZ = -10f;
+        private const float ShaftHalfWidth = 4f;
+        private const float ShaftFloorY = -50f;
 
         [MenuItem("Atlantis/Build Test_Traversal Scene")]
         private static void BuildFromMenu()
@@ -57,7 +63,8 @@ namespace Atlantis.Player.Editor
             if (shader == null)
                 throw new InvalidOperationException("The Universal Render Pipeline/Lit shader is unavailable.");
 
-            GameObject prefab = BuildPlayerPrefab(actions);
+            VitalsProfile profile = GetOrCreateVitalsProfile();
+            GameObject prefab = BuildPlayerPrefab(actions, profile);
 
             if (!AssetDatabase.IsValidFolder(MaterialFolder))
                 AssetDatabase.CreateFolder(ContentPath, "Placeholder");
@@ -71,8 +78,11 @@ namespace Atlantis.Player.Editor
                 Object.DestroyImmediate(root);
 
             BuildArena(arena);
+            BuildShaft(arena, markerA, profile);
             BuildObstacles(obstacle);
             BuildMarkers(markerA, markerB);
+            BuildRefillStation("Camp", new Vector3(0f, -12f, -17f), markerA);
+            BuildRefillStation("Refill Station", new Vector3(12f, -15f, 12f), markerB);
             SpawnPlayer(prefab, scene);
             ConfigureLighting();
 
@@ -82,7 +92,25 @@ namespace Atlantis.Player.Editor
             Debug.Log($"Built {PrefabPath} and {ScenePath}.");
         }
 
-        private static GameObject BuildPlayerPrefab(InputActionAsset actions)
+        private static VitalsProfile GetOrCreateVitalsProfile()
+        {
+            if (AssetDatabase.LoadMainAssetAtPath(VitalsProfilePath) is Object existing)
+            {
+                if (existing is VitalsProfile profile && profile.settings != null)
+                    return profile;
+
+                throw new InvalidOperationException($"Expected a Vitals Profile with settings at {VitalsProfilePath}.");
+            }
+
+            if (!AssetDatabase.IsValidFolder(ContentPath + "/Data"))
+                AssetDatabase.CreateFolder(ContentPath, "Data");
+
+            VitalsProfile newProfile = ScriptableObject.CreateInstance<VitalsProfile>();
+            AssetDatabase.CreateAsset(newProfile, VitalsProfilePath);
+            return newProfile;
+        }
+
+        private static GameObject BuildPlayerPrefab(InputActionAsset actions, VitalsProfile profile)
         {
             var player = new GameObject("Player");
             try
@@ -99,6 +127,8 @@ namespace Atlantis.Player.Editor
                 PlayerSwimController swim = player.AddComponent<PlayerSwimController>();
                 FirstPersonLook look = player.AddComponent<FirstPersonLook>();
                 PlayerInputReader input = player.AddComponent<PlayerInputReader>();
+                PlayerVitals vitals = player.AddComponent<PlayerVitals>();
+                VitalsHud hud = player.AddComponent<VitalsHud>();
 
                 var pivot = new GameObject("CameraPivot");
                 pivot.transform.SetParent(player.transform, false);
@@ -119,6 +149,14 @@ namespace Atlantis.Player.Editor
                 serializedInput.FindProperty("look").objectReferenceValue = look;
                 serializedInput.ApplyModifiedPropertiesWithoutUndo();
 
+                using var serializedVitals = new SerializedObject(vitals);
+                serializedVitals.FindProperty("profile").objectReferenceValue = profile;
+                serializedVitals.ApplyModifiedPropertiesWithoutUndo();
+
+                using var serializedHud = new SerializedObject(hud);
+                serializedHud.FindProperty("vitals").objectReferenceValue = vitals;
+                serializedHud.ApplyModifiedPropertiesWithoutUndo();
+
                 GameObject prefab = PrefabUtility.SaveAsPrefabAsset(player, PrefabPath);
                 if (prefab == null)
                     throw new InvalidOperationException($"Could not save {PrefabPath}.");
@@ -129,6 +167,15 @@ namespace Atlantis.Player.Editor
                 using var serializedSavedInput = new SerializedObject(savedInput);
                 if (serializedSavedInput.FindProperty("actions").objectReferenceValue == null)
                     throw new InvalidOperationException($"Missing PlayerInputReader.actions on saved prefab {PrefabPath}.");
+
+                if (!prefab.TryGetComponent(out PlayerVitals savedVitals) || !prefab.TryGetComponent(out VitalsHud savedHud))
+                    throw new InvalidOperationException($"Missing vitals components on saved prefab {PrefabPath}.");
+
+                using var serializedSavedVitals = new SerializedObject(savedVitals);
+                using var serializedSavedHud = new SerializedObject(savedHud);
+                if (serializedSavedVitals.FindProperty("profile").objectReferenceValue != profile ||
+                    serializedSavedHud.FindProperty("vitals").objectReferenceValue != savedVitals)
+                    throw new InvalidOperationException($"Missing or incorrect vitals references on saved prefab {PrefabPath}.");
 
                 return prefab;
             }
@@ -150,12 +197,84 @@ namespace Atlantis.Player.Editor
             var sideWallSize = new Vector3(WallThickness, height, outerWidth);
             var endWallSize = new Vector3(width, height, WallThickness);
 
-            CreateBox(parent, "Floor", new Vector3(0f, FloorY - WallThickness / 2f, 0f), slabSize, material);
+            float outerEdge = HalfWidth + WallThickness;
+            float shaftWest = ShaftX - ShaftHalfWidth;
+            float shaftEast = ShaftX + ShaftHalfWidth;
+            float shaftSouth = ShaftZ - ShaftHalfWidth;
+            float shaftNorth = ShaftZ + ShaftHalfWidth;
+            CreateFloorSection(parent, "Floor West", -outerEdge, shaftWest, -outerEdge, outerEdge, material);
+            CreateFloorSection(parent, "Floor East", shaftEast, outerEdge, -outerEdge, outerEdge, material);
+            CreateFloorSection(parent, "Floor South", shaftWest, shaftEast, -outerEdge, shaftSouth, material);
+            CreateFloorSection(parent, "Floor North", shaftWest, shaftEast, shaftNorth, outerEdge, material);
+
             CreateBox(parent, "Ceiling", new Vector3(0f, WaterY + WallThickness / 2f, 0f), slabSize, material);
             CreateBox(parent, "West Wall", new Vector3(-wallCenter, midDepth, 0f), sideWallSize, material);
             CreateBox(parent, "East Wall", new Vector3(wallCenter, midDepth, 0f), sideWallSize, material);
             CreateBox(parent, "South Wall", new Vector3(0f, midDepth, -wallCenter), endWallSize, material);
             CreateBox(parent, "North Wall", new Vector3(0f, midDepth, wallCenter), endWallSize, material);
+        }
+
+        private static void CreateFloorSection(Transform parent, string name, float west, float east,
+            float south, float north, Material material)
+        {
+            var center = new Vector3((west + east) / 2f, FloorY - WallThickness / 2f, (south + north) / 2f);
+            var size = new Vector3(east - west, WallThickness, north - south);
+            CreateBox(parent, name, center, size, material);
+        }
+
+        private static void BuildShaft(Material material, Material marker, VitalsProfile profile)
+        {
+            Transform parent = new GameObject("Deep Shaft").transform;
+            parent.position = new Vector3(ShaftX, 0f, ShaftZ);
+            float width = 2f * ShaftHalfWidth;
+            float outerWidth = width + 2f * WallThickness;
+            float wallCenter = ShaftHalfWidth + WallThickness / 2f;
+            float wallTop = FloorY - WallThickness;
+            float height = wallTop - ShaftFloorY;
+            float midDepth = (wallTop + ShaftFloorY) / 2f;
+            var sideWallSize = new Vector3(WallThickness, height, outerWidth);
+            var endWallSize = new Vector3(width, height, WallThickness);
+
+            CreateBox(parent, "Shaft Floor", new Vector3(0f, ShaftFloorY - WallThickness / 2f, 0f),
+                new Vector3(outerWidth, WallThickness, outerWidth), material);
+            CreateBox(parent, "Shaft West Wall", new Vector3(-wallCenter, midDepth, 0f), sideWallSize, material);
+            CreateBox(parent, "Shaft East Wall", new Vector3(wallCenter, midDepth, 0f), sideWallSize, material);
+            CreateBox(parent, "Shaft South Wall", new Vector3(0f, midDepth, -wallCenter), endWallSize, material);
+            CreateBox(parent, "Shaft North Wall", new Vector3(0f, midDepth, wallCenter), endWallSize, material);
+
+            float safeDepth = profile.settings.safeDepth;
+            float markerY = profile.settings.waterSurfaceY - safeDepth;
+            if (markerY > ShaftFloorY && markerY < wallTop)
+            {
+                string name = $"Safe depth {safeDepth:0.##} m";
+                var stripeSize = new Vector3(width, 0.2f, 0.05f);
+                CreateBox(parent, name + " South", new Vector3(0f, markerY, -ShaftHalfWidth), stripeSize, marker, collidable: false);
+                CreateBox(parent, name + " North", new Vector3(0f, markerY, ShaftHalfWidth), stripeSize, marker, collidable: false);
+            }
+        }
+
+        private static void BuildRefillStation(string name, Vector3 position, Material material)
+        {
+            var station = new GameObject(name);
+            station.transform.position = position;
+            BoxCollider trigger = station.AddComponent<BoxCollider>();
+            trigger.size = Vector3.one * 4f;
+            trigger.isTrigger = true;
+
+            GameObject marker = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            marker.name = "Refill Station Marker";
+            marker.transform.SetParent(station.transform, false);
+            marker.transform.localPosition = Vector3.down * 1.5f;
+            marker.transform.localScale = new Vector3(1.5f, 0.35f, 1.5f);
+            marker.GetComponent<Renderer>().sharedMaterial = material;
+            Object.DestroyImmediate(marker.GetComponent<Collider>());
+
+            var respawnPoint = new GameObject("RespawnPoint").transform;
+            respawnPoint.SetParent(station.transform, false);
+            RefillZone zone = station.AddComponent<RefillZone>();
+            using var serializedZone = new SerializedObject(zone);
+            serializedZone.FindProperty("respawnPoint").objectReferenceValue = respawnPoint;
+            serializedZone.ApplyModifiedPropertiesWithoutUndo();
         }
 
         private static void BuildObstacles(Material material)

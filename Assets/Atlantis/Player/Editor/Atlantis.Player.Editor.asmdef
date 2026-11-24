@@ -1,7 +1,9 @@
 {
     "name": "Atlantis.Player.Editor",
     "references": [
+        "Atlantis.Core",
         "Atlantis.Player",
+        "Atlantis.Presentation",
         "Unity.InputSystem"
     ],
     "includePlatforms": [

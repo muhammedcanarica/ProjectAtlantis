@@ -13,6 +13,8 @@ GameObject:
   - component: {fileID: 8543938970307878702}
   - component: {fileID: 5573958540122716403}
   - component: {fileID: 9180802458803362781}
+  - component: {fileID: 2226536044068699585}
+  - component: {fileID: 7153269878141093965}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -108,6 +110,33 @@ MonoBehaviour:
   actions: {fileID: -944628639613478452, guid: 32dc6d599b8f4404876a29bf0c9bb91c, type: 3}
   swim: {fileID: 8543938970307878702}
   look: {fileID: 5573958540122716403}
+--- !u!114 &2226536044068699585
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 941295606674783711}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f8dacc0171c24d8e9d6aeac8b5ca735e, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.PlayerVitals
+  profile: {fileID: 11400000, guid: 91f5e878c9170c646975671e7aab041e, type: 2}
+  initialCheckpoint: {fileID: 0}
+--- !u!114 &7153269878141093965
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 941295606674783711}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 021527c2bcce4ec4b9365b6cd26e3673, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Atlantis.Presentation::Atlantis.Presentation.VitalsHud
+  vitals: {fileID: 2226536044068699585}
 --- !u!1 &2786960034189353508
 GameObject:
   m_ObjectHideFlags: 0

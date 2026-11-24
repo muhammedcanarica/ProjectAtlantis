@@ -2,6 +2,7 @@
     "name": "Atlantis.Player",
     "rootNamespace": "Atlantis.Player",
     "references": [
+        "Atlantis.Core",
         "Unity.InputSystem"
     ]
 }

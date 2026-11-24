@@ -2,7 +2,9 @@
     "name": "Atlantis.Tests.PlayMode",
     "rootNamespace": "Atlantis.Tests.PlayMode",
     "references": [
+        "Atlantis.Core",
         "Atlantis.Player",
+        "Atlantis.Presentation",
         "Unity.InputSystem",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"

@@ -1,0 +1,7 @@
+{
+    "name": "Atlantis.Presentation",
+    "references": [
+        "Atlantis.Core",
+        "Atlantis.Player"
+    ]
+}

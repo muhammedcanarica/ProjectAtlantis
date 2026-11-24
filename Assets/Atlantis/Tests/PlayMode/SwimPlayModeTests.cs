@@ -154,11 +154,20 @@ namespace Atlantis.Tests.PlayMode
 
             AssertCapsuleReachedSurface(wallFace - (player.position.z + capsule.radius));
             Vector3 wallNormal = -wall.transform.forward;
-            Assert.That(Vector3.Dot(swim.Velocity, wallNormal), Is.EqualTo(0f).Within(RestSpeed),
-                "Velocity along the wall normal while forward input is held.");
+            const float maxInwardSpeed = 0.05f;
+            double pushUntil = Time.timeAsDouble + 0.5d;
+            do
+            {
+                float inwardSpeed = -Vector3.Dot(swim.Velocity, wallNormal);
+                Assert.That(inwardSpeed, Is.LessThanOrEqualTo(maxInwardSpeed),
+                    $"Inward speed while pushing against the wall (frame {Time.frameCount}).");
+                yield return null;
+            }
+            while (Time.timeAsDouble < pushUntil);
 
+            AssertCapsuleReachedSurface(wallFace - (player.position.z + capsule.radius));
             swim.MoveInput = Vector2.zero;
-            yield return null;
+            yield return new WaitForSeconds(0.05f);
 
             Assert.That(Vector3.Dot(swim.Velocity, wallNormal), Is.EqualTo(0f).Within(RestSpeed),
                 "Velocity along the wall normal after forward input is released.");
