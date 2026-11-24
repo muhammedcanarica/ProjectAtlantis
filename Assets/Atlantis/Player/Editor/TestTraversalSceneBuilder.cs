@@ -1,0 +1,269 @@
+using System;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
+
+namespace Atlantis.Player.Editor
+{
+    public static class TestTraversalSceneBuilder
+    {
+        private const string ScenePath = "Assets/Atlantis/Scenes/Test_Traversal.unity";
+        private const string PrefabPath = "Assets/Atlantis/Player/Player.prefab";
+        private const string InputPath = "Assets/Atlantis/Player/Input/AtlantisControls.inputactions";
+        private const string ContentPath = "Assets/Atlantis/Content";
+        private const string MaterialFolder = ContentPath + "/Placeholder";
+
+        private const float HalfWidth = 20f;
+        private const float FloorY = -20f;
+        private const float WaterY = 0f;
+        private const float WallThickness = 1f;
+
+        [MenuItem("Atlantis/Build Test_Traversal Scene")]
+        private static void BuildFromMenu()
+        {
+            Build(confirm: true);
+        }
+
+        public static void Build(bool confirm)
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode || PrefabStageUtility.GetCurrentPrefabStage() != null)
+                throw new InvalidOperationException("Build Test_Traversal in Edit Mode with Prefab Mode closed.");
+
+            for (int index = 0; index < SceneManager.sceneCount; index++)
+            {
+                Scene openScene = SceneManager.GetSceneAt(index);
+                if (openScene.isDirty)
+                    throw new InvalidOperationException($"Save the modified scene '{openScene.name}' before rebuilding Test_Traversal.");
+            }
+
+            if (confirm && !Application.isBatchMode &&
+                !EditorUtility.DisplayDialog("Build Test_Traversal Scene",
+                    "This will regenerate the Player prefab and replace the contents of Test_Traversal.",
+                    "Rebuild", "Cancel"))
+                return;
+
+            // Opening a scene in Single mode can unload unused assets.
+            Scene scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+
+            InputActionAsset actions = AssetDatabase.LoadAssetAtPath<InputActionAsset>(InputPath);
+            if (actions == null)
+                throw new InvalidOperationException($"Missing input actions at {InputPath}.");
+
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null)
+                throw new InvalidOperationException("The Universal Render Pipeline/Lit shader is unavailable.");
+
+            GameObject prefab = BuildPlayerPrefab(actions);
+
+            if (!AssetDatabase.IsValidFolder(MaterialFolder))
+                AssetDatabase.CreateFolder(ContentPath, "Placeholder");
+
+            Material arena = GetOrCreateMaterial("Traversal_Arena", shader, new Color(0.11f, 0.26f, 0.30f));
+            Material obstacle = GetOrCreateMaterial("Traversal_Obstacle", shader, new Color(0.38f, 0.43f, 0.47f));
+            Material markerA = GetOrCreateMaterial("Traversal_MarkerA", shader, new Color(1f, 0.65f, 0.16f));
+            Material markerB = GetOrCreateMaterial("Traversal_MarkerB", shader, new Color(0.21f, 0.87f, 1f));
+
+            foreach (GameObject root in scene.GetRootGameObjects())
+                Object.DestroyImmediate(root);
+
+            BuildArena(arena);
+            BuildObstacles(obstacle);
+            BuildMarkers(markerA, markerB);
+            SpawnPlayer(prefab, scene);
+            ConfigureLighting();
+
+            if (!EditorSceneManager.SaveScene(scene))
+                throw new InvalidOperationException($"Could not save {ScenePath}.");
+
+            Debug.Log($"Built {PrefabPath} and {ScenePath}.");
+        }
+
+        private static GameObject BuildPlayerPrefab(InputActionAsset actions)
+        {
+            var player = new GameObject("Player");
+            try
+            {
+                CharacterController controller = player.AddComponent<CharacterController>();
+                controller.height = 1.8f;
+                controller.radius = 0.4f;
+                controller.center = Vector3.zero;
+                controller.stepOffset = 0.3f;
+                controller.skinWidth = 0.08f;
+                controller.slopeLimit = 45f;
+                controller.minMoveDistance = 0f;
+
+                PlayerSwimController swim = player.AddComponent<PlayerSwimController>();
+                FirstPersonLook look = player.AddComponent<FirstPersonLook>();
+                PlayerInputReader input = player.AddComponent<PlayerInputReader>();
+
+                var pivot = new GameObject("CameraPivot");
+                pivot.transform.SetParent(player.transform, false);
+                pivot.transform.localPosition = new Vector3(0f, 0.7f, 0f);
+                pivot.tag = "MainCamera";
+                Camera camera = pivot.AddComponent<Camera>();
+                camera.fieldOfView = 70f;
+                camera.nearClipPlane = 0.05f;
+                pivot.AddComponent<AudioListener>();
+
+                using var serializedLook = new SerializedObject(look);
+                serializedLook.FindProperty("cameraPivot").objectReferenceValue = pivot.transform;
+                serializedLook.ApplyModifiedPropertiesWithoutUndo();
+
+                using var serializedInput = new SerializedObject(input);
+                serializedInput.FindProperty("actions").objectReferenceValue = actions;
+                serializedInput.FindProperty("swim").objectReferenceValue = swim;
+                serializedInput.FindProperty("look").objectReferenceValue = look;
+                serializedInput.ApplyModifiedPropertiesWithoutUndo();
+
+                GameObject prefab = PrefabUtility.SaveAsPrefabAsset(player, PrefabPath);
+                if (prefab == null)
+                    throw new InvalidOperationException($"Could not save {PrefabPath}.");
+
+                if (!prefab.TryGetComponent(out PlayerInputReader savedInput))
+                    throw new InvalidOperationException($"Missing PlayerInputReader on saved prefab {PrefabPath}.");
+
+                using var serializedSavedInput = new SerializedObject(savedInput);
+                if (serializedSavedInput.FindProperty("actions").objectReferenceValue == null)
+                    throw new InvalidOperationException($"Missing PlayerInputReader.actions on saved prefab {PrefabPath}.");
+
+                return prefab;
+            }
+            finally
+            {
+                Object.DestroyImmediate(player);
+            }
+        }
+
+        private static void BuildArena(Material material)
+        {
+            Transform parent = new GameObject("Arena").transform;
+            float width = 2f * HalfWidth;
+            float height = WaterY - FloorY;
+            float outerWidth = width + 2f * WallThickness;
+            float wallCenter = HalfWidth + WallThickness / 2f;
+            float midDepth = (FloorY + WaterY) / 2f;
+            var slabSize = new Vector3(outerWidth, WallThickness, outerWidth);
+            var sideWallSize = new Vector3(WallThickness, height, outerWidth);
+            var endWallSize = new Vector3(width, height, WallThickness);
+
+            CreateBox(parent, "Floor", new Vector3(0f, FloorY - WallThickness / 2f, 0f), slabSize, material);
+            CreateBox(parent, "Ceiling", new Vector3(0f, WaterY + WallThickness / 2f, 0f), slabSize, material);
+            CreateBox(parent, "West Wall", new Vector3(-wallCenter, midDepth, 0f), sideWallSize, material);
+            CreateBox(parent, "East Wall", new Vector3(wallCenter, midDepth, 0f), sideWallSize, material);
+            CreateBox(parent, "South Wall", new Vector3(0f, midDepth, -wallCenter), endWallSize, material);
+            CreateBox(parent, "North Wall", new Vector3(0f, midDepth, wallCenter), endWallSize, material);
+        }
+
+        private static void BuildObstacles(Material material)
+        {
+            Transform parent = new GameObject("Obstacles").transform;
+            CreateBox(parent, "Pillar", new Vector3(0f, FloorY + 5f, -4f), new Vector3(1f, 10f, 1f), material);
+
+            var passageBlockSize = new Vector3(2f, 4f, 5f);
+            CreateBox(parent, "Narrow Passage Left", new Vector3(-9.5f, FloorY + 2f, -3f), passageBlockSize, material);
+            CreateBox(parent, "Narrow Passage Right", new Vector3(-6.5f, FloorY + 2f, -3f), passageBlockSize, material);
+
+            const float tunnelHeight = 2.2f;
+            const float panelThickness = 0.5f;
+            var tunnelWallSize = new Vector3(panelThickness, tunnelHeight, 6f);
+            CreateBox(parent, "Low Tunnel Left", new Vector3(8.25f, FloorY + tunnelHeight / 2f, 1f), tunnelWallSize, material);
+            CreateBox(parent, "Low Tunnel Right", new Vector3(11.75f, FloorY + tunnelHeight / 2f, 1f), tunnelWallSize, material);
+            CreateBox(parent, "Low Tunnel Roof", new Vector3(10f, FloorY + tunnelHeight + panelThickness / 2f, 1f),
+                new Vector3(4f, panelThickness, 6f), material);
+
+            const float rampAngle = 30f;
+            var rampSize = new Vector3(4f, 0.5f, 6f);
+            Quaternion rampRotation = Quaternion.Euler(-rampAngle, 0f, 0f);
+            // Put the lower edge of the top face at floor level.
+            Vector3 lowerTopEdge = rampRotation * new Vector3(0f, rampSize.y / 2f, -rampSize.z / 2f);
+            GameObject ramp = CreateBox(parent, "Ramp", new Vector3(-9f, FloorY - lowerTopEdge.y, 11f), rampSize, material);
+            ramp.transform.localRotation = rampRotation;
+
+            CreateBox(parent, "Suspended Box", new Vector3(5f, -9f, 8f), new Vector3(3f, 3f, 3f), material);
+        }
+
+        private static void BuildMarkers(Material markerA, Material markerB)
+        {
+            Transform parent = new GameObject("Reference Markers").transform;
+            const int gridSpacing = 5;
+            for (int x = -15; x <= 15; x += gridSpacing)
+            {
+                for (int z = -15; z <= 15; z += gridSpacing)
+                {
+                    CreateBox(parent, $"Grid ({x}, {z})", new Vector3(x, FloorY + 0.025f, z),
+                        new Vector3(0.25f, 0.05f, 0.25f), markerB, collidable: false);
+                }
+            }
+
+            const float corner = HalfWidth - 1f;
+            var markerSize = Vector3.one * 0.75f;
+            foreach (float x in new[] { -corner, corner })
+            {
+                foreach (float z in new[] { -corner, corner })
+                {
+                    string cornerName = (z < 0f ? "South" : "North") + (x < 0f ? "west" : "east");
+                    Material lower = x < 0f ? markerA : markerB;
+                    Material upper = z < 0f ? markerA : markerB;
+                    CreateBox(parent, $"{cornerName} Lower", new Vector3(x, -15f, z), markerSize, lower, collidable: false);
+                    CreateBox(parent, $"{cornerName} Upper", new Vector3(x, -5f, z), markerSize, upper, collidable: false);
+                }
+            }
+        }
+
+        private static void SpawnPlayer(GameObject prefab, Scene scene)
+        {
+            Transform spawn = new GameObject("PlayerSpawn").transform;
+            spawn.position = new Vector3(0f, -10f, -15f);
+            var player = (GameObject)PrefabUtility.InstantiatePrefab(prefab, scene);
+            player.transform.SetPositionAndRotation(spawn.position, Quaternion.identity);
+        }
+
+        private static void ConfigureLighting()
+        {
+            var lightObject = new GameObject("Directional Light");
+            lightObject.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
+            Light light = lightObject.AddComponent<Light>();
+            light.type = LightType.Directional;
+            light.shadows = LightShadows.None;
+            light.intensity = 1f;
+            RenderSettings.sun = light;
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.Exponential;
+            RenderSettings.fogColor = new Color(0.06f, 0.28f, 0.34f);
+            RenderSettings.fogDensity = 0.03f;
+            RenderSettings.ambientMode = AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(0.06f, 0.11f, 0.20f);
+        }
+
+        private static Material GetOrCreateMaterial(string name, Shader shader, Color color)
+        {
+            string path = $"{MaterialFolder}/{name}.mat";
+            Material existing = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (existing != null)
+                return existing;
+
+            var material = new Material(shader) { color = color };
+            AssetDatabase.CreateAsset(material, path);
+            return material;
+        }
+
+        private static GameObject CreateBox(Transform parent, string name, Vector3 position, Vector3 size,
+            Material material, bool collidable = true)
+        {
+            GameObject box = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            box.name = name;
+            box.transform.SetParent(parent, false);
+            box.transform.localPosition = position;
+            box.transform.localScale = size;
+            box.GetComponent<Renderer>().sharedMaterial = material;
+            if (!collidable)
+                Object.DestroyImmediate(box.GetComponent<BoxCollider>());
+
+            return box;
+        }
+    }
+}

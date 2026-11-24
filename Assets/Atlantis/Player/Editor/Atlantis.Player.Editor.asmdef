@@ -1,0 +1,11 @@
+{
+    "name": "Atlantis.Player.Editor",
+    "references": [
+        "Atlantis.Player",
+        "Unity.InputSystem"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "autoReferenced": false
+}
