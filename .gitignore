@@ -18,3 +18,17 @@ UserSettings/
 *.tmp
 *.log
 *.slnx
+
+# AI assistant files (local only)
+AGENTS.md
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+.codex/
+.cursor/
+.cursorrules
+.aider*
+.gemini/
+GEMINI.md
+.github/copilot-instructions.md
+.mcp.json
