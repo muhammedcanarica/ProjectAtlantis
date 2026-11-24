@@ -10,6 +10,8 @@ namespace Atlantis.Player
         [SerializeField] private PlayerSwimController swim;
         [SerializeField] private FirstPersonLook look;
 
+        [SerializeField] private PlayerInteractor interactor;
+
         private InputActionMap gameplay;
         private InputAction move;
         private InputAction lookDelta;
@@ -18,6 +20,14 @@ namespace Atlantis.Player
         private InputAction sprint;
         private InputAction releaseCursor;
         private InputAction lockCursor;
+        private InputAction interact;
+        private int menuClosedFrame = -1;
+
+        internal void ResumeAfterMenu()
+        {
+            menuClosedFrame = Time.frameCount;
+            enabled = true;
+        }
 
         private void OnEnable()
         {
@@ -35,7 +45,8 @@ namespace Atlantis.Player
             }
 
             gameplay.Enable();
-            SetCursorLocked(true);
+            if (Time.frameCount != menuClosedFrame)
+                SetCursorLocked(true);
         }
 
         private void OnDisable()
@@ -59,6 +70,9 @@ namespace Atlantis.Player
 
         private void Update()
         {
+            if (Time.frameCount == menuClosedFrame)
+                return;
+
             if (releaseCursor.WasPressedThisFrame())
                 SetCursorLocked(false);
             else if (lockCursor.WasPressedThisFrame())
@@ -70,6 +84,9 @@ namespace Atlantis.Player
             look.LookInput = Cursor.lockState == CursorLockMode.Locked
                 ? lookDelta.ReadValue<Vector2>()
                 : Vector2.zero;
+
+            if (Cursor.lockState == CursorLockMode.Locked && interact?.WasPressedThisFrame() == true)
+                interactor?.Interact();
         }
 
         private bool CacheActions()
@@ -88,6 +105,7 @@ namespace Atlantis.Player
             sprint = map.FindAction("Sprint");
             releaseCursor = map.FindAction("ReleaseCursor");
             lockCursor = map.FindAction("LockCursor");
+            interact = map.FindAction("Interact");
             if (move == null || lookDelta == null || ascend == null || descend == null ||
                 sprint == null || releaseCursor == null || lockCursor == null)
             {

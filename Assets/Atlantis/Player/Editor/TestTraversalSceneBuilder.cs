@@ -1,4 +1,5 @@
 using System;
+using Atlantis.Core;
 using Atlantis.Presentation;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -17,7 +18,10 @@ namespace Atlantis.Player.Editor
         private const string InputPath = "Assets/Atlantis/Player/Input/AtlantisControls.inputactions";
         private const string ContentPath = "Assets/Atlantis/Content";
         private const string MaterialFolder = ContentPath + "/Placeholder";
-        private const string VitalsProfilePath = ContentPath + "/Data/StartingVitals.asset";
+        private const string DataFolder = ContentPath + "/Data";
+        private const string VitalsProfilePath = DataFolder + "/StartingVitals.asset";
+
+        private static readonly Vector3 CampPosition = new(0f, -12f, -17f);
 
         private const float HalfWidth = 20f;
         private const float FloorY = -20f;
@@ -64,7 +68,11 @@ namespace Atlantis.Player.Editor
                 throw new InvalidOperationException("The Universal Render Pipeline/Lit shader is unavailable.");
 
             VitalsProfile profile = GetOrCreateVitalsProfile();
-            GameObject prefab = BuildPlayerPrefab(actions, profile);
+            if (actions.FindAction("Gameplay/Interact") == null)
+                throw new InvalidOperationException("Missing Gameplay/Interact input action.");
+
+            GameContent content = GetOrCreateGameContent();
+            GameObject prefab = BuildPlayerPrefab(actions, profile, content);
 
             if (!AssetDatabase.IsValidFolder(MaterialFolder))
                 AssetDatabase.CreateFolder(ContentPath, "Placeholder");
@@ -81,8 +89,9 @@ namespace Atlantis.Player.Editor
             BuildShaft(arena, markerA, profile);
             BuildObstacles(obstacle);
             BuildMarkers(markerA, markerB);
-            BuildRefillStation("Camp", new Vector3(0f, -12f, -17f), markerA);
+            BuildRefillStation("Camp", CampPosition, markerA);
             BuildRefillStation("Refill Station", new Vector3(12f, -15f, 12f), markerB);
+            BuildInventoryObjects(content, shader, obstacle, markerA);
             SpawnPlayer(prefab, scene);
             ConfigureLighting();
 
@@ -102,7 +111,7 @@ namespace Atlantis.Player.Editor
                 throw new InvalidOperationException($"Expected a Vitals Profile with settings at {VitalsProfilePath}.");
             }
 
-            if (!AssetDatabase.IsValidFolder(ContentPath + "/Data"))
+            if (!AssetDatabase.IsValidFolder(DataFolder))
                 AssetDatabase.CreateFolder(ContentPath, "Data");
 
             VitalsProfile newProfile = ScriptableObject.CreateInstance<VitalsProfile>();
@@ -110,7 +119,92 @@ namespace Atlantis.Player.Editor
             return newProfile;
         }
 
-        private static GameObject BuildPlayerPrefab(InputActionAsset actions, VitalsProfile profile)
+        private static GameContent GetOrCreateGameContent()
+        {
+            ItemDefinition scrap = GetOrCreateItem("Scrap", "item.scrap", "Hurda", ItemKind.Resource);
+            ItemDefinition fiber = GetOrCreateItem("Fiber", "item.fiber", "Lif", ItemKind.Resource);
+            ItemDefinition crystal = GetOrCreateItem("Crystal", "item.crystal", "Kristal", ItemKind.Resource);
+            ItemDefinition saddle = GetOrCreateItem("Saddle", "item.saddle", "Vatoz eyeri", ItemKind.Equipment);
+            ItemDefinition sonar = GetOrCreateItem("SharkSonar", "item.shark_sonar", "Temel köpek balığı sonarı", ItemKind.Equipment);
+            ItemDefinition expansion = GetOrCreateItem("BagExpansion", "item.bag_expansion", "Çanta genişletme", ItemKind.Upgrade);
+            ItemDefinition module = GetOrCreateItem("DepthModule1", "item.depth_module_1", "Derinlik modülü I", ItemKind.Upgrade);
+            ItemDefinition plan = GetOrCreateItem("PlanDepthModule1", "plan.depth_module_1", "Derinlik modülü I planı", ItemKind.Plan);
+
+            RecipeDefinition[] recipes =
+            {
+                GetOrCreateRecipe("Saddle", "recipe.saddle", saddle,
+                    new[] { new ItemAmount(scrap.id, 3), new ItemAmount(fiber.id, 2) }),
+                GetOrCreateRecipe("SharkSonar", "recipe.shark_sonar", sonar,
+                    new[] { new ItemAmount(scrap.id, 2), new ItemAmount(crystal.id, 2) }),
+                GetOrCreateRecipe("BagExpansion", "recipe.bag_expansion", expansion,
+                    new[] { new ItemAmount(fiber.id, 4), new ItemAmount(scrap.id, 2) },
+                    recipe =>
+                    {
+                        recipe.effect = RecipeEffect.BagCapacity;
+                        recipe.bagCapacity = 20;
+                    }),
+                GetOrCreateRecipe("DepthModule1", "recipe.depth_module_1", module,
+                    new[] { new ItemAmount(scrap.id, 4), new ItemAmount(crystal.id, 2) },
+                    recipe =>
+                    {
+                        recipe.requiredPlanId = plan.id;
+                        recipe.effect = RecipeEffect.DepthTier;
+                        recipe.oxygenCapacity = 180f;
+                        recipe.safeDepth = 80f;
+                    })
+            };
+
+            GameContent content = GetOrCreateData<GameContent>("GameContent", asset =>
+            {
+                asset.items = new[] { scrap, fiber, crystal, saddle, sonar, expansion, module, plan };
+                asset.recipes = recipes;
+            });
+
+            if (content.items == null || content.recipes == null ||
+                Array.Exists(content.items, item => item == null) ||
+                Array.Exists(content.recipes, recipe => recipe == null || recipe.output == null || recipe.costs == null))
+                throw new InvalidOperationException("GameContent contains missing item or recipe references.");
+
+            return content;
+        }
+
+        private static ItemDefinition GetOrCreateItem(string filename, string id, string label, ItemKind kind) =>
+            GetOrCreateData<ItemDefinition>("Item_" + filename, item =>
+            {
+                item.id = id;
+                item.displayName = label;
+                item.kind = kind;
+            });
+
+        private static RecipeDefinition GetOrCreateRecipe(string filename, string id, ItemDefinition output,
+            ItemAmount[] costs, Action<RecipeDefinition> setEffect = null) =>
+            GetOrCreateData<RecipeDefinition>("Recipe_" + filename, recipe =>
+            {
+                recipe.id = id;
+                recipe.displayName = output.displayName;
+                recipe.output = output;
+                recipe.costs = costs;
+                setEffect?.Invoke(recipe);
+            });
+
+        private static T GetOrCreateData<T>(string filename, Action<T> initialize) where T : ScriptableObject
+        {
+            string path = $"{DataFolder}/{filename}.asset";
+            if (AssetDatabase.LoadMainAssetAtPath(path) is Object existing)
+            {
+                if (existing is T asset)
+                    return asset;
+
+                throw new InvalidOperationException($"Expected {typeof(T).Name} at {path}.");
+            }
+
+            T created = ScriptableObject.CreateInstance<T>();
+            initialize(created);
+            AssetDatabase.CreateAsset(created, path);
+            return created;
+        }
+
+        private static GameObject BuildPlayerPrefab(InputActionAsset actions, VitalsProfile profile, GameContent content)
         {
             var player = new GameObject("Player");
             try
@@ -129,6 +223,9 @@ namespace Atlantis.Player.Editor
                 PlayerInputReader input = player.AddComponent<PlayerInputReader>();
                 PlayerVitals vitals = player.AddComponent<PlayerVitals>();
                 VitalsHud hud = player.AddComponent<VitalsHud>();
+                PlayerInventory inventory = player.AddComponent<PlayerInventory>();
+                PlayerInteractor interactor = player.AddComponent<PlayerInteractor>();
+                InventoryHud inventoryHud = player.AddComponent<InventoryHud>();
 
                 var pivot = new GameObject("CameraPivot");
                 pivot.transform.SetParent(player.transform, false);
@@ -147,6 +244,7 @@ namespace Atlantis.Player.Editor
                 serializedInput.FindProperty("actions").objectReferenceValue = actions;
                 serializedInput.FindProperty("swim").objectReferenceValue = swim;
                 serializedInput.FindProperty("look").objectReferenceValue = look;
+                serializedInput.FindProperty("interactor").objectReferenceValue = interactor;
                 serializedInput.ApplyModifiedPropertiesWithoutUndo();
 
                 using var serializedVitals = new SerializedObject(vitals);
@@ -156,6 +254,19 @@ namespace Atlantis.Player.Editor
                 using var serializedHud = new SerializedObject(hud);
                 serializedHud.FindProperty("vitals").objectReferenceValue = vitals;
                 serializedHud.ApplyModifiedPropertiesWithoutUndo();
+
+                using var serializedInventory = new SerializedObject(inventory);
+                serializedInventory.FindProperty("content").objectReferenceValue = content;
+                serializedInventory.ApplyModifiedPropertiesWithoutUndo();
+
+                using var serializedInteractor = new SerializedObject(interactor);
+                serializedInteractor.FindProperty("view").objectReferenceValue = pivot.transform;
+                serializedInteractor.ApplyModifiedPropertiesWithoutUndo();
+
+                using var serializedInventoryHud = new SerializedObject(inventoryHud);
+                serializedInventoryHud.FindProperty("inventory").objectReferenceValue = inventory;
+                serializedInventoryHud.FindProperty("interactor").objectReferenceValue = interactor;
+                serializedInventoryHud.ApplyModifiedPropertiesWithoutUndo();
 
                 GameObject prefab = PrefabUtility.SaveAsPrefabAsset(player, PrefabPath);
                 if (prefab == null)
@@ -176,6 +287,23 @@ namespace Atlantis.Player.Editor
                 if (serializedSavedVitals.FindProperty("profile").objectReferenceValue != profile ||
                     serializedSavedHud.FindProperty("vitals").objectReferenceValue != savedVitals)
                     throw new InvalidOperationException($"Missing or incorrect vitals references on saved prefab {PrefabPath}.");
+
+                if (!prefab.TryGetComponent(out PlayerInventory savedInventory) ||
+                    !prefab.TryGetComponent(out PlayerInteractor savedInteractor) ||
+                    !prefab.TryGetComponent(out InventoryHud savedInventoryHud))
+                    throw new InvalidOperationException($"Missing inventory components on saved prefab {PrefabPath}.");
+
+                using var serializedSavedInventory = new SerializedObject(savedInventory);
+                using var serializedSavedInteractor = new SerializedObject(savedInteractor);
+                using var serializedSavedInventoryHud = new SerializedObject(savedInventoryHud);
+                Camera savedCamera = prefab.GetComponentInChildren<Camera>();
+                if (savedCamera == null ||
+                    serializedSavedInventory.FindProperty("content").objectReferenceValue != content ||
+                    serializedSavedInteractor.FindProperty("view").objectReferenceValue != savedCamera.transform ||
+                    serializedSavedInput.FindProperty("interactor").objectReferenceValue != savedInteractor ||
+                    serializedSavedInventoryHud.FindProperty("inventory").objectReferenceValue != savedInventory ||
+                    serializedSavedInventoryHud.FindProperty("interactor").objectReferenceValue != savedInteractor)
+                    throw new InvalidOperationException($"Missing or incorrect inventory references on saved prefab {PrefabPath}.");
 
                 return prefab;
             }
@@ -275,6 +403,65 @@ namespace Atlantis.Player.Editor
             using var serializedZone = new SerializedObject(zone);
             serializedZone.FindProperty("respawnPoint").objectReferenceValue = respawnPoint;
             serializedZone.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        private static void BuildInventoryObjects(GameContent content, Shader shader, Material obstacle, Material planMaterial)
+        {
+            Transform parent = new GameObject("Inventory Objects").transform;
+            GameObject bench = CreateBox(parent, "Camp Workbench", CampPosition + new Vector3(1.2f, 0f, -0.35f),
+                new Vector3(1.2f, 1.4f, 1f), obstacle);
+            using var serializedBench = new SerializedObject(bench.AddComponent<CampWorkbench>());
+            serializedBench.FindProperty("content").objectReferenceValue = content;
+            serializedBench.ApplyModifiedPropertiesWithoutUndo();
+
+            Material scrap = GetOrCreateMaterial("Traversal_Scrap", shader, new Color(0.70f, 0.34f, 0.18f));
+            Material fiber = GetOrCreateMaterial("Traversal_Fiber", shader, new Color(0.28f, 0.75f, 0.34f));
+            Material crystal = GetOrCreateMaterial("Traversal_Crystal", shader, new Color(0.62f, 0.36f, 0.95f));
+
+            BuildResourceNodes(parent, content, "scrap", scrap, 0, new[]
+            {
+                new Vector3(-3f, -11f, -12f), new Vector3(-7f, -12f, -8f), new Vector3(-12f, -15f, -4f),
+                new Vector3(6f, -16f, 3f), new Vector3(16f, -12f, -8f), new Vector3(-12f, -13f, 13f)
+            });
+            BuildResourceNodes(parent, content, "fiber", fiber, 0, new[]
+            {
+                new Vector3(-4f, -14f, -8f), new Vector3(-11f, -17f, 3f), new Vector3(13f, -11f, 6f)
+            });
+            BuildResourceNodes(parent, content, "crystal", crystal, 1, new[]
+            {
+                new Vector3(12f, -18f, -9f), new Vector3(10f, -24f, -10f)
+            });
+
+            ItemDefinition plan = content.FindItem("plan.depth_module_1");
+            if (plan == null)
+                throw new InvalidOperationException("GameContent is missing plan.depth_module_1.");
+
+            GameObject pickup = CreateBox(parent, "Depth Module I Plan", new Vector3(5f, -9f, 5.5f),
+                new Vector3(0.6f, 0.4f, 0.3f), planMaterial);
+            using var serializedPickup = new SerializedObject(pickup.AddComponent<PlanPickup>());
+            serializedPickup.FindProperty("planId").stringValue = plan.id;
+            serializedPickup.FindProperty("displayName").stringValue = plan.displayName;
+            serializedPickup.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        private static void BuildResourceNodes(Transform parent, GameContent content, string resource, Material material,
+            int toolTier, Vector3[] positions)
+        {
+            ItemDefinition item = content.FindItem("item." + resource);
+            if (item == null)
+                throw new InvalidOperationException($"GameContent is missing item.{resource}.");
+
+            for (int i = 0; i < positions.Length; i++)
+            {
+                string id = $"node.{resource}.{i + 1:00}";
+                GameObject node = CreateBox(parent, id, positions[i], Vector3.one * 0.6f, material);
+                using var serializedNode = new SerializedObject(node.AddComponent<ResourceNode>());
+                serializedNode.FindProperty("nodeId").stringValue = id;
+                serializedNode.FindProperty("item").objectReferenceValue = item;
+                serializedNode.FindProperty("stock").intValue = 2;
+                serializedNode.FindProperty("requiredToolTier").intValue = toolTier;
+                serializedNode.ApplyModifiedPropertiesWithoutUndo();
+            }
         }
 
         private static void BuildObstacles(Material material)

@@ -1,0 +1,27 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e8d00c8458c047e692701fac59f0d2ef, type: 3}
+  m_Name: Recipe_SharkSonar
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.RecipeDefinition
+  id: recipe.shark_sonar
+  displayName: "Temel k\xF6pek bal\u0131\u011F\u0131 sonar\u0131"
+  output: {fileID: 11400000, guid: 1239a5884b9db4c45abeee0763cba1ba, type: 2}
+  costs:
+  - itemId: item.scrap
+    amount: 2
+  - itemId: item.crystal
+    amount: 2
+  requiredPlanId: 
+  effect: 0
+  bagCapacity: 0
+  oxygenCapacity: 0
+  safeDepth: 0

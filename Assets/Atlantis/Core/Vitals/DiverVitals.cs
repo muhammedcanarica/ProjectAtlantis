@@ -27,10 +27,14 @@ namespace Atlantis.Core
         public DiverVitals(VitalsSettings settings)
         {
             Settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            OxygenCapacity = settings.oxygenCapacity;
+            SafeDepth = settings.safeDepth;
             RestoreFull();
         }
 
         public VitalsSettings Settings { get; }
+        public float OxygenCapacity { get; private set; }
+        public float SafeDepth { get; private set; }
         public float Oxygen { get; private set; }
         public float Health { get; private set; }
         public float PressureSeconds { get; private set; }
@@ -50,7 +54,7 @@ namespace Atlantis.Core
 
             if (input.Refilling)
             {
-                Oxygen = Math.Clamp(Oxygen + Settings.oxygenRefillRate * duration, 0f, Settings.oxygenCapacity);
+                Oxygen = Math.Clamp(Oxygen + Settings.oxygenRefillRate * duration, 0f, OxygenCapacity);
                 healthChange = Settings.healthRefillRate * duration;
                 if (Oxygen == 0f)
                     healthChange -= Settings.suffocationDamage * duration;
@@ -59,18 +63,18 @@ namespace Atlantis.Core
             {
                 float oxygenUse = input.Sprinting ? Settings.sprintOxygenUse : Settings.normalOxygenUse;
                 float timeWithOxygen = Oxygen == 0f ? 0f : oxygenUse > 0f ? Oxygen / oxygenUse : duration;
-                Oxygen = Math.Clamp(Oxygen - oxygenUse * duration, 0f, Settings.oxygenCapacity);
+                Oxygen = Math.Clamp(Oxygen - oxygenUse * duration, 0f, OxygenCapacity);
                 healthChange -= Settings.suffocationDamage * Math.Max(0f, duration - timeWithOxygen);
             }
 
-            bool lowOxygen = Oxygen <= Settings.oxygenCapacity * Settings.lowOxygenFraction;
+            bool lowOxygen = Oxygen <= OxygenCapacity * Settings.lowOxygenFraction;
             if (lowOxygen != IsLowOxygen)
             {
                 IsLowOxygen = lowOxygen;
                 events |= lowOxygen ? VitalsEvents.LowOxygenEntered : VitalsEvents.LowOxygenCleared;
             }
 
-            if (input.Depth > Settings.safeDepth)
+            if (input.Depth > SafeDepth)
             {
                 if (!IsOverSafeDepth)
                     events |= VitalsEvents.PressureWarningStarted;
@@ -99,9 +103,16 @@ namespace Atlantis.Core
             return events;
         }
 
+        public void ApplyDepthTier(float oxygenCapacity, float safeDepth)
+        {
+            OxygenCapacity = oxygenCapacity;
+            SafeDepth = safeDepth;
+            Oxygen = Math.Clamp(Oxygen, 0f, OxygenCapacity);
+        }
+
         public void RestoreFull()
         {
-            Oxygen = Settings.oxygenCapacity;
+            Oxygen = OxygenCapacity;
             Health = Settings.maxHealth;
             PressureSeconds = 0f;
             IsDead = false;

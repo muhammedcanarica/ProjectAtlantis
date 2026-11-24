@@ -1,0 +1,28 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0283fa747cae4a1ab326ac1fab9b4c00, type: 3}
+  m_Name: GameContent
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.GameContent
+  items:
+  - {fileID: 11400000, guid: 878891f4313953844b7b746110c94171, type: 2}
+  - {fileID: 11400000, guid: e74f51e44fc8d8e4f8f2262150f74dff, type: 2}
+  - {fileID: 11400000, guid: 0e164c8a4e22e4644a88016bb024d635, type: 2}
+  - {fileID: 11400000, guid: 5d299d549a377d74884be0a0036b862f, type: 2}
+  - {fileID: 11400000, guid: 1239a5884b9db4c45abeee0763cba1ba, type: 2}
+  - {fileID: 11400000, guid: 9e65347cfeeedb24c8925db28021f763, type: 2}
+  - {fileID: 11400000, guid: cb3210d7b211c014cbfd7446aaf864b4, type: 2}
+  - {fileID: 11400000, guid: 498f19f1a9fd4db48998a2ed6570673e, type: 2}
+  recipes:
+  - {fileID: 11400000, guid: 39eb1d1da1753134d84113958d3a9609, type: 2}
+  - {fileID: 11400000, guid: 3ffa77d9e0bb08f43a2a5a01efdc0cab, type: 2}
+  - {fileID: 11400000, guid: b0a291fd3e8395748a606137c5042e90, type: 2}
+  - {fileID: 11400000, guid: 8f4f090f3623b7a4294c28d13e774d9a, type: 2}

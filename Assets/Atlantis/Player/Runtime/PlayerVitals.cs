@@ -37,7 +37,7 @@ namespace Atlantis.Player
             controller = GetComponent<CharacterController>();
             Vitals = new DiverVitals(profile.settings);
             CheckpointPosition = initialCheckpoint != null ? initialCheckpoint.position : transform.position;
-            if (GetDepth(CheckpointPosition.y) > Vitals.Settings.safeDepth)
+            if (GetDepth(CheckpointPosition.y) > Vitals.SafeDepth)
                 Debug.LogWarning("PlayerVitals initial checkpoint is below the safe depth.", this);
         }
 
@@ -117,7 +117,7 @@ namespace Atlantis.Player
                 IsRefilling = true;
                 Transform point = zone.RespawnPoint;
                 Vector3 position = point.position;
-                if (GetDepth(position.y) > Vitals.Settings.safeDepth)
+                if (GetDepth(position.y) > Vitals.SafeDepth)
                     continue;
                 if (position.Equals(CheckpointPosition))
                     return;

@@ -1,0 +1,27 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e8d00c8458c047e692701fac59f0d2ef, type: 3}
+  m_Name: Recipe_Saddle
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.RecipeDefinition
+  id: recipe.saddle
+  displayName: Vatoz eyeri
+  output: {fileID: 11400000, guid: 5d299d549a377d74884be0a0036b862f, type: 2}
+  costs:
+  - itemId: item.scrap
+    amount: 3
+  - itemId: item.fiber
+    amount: 2
+  requiredPlanId: 
+  effect: 0
+  bagCapacity: 0
+  oxygenCapacity: 0
+  safeDepth: 0

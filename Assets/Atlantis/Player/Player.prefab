@@ -15,6 +15,9 @@ GameObject:
   - component: {fileID: 9180802458803362781}
   - component: {fileID: 2226536044068699585}
   - component: {fileID: 7153269878141093965}
+  - component: {fileID: 6689566759889127942}
+  - component: {fileID: 4599991442329859446}
+  - component: {fileID: 4413079997694846651}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -110,6 +113,7 @@ MonoBehaviour:
   actions: {fileID: -944628639613478452, guid: 32dc6d599b8f4404876a29bf0c9bb91c, type: 3}
   swim: {fileID: 8543938970307878702}
   look: {fileID: 5573958540122716403}
+  interactor: {fileID: 4599991442329859446}
 --- !u!114 &2226536044068699585
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -137,6 +141,49 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Atlantis.Presentation::Atlantis.Presentation.VitalsHud
   vitals: {fileID: 2226536044068699585}
+--- !u!114 &6689566759889127942
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 941295606674783711}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e0a3b4c67953403390c8042bc308b0d4, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.PlayerInventory
+  content: {fileID: 11400000, guid: 79cd2ab9b05ae874383eee65358cc812, type: 2}
+  startingBagCapacity: 12
+  startingToolTier: 1
+--- !u!114 &4599991442329859446
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 941295606674783711}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5def840911e1450c885948d4afbd48b2, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.PlayerInteractor
+  view: {fileID: 2366935708791661449}
+  range: 3
+--- !u!114 &4413079997694846651
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 941295606674783711}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0a8fd1c911e049af8cb52419cc19fd1e, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Atlantis.Presentation::Atlantis.Presentation.InventoryHud
+  inventory: {fileID: 6689566759889127942}
+  interactor: {fileID: 4599991442329859446}
 --- !u!1 &2786960034189353508
 GameObject:
   m_ObjectHideFlags: 0
