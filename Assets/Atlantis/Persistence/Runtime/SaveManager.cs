@@ -80,8 +80,18 @@ namespace Atlantis.Persistence
                     candidate.Split(separator).Any(segment => segment.EndsWith(".") || segment.EndsWith(" "))))
                     return null;
 
-                string live = Path.GetFullPath(defaultRoot).TrimEnd(separator, Path.AltDirectorySeparatorChar);
-                return IsWithin(candidate, live) || IsWithin(live, candidate) ? null : fullPath;
+                string livePath = Path.GetFullPath(defaultRoot);
+                string live = livePath.TrimEnd(separator, Path.AltDirectorySeparatorChar);
+                if (IsWithin(candidate, live) || IsWithin(live, candidate))
+                    return null;
+
+                Directory.CreateDirectory(fullPath);
+                // Junctions and symlinks can give the live directory a different absolute path.
+                if (MarkerIsVisible(fullPath, livePath) ||
+                    (PathExists(livePath) && MarkerIsVisible(livePath, fullPath)))
+                    return null;
+
+                return fullPath;
             }
             catch (Exception error) when (IsSaveError(error))
             {
@@ -92,6 +102,36 @@ namespace Atlantis.Persistence
         private static bool IsWithin(string path, string directory) =>
             path.Equals(directory, StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith(directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+        private static bool MarkerIsVisible(string source, string other)
+        {
+            string name = $".atlantis-save-root-{Guid.NewGuid():N}.tmp";
+            string marker = Path.Combine(source, name);
+            FileStream stream = new FileStream(marker, FileMode.CreateNew, FileAccess.Write);
+            try
+            {
+                stream.Dispose();
+                return PathExists(Path.Combine(other, name));
+            }
+            finally
+            {
+                File.Delete(marker);
+            }
+        }
+
+        private static bool PathExists(string path)
+        {
+            // Unlike File.Exists and Directory.Exists, access errors must reach the caller.
+            try
+            {
+                File.GetAttributes(path);
+                return true;
+            }
+            catch (IOException error) when (error is FileNotFoundException || error is DirectoryNotFoundException)
+            {
+                return false;
+            }
+        }
 
         private void Start()
         {
