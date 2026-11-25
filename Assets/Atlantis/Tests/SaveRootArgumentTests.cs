@@ -1,4 +1,6 @@
 using System;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using Atlantis.Persistence;
 using NUnit.Framework;
@@ -7,6 +9,7 @@ namespace Atlantis.Tests.EditMode
 {
     public sealed class SaveRootArgumentTests
     {
+        private const string WorldId = "world.prototype_coral_gardens";
         private string testDirectory;
 
         [SetUp]
@@ -16,12 +19,8 @@ namespace Atlantis.Tests.EditMode
         [TearDown]
         public void TearDown()
         {
-            if (!Directory.Exists(testDirectory))
-                return;
-
-            foreach (string directory in Directory.GetDirectories(testDirectory))
-                Directory.Delete(directory);
-            Directory.Delete(testDirectory);
+            if (Directory.Exists(testDirectory))
+                Directory.Delete(testDirectory, recursive: true);
         }
 
         [Test]
@@ -58,18 +57,81 @@ namespace Atlantis.Tests.EditMode
             Assert.That(SaveManager.ResolveSaveRoot(
                 new[] { "-atlantisSaveRoot", isolated, "-atlantisFpsProbe", "15" }, fallback), Is.EqualTo(isolated));
             Assert.That(Directory.Exists(fallback), Is.False);
-            Assert.That(Directory.GetFileSystemEntries(isolated), Is.Empty);
+            Assert.That(Directory.Exists(isolated), Is.False);
         }
 
         [Test]
-        public void OverrideAcceptsDistinctDirectoriesAndRemovesMarkers()
+        public void OverrideAcceptsDirectRootAndWorldDirectories()
         {
             string live = Directory.CreateDirectory(Path.Combine(testDirectory, "saves")).FullName;
             string isolated = Directory.CreateDirectory(Path.Combine(testDirectory, "probe")).FullName;
+            string world = Directory.CreateDirectory(Path.Combine(isolated, WorldId)).FullName;
 
             Assert.That(SaveManager.ResolveSaveRoot(new[] { "-atlantisSaveRoot", isolated }, live), Is.EqualTo(isolated));
-            Assert.That(Directory.GetFileSystemEntries(isolated), Is.Empty);
+            Assert.That(Directory.GetFileSystemEntries(isolated), Is.EqualTo(new[] { world }));
+            Assert.That(Directory.GetFileSystemEntries(world), Is.Empty);
             Assert.That(Directory.GetFileSystemEntries(live), Is.Empty);
+        }
+
+        [TestCase("root")]
+        [TestCase("parent")]
+        [TestCase("world")]
+        public void OverrideRejectsJunctionInSavePath(string location)
+        {
+            if (Path.DirectorySeparatorChar != '\\')
+                Assert.Ignore("Creating a test junction requires Windows.");
+
+            string live = Path.Combine(testDirectory, "saves");
+            string liveWorld = Directory.CreateDirectory(Path.Combine(live, WorldId)).FullName;
+            string junction = Path.Combine(testDirectory, "alias");
+            string requested = junction + Path.DirectorySeparatorChar;
+            if (location == "parent")
+                requested = Path.Combine(junction, "probe");
+            else if (location == "world")
+            {
+                requested = Directory.CreateDirectory(Path.Combine(testDirectory, "probe")).FullName;
+                junction = Path.Combine(requested, WorldId);
+            }
+
+            CreateJunctionOrIgnore(junction, liveWorld);
+            try
+            {
+                Assert.That(SaveManager.ResolveSaveRoot(new[] { "-atlantisSaveRoot", requested }, live), Is.Null);
+                Assert.That(SaveManager.ResolveSaveRoot(Array.Empty<string>(), requested), Is.EqualTo(requested));
+                Assert.That(Directory.GetFileSystemEntries(liveWorld), Is.Empty);
+            }
+            finally
+            {
+                Directory.Delete(junction);
+            }
+        }
+
+        private static void CreateJunctionOrIgnore(string junction, string target)
+        {
+            var startInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                "/d /v:off /c mklink /J \"%ATLANTIS_TEST_JUNCTION%\" \"%ATLANTIS_TEST_TARGET%\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            startInfo.EnvironmentVariables["ATLANTIS_TEST_JUNCTION"] = junction;
+            startInfo.EnvironmentVariables["ATLANTIS_TEST_TARGET"] = target;
+
+            try
+            {
+                using var process = Process.Start(startInfo);
+                string output = process.StandardOutput.ReadToEnd();
+                string error = process.StandardError.ReadToEnd();
+                process.WaitForExit();
+                if (process.ExitCode != 0)
+                    Assert.Ignore($"mklink /J exited with code {process.ExitCode}. {(error + output).Trim()}");
+            }
+            catch (Win32Exception error)
+            {
+                Assert.Ignore($"Could not start mklink /J. {error.Message}");
+            }
         }
 
         [Test]
@@ -111,7 +173,7 @@ namespace Atlantis.Tests.EditMode
             foreach (string path in new[]
             {
                 Path.Combine(parent, "other", "..", "saves") + Path.DirectorySeparatorChar,
-                Path.Combine(fallback, "world.prototype_coral_gardens"),
+                Path.Combine(fallback, WorldId),
                 parent,
                 Path.GetPathRoot(fallback)
             })

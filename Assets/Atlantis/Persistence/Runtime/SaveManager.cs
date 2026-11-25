@@ -18,8 +18,9 @@ namespace Atlantis.Persistence
         private const string LocalPlayerId = "player.local";
         private const string SaveRootArgument = "-atlantisSaveRoot";
         private const string FpsProbeArgument = "-atlantisFpsProbe";
+        private const string DefaultWorldId = "world.prototype_coral_gardens";
 
-        [SerializeField] private string worldId = "world.prototype_coral_gardens";
+        [SerializeField] private string worldId = DefaultWorldId;
         [SerializeField] private int contentVersion = 1;
         [SerializeField] private Vector3[] legacyCheckpoints = Array.Empty<Vector3>();
 
@@ -51,14 +52,17 @@ namespace Atlantis.Persistence
         public SaveLoadResult? LoadResult { get; private set; }
 
         // Null disables saving, including probes without an explicit isolated root.
-        public static string ResolveSaveRoot(string[] args, string defaultRoot)
+        public static string ResolveSaveRoot(string[] args, string defaultRoot, string worldId = DefaultWorldId) =>
+            ResolveSaveRoot(args, defaultRoot, worldId, null);
+
+        private static string ResolveSaveRoot(string[] args, string defaultRoot, string worldId, string testRoot)
         {
             if (Array.Exists(args, arg => arg != null && arg.StartsWith(SaveRootArgument + "=", StringComparison.Ordinal)))
                 return null;
 
             int index = Array.IndexOf(args, SaveRootArgument);
             if (index < 0)
-                return Array.IndexOf(args, FpsProbeArgument) >= 0 ? null : defaultRoot;
+                return Array.IndexOf(args, FpsProbeArgument) >= 0 ? null : testRoot ?? defaultRoot;
             if (index + 1 >= args.Length || Array.LastIndexOf(args, SaveRootArgument) != index)
                 return null;
 
@@ -80,18 +84,17 @@ namespace Atlantis.Persistence
                     candidate.Split(separator).Any(segment => segment.EndsWith(".") || segment.EndsWith(" "))))
                     return null;
 
-                string livePath = Path.GetFullPath(defaultRoot);
-                string live = livePath.TrimEnd(separator, Path.AltDirectorySeparatorChar);
+                string live = Path.GetFullPath(defaultRoot).TrimEnd(separator, Path.AltDirectorySeparatorChar);
                 if (IsWithin(candidate, live) || IsWithin(live, candidate))
                     return null;
 
-                Directory.CreateDirectory(fullPath);
-                // Junctions and symlinks can give the live directory a different absolute path.
-                if (MarkerIsVisible(fullPath, livePath) ||
-                    (PathExists(livePath) && MarkerIsVisible(livePath, fullPath)))
+                if (!IsValidWorldId(worldId) || !IsDirectDirectoryPath(Path.Combine(candidate, worldId)))
                     return null;
 
-                return fullPath;
+                if (testRoot != null && !IsDirectDirectoryPath(Path.Combine(testRoot, worldId)))
+                    return null;
+
+                return testRoot ?? fullPath;
             }
             catch (Exception error) when (IsSaveError(error))
             {
@@ -103,35 +106,29 @@ namespace Atlantis.Persistence
             path.Equals(directory, StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith(directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
-        private static bool MarkerIsVisible(string source, string other)
+        private static bool IsDirectDirectoryPath(string path)
         {
-            string name = $".atlantis-save-root-{Guid.NewGuid():N}.tmp";
-            string marker = Path.Combine(source, name);
-            FileStream stream = new FileStream(marker, FileMode.CreateNew, FileAccess.Write);
-            try
+            // Start at the world directory and check every component back to the filesystem root.
+            for (var directory = new DirectoryInfo(path); directory != null; directory = directory.Parent)
             {
-                stream.Dispose();
-                return PathExists(Path.Combine(other, name));
+                try
+                {
+                    FileAttributes attributes = File.GetAttributes(directory.FullName);
+                    if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                        return false;
+                }
+                catch (IOException error) when (error is FileNotFoundException || error is DirectoryNotFoundException)
+                {
+                    // Missing components can be created after validation. Other errors disable saving.
+                }
             }
-            finally
-            {
-                File.Delete(marker);
-            }
+
+            return true;
         }
 
-        private static bool PathExists(string path)
-        {
-            // Unlike File.Exists and Directory.Exists, access errors must reach the caller.
-            try
-            {
-                File.GetAttributes(path);
-                return true;
-            }
-            catch (IOException error) when (error is FileNotFoundException || error is DirectoryNotFoundException)
-            {
-                return false;
-            }
-        }
+        private static bool IsValidWorldId(string id) =>
+            !string.IsNullOrWhiteSpace(id) && id != "." && id != ".." &&
+            id.All(character => char.IsLetterOrDigit(character) || character == '.' || character == '_' || character == '-');
 
         private void Start()
         {
@@ -160,7 +157,7 @@ namespace Atlantis.Persistence
 
             try
             {
-                string root = ResolveSaveRoot(args, defaultRoot);
+                string root = ResolveSaveRoot(args, defaultRoot, worldId, testRoot);
                 if (root == null)
                 {
                     bool probe = Array.IndexOf(args, FpsProbeArgument) >= 0;
@@ -171,11 +168,7 @@ namespace Atlantis.Persistence
                         Debug.LogWarning($"{SaveRootArgument} requires an absolute directory isolated from the live save tree. Saving is disabled.", this);
                     return;
                 }
-                root = testRoot ?? root;
-
-                if (string.IsNullOrWhiteSpace(worldId) || worldId.Any(character =>
-                    !(char.IsLetterOrDigit(character) || character == '.' || character == '_' || character == '-')) ||
-                    worldId == "." || worldId == "..")
+                if (!IsValidWorldId(worldId))
                     throw new InvalidDataException("Invalid save world ID.");
 
                 string worldDirectory = Path.Combine(root, worldId);
