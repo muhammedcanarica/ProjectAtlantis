@@ -209,6 +209,9 @@ namespace Atlantis.Persistence
                     throw new IOException($"Could not resolve save directory (Win32 error {Marshal.GetLastWin32Error()}).");
 
                 string physical = buffer.ToString().TrimEnd(Path.DirectorySeparatorChar);
+                // A loopback share can name a local folder through the network redirector; saves stay on local disks.
+                if (physical.StartsWith(@"\Device\Mup\", StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Save paths on network shares are not supported.");
                 return missing.Count == 0 ? physical : physical + Path.DirectorySeparatorChar +
                     string.Join(Path.DirectorySeparatorChar.ToString(), missing);
             }
