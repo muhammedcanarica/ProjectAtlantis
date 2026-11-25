@@ -147,7 +147,7 @@ namespace Atlantis.Player
                 CloseAllMenus();
         }
 
-        private void CloseAllMenus()
+        internal void CloseAllMenus()
         {
             if (miniGamePaused)
                 CloseMenu();

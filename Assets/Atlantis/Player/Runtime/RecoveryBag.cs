@@ -49,12 +49,13 @@ namespace Atlantis.Player
         {
             DiverVitals current = vitals.Vitals;
             CharacterController diver = vitals.GetComponent<CharacterController>();
+            WorldBoundary boundary = vitals.GetComponent<WorldBoundary>();
             bool IsSafeDepth(Vector3 point) => IsFinite(point) &&
                 Mathf.Max(0f, current.Settings.waterSurfaceY - point.y) <= current.SafeDepth;
 
             bool CanPlace(Vector3 point)
             {
-                if (!IsSafeDepth(point))
+                if (!IsSafeDepth(point) || (boundary != null && !boundary.CanPlaceRecoveryBag(point, Radius)))
                     return false;
                 if (!Physics.CheckSphere(point, Radius, Physics.AllLayers, QueryTriggerInteraction.Ignore))
                     return true;

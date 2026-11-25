@@ -20,6 +20,7 @@ namespace Atlantis.Creatures
         [SerializeField, Min(0f)] private float dismountDistance = 2.5f;
 
         private CharacterController controller;
+        private Vector3 homePosition;
         private int waypointIndex;
         private float bestWaypointDistance = float.PositiveInfinity;
         private float timeWithoutProgress;
@@ -34,6 +35,7 @@ namespace Atlantis.Creatures
         private PlayerSwimController riderSwim;
         private CharacterController riderController;
         private PlayerVitals riderVitals;
+        private WorldBoundary riderBoundary;
         private Vector3 mountVelocity;
         private float mountSpeed;
 
@@ -55,6 +57,7 @@ namespace Atlantis.Creatures
 
         private void Awake()
         {
+            homePosition = transform.position;
             controller = GetComponent<CharacterController>();
             controller.minMoveDistance = 0f;
             State = new CreatureState(creatureId);
@@ -188,9 +191,11 @@ namespace Atlantis.Creatures
             riderSwim = swim;
             riderController = playerController;
             riderVitals = vitals;
+            riderBoundary = inventory.GetComponent<WorldBoundary>();
             mountSpeed = saddle.mountSpeed;
             riderVitals.Died += ReleaseRider;
             riderVitals.Respawned += ReleaseRider;
+            riderVitals.ReturnedToCheckpoint += ReturnMountHome;
             riderSwim.enabled = false;
             riderController.enabled = false;
             riderInteractor.Override = this;
@@ -404,6 +409,12 @@ namespace Atlantis.Creatures
 
         private void TryDismount()
         {
+            if (riderBoundary != null && !riderBoundary.Contains(transform.position, controller.radius))
+            {
+                rider.Report("İnmek için bölge sınırının içine dön");
+                return;
+            }
+
             Physics.SyncTransforms();
             Vector3 origin = seat.position;
             Vector3[] candidates =
@@ -434,7 +445,8 @@ namespace Atlantis.Creatures
             Vector3 offset = position - origin;
             Transform player = rider.transform;
             float highestPoint = Mathf.Max(bottom.y, top.y) + offset.y + radius;
-            if (highestPoint > riderVitals.Vitals.Settings.waterSurfaceY ||
+            if ((riderBoundary != null && !riderBoundary.Contains(position, radius)) ||
+                highestPoint > riderVitals.Vitals.Settings.waterSurfaceY ||
                 !IsCapsuleClear(bottom + offset, top + offset, radius, player))
                 return false;
 
@@ -482,15 +494,33 @@ namespace Atlantis.Creatures
         private bool BlocksPlayerCapsule(Collider hit, Transform player) =>
             hit != controller && !hit.transform.IsChildOf(player);
 
+        private void ReturnMountHome()
+        {
+            MoveToHome();
+            ReleaseRider();
+        }
+
+        private void MoveToHome()
+        {
+            bool wasEnabled = controller.enabled;
+            controller.enabled = false;
+            transform.position = homePosition;
+            controller.enabled = wasEnabled;
+        }
+
         private void ReleaseRider()
         {
             if (ReferenceEquals(rider, null))
                 return;
 
+            if (riderBoundary != null && !riderBoundary.Contains(transform.position))
+                MoveToHome();
+
             if (riderVitals != null)
             {
                 riderVitals.Died -= ReleaseRider;
                 riderVitals.Respawned -= ReleaseRider;
+                riderVitals.ReturnedToCheckpoint -= ReturnMountHome;
             }
             if (riderInteractor != null && ReferenceEquals(riderInteractor.Override, this))
                 riderInteractor.Override = null;
@@ -509,6 +539,7 @@ namespace Atlantis.Creatures
             riderController = null;
             riderSwim = null;
             riderVitals = null;
+            riderBoundary = null;
             mountVelocity = Vector3.zero;
             CurrentSpeed = 0f;
         }

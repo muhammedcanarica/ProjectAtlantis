@@ -83,6 +83,7 @@ namespace Atlantis.Player.Editor
             serialized.FindProperty("volume").objectReferenceValue = volume;
             serialized.FindProperty("marineSnow").objectReferenceValue = CreateMarineSnow(root.transform, snowMaterial);
             serialized.FindProperty("waterSurface").objectReferenceValue = surface;
+            serialized.FindProperty("airFogDensity").floatValue = 0.0065f;
             serialized.FindProperty("causticCookie").objectReferenceValue = caustic;
             sun.GetUniversalAdditionalLightData().lightCookieSize =
                 Vector2.one * serialized.FindProperty("cookieTileSize").floatValue;

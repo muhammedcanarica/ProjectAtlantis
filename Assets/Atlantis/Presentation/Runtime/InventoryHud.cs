@@ -16,6 +16,7 @@ namespace Atlantis.Presentation
         private PlayerInputReader input;
         private PlayerVitals vitals;
         private PlayerExploration exploration;
+        private WorldBoundary boundary;
         private MantaCreature[] mantas;
         private Vector2 inventoryScroll;
         private (string Step, int Expedition, bool Underway, bool Skipped, bool RecoverBag, bool Gamepad)? goalState;
@@ -30,6 +31,7 @@ namespace Atlantis.Presentation
             input = inventory.GetComponent<PlayerInputReader>();
             vitals = inventory.GetComponent<PlayerVitals>();
             exploration = inventory.GetComponent<PlayerExploration>();
+            boundary = inventory.GetComponent<WorldBoundary>();
         }
 
         private void OnEnable()
@@ -115,8 +117,11 @@ namespace Atlantis.Presentation
                 GUI.Box(new Rect(x, y, width, 40f * scale),
                     $"{binding} {currentPrompt}", prompt);
             }
-            if (!string.IsNullOrEmpty(inventory.LastMessage) && Time.unscaledTime - inventory.LastMessageTime < 3f)
-                GUI.Box(new Rect(x, y + 44f * scale, width, 42f * scale), inventory.LastMessage, prompt);
+            string message = boundary != null ? boundary.Warning : null;
+            if (message == null && Time.unscaledTime - inventory.LastMessageTime < 3f)
+                message = inventory.LastMessage;
+            if (!string.IsNullOrEmpty(message))
+                GUI.Box(new Rect(x, y + 44f * scale, width, 42f * scale), message, prompt);
         }
 
         private void DrawStatus(InventoryState state, SharkCreature shark, MantaCreature manta, float margin)

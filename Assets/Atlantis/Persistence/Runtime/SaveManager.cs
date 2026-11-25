@@ -16,12 +16,14 @@ namespace Atlantis.Persistence
         public const float AutosaveSeconds = 120f;
         private const double RetryDelaySeconds = 2d;
         private const string LocalPlayerId = "player.local";
+        private const string SaveRootArgument = "-atlantisSaveRoot";
 
         [SerializeField] private string worldId = "world.prototype_coral_gardens";
         [SerializeField] private int contentVersion = 1;
+        [SerializeField] private Vector3[] legacyCheckpoints = Array.Empty<Vector3>();
 
 #if UNITY_EDITOR
-        // Set before loading Test_Traversal. An empty value disables disk access for unrelated tests.
+        // Set before loading a test scene. An empty value disables disk access.
         public static string TestSaveRoot { get; set; }
 #endif
 
@@ -40,10 +42,55 @@ namespace Atlantis.Persistence
         private double retryAt;
         private double nextAutosave;
         private bool exiting;
+        private Vector3[] checkpoints;
+        private Vector3 initialCheckpoint;
 
         public double WorldClock { get; private set; }
         public long SaveSequence { get; private set; }
         public SaveLoadResult? LoadResult { get; private set; }
+
+        // Null is an explicit invalid override. Callers must leave saving disabled in that case.
+        public static string ResolveSaveRoot(string[] args, string defaultRoot)
+        {
+            if (Array.Exists(args, arg => arg != null && arg.StartsWith(SaveRootArgument + "=", StringComparison.Ordinal)))
+                return null;
+
+            int index = Array.IndexOf(args, SaveRootArgument);
+            if (index < 0)
+                return defaultRoot;
+            if (index + 1 >= args.Length || Array.LastIndexOf(args, SaveRootArgument) != index)
+                return null;
+
+            string path = args[index + 1];
+            try
+            {
+                if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+                    return null;
+
+                string fullPath = Path.GetFullPath(path);
+                char separator = Path.DirectorySeparatorChar;
+                string candidate = fullPath.TrimEnd(separator, Path.AltDirectorySeparatorChar);
+                string root = Path.GetPathRoot(fullPath).TrimEnd(separator, Path.AltDirectorySeparatorChar);
+                if (candidate.Equals(root, StringComparison.OrdinalIgnoreCase))
+                    return null;
+                // Windows device paths can spell the same directory using a different prefix.
+                if (separator == '\\' && (fullPath.StartsWith(@"\\?\", StringComparison.Ordinal) ||
+                    fullPath.StartsWith(@"\\.\", StringComparison.Ordinal) ||
+                    candidate.Split(separator).Any(segment => segment.EndsWith(".") || segment.EndsWith(" "))))
+                    return null;
+
+                string live = Path.GetFullPath(defaultRoot).TrimEnd(separator, Path.AltDirectorySeparatorChar);
+                return IsWithin(candidate, live) || IsWithin(live, candidate) ? null : fullPath;
+            }
+            catch (Exception error) when (IsSaveError(error))
+            {
+                return null;
+            }
+        }
+
+        private static bool IsWithin(string path, string directory) =>
+            path.Equals(directory, StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith(directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
         private void Start()
         {
@@ -65,21 +112,36 @@ namespace Atlantis.Persistence
 
             try
             {
+                string defaultRoot = Path.Combine(Application.persistentDataPath, "saves");
+                string root = ResolveSaveRoot(Environment.GetCommandLineArgs(), defaultRoot);
+#if UNITY_EDITOR
+                root = root == null ? null : TestSaveRoot ?? root;
+#endif
+                if (root == null)
+                {
+                    inventory.Report("Geçersiz kayıt dizini. Bu oturumda kayıt kapalı.");
+                    Debug.LogWarning($"{SaveRootArgument} requires an absolute directory isolated from the live save tree. Saving is disabled.", this);
+                    return;
+                }
+
                 if (string.IsNullOrWhiteSpace(worldId) || worldId.Any(character =>
                     !(char.IsLetterOrDigit(character) || character == '.' || character == '_' || character == '-')) ||
                     worldId == "." || worldId == "..")
                     throw new InvalidDataException("Invalid save world ID.");
 
+                string worldDirectory = Path.Combine(root, worldId);
+                if (!string.Equals(root, defaultRoot, StringComparison.Ordinal))
+                    Directory.CreateDirectory(worldDirectory);
+
                 nodes = InScene<ResourceNode>();
                 mantas = InScene<MantaCreature>();
                 sharks = InScene<SharkCreature>();
                 pickups = InScene<PlanPickup>();
+                initialCheckpoint = vitals.CheckpointPosition;
+                checkpoints = InScene<RefillZone>().Select(zone => zone.RespawnPoint.position)
+                    .Append(initialCheckpoint).ToArray();
                 SaveValidator validator = MakeValidator();
-                string root = Path.Combine(Application.persistentDataPath, "saves");
-#if UNITY_EDITOR
-                root = TestSaveRoot ?? root;
-#endif
-                store = new SaveFileStore(Path.Combine(root, worldId), save => JsonUtility.ToJson(save),
+                store = new SaveFileStore(worldDirectory, save => JsonUtility.ToJson(save),
                     SaveData.ParseJson, save => validator.Validate(save).Count == 0);
                 LoadResult = store.Load(out SaveData data);
                 if (data != null)
@@ -226,8 +288,6 @@ namespace Atlantis.Persistence
             DiverVitals startingVitals = vitals.Vitals;
             int startingToolTier = startingInventory.ToolTier;
             int startingBagCapacity = startingInventory.Bag.Capacity;
-            Vector3[] checkpoints = InScene<RefillZone>().Select(zone => zone.RespawnPoint.position)
-                .Append(vitals.CheckpointPosition).ToArray();
             var slots = mantas.Select(manta => (manta.State.Id, manta.EquipmentSlot))
                 .Concat(sharks.Select(shark => (shark.State.Id, shark.EquipmentSlot)))
                 .ToDictionary(creature => creature.Id, creature => creature.EquipmentSlot);
@@ -251,7 +311,7 @@ namespace Atlantis.Persistence
                 JournalEntries = Ids(content.journalEntries.Select(entry => entry.id)),
                 NodeStocks = nodes.ToDictionary(node => node.NodeId, node => node.Stock),
                 CreatureSlots = slots,
-                IsCheckpoint = point => checkpoints.Contains(ToVector(point)),
+                IsCheckpoint = point => checkpoints.Contains(ToVector(point)) || legacyCheckpoints.Contains(ToVector(point)),
                 IsPlayerProgressionValid = player =>
                 {
                     int capacity = startingBagCapacity;
@@ -274,7 +334,7 @@ namespace Atlantis.Persistence
 
                     return player.toolTier == startingToolTier && player.bagCapacity == capacity &&
                         player.oxygenCapacity == oxygen && player.safeDepth == depth &&
-                        Mathf.Max(0f, startingVitals.Settings.waterSurfaceY - player.checkpoint.y) <= depth;
+                        Mathf.Max(0f, startingVitals.Settings.waterSurfaceY - ResolveCheckpoint(player.checkpoint).y) <= depth;
                 }
             };
         }
@@ -342,7 +402,10 @@ namespace Atlantis.Persistence
             PlayerSaveData player = save.playerStates[0];
             inventory.RestoreInventory(InventoryState.FromSaveData(player, save.campBank));
             exploration.LoadSaveData(save.exploration);
-            vitals.RestoreCheckpoint(ToVector(player.checkpoint), player.oxygenCapacity, player.safeDepth);
+            Vector3 checkpoint = ResolveCheckpoint(player.checkpoint);
+            vitals.RestoreCheckpoint(checkpoint, player.oxygenCapacity, player.safeDepth);
+            if (!checkpoint.Equals(ToVector(player.checkpoint)))
+                RequestSave();
             exploration.RestoreTutorial(save.tutorial);
 
             var stocks = save.nodeStates.ToDictionary(node => node.nodeId);
@@ -405,10 +468,16 @@ namespace Atlantis.Persistence
             resources.Select(item => new ItemAmount(item.Key, item.Value)).ToArray();
 
         private static Vector3 ToVector(SavePosition point) => new(point.x, point.y, point.z);
+        private Vector3 ResolveCheckpoint(SavePosition point)
+        {
+            Vector3 position = ToVector(point);
+            return !checkpoints.Contains(position) && legacyCheckpoints.Contains(position) ? initialCheckpoint : position;
+        }
         private static SavePosition ToSavePosition(Vector3 point) => new() { x = point.x, y = point.y, z = point.z };
 
         private static bool IsSaveError(Exception error) =>
             error is IOException || error is UnauthorizedAccessException || error is ArgumentException ||
-            error is InvalidOperationException || error is OverflowException || error is InvalidDataException;
+            error is InvalidOperationException || error is OverflowException || error is InvalidDataException ||
+            error is NotSupportedException;
     }
 }

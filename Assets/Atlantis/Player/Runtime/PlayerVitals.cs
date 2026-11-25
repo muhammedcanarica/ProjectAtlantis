@@ -13,6 +13,7 @@ namespace Atlantis.Player
 
         private PlayerSwimController swim;
         private CharacterController controller;
+        private WorldBoundary boundary;
         private Collider[] overlaps = new Collider[8];
 
         public DiverVitals Vitals { get; private set; }
@@ -24,6 +25,7 @@ namespace Atlantis.Player
         public event Action<VitalsEvents> VitalsChanged;
         public event Action Died;
         public event Action Respawned;
+        public event Action ReturnedToCheckpoint;
         public event Action CheckpointReached;
 
         private void Awake()
@@ -37,6 +39,7 @@ namespace Atlantis.Player
 
             swim = GetComponent<PlayerSwimController>();
             controller = GetComponent<CharacterController>();
+            TryGetComponent(out boundary);
             Vitals = new DiverVitals(profile.settings);
             CheckpointPosition = initialCheckpoint != null ? initialCheckpoint.position : transform.position;
             if (GetDepth(CheckpointPosition.y) > Vitals.SafeDepth)
@@ -45,6 +48,13 @@ namespace Atlantis.Player
 
         private void Update()
         {
+            if (boundary != null && boundary.isActiveAndEnabled && boundary.IsOutside)
+            {
+                Depth = GetDepth(transform.position.y);
+                IsRefilling = IsAtCamp = false;
+                return;
+            }
+
             bool wasRefilling = IsRefilling;
             Vector3 previousCheckpoint = CheckpointPosition;
             UpdateLocation();
@@ -85,6 +95,21 @@ namespace Atlantis.Player
 
         private void RestoreAtCheckpoint()
         {
+            MoveToCheckpoint();
+            Vitals.RestoreFull();
+            UpdateLocation();
+        }
+
+        public void ReturnToCheckpoint()
+        {
+            if (TryGetComponent(out PlayerInputReader input))
+                input.CloseAllMenus();
+            MoveToCheckpoint();
+            ReturnedToCheckpoint?.Invoke();
+        }
+
+        private void MoveToCheckpoint()
+        {
             bool swimWasEnabled = swim.enabled;
             bool controllerWasEnabled = controller.enabled;
             swim.enabled = false;
@@ -92,8 +117,6 @@ namespace Atlantis.Player
             transform.position = CheckpointPosition;
             controller.enabled = controllerWasEnabled;
             swim.enabled = swimWasEnabled;
-            Vitals.RestoreFull();
-            UpdateLocation();
         }
 
         private void UpdateLocation()

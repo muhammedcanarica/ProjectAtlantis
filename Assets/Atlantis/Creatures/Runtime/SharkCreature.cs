@@ -18,6 +18,7 @@ namespace Atlantis.Creatures
         [SerializeField] private WaypointRoute route;
         [SerializeField] private Transform homePoint;
         [SerializeField] private Material pulseMaterial;
+        [SerializeField] private WorldBoundary worldBoundary;
         [SerializeField, Min(0f)] private float scanChargeSeconds = 1f;
         [SerializeField, Min(0f)] private float moveToRange = 40f;
 
@@ -233,6 +234,8 @@ namespace Atlantis.Creatures
             {
                 case CreatureCommand.MoveTo:
                     moveTarget = GetMoveTarget(player);
+                    if (worldBoundary != null)
+                        moveTarget = worldBoundary.ClampInside(moveTarget, controller.radius + TargetMargin);
                     break;
                 case CreatureCommand.Scan:
                     if (!BeginScan(player))
@@ -591,6 +594,9 @@ namespace Atlantis.Creatures
 
         private void Navigate(Vector3 target, double now)
         {
+            if (worldBoundary != null)
+                target = worldBoundary.ClampInside(target, controller.radius + TargetMargin);
+
             Vector3 offset = target - transform.position;
             float distance = offset.magnitude;
             if (distance <= definition.arriveDistance)
@@ -679,6 +685,8 @@ namespace Atlantis.Creatures
         }
 
         private bool IsBlocked(Vector3 direction, float distance) =>
+            (worldBoundary != null && !worldBoundary.Contains(transform.position + direction *
+                Mathf.Max(distance, definition.swimSpeed * Time.deltaTime), controller.radius)) ||
             Physics.SphereCast(transform.TransformPoint(controller.center), controller.radius, direction, out _,
                 distance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
 

@@ -1,0 +1,61 @@
+using UnityEngine;
+
+namespace Atlantis.Player
+{
+    [DefaultExecutionOrder(80)]
+    [RequireComponent(typeof(PlayerVitals), typeof(PlayerInventory))]
+    public sealed class WorldBoundary : MonoBehaviour
+    {
+        [SerializeField] private Vector2 halfExtents = new(125f, 125f);
+        [SerializeField, Min(0f)] private float warningDistance = 12f;
+        [SerializeField, Min(0f)] private float returnDelay = 1.5f;
+        [SerializeField] private Terrain terrain;
+
+        private PlayerVitals vitals;
+        private PlayerInventory inventory;
+        private float timeOutside;
+
+        public bool IsOutside { get; private set; }
+        public bool IsNearBoundary { get; private set; }
+        public string Warning => IsOutside ? "Bölge dışındasın · Güvenli noktaya dönülüyor"
+            : IsNearBoundary ? "Bölge sınırına yaklaşıyorsun" : null;
+
+        private void Awake()
+        {
+            vitals = GetComponent<PlayerVitals>();
+            inventory = GetComponent<PlayerInventory>();
+        }
+
+        public bool Contains(Vector3 point, float margin = 0f) =>
+            Mathf.Abs(point.x) <= halfExtents.x - margin && Mathf.Abs(point.z) <= halfExtents.y - margin;
+
+        public Vector3 ClampInside(Vector3 point, float margin) =>
+            new(Mathf.Clamp(point.x, -halfExtents.x + margin, halfExtents.x - margin), point.y,
+                Mathf.Clamp(point.z, -halfExtents.y + margin, halfExtents.y - margin));
+
+        public bool CanPlaceRecoveryBag(Vector3 point, float radius) =>
+            Contains(point, radius) &&
+            (terrain == null || point.y - radius > terrain.transform.position.y + terrain.SampleHeight(point));
+
+        private void Update()
+        {
+            Vector3 position = transform.position;
+            IsNearBoundary = !Contains(position, warningDistance);
+            IsOutside = !Contains(position);
+            if (!IsOutside)
+            {
+                timeOutside = 0f;
+                return;
+            }
+
+            timeOutside += Time.timeScale == 0f ? Time.unscaledDeltaTime : Time.deltaTime;
+            if (timeOutside < returnDelay)
+                return;
+
+            vitals.ReturnToCheckpoint();
+            inventory.Report("Güvenli noktaya döndün");
+            IsNearBoundary = IsOutside = false;
+            timeOutside = 0f;
+        }
+    }
+}

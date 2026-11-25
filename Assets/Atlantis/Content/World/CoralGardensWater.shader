@@ -70,13 +70,17 @@ Shader "Atlantis/Coral Gardens Water"
                 // The clear window ends near cos(48.6 degrees). The wave texture softens its edge.
                 float window = smoothstep(0.58, 0.74, up + (wave - 0.95) * 0.45);
                 half3 underwaterColor = lerp(_AtmosphereFog.rgb, _WaterTint.rgb * wave, window);
-                half3 surfaceColor = lerp(_AirTint.rgb * wave, underwaterColor, _WaterBlend);
+                float fresnel = pow(1.0 - saturate(-up + (wave - 0.95) * 0.25), 3.0);
+                half3 reflectedSky = lerp(_AtmosphereFog.rgb, half3(0.44, 0.65, 0.80), 0.35);
+                half3 airColor = lerp(_AirTint.rgb * wave, reflectedSky, fresnel);
+                half3 surfaceColor = lerp(airColor, underwaterColor, _WaterBlend);
                 float fogVisibility = exp(-_AtmosphereRange.x * distanceToSurface);
                 float farClip = max(1.0, _AtmosphereRange.y);
                 float distanceFade = 1.0 - smoothstep(0.60 * farClip, 0.95 * farClip, distanceToSurface);
-                float opacity = lerp(_AirTint.a, _WaterTint.a, _WaterBlend);
+                float airOpacity = lerp(max(_AirTint.a, 0.70), 0.98, fresnel);
+                float opacity = lerp(airOpacity, _WaterTint.a * fogVisibility, _WaterBlend);
                 return half4(lerp(_AtmosphereFog.rgb, surfaceColor, fogVisibility * distanceFade),
-                    opacity * fogVisibility * distanceFade);
+                    opacity * distanceFade);
             }
             ENDHLSL
         }

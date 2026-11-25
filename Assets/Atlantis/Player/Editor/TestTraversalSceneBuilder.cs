@@ -23,7 +23,9 @@ namespace Atlantis.Player.Editor
         private const string DataFolder = ContentPath + "/Data";
         private const string VitalsProfilePath = DataFolder + "/StartingVitals.asset";
 
-        private static readonly Vector3 CampPosition = new(0f, -12f, -17f);
+        internal static readonly Vector3 CampPosition = new(0f, -12f, -17f);
+        internal static readonly Vector3 RefillPosition = new(12f, -15f, 12f);
+        internal static readonly Vector3 LagoonRefillPosition = new(60f, -10f, 7f);
 
         private const float HalfWidth = 20f;
         private const float FloorY = -20f;
@@ -112,7 +114,7 @@ namespace Atlantis.Player.Editor
             BuildObstacles(obstacle);
             BuildMarkers(markerA, markerB);
             RefillZone camp = BuildRefillStation("Camp", CampPosition, markerA, isCamp: true);
-            BuildRefillStation("Refill Station", new Vector3(12f, -15f, 12f), markerB);
+            BuildRefillStation("Refill Station", RefillPosition, markerB);
             Transform lagoon = BuildLagoon(arena, mantaMaterial, markerB, manta, content);
             BuildSharkArea(lagoon, shark, content, sharkMaterial, pulseMaterial, obstacle);
             BuildInventoryObjects(content, shader, obstacle, markerA);
@@ -428,16 +430,23 @@ namespace Atlantis.Player.Editor
             float wallZ = halfDepth + WallThickness / 2f;
             CreateBox(lagoon, "Lagoon North Wall", new Vector3(centerX, centerY, wallZ), longWall, arena);
             CreateBox(lagoon, "Lagoon South Wall", new Vector3(centerX, centerY, -wallZ), longWall, arena);
-            BuildRefillStation("Lagoon Refill Station", new Vector3(60f, -10f, 7f), marker, lagoon);
+            BuildRefillStation("Lagoon Refill Station", LagoonRefillPosition, marker, lagoon);
 
-            var routeObject = new GameObject("Manta Waypoints");
-            routeObject.transform.SetParent(lagoon, false);
-            WaypointRoute route = routeObject.AddComponent<WaypointRoute>();
             Vector3[] positions =
             {
                 new(40f, -10f, 0f), new(48f, -8f, 8f), new(70f, -11f, 6f),
                 new(68f, -14f, -8f), new(46f, -12f, -9f)
             };
+            BuildManta(lagoon, definition, content, mantaMaterial, positions);
+            return lagoon;
+        }
+
+        internal static void BuildManta(Transform lagoon, CreatureDefinition definition, GameContent content,
+            Material mantaMaterial, Vector3[] positions)
+        {
+            var routeObject = new GameObject("Manta Waypoints");
+            routeObject.transform.SetParent(lagoon, false);
+            WaypointRoute route = routeObject.AddComponent<WaypointRoute>();
             route.points = new Transform[positions.Length];
             for (int i = 0; i < positions.Length; i++)
             {
@@ -476,7 +485,6 @@ namespace Atlantis.Player.Editor
             serializedManta.FindProperty("route").objectReferenceValue = route;
             serializedManta.FindProperty("seat").objectReferenceValue = seat;
             serializedManta.ApplyModifiedPropertiesWithoutUndo();
-            return lagoon;
         }
 
         private static void BuildSharkArea(Transform lagoon, CreatureDefinition definition, GameContent content,
@@ -487,6 +495,22 @@ namespace Atlantis.Player.Editor
                 new(76f, -11f, -10f), new(83f, -9f, -8f),
                 new(90f, -12f, -6f), new(83f, -14f, -11f)
             };
+            BuildShark(lagoon, definition, content, sharkMaterial, pulseMaterial, positions);
+            BuildTabletCave(lagoon, rock);
+
+            GameObject wreck = CreateBox(lagoon, "Lagoon Wreck", new Vector3(26f, -18.5f, -10f),
+                new Vector3(4f, 3f, 3f), rock);
+            CreateSonarSignal(lagoon, "Batık enkaz", "signal.lagoon_wreck",
+                wreck.transform.localPosition + Vector3.up * 2f, hidden: false);
+            CreateBox(lagoon, "Shark Route Wall", new Vector3(86f, -12f, 1f),
+                new Vector3(1.5f, 7f, 7f), rock);
+            CreateBox(lagoon, "Shark Route Rock", new Vector3(91f, -16f, -1f),
+                new Vector3(3f, 5f, 4f), rock);
+        }
+
+        internal static void BuildShark(Transform lagoon, CreatureDefinition definition, GameContent content,
+            Material sharkMaterial, Material pulseMaterial, Vector3[] positions, WorldBoundary worldBoundary = null)
+        {
             Transform routeRoot = new GameObject("Shark Waypoints").transform;
             routeRoot.SetParent(lagoon, false);
             WaypointRoute route = routeRoot.gameObject.AddComponent<WaypointRoute>();
@@ -525,18 +549,9 @@ namespace Atlantis.Player.Editor
             serializedShark.FindProperty("route").objectReferenceValue = route;
             serializedShark.FindProperty("homePoint").objectReferenceValue = route.points[0];
             serializedShark.FindProperty("pulseMaterial").objectReferenceValue = pulseMaterial;
+            if (worldBoundary != null)
+                serializedShark.FindProperty("worldBoundary").objectReferenceValue = worldBoundary;
             serializedShark.ApplyModifiedPropertiesWithoutUndo();
-
-            BuildTabletCave(lagoon, rock);
-
-            GameObject wreck = CreateBox(lagoon, "Lagoon Wreck", new Vector3(26f, -18.5f, -10f),
-                new Vector3(4f, 3f, 3f), rock);
-            CreateSonarSignal(lagoon, "Batık enkaz", "signal.lagoon_wreck",
-                wreck.transform.localPosition + Vector3.up * 2f, hidden: false);
-            CreateBox(lagoon, "Shark Route Wall", new Vector3(86f, -12f, 1f),
-                new Vector3(1.5f, 7f, 7f), rock);
-            CreateBox(lagoon, "Shark Route Rock", new Vector3(91f, -16f, -1f),
-                new Vector3(3f, 5f, 4f), rock);
         }
 
         private static void BuildCrystalCave(Transform lagoon, GameContent content, Shader shader, Material rock)
@@ -574,8 +589,13 @@ namespace Atlantis.Player.Editor
             CreateSonarSignal(cave, label, signalId, entrance, hidden: true);
 
             Material tabletMaterial = GetOrCreateMaterial("Traversal_Tablet", rock.shader, new Color(0.77f, 0.52f, 0.24f));
-            GameObject tablet = CreateBox(cave, "First Tablet", new Vector3(2.5f, 0.7f, 0f),
-                new Vector3(0.3f, 0.9f, 0.7f), tabletMaterial);
+            BuildTablet(cave, new Vector3(2.5f, 0.7f, 0f), tabletMaterial, signalId);
+        }
+
+        internal static void BuildTablet(Transform cave, Vector3 position, Material material, string signalId)
+        {
+            GameObject tablet = CreateBox(cave, "First Tablet", position,
+                new Vector3(0.3f, 0.9f, 0.7f), material);
             tablet.GetComponent<BoxCollider>().isTrigger = true;
             using var pickup = new SerializedObject(tablet.AddComponent<TabletPickup>());
             pickup.FindProperty("findingId").stringValue = "finding.first_tablet";
@@ -603,7 +623,7 @@ namespace Atlantis.Player.Editor
                     new Vector3(thickness, clearance.y, clearance.z + 2f * thickness), rock);
         }
 
-        private static void BuildExplorationSite(Transform parent, string label, string locationId, string journalEntryId,
+        internal static void BuildExplorationSite(Transform parent, string label, string locationId, string journalEntryId,
             Vector3 center, Vector3 size, string signalId = "")
         {
             var volume = new GameObject("Exploration Site");
@@ -625,7 +645,7 @@ namespace Atlantis.Player.Editor
             serializedSite.ApplyModifiedPropertiesWithoutUndo();
         }
 
-        private static void CreateSonarSignal(Transform parent, string label, string id, Vector3 position, bool hidden)
+        internal static void CreateSonarSignal(Transform parent, string label, string id, Vector3 position, bool hidden)
         {
             var signal = new GameObject(label).AddComponent<SonarSignal>();
             signal.transform.SetParent(parent, false);
@@ -705,11 +725,7 @@ namespace Atlantis.Player.Editor
         private static void BuildInventoryObjects(GameContent content, Shader shader, Material obstacle, Material planMaterial)
         {
             Transform parent = new GameObject("Inventory Objects").transform;
-            GameObject bench = CreateBox(parent, "Camp Workbench", CampPosition + new Vector3(1.2f, 0f, -0.35f),
-                new Vector3(1.2f, 1.4f, 1f), obstacle);
-            using var serializedBench = new SerializedObject(bench.AddComponent<CampWorkbench>());
-            serializedBench.FindProperty("content").objectReferenceValue = content;
-            serializedBench.ApplyModifiedPropertiesWithoutUndo();
+            BuildWorkbench(parent, content, CampPosition, obstacle);
 
             Material scrap = GetOrCreateMaterial("Traversal_Scrap", shader, new Color(0.70f, 0.34f, 0.18f));
             Material fiber = GetOrCreateMaterial("Traversal_Fiber", shader, new Color(0.28f, 0.75f, 0.34f));
@@ -722,19 +738,33 @@ namespace Atlantis.Player.Editor
             {
                 new Vector3(-4f, -14f, -8f), new Vector3(-11f, -17f, 3f), new Vector3(13f, -11f, 6f)
             });
+            BuildPlanPickup(parent, content, new Vector3(5f, -9f, 5.5f), planMaterial);
+        }
+
+        internal static void BuildWorkbench(Transform parent, GameContent content, Vector3 camp, Material material)
+        {
+            GameObject bench = CreateBox(parent, "Camp Workbench", camp + new Vector3(1.2f, 0f, -0.35f),
+                new Vector3(1.2f, 1.4f, 1f), material);
+            using var serializedBench = new SerializedObject(bench.AddComponent<CampWorkbench>());
+            serializedBench.FindProperty("content").objectReferenceValue = content;
+            serializedBench.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        internal static void BuildPlanPickup(Transform parent, GameContent content, Vector3 position, Material material)
+        {
             ItemDefinition plan = content.FindItem("plan.depth_module_1");
             if (plan == null)
                 throw new InvalidOperationException("GameContent is missing plan.depth_module_1.");
 
-            GameObject pickup = CreateBox(parent, "Depth Module I Plan", new Vector3(5f, -9f, 5.5f),
-                new Vector3(0.6f, 0.4f, 0.3f), planMaterial);
+            GameObject pickup = CreateBox(parent, "Depth Module I Plan", position,
+                new Vector3(0.6f, 0.4f, 0.3f), material);
             using var serializedPickup = new SerializedObject(pickup.AddComponent<PlanPickup>());
             serializedPickup.FindProperty("planId").stringValue = plan.id;
             serializedPickup.FindProperty("displayName").stringValue = plan.displayName;
             serializedPickup.ApplyModifiedPropertiesWithoutUndo();
         }
 
-        private static void BuildResourceNodes(Transform parent, GameContent content, string resource, Material material,
+        internal static void BuildResourceNodes(Transform parent, GameContent content, string resource, Material material,
             int toolTier, Vector3[] positions)
         {
             ItemDefinition item = content.FindItem("item." + resource);

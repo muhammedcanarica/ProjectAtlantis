@@ -41,6 +41,7 @@ namespace Atlantis.Player
                 return;
             vitals.CheckpointReached += RecordRefill;
             vitals.Respawned += ResetTutorialPosition;
+            vitals.ReturnedToCheckpoint += ResetTutorialPosition;
         }
 
         private void OnDisable()
@@ -49,6 +50,7 @@ namespace Atlantis.Player
                 return;
             vitals.CheckpointReached -= RecordRefill;
             vitals.Respawned -= ResetTutorialPosition;
+            vitals.ReturnedToCheckpoint -= ResetTutorialPosition;
         }
 
         private void LateUpdate()
