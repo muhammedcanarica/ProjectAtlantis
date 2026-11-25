@@ -4,6 +4,7 @@
     "references": [
         "Atlantis.Core",
         "Atlantis.Creatures",
+        "Atlantis.Persistence",
         "Atlantis.Player",
         "Atlantis.Presentation",
         "Unity.InputSystem",

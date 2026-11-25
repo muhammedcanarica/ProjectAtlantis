@@ -1,0 +1,122 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Atlantis.Core
+{
+    public sealed class SaveValidator
+    {
+        public string WorldId { get; set; }
+        public int ContentVersion { get; set; }
+        public string PlayerId { get; set; }
+        public string RegionId { get; set; }
+        public ISet<string> Resources { get; set; }
+        public ISet<string> Equipment { get; set; }
+        public ISet<string> Plans { get; set; }
+        public ISet<string> Signals { get; set; }
+        public IReadOnlyDictionary<string, string> LocationJournals { get; set; }
+        public IReadOnlyDictionary<string, string> FindingJournals { get; set; }
+        public ISet<string> JournalEntries { get; set; }
+        public IReadOnlyDictionary<string, int> NodeStocks { get; set; }
+        public IReadOnlyDictionary<string, string> CreatureSlots { get; set; }
+        public Func<SavePosition, bool> IsCheckpoint { get; set; }
+        public Func<PlayerSaveData, bool> IsPlayerProgressionValid { get; set; }
+
+        public IReadOnlyList<string> Validate(SaveData save)
+        {
+            var errors = new List<string>();
+            if (save == null)
+            {
+                errors.Add("Missing save");
+                return errors;
+            }
+
+            if (save.schemaVersion != SaveData.CurrentSchema || save.contentVersion != ContentVersion ||
+                save.worldId != WorldId || save.saveSequence <= 0 || save.saveSequence == long.MaxValue ||
+                !double.IsFinite(save.worldClock) || save.worldClock < 0)
+                errors.Add("Invalid save header");
+
+            if (!ValidAmounts(save.campBank, int.MaxValue))
+                errors.Add("Invalid camp bank");
+
+            if (save.nodeStates == null || save.nodeStates.Length != NodeStocks.Count ||
+                !Unique(save.nodeStates.Select(node => node?.nodeId)) ||
+                save.nodeStates.Any(node => !NodeStocks.TryGetValue(node.nodeId, out int max) ||
+                    node.stock < 0 || node.stock > max))
+                errors.Add("Invalid resource nodes");
+
+            PlayerSaveData player = save.playerStates?.Length == 1 ? save.playerStates[0] : null;
+            bool playerValid = player != null && player.stablePlayerId == PlayerId &&
+                player.checkpoint?.IsFinite == true && IsCheckpoint(player.checkpoint) &&
+                player.toolTier >= 0 && player.bagCapacity >= 0 &&
+                float.IsFinite(player.oxygenCapacity) && player.oxygenCapacity > 0 &&
+                float.IsFinite(player.safeDepth) && player.safeDepth >= 0 &&
+                ValidAmounts(player.bag, player.bagCapacity) && ValidAmounts(player.atRisk, player.bagCapacity) &&
+                ValidIds(player.equipment, Equipment) && ValidIds(player.plans, Plans) &&
+                IsPlayerProgressionValid(player) &&
+                player.atRisk.All(risk => player.bag.Any(item =>
+                    item.itemId == risk.itemId && item.amount >= risk.amount));
+            if (!playerValid)
+                errors.Add("Invalid player inventory, checkpoint or progression");
+
+            var placedEquipment = new HashSet<string>();
+            if (save.creatureStates == null || save.creatureStates.Length != CreatureSlots.Count ||
+                !Unique(save.creatureStates.Select(creature => creature?.creatureId)) ||
+                save.creatureStates.Any(creature =>
+                    !CreatureSlots.TryGetValue(creature.creatureId, out string slot) ||
+                    (creature.ownerId != string.Empty && creature.ownerId != PlayerId) ||
+                    creature.equipped == null || creature.equipped.Length > 1 ||
+                    creature.equipped.Any(item => !playerValid || creature.ownerId != PlayerId ||
+                        item != slot || !player.equipment.Contains(item) || !placedEquipment.Add(item))))
+                errors.Add("Invalid creature ownership or equipment");
+
+            if (save.recoveryBags == null || !Unique(save.recoveryBags.Select(bag => bag?.id)) ||
+                save.recoveryBags.Any(bag => !Guid.TryParseExact(bag.id, "N", out Guid id) || id.ToString("N") != bag.id ||
+                    bag.position == null || !double.IsFinite(bag.createdAt) ||
+                    bag.createdAt < 0 || bag.createdAt > save.worldClock ||
+                    !ValidAmounts(bag.resources, int.MaxValue) || bag.resources.Length == 0))
+                errors.Add("Invalid recovery bags");
+
+            if (!ValidExploration(save.exploration))
+                errors.Add("Invalid discoveries or map");
+
+            return errors;
+        }
+
+        private bool ValidAmounts(ItemAmount[] items, int capacity) =>
+            items != null && Unique(items.Select(item => item.itemId)) &&
+            items.All(item => Resources.Contains(item.itemId) && item.amount > 0) &&
+            items.Sum(item => (long)item.amount) <= capacity;
+
+        private bool ValidExploration(ExplorationSaveData exploration)
+        {
+            if (exploration == null || !ValidIds(exploration.signals, Signals) ||
+                !ValidIds(exploration.journalEntries, JournalEntries) ||
+                !HasLinkedJournals(exploration.locations, LocationJournals, exploration.journalEntries) ||
+                !HasLinkedJournals(exploration.findings, FindingJournals, exploration.journalEntries) ||
+                exploration.cells == null ||
+                exploration.cells.Any(cell => cell.regionId != RegionId || cell.depthLayer < 0) ||
+                exploration.cells.Distinct().Count() != exploration.cells.Length || exploration.markers == null ||
+                exploration.markers.Length > MapState.MarkerLimit)
+                return false;
+
+            var map = new MapState();
+            return exploration.markers.All(marker => marker.regionId == RegionId &&
+                map.TryAddMarker(marker.regionId, marker.x, marker.y, marker.z, out _));
+        }
+
+        private static bool ValidIds(string[] ids, ISet<string> known) =>
+            ids != null && Unique(ids) && ids.All(known.Contains);
+
+        private static bool HasLinkedJournals(string[] ids, IReadOnlyDictionary<string, string> links,
+            string[] journal) =>
+            ids != null && Unique(ids) &&
+            ids.All(id => links.TryGetValue(id, out string entry) && journal.Contains(entry));
+
+        private static bool Unique(IEnumerable<string> ids)
+        {
+            var seen = new HashSet<string>();
+            return ids.All(id => !string.IsNullOrWhiteSpace(id) && id.Trim() == id && seen.Add(id));
+        }
+    }
+}

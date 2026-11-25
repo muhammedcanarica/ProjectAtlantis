@@ -11,6 +11,14 @@ namespace Atlantis.Player
         [SerializeField, Min(0)] private int requiredToolTier;
 
         public string NodeId => nodeId;
+        public int Stock => stock;
+
+        public void RestoreStock(int amount)
+        {
+            stock = amount;
+            if (stock == 0)
+                Hide();
+        }
 
         private void Awake()
         {

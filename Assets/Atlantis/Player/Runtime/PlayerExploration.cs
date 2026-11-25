@@ -39,7 +39,13 @@ namespace Atlantis.Player
             Map.Visit(cell);
         }
 
-        public bool MarkSignal(string id) => Discovery.MarkSignal(id);
+        public bool MarkSignal(string id)
+        {
+            bool discovered = Discovery.MarkSignal(id);
+            if (discovered)
+                inventory.RequestSave();
+            return discovered;
+        }
 
         public void Discover(ExplorationSite site)
         {
@@ -48,6 +54,7 @@ namespace Atlantis.Player
 
             Discovery.AddJournalEntry(site.JournalEntryId);
             inventory.Report($"Keşfedildi: {site.DisplayName}");
+            inventory.RequestSave();
         }
 
         public bool CollectTablet(string findingId, string displayName, string journalEntryId)
@@ -57,6 +64,7 @@ namespace Atlantis.Player
 
             Discovery.AddJournalEntry(journalEntryId);
             inventory.Report($"Günlüğe eklendi: {displayName}");
+            inventory.RequestSave();
             return true;
         }
 

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Atlantis.Core;
 using Atlantis.Creatures;
+using Atlantis.Persistence;
 using Atlantis.Player;
 using Atlantis.Presentation;
 using NUnit.Framework;
@@ -48,6 +49,7 @@ namespace Atlantis.Tests.PlayMode
             keyboard = InputSystem.AddDevice<Keyboard>();
             actions.devices = new InputDevice[] { keyboard };
 
+            SaveManager.TestSaveRoot = string.Empty;
             yield return LoadTraversalScene();
         }
 
@@ -522,6 +524,7 @@ namespace Atlantis.Tests.PlayMode
                 Cursor.lockState = previousCursorLock;
                 Cursor.visible = previousCursorVisibility;
                 inputSettings.Restore();
+                SaveManager.TestSaveRoot = null;
             }
         }
     }

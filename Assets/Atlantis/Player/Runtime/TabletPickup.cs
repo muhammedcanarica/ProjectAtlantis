@@ -14,6 +14,10 @@ namespace Atlantis.Player
         private MeshRenderer visual;
         private PlayerExploration localPlayer;
 
+        public string FindingId => findingId;
+        public string JournalEntryId => journalEntryId;
+        public string RequiredSignalId => requiredSignalId;
+
         private void Awake()
         {
             interactionTrigger = GetComponent<BoxCollider>();

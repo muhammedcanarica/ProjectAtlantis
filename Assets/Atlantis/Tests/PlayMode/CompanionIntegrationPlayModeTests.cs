@@ -3,6 +3,7 @@ using System.Collections;
 using System.Linq;
 using Atlantis.Core;
 using Atlantis.Creatures;
+using Atlantis.Persistence;
 using Atlantis.Player;
 using Atlantis.Presentation;
 using NUnit.Framework;
@@ -53,6 +54,7 @@ namespace Atlantis.Tests.PlayMode
             mouse = InputSystem.AddDevice<Mouse>();
             actions.devices = new InputDevice[] { keyboard, mouse };
 
+            SaveManager.TestSaveRoot = string.Empty;
             scene = EditorSceneManager.LoadSceneInPlayMode(ScenePath, new LoadSceneParameters(LoadSceneMode.Single));
             yield return null;
             Assert.That(scene.isLoaded, Is.True, ScenePath);
@@ -85,6 +87,7 @@ namespace Atlantis.Tests.PlayMode
                 Cursor.lockState = previousCursorLock;
                 Cursor.visible = previousCursorVisible;
                 inputSettings.Restore();
+                SaveManager.TestSaveRoot = null;
             }
         }
 

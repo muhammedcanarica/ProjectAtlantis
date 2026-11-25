@@ -1,0 +1,149 @@
+using System;
+using System.IO;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Text;
+
+namespace Atlantis.Core
+{
+    [Serializable, DataContract]
+    public sealed class SaveData
+    {
+        public const int CurrentSchema = 1;
+        private static readonly DataContractJsonSerializer HeaderReader = new(typeof(SchemaHeader));
+        private static readonly DataContractJsonSerializer SaveReader = new(typeof(SaveData));
+
+        [DataContract]
+        private sealed class SchemaHeader
+        {
+            [DataMember(IsRequired = true)]
+            public int schemaVersion = 0;
+        }
+
+        [DataMember(IsRequired = true)]
+        public int schemaVersion;
+        [DataMember(IsRequired = true)]
+        public int contentVersion;
+        [DataMember(IsRequired = true)]
+        public string worldId;
+        [DataMember(IsRequired = true)]
+        public long saveSequence;
+        [DataMember(IsRequired = true)]
+        public double worldClock = -1;
+        [DataMember(IsRequired = true)]
+        public ExplorationSaveData exploration;
+        [DataMember(IsRequired = true)]
+        public ItemAmount[] campBank;
+        [DataMember(IsRequired = true)]
+        public NodeSaveData[] nodeStates;
+        [DataMember(IsRequired = true)]
+        public PlayerSaveData[] playerStates;
+        [DataMember(IsRequired = true)]
+        public CreatureSaveData[] creatureStates;
+        [DataMember(IsRequired = true)]
+        public RecoveryBagSaveData[] recoveryBags;
+
+        public static SaveData ParseJson(string json)
+        {
+            try
+            {
+                using var input = new MemoryStream(Encoding.UTF8.GetBytes(json));
+                var header = (SchemaHeader)HeaderReader.ReadObject(input);
+                if (header == null)
+                    return null;
+                if (header.schemaVersion > CurrentSchema)
+                    return new SaveData { schemaVersion = header.schemaVersion };
+
+                // Required fields distinguish missing values from valid values such as stock 0.
+                input.Position = 0;
+                return (SaveData)SaveReader.ReadObject(input);
+            }
+            catch (SerializationException error)
+            {
+                throw new InvalidDataException("Invalid save schema.", error);
+            }
+        }
+
+        public static SaveData Migrate(SaveData data)
+        {
+            switch (data?.schemaVersion)
+            {
+                case CurrentSchema:
+                    return data;
+                default:
+                    return null;
+            }
+        }
+    }
+
+    [Serializable, DataContract]
+    public sealed class SavePosition
+    {
+        [DataMember(IsRequired = true)]
+        public float x;
+        [DataMember(IsRequired = true)]
+        public float y;
+        [DataMember(IsRequired = true)]
+        public float z;
+
+        public bool IsFinite => float.IsFinite(x) && float.IsFinite(y) && float.IsFinite(z);
+    }
+
+    [Serializable, DataContract]
+    public sealed class NodeSaveData
+    {
+        [DataMember(IsRequired = true)]
+        public string nodeId;
+        [DataMember(IsRequired = true)]
+        public int stock = -1;
+    }
+
+    [Serializable, DataContract]
+    public sealed class PlayerSaveData
+    {
+        [DataMember(IsRequired = true)]
+        public string stablePlayerId;
+        [DataMember(IsRequired = true)]
+        public SavePosition checkpoint;
+        [DataMember(IsRequired = true)]
+        public ItemAmount[] bag;
+        [DataMember(IsRequired = true)]
+        public ItemAmount[] atRisk;
+        [DataMember(IsRequired = true)]
+        public string[] equipment;
+        [DataMember(IsRequired = true)]
+        public string[] plans;
+        [DataMember(IsRequired = true)]
+        public int toolTier;
+        [DataMember(IsRequired = true)]
+        public int bagCapacity;
+        [DataMember(IsRequired = true)]
+        public float oxygenCapacity;
+        [DataMember(IsRequired = true)]
+        public float safeDepth;
+    }
+
+    [Serializable, DataContract]
+    public sealed class CreatureSaveData
+    {
+        [DataMember(IsRequired = true)]
+        public string creatureId;
+        [DataMember(IsRequired = true)]
+        public string ownerId;
+        [DataMember(IsRequired = true)]
+        public string[] equipped;
+    }
+
+    [Serializable, DataContract]
+    public sealed class RecoveryBagSaveData
+    {
+        [DataMember(IsRequired = true)]
+        public string id;
+        [DataMember(IsRequired = true)]
+        public SavePosition position;
+        [DataMember(IsRequired = true)]
+        public ItemAmount[] resources;
+        [DataMember(IsRequired = true)]
+        public double createdAt;
+    }
+}

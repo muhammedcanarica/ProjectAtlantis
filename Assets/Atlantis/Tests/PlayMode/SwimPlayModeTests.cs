@@ -51,6 +51,7 @@ namespace Atlantis.Tests.PlayMode
         [UnityTearDown]
         public IEnumerator TearDown()
         {
+            Time.captureDeltaTime = 0f;
             if (arena != null)
                 Object.Destroy(arena);
             yield return null;
@@ -146,6 +147,7 @@ namespace Atlantis.Tests.PlayMode
         [UnityTest]
         public IEnumerator WallStopsCapsuleAndClearsInwardVelocity()
         {
+            Time.captureDeltaTime = 1f / 60f;
             wall.transform.localPosition = new Vector3(0f, 0f, 2.5f);
             Physics.SyncTransforms();
             float wallFace = wall.bounds.min.z;

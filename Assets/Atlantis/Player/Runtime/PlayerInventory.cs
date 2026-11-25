@@ -17,6 +17,7 @@ namespace Atlantis.Player
         public GameContent Content => content;
         public InventoryState State { get; private set; }
         public event Action Changed;
+        public event Action SaveRequested;
         public string LastMessage { get; private set; }
         public float LastMessageTime { get; private set; }
 
@@ -34,6 +35,14 @@ namespace Atlantis.Player
         {
             if (ClearRiskAtRefill())
                 Changed?.Invoke();
+        }
+
+        public void RequestSave() => SaveRequested?.Invoke();
+
+        public void RestoreInventory(InventoryState state)
+        {
+            State = state;
+            Changed?.Invoke();
         }
 
         public string DisplayName(string id) => content != null ? content.DisplayName(id) : id;
@@ -94,6 +103,7 @@ namespace Atlantis.Player
             }
 
             Report($"{recipe.displayName} üretildi", changed: true);
+            RequestSave();
             return result;
         }
 
@@ -117,38 +127,8 @@ namespace Atlantis.Player
             if (State.AtRisk.Count == 0)
                 return;
 
-            Vector3 deathPosition = transform.position;
-            Vector3 position = vitals.Depth > vitals.Vitals.SafeDepth
-                ? FindSafeRecoveryPosition(deathPosition)
-                : deathPosition;
-            RecoveryBag.Spawn(position, State.TakeAtRisk());
+            RecoveryBag.Spawn(vitals, transform.position, State.TakeAtRisk());
             Report("Riskli kaynaklar kurtarma çantasına düştü", changed: true);
-        }
-
-        private Vector3 FindSafeRecoveryPosition(Vector3 deathPosition)
-        {
-            DiverVitals current = vitals.Vitals;
-            Vector3 nearestPosition = deathPosition;
-            float nearestDistance = float.PositiveInfinity;
-
-            foreach (RefillZone zone in FindObjectsByType<RefillZone>(FindObjectsSortMode.None))
-            {
-                if (!zone.isActiveAndEnabled || zone.gameObject.scene != gameObject.scene)
-                    continue;
-
-                Vector3 position = zone.RespawnPoint.position;
-                if (Mathf.Max(0f, current.Settings.waterSurfaceY - position.y) > current.SafeDepth)
-                    continue;
-
-                float distance = (position - deathPosition).sqrMagnitude;
-                if (distance < nearestDistance)
-                {
-                    nearestDistance = distance;
-                    nearestPosition = position + Vector3.up * 1.25f;
-                }
-            }
-
-            return nearestPosition;
         }
     }
 }

@@ -70,6 +70,37 @@ namespace Atlantis.Creatures
         public SonarScanner Sonar { get; private set; }
         public IReadOnlyList<SonarSignal> RevealedSignals => revealedSignals;
         public bool HasSonar => Sonar != null;
+        public string EquipmentSlot => definition != null ? definition.requiredEquipmentId : null;
+
+        public void ApplySavedState(PlayerInventory player, CreatureSaveData saved)
+        {
+            if (string.IsNullOrEmpty(saved.ownerId))
+                return;
+
+            player.TryGetComponent(out PlayerInputReader reader);
+            player.TryGetComponent(out PlayerVitals vitals);
+            AssignOwner(player, reader, vitals);
+            SetCommand(CreatureCommand.Wait);
+            if (saved.equipped.Length == 1 && State.TryEquip(saved.equipped[0], player.State.Equipment))
+                InstallSonar(content.FindItem(saved.equipped[0]));
+        }
+
+        private void AssignOwner(PlayerInventory player, PlayerInputReader reader, PlayerVitals vitals)
+        {
+            owner = player;
+            ownerReader = reader;
+            ownerVitals = vitals;
+            State.Bond(owner.GetInstanceID().ToString());
+            OwnedSharks.Add(owner, this);
+            if (isActiveAndEnabled)
+                SubscribeToOwner();
+        }
+
+        private void InstallSonar(ItemDefinition item)
+        {
+            sonarItem = item;
+            Sonar = new SonarScanner(item.sonarCooldown, item.signalDuration);
+        }
 
         private Vector3 HomePosition => homePoint != null ? homePoint.position :
             route != null && route.points is { Length: > 0 } && route.points[0] != null
@@ -193,9 +224,9 @@ namespace Atlantis.Creatures
                 return;
             }
 
-            sonarItem = item;
-            Sonar = new SonarScanner(item.sonarCooldown, item.signalDuration);
+            InstallSonar(item);
             player.Report("Sonar takıldı");
+            player.RequestSave();
         }
 
         public bool TryCommand(PlayerInventory player, CreatureCommand command)
@@ -380,12 +411,8 @@ namespace Atlantis.Creatures
         {
             if (Bonding.State == BondingState.Succeeded)
             {
-                owner = menuPlayer;
-                ownerReader = menuReader;
-                ownerVitals = menuVitals;
-                State.Bond(owner.GetInstanceID().ToString());
-                OwnedSharks.Add(owner, this);
-                SubscribeToOwner();
+                AssignOwner(menuPlayer, menuReader, menuVitals);
+                owner.RequestSave();
                 SetCommand(CreatureCommand.Follow);
                 owner.Report("Köpek balığıyla bağ kuruldu");
                 CloseMenu();

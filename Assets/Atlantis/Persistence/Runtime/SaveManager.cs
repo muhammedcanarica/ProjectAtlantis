@@ -1,0 +1,351 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Atlantis.Core;
+using Atlantis.Creatures;
+using Atlantis.Player;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace Atlantis.Persistence
+{
+    [DisallowMultipleComponent]
+    [DefaultExecutionOrder(300)]
+    public sealed class SaveManager : MonoBehaviour
+    {
+        public const float AutosaveSeconds = 120f;
+        private const double RetryDelaySeconds = 2d;
+        private const string LocalPlayerId = "player.local";
+
+        [SerializeField] private string worldId = "world.prototype_coral_gardens";
+        [SerializeField] private int contentVersion = 1;
+
+#if UNITY_EDITOR
+        // Set before loading Test_Traversal. An empty value disables disk access for unrelated tests.
+        public static string TestSaveRoot { get; set; }
+#endif
+
+        private PlayerInventory inventory;
+        private PlayerExploration exploration;
+        private PlayerVitals vitals;
+        private ResourceNode[] nodes;
+        private MantaCreature[] mantas;
+        private SharkCreature[] sharks;
+        private PlanPickup[] pickups;
+        private SaveFileStore store;
+        private bool pending;
+        private bool reportSuccess;
+        private int attemptedFrame = -1;
+        private double retryAt;
+        private double nextAutosave;
+
+        public double WorldClock { get; private set; }
+        public long SaveSequence { get; private set; }
+        public SaveLoadResult? LoadResult { get; private set; }
+
+        private void Start()
+        {
+#if UNITY_EDITOR
+            if (TestSaveRoot == string.Empty)
+                return;
+#endif
+            inventory = InScene<PlayerInventory>().SingleOrDefault();
+            if (inventory == null || inventory.Content == null ||
+                !inventory.TryGetComponent(out exploration) || !inventory.TryGetComponent(out vitals) ||
+                vitals.Vitals == null)
+                return;
+
+            try
+            {
+                if (string.IsNullOrWhiteSpace(worldId) || worldId.Any(character =>
+                    !(char.IsLetterOrDigit(character) || character == '.' || character == '_' || character == '-')) ||
+                    worldId == "." || worldId == "..")
+                    throw new InvalidDataException("Invalid save world ID.");
+
+                nodes = InScene<ResourceNode>();
+                mantas = InScene<MantaCreature>();
+                sharks = InScene<SharkCreature>();
+                pickups = InScene<PlanPickup>();
+                SaveValidator validator = MakeValidator();
+                string root = Path.Combine(Application.persistentDataPath, "saves");
+#if UNITY_EDITOR
+                root = TestSaveRoot ?? root;
+#endif
+                store = new SaveFileStore(Path.Combine(root, worldId), save => JsonUtility.ToJson(save),
+                    SaveData.ParseJson, save => validator.Validate(save).Count == 0);
+                LoadResult = store.Load(out SaveData data);
+                if (data != null)
+                    Restore(data);
+
+                switch (LoadResult)
+                {
+                    case SaveLoadResult.NewerVersion:
+                        store = null;
+                        inventory.Report("Kayıt daha yeni bir sürüme ait. Bu oturumda kayıt kapalı.");
+                        break;
+                    case SaveLoadResult.LoadedBackup:
+                        inventory.Report("Yedek kayıt yüklendi");
+                        break;
+                    case SaveLoadResult.Corrupt:
+                        inventory.Report("Kayıt bozuk — korundu, yeni oyun");
+                        break;
+                }
+            }
+            catch (Exception error) when (IsSaveError(error))
+            {
+                store = null;
+                inventory.Report("Kayıt açılamadı. Bu oturumda kayıt kapalı.");
+                Debug.LogWarning($"Save load failed: {error.Message}", this);
+            }
+
+            if (store != null)
+            {
+                inventory.SaveRequested += RequestSave;
+                vitals.CheckpointReached += RequestSave;
+                vitals.Respawned += RequestSave;
+                nextAutosave = WorldClock + AutosaveSeconds;
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (inventory != null)
+                inventory.SaveRequested -= RequestSave;
+            if (vitals != null)
+            {
+                vitals.CheckpointReached -= RequestSave;
+                vitals.Respawned -= RequestSave;
+            }
+        }
+
+        private void Update()
+        {
+            if (store == null)
+                return;
+
+            WorldClock += Time.deltaTime;
+            if (WorldClock >= nextAutosave)
+            {
+                nextAutosave = WorldClock + AutosaveSeconds;
+                RequestSave();
+            }
+
+            if (Keyboard.current?.f5Key.wasPressedThisFrame == true)
+                RequestManualSave();
+        }
+
+        public bool RequestManualSave()
+        {
+            if (inventory == null)
+                return false;
+            if (store == null)
+            {
+                inventory.Report("Bu oturumda kayıt kapalı");
+                return false;
+            }
+            if (!vitals.IsRefilling || vitals.Depth > vitals.Vitals.SafeDepth)
+            {
+                inventory.Report("Manuel kayıt için güvenli ikmal noktasına dön");
+                return false;
+            }
+
+            reportSuccess = true;
+            RequestSave();
+            return true;
+        }
+
+        private void RequestSave() => pending = true;
+
+        private void LateUpdate() => FlushPending();
+
+        private void OnApplicationQuit() => SaveOnExit();
+
+        public void SaveOnExit()
+        {
+            RequestSave();
+            FlushPending(force: true);
+        }
+
+        private void FlushPending(bool force = false)
+        {
+            if (store == null || !pending ||
+                (!force && (attemptedFrame == Time.frameCount || Time.unscaledTimeAsDouble < retryAt)))
+                return;
+
+            attemptedFrame = Time.frameCount;
+            try
+            {
+                SaveData snapshot = Capture();
+                store.Write(snapshot);
+                SaveSequence = snapshot.saveSequence;
+                pending = false;
+                retryAt = 0;
+                if (reportSuccess)
+                    inventory.Report("Kaydedildi");
+                reportSuccess = false;
+            }
+            catch (Exception error) when (IsSaveError(error))
+            {
+                retryAt = Time.unscaledTimeAsDouble + RetryDelaySeconds;
+                inventory.Report("Kayıt yazılamadı");
+                Debug.LogWarning($"Save write failed: {error.Message}", this);
+            }
+        }
+
+        private SaveValidator MakeValidator()
+        {
+            InventoryState startingInventory = inventory.State;
+            DiverVitals startingVitals = vitals.Vitals;
+            int startingToolTier = startingInventory.ToolTier;
+            int startingBagCapacity = startingInventory.Bag.Capacity;
+            Vector3[] checkpoints = InScene<RefillZone>().Select(zone => zone.RespawnPoint.position)
+                .Append(vitals.CheckpointPosition).ToArray();
+            var slots = mantas.Select(manta => (manta.State.Id, manta.EquipmentSlot))
+                .Concat(sharks.Select(shark => (shark.State.Id, shark.EquipmentSlot)))
+                .ToDictionary(creature => creature.Id, creature => creature.EquipmentSlot);
+            GameContent content = inventory.Content;
+            ItemDefinition[] items = content.items;
+            return new SaveValidator
+            {
+                WorldId = worldId,
+                ContentVersion = contentVersion,
+                PlayerId = LocalPlayerId,
+                RegionId = exploration.RegionId,
+                Resources = Ids(items.Where(item => item.kind == ItemKind.Resource).Select(item => item.id)),
+                Equipment = Ids(items.Where(item => item.kind is ItemKind.Equipment or ItemKind.Upgrade)
+                    .Select(item => item.id)),
+                Plans = Ids(items.Where(item => item.kind == ItemKind.Plan).Select(item => item.id)),
+                Signals = Ids(InScene<SonarSignal>().Select(signal => signal.signalId)),
+                LocationJournals = InScene<ExplorationSite>().ToDictionary(site => site.LocationId,
+                    site => site.JournalEntryId),
+                FindingJournals = InScene<TabletPickup>().ToDictionary(tablet => tablet.FindingId,
+                    tablet => tablet.JournalEntryId),
+                JournalEntries = Ids(content.journalEntries.Select(entry => entry.id)),
+                NodeStocks = nodes.ToDictionary(node => node.NodeId, node => node.Stock),
+                CreatureSlots = slots,
+                IsCheckpoint = point => checkpoints.Contains(ToVector(point)),
+                IsPlayerProgressionValid = player =>
+                {
+                    int capacity = startingBagCapacity;
+                    float oxygen = startingVitals.Settings.oxygenCapacity;
+                    float depth = startingVitals.Settings.safeDepth;
+                    foreach (RecipeDefinition recipe in content.recipes)
+                    {
+                        if (!player.equipment.Contains(recipe.output.id))
+                            continue;
+                        if (!string.IsNullOrEmpty(recipe.requiredPlanId) && !player.plans.Contains(recipe.requiredPlanId))
+                            return false;
+                        if (recipe.effect == RecipeEffect.BagCapacity)
+                            capacity = Mathf.Max(capacity, recipe.bagCapacity);
+                        if (recipe.effect == RecipeEffect.DepthTier)
+                        {
+                            oxygen = Mathf.Max(oxygen, recipe.oxygenCapacity);
+                            depth = Mathf.Max(depth, recipe.safeDepth);
+                        }
+                    }
+
+                    return player.toolTier == startingToolTier && player.bagCapacity == capacity &&
+                        player.oxygenCapacity == oxygen && player.safeDepth == depth &&
+                        Mathf.Max(0f, startingVitals.Settings.waterSurfaceY - player.checkpoint.y) <= depth;
+                }
+            };
+        }
+
+        private SaveData Capture()
+        {
+            InventoryState state = inventory.State;
+            return new SaveData
+            {
+                schemaVersion = SaveData.CurrentSchema,
+                contentVersion = contentVersion,
+                worldId = worldId,
+                worldClock = WorldClock,
+                exploration = exploration.ToSaveData(),
+                campBank = Amounts(state.Bank.Items),
+                nodeStates = nodes.Select(node => new NodeSaveData { nodeId = node.NodeId, stock = node.Stock }).ToArray(),
+                playerStates = new[]
+                {
+                    new PlayerSaveData
+                    {
+                        stablePlayerId = LocalPlayerId,
+                        checkpoint = ToSavePosition(vitals.CheckpointPosition),
+                        bag = Amounts(state.Bag.Items),
+                        atRisk = Amounts(state.AtRisk),
+                        equipment = state.Equipment.ToArray(),
+                        plans = state.Plans.ToArray(),
+                        toolTier = state.ToolTier,
+                        bagCapacity = state.Bag.Capacity,
+                        oxygenCapacity = vitals.Vitals.OxygenCapacity,
+                        safeDepth = vitals.Vitals.SafeDepth
+                    }
+                },
+                creatureStates = mantas.Select(manta => CaptureCreature(manta.State))
+                    .Concat(sharks.Select(shark => CaptureCreature(shark.State))).ToArray(),
+                recoveryBags = InScene<RecoveryBag>().Where(bag => bag.gameObject.activeInHierarchy)
+                    .Select(bag =>
+                    {
+                        bag.StampCreation(WorldClock);
+                        return new RecoveryBagSaveData
+                        {
+                            id = bag.Id,
+                            position = ToSavePosition(bag.transform.position),
+                            resources = Amounts(bag.Resources),
+                            createdAt = bag.CreatedAt
+                        };
+                    }).ToArray()
+            };
+        }
+
+        private CreatureSaveData CaptureCreature(CreatureState state) => new()
+        {
+            creatureId = state.Id,
+            // Existing gameplay owners are scene instances. The local persistence identity survives reloads.
+            ownerId = state.IsBonded
+                ? state.OwnerId == inventory.GetInstanceID().ToString() ? LocalPlayerId : state.OwnerId
+                : string.Empty,
+            equipped = state.Equipped.ToArray()
+        };
+
+        private void Restore(SaveData save)
+        {
+            WorldClock = save.worldClock;
+            SaveSequence = save.saveSequence;
+            PlayerSaveData player = save.playerStates[0];
+            inventory.RestoreInventory(InventoryState.FromSaveData(player, save.campBank));
+            exploration.LoadSaveData(save.exploration);
+            vitals.RestoreCheckpoint(ToVector(player.checkpoint), player.oxygenCapacity, player.safeDepth);
+
+            var stocks = save.nodeStates.ToDictionary(node => node.nodeId);
+            foreach (ResourceNode node in nodes)
+                node.RestoreStock(stocks[node.NodeId].stock);
+
+            var creatures = save.creatureStates.ToDictionary(creature => creature.creatureId);
+            foreach (MantaCreature manta in mantas)
+                manta.ApplySavedState(inventory, creatures[manta.State.Id]);
+            foreach (SharkCreature shark in sharks)
+                shark.ApplySavedState(inventory, creatures[shark.State.Id]);
+            foreach (PlanPickup pickup in pickups)
+                pickup.RestorePickup(inventory);
+            if (save.recoveryBags.Length > 0)
+                Physics.SyncTransforms();
+            foreach (RecoveryBagSaveData bag in save.recoveryBags)
+                RecoveryBag.Restore(vitals, bag.id, ToVector(bag.position), bag.resources, bag.createdAt);
+        }
+
+        private T[] InScene<T>() where T : Component =>
+            FindObjectsByType<T>(FindObjectsInactive.Include, FindObjectsSortMode.None)
+                .Where(component => component.gameObject.scene == gameObject.scene).ToArray();
+
+        private static HashSet<string> Ids(IEnumerable<string> ids) => new(ids);
+        private static ItemAmount[] Amounts(IReadOnlyDictionary<string, int> resources) =>
+            resources.Select(item => new ItemAmount(item.Key, item.Value)).ToArray();
+
+        private static Vector3 ToVector(SavePosition point) => new(point.x, point.y, point.z);
+        private static SavePosition ToSavePosition(Vector3 point) => new() { x = point.x, y = point.y, z = point.z };
+
+        private static bool IsSaveError(Exception error) =>
+            error is IOException || error is UnauthorizedAccessException || error is ArgumentException ||
+            error is InvalidOperationException || error is OverflowException || error is InvalidDataException;
+    }
+}

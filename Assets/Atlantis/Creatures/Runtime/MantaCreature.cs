@@ -46,6 +46,17 @@ namespace Atlantis.Creatures
         public CreatureState State { get; private set; }
         public BondingSession Bonding { get; private set; }
         public bool IsMounted => rider != null;
+        public string EquipmentSlot => definition != null ? definition.requiredMountItemId : null;
+
+        public void ApplySavedState(PlayerInventory player, CreatureSaveData saved)
+        {
+            if (string.IsNullOrEmpty(saved.ownerId))
+                return;
+
+            State.Bond(OwnerId(player));
+            foreach (string item in saved.equipped)
+                State.TryEquip(item, player.State.Equipment);
+        }
         public float CurrentSpeed { get; private set; }
 
         private void Awake()
@@ -215,7 +226,10 @@ namespace Atlantis.Creatures
             }
 
             if (State.TryEquip(itemId, inventory.State.Equipment))
+            {
                 inventory.Report("Eyer takıldı");
+                inventory.RequestSave();
+            }
         }
 
         private void OpenBonding(PlayerInventory inventory, PlayerInputReader reader, PlayerSwimController swim,
@@ -260,6 +274,7 @@ namespace Atlantis.Creatures
             {
                 State.Bond(OwnerId(bondingPlayer));
                 bondingPlayer.Report("Vatozla bağ kuruldu");
+                bondingPlayer.RequestSave();
                 CloseBonding();
             }
             else if (Bonding.State == BondingState.Failed)

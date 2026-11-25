@@ -96,6 +96,20 @@ namespace Atlantis.Core
 
         public void ClearAtRisk() => atRisk.Clear();
 
+        public static InventoryState FromSaveData(PlayerSaveData player, ItemAmount[] campBank)
+        {
+            var state = new InventoryState(player.bagCapacity, player.toolTier);
+            foreach (ItemAmount item in player.bag)
+                state.Bag.TryAdd(item.itemId, item.amount);
+            foreach (ItemAmount item in player.atRisk)
+                state.AddRisk(item.itemId, item.amount);
+            foreach (ItemAmount item in campBank)
+                state.Bank.TryAdd(item.itemId, item.amount);
+            state.Equipment.UnionWith(player.equipment);
+            state.Plans.UnionWith(player.plans);
+            return state;
+        }
+
         public IReadOnlyDictionary<string, int> TakeAtRisk()
         {
             var dropped = new Dictionary<string, int>(atRisk);

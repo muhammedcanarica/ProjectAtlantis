@@ -23,6 +23,7 @@ namespace Atlantis.Player
         public event Action<VitalsEvents> VitalsChanged;
         public event Action Died;
         public event Action Respawned;
+        public event Action CheckpointReached;
 
         private void Awake()
         {
@@ -43,7 +44,12 @@ namespace Atlantis.Player
 
         private void Update()
         {
+            bool wasRefilling = IsRefilling;
+            Vector3 previousCheckpoint = CheckpointPosition;
             UpdateLocation();
+            if (IsRefilling && Depth <= Vitals.SafeDepth &&
+                (!wasRefilling || !previousCheckpoint.Equals(CheckpointPosition)))
+                CheckpointReached?.Invoke();
 
             VitalsEvents events = Vitals.Tick(new VitalsInput
             {
@@ -63,7 +69,20 @@ namespace Atlantis.Player
             }
         }
 
+        public void RestoreCheckpoint(Vector3 position, float oxygenCapacity, float safeDepth)
+        {
+            CheckpointPosition = position;
+            Vitals.ApplyDepthTier(oxygenCapacity, safeDepth);
+            RestoreAtCheckpoint();
+        }
+
         public void Respawn()
+        {
+            RestoreAtCheckpoint();
+            Respawned?.Invoke();
+        }
+
+        private void RestoreAtCheckpoint()
         {
             bool swimWasEnabled = swim.enabled;
             bool controllerWasEnabled = controller.enabled;
@@ -74,7 +93,6 @@ namespace Atlantis.Player
             swim.enabled = swimWasEnabled;
             Vitals.RestoreFull();
             UpdateLocation();
-            Respawned?.Invoke();
         }
 
         private void UpdateLocation()

@@ -1,0 +1,10 @@
+{
+    "name": "Atlantis.Persistence",
+    "rootNamespace": "Atlantis.Persistence",
+    "references": [
+        "Atlantis.Core",
+        "Atlantis.Player",
+        "Atlantis.Creatures",
+        "Unity.InputSystem"
+    ]
+}

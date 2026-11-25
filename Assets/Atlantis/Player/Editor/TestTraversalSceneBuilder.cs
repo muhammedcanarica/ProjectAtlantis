@@ -1,6 +1,7 @@
 using System;
 using Atlantis.Core;
 using Atlantis.Creatures;
+using Atlantis.Persistence;
 using Atlantis.Presentation;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -110,13 +111,14 @@ namespace Atlantis.Player.Editor
             BuildShaft(arena, markerA, profile);
             BuildObstacles(obstacle);
             BuildMarkers(markerA, markerB);
-            BuildRefillStation("Camp", CampPosition, markerA, isCamp: true);
+            RefillZone camp = BuildRefillStation("Camp", CampPosition, markerA, isCamp: true);
             BuildRefillStation("Refill Station", new Vector3(12f, -15f, 12f), markerB);
             Transform lagoon = BuildLagoon(arena, mantaMaterial, markerB, manta, content);
             BuildSharkArea(lagoon, shark, content, sharkMaterial, pulseMaterial, obstacle);
             BuildInventoryObjects(content, shader, obstacle, markerA);
             BuildCrystalCave(lagoon, content, shader, obstacle);
-            SpawnPlayer(prefab, scene);
+            SpawnPlayer(prefab, scene, camp.RespawnPoint);
+            new GameObject("Save Manager").AddComponent<SaveManager>();
             ConfigureLighting();
 
             if (!EditorSceneManager.SaveScene(scene))
@@ -672,7 +674,7 @@ namespace Atlantis.Player.Editor
             }
         }
 
-        private static void BuildRefillStation(string name, Vector3 position, Material material,
+        private static RefillZone BuildRefillStation(string name, Vector3 position, Material material,
             Transform parent = null, bool isCamp = false)
         {
             var station = new GameObject(name);
@@ -697,6 +699,7 @@ namespace Atlantis.Player.Editor
             serializedZone.FindProperty("respawnPoint").objectReferenceValue = respawnPoint;
             serializedZone.FindProperty("isCamp").boolValue = isCamp;
             serializedZone.ApplyModifiedPropertiesWithoutUndo();
+            return zone;
         }
 
         private static void BuildInventoryObjects(GameContent content, Shader shader, Material obstacle, Material planMaterial)
@@ -807,12 +810,15 @@ namespace Atlantis.Player.Editor
             }
         }
 
-        private static void SpawnPlayer(GameObject prefab, Scene scene)
+        private static void SpawnPlayer(GameObject prefab, Scene scene, Transform initialCheckpoint)
         {
             Transform spawn = new GameObject("PlayerSpawn").transform;
             spawn.position = new Vector3(0f, -10f, -15f);
             var player = (GameObject)PrefabUtility.InstantiatePrefab(prefab, scene);
             player.transform.SetPositionAndRotation(spawn.position, Quaternion.identity);
+            using var vitals = new SerializedObject(player.GetComponent<PlayerVitals>());
+            vitals.FindProperty("initialCheckpoint").objectReferenceValue = initialCheckpoint;
+            vitals.ApplyModifiedPropertiesWithoutUndo();
         }
 
         private static void ConfigureLighting()
