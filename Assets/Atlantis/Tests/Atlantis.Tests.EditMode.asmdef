@@ -6,6 +6,7 @@
         "Atlantis.Creatures",
         "Atlantis.Persistence",
         "Atlantis.Player",
+        "Atlantis.Presentation",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

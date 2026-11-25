@@ -3,6 +3,8 @@
     "references": [
         "Atlantis.Core",
         "Atlantis.Player",
-        "Atlantis.Creatures"
+        "Atlantis.Creatures",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.RenderPipelines.Universal.Runtime"
     ]
 }

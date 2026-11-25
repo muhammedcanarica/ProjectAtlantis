@@ -674,7 +674,7 @@ namespace Atlantis.Player.Editor
             }
         }
 
-        private static RefillZone BuildRefillStation(string name, Vector3 position, Material material,
+        internal static RefillZone BuildRefillStation(string name, Vector3 position, Material material,
             Transform parent = null, bool isCamp = false)
         {
             var station = new GameObject(name);
@@ -810,15 +810,17 @@ namespace Atlantis.Player.Editor
             }
         }
 
-        private static void SpawnPlayer(GameObject prefab, Scene scene, Transform initialCheckpoint)
+        internal static GameObject SpawnPlayer(GameObject prefab, Scene scene, Transform initialCheckpoint,
+            Vector3? spawnPosition = null)
         {
             Transform spawn = new GameObject("PlayerSpawn").transform;
-            spawn.position = new Vector3(0f, -10f, -15f);
+            spawn.position = spawnPosition ?? new Vector3(0f, -10f, -15f);
             var player = (GameObject)PrefabUtility.InstantiatePrefab(prefab, scene);
             player.transform.SetPositionAndRotation(spawn.position, Quaternion.identity);
             using var vitals = new SerializedObject(player.GetComponent<PlayerVitals>());
             vitals.FindProperty("initialCheckpoint").objectReferenceValue = initialCheckpoint;
             vitals.ApplyModifiedPropertiesWithoutUndo();
+            return player;
         }
 
         private static void ConfigureLighting()
