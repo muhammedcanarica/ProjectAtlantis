@@ -89,6 +89,8 @@ namespace Atlantis.Player.Editor
             GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabPath);
             if (prefab == null)
                 prefab = BuildPlayerPrefab(actions, profile, content);
+            else
+                prefab = UpdateExplorationPrefab(prefab);
 
             if (!AssetDatabase.IsValidFolder(MaterialFolder))
                 AssetDatabase.CreateFolder(ContentPath, "Placeholder");
@@ -108,11 +110,12 @@ namespace Atlantis.Player.Editor
             BuildShaft(arena, markerA, profile);
             BuildObstacles(obstacle);
             BuildMarkers(markerA, markerB);
-            BuildRefillStation("Camp", CampPosition, markerA);
+            BuildRefillStation("Camp", CampPosition, markerA, isCamp: true);
             BuildRefillStation("Refill Station", new Vector3(12f, -15f, 12f), markerB);
             Transform lagoon = BuildLagoon(arena, mantaMaterial, markerB, manta, content);
             BuildSharkArea(lagoon, shark, content, sharkMaterial, pulseMaterial, obstacle);
             BuildInventoryObjects(content, shader, obstacle, markerA);
+            BuildCrystalCave(lagoon, content, shader, obstacle);
             SpawnPlayer(prefab, scene);
             ConfigureLighting();
 
@@ -247,6 +250,8 @@ namespace Atlantis.Player.Editor
                 PlayerInventory inventory = player.AddComponent<PlayerInventory>();
                 PlayerInteractor interactor = player.AddComponent<PlayerInteractor>();
                 InventoryHud inventoryHud = player.AddComponent<InventoryHud>();
+                player.AddComponent<PlayerExploration>();
+                player.AddComponent<MapHud>();
 
                 var pivot = new GameObject("CameraPivot");
                 pivot.transform.SetParent(player.transform, false);
@@ -331,6 +336,31 @@ namespace Atlantis.Player.Editor
             finally
             {
                 Object.DestroyImmediate(player);
+            }
+        }
+
+        private static GameObject UpdateExplorationPrefab(GameObject prefab)
+        {
+            if (prefab.GetComponent<PlayerExploration>() != null && prefab.GetComponent<MapHud>() != null)
+                return prefab;
+
+            GameObject root = PrefabUtility.LoadPrefabContents(PrefabPath);
+            try
+            {
+                if (root.GetComponent<PlayerExploration>() == null)
+                    root.AddComponent<PlayerExploration>();
+                if (root.GetComponent<MapHud>() == null)
+                    root.AddComponent<MapHud>();
+
+                GameObject updated = PrefabUtility.SaveAsPrefabAsset(root, PrefabPath);
+                if (updated == null)
+                    throw new InvalidOperationException($"Could not add exploration components to {PrefabPath}.");
+
+                return updated;
+            }
+            finally
+            {
+                PrefabUtility.UnloadPrefabContents(root);
             }
         }
 
@@ -495,16 +525,7 @@ namespace Atlantis.Player.Editor
             serializedShark.FindProperty("pulseMaterial").objectReferenceValue = pulseMaterial;
             serializedShark.ApplyModifiedPropertiesWithoutUndo();
 
-            Transform cave = new GameObject("Tablet Cave").transform;
-            cave.SetParent(lagoon, false);
-            cave.localPosition = new Vector3(94f, -13f, 8f);
-            CreateBox(cave, "Cave Back", new Vector3(4f, 0f, 0f), new Vector3(1f, 6f, 7f), rock);
-            CreateBox(cave, "Cave North", new Vector3(0f, 0f, 3.5f), new Vector3(8f, 6f, 1f), rock);
-            CreateBox(cave, "Cave South", new Vector3(0f, 0f, -3.5f), new Vector3(8f, 6f, 1f), rock);
-            CreateBox(cave, "Cave Roof", new Vector3(0f, 3f, 0f), new Vector3(8f, 1f, 7f), rock);
-            CreateBox(cave, "Cave Floor", new Vector3(0f, -3f, 0f), new Vector3(8f, 1f, 7f), rock);
-            CreateSonarSignal(cave, "Tablet Mağarası", "signal.tablet_cave",
-                new Vector3(-4.5f, 0f, 0f), hidden: true);
+            BuildTabletCave(lagoon, rock);
 
             GameObject wreck = CreateBox(lagoon, "Lagoon Wreck", new Vector3(26f, -18.5f, -10f),
                 new Vector3(4f, 3f, 3f), rock);
@@ -514,6 +535,92 @@ namespace Atlantis.Player.Editor
                 new Vector3(1.5f, 7f, 7f), rock);
             CreateBox(lagoon, "Shark Route Rock", new Vector3(91f, -16f, -1f),
                 new Vector3(3f, 5f, 4f), rock);
+        }
+
+        private static void BuildCrystalCave(Transform lagoon, GameContent content, Shader shader, Material rock)
+        {
+            const string label = "Kristal Mağarası";
+            Transform cave = new GameObject(label).transform;
+            cave.SetParent(lagoon, false);
+            cave.localPosition = new Vector3(31f, -11f, -10f);
+            BuildCaveSection(cave, "Crystal Room", Vector3.zero, new Vector3(10f, 7f, 8f), rock, closedEnd: true);
+            BuildExplorationSite(cave, label, "location.crystal_cave", "journal.crystal_cave",
+                Vector3.zero, new Vector3(10f, 7f, 8f));
+
+            Material crystal = GetOrCreateMaterial("Traversal_Crystal", shader, new Color(0.62f, 0.36f, 0.95f));
+            BuildResourceNodes(cave, content, "crystal", crystal, 1, new[]
+            {
+                new Vector3(2f, 0f, -2f), new Vector3(2f, 0f, 2f)
+            });
+        }
+
+        private static void BuildTabletCave(Transform lagoon, Material rock)
+        {
+            const string label = "Tablet Mağarası";
+            const string signalId = "signal.tablet_cave";
+            Transform cave = new GameObject(label).transform;
+            cave.SetParent(lagoon, false);
+            cave.localPosition = new Vector3(94f, -13f, 8f);
+
+            Vector3 tunnelCenter = new(-6f, 0f, 0f);
+            Vector3 tunnelClearance = new(4f, 6f, 5f);
+            BuildCaveSection(cave, "Tablet Tunnel", tunnelCenter, tunnelClearance, rock);
+            BuildCaveSection(cave, "Cave", Vector3.zero, new Vector3(8f, 6f, 7f), rock, closedEnd: true);
+            BuildExplorationSite(cave, label, "location.tablet_cave", "journal.tablet_cave",
+                new Vector3(-2f, 0f, 0f), new Vector3(12f, 6f, 5f), signalId);
+            Vector3 entrance = tunnelCenter - Vector3.right * (tunnelClearance.x * 0.5f);
+            CreateSonarSignal(cave, label, signalId, entrance, hidden: true);
+
+            Material tabletMaterial = GetOrCreateMaterial("Traversal_Tablet", rock.shader, new Color(0.77f, 0.52f, 0.24f));
+            GameObject tablet = CreateBox(cave, "First Tablet", new Vector3(2.5f, 0.7f, 0f),
+                new Vector3(0.3f, 0.9f, 0.7f), tabletMaterial);
+            tablet.GetComponent<BoxCollider>().isTrigger = true;
+            using var pickup = new SerializedObject(tablet.AddComponent<TabletPickup>());
+            pickup.FindProperty("findingId").stringValue = "finding.first_tablet";
+            pickup.FindProperty("displayName").stringValue = "Yol gözcüsünün tableti";
+            pickup.FindProperty("journalEntryId").stringValue = "journal.first_tablet";
+            pickup.FindProperty("requiredSignalId").stringValue = signalId;
+            pickup.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        // Sections are open on the west side. A tunnel can also open into a room to the east.
+        private static void BuildCaveSection(Transform parent, string label, Vector3 center, Vector3 clearance,
+            Material rock, bool closedEnd = false)
+        {
+            const float thickness = 0.5f;
+            float wall = (clearance.z + thickness) * 0.5f;
+            float slab = (clearance.y + thickness) * 0.5f;
+            Vector3 side = new(clearance.x, clearance.y, thickness);
+            Vector3 horizontal = new(clearance.x, thickness, clearance.z + 2f * thickness);
+            CreateBox(parent, label + " North", center + Vector3.forward * wall, side, rock);
+            CreateBox(parent, label + " South", center + Vector3.back * wall, side, rock);
+            CreateBox(parent, label + " Roof", center + Vector3.up * slab, horizontal, rock);
+            CreateBox(parent, label + " Floor", center + Vector3.down * slab, horizontal, rock);
+            if (closedEnd)
+                CreateBox(parent, label + " Back", center + Vector3.right * ((clearance.x + thickness) * 0.5f),
+                    new Vector3(thickness, clearance.y, clearance.z + 2f * thickness), rock);
+        }
+
+        private static void BuildExplorationSite(Transform parent, string label, string locationId, string journalEntryId,
+            Vector3 center, Vector3 size, string signalId = "")
+        {
+            var volume = new GameObject("Exploration Site");
+            volume.transform.SetParent(parent, false);
+            volume.transform.localPosition = center;
+            ExplorationSite site = volume.AddComponent<ExplorationSite>();
+            BoxCollider trigger = volume.GetComponent<BoxCollider>();
+            trigger.size = size;
+            trigger.isTrigger = true;
+            Rigidbody body = volume.GetComponent<Rigidbody>();
+            body.isKinematic = true;
+            body.useGravity = false;
+
+            using var serializedSite = new SerializedObject(site);
+            serializedSite.FindProperty("locationId").stringValue = locationId;
+            serializedSite.FindProperty("displayName").stringValue = label;
+            serializedSite.FindProperty("journalEntryId").stringValue = journalEntryId;
+            serializedSite.FindProperty("signalId").stringValue = signalId;
+            serializedSite.ApplyModifiedPropertiesWithoutUndo();
         }
 
         private static void CreateSonarSignal(Transform parent, string label, string id, Vector3 position, bool hidden)
@@ -565,7 +672,8 @@ namespace Atlantis.Player.Editor
             }
         }
 
-        private static void BuildRefillStation(string name, Vector3 position, Material material, Transform parent = null)
+        private static void BuildRefillStation(string name, Vector3 position, Material material,
+            Transform parent = null, bool isCamp = false)
         {
             var station = new GameObject(name);
             station.transform.SetParent(parent, false);
@@ -587,6 +695,7 @@ namespace Atlantis.Player.Editor
             RefillZone zone = station.AddComponent<RefillZone>();
             using var serializedZone = new SerializedObject(zone);
             serializedZone.FindProperty("respawnPoint").objectReferenceValue = respawnPoint;
+            serializedZone.FindProperty("isCamp").boolValue = isCamp;
             serializedZone.ApplyModifiedPropertiesWithoutUndo();
         }
 
@@ -601,8 +710,6 @@ namespace Atlantis.Player.Editor
 
             Material scrap = GetOrCreateMaterial("Traversal_Scrap", shader, new Color(0.70f, 0.34f, 0.18f));
             Material fiber = GetOrCreateMaterial("Traversal_Fiber", shader, new Color(0.28f, 0.75f, 0.34f));
-            Material crystal = GetOrCreateMaterial("Traversal_Crystal", shader, new Color(0.62f, 0.36f, 0.95f));
-
             BuildResourceNodes(parent, content, "scrap", scrap, 0, new[]
             {
                 new Vector3(-3f, -11f, -12f), new Vector3(-7f, -12f, -8f), new Vector3(-12f, -15f, -4f),
@@ -612,11 +719,6 @@ namespace Atlantis.Player.Editor
             {
                 new Vector3(-4f, -14f, -8f), new Vector3(-11f, -17f, 3f), new Vector3(13f, -11f, 6f)
             });
-            BuildResourceNodes(parent, content, "crystal", crystal, 1, new[]
-            {
-                new Vector3(12f, -18f, -9f), new Vector3(10f, -24f, -10f)
-            });
-
             ItemDefinition plan = content.FindItem("plan.depth_module_1");
             if (plan == null)
                 throw new InvalidOperationException("GameContent is missing plan.depth_module_1.");

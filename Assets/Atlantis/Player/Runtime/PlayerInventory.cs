@@ -14,6 +14,7 @@ namespace Atlantis.Player
 
         private PlayerVitals vitals;
 
+        public GameContent Content => content;
         public InventoryState State { get; private set; }
         public event Action Changed;
         public string LastMessage { get; private set; }

@@ -114,6 +114,21 @@ namespace Atlantis.Tests.EditMode
         }
 
         [Test]
+        public void JournalEntriesHaveUniqueIdsAndNonBlankTitlesAndText()
+        {
+            Assert.That(content.journalEntries, Is.Not.Empty);
+            var ids = new HashSet<string>(content.items.Select(item => item.id).Concat(content.recipes.Select(recipe => recipe.id)));
+            foreach (JournalEntry entry in content.journalEntries)
+            {
+                Assert.That(entry, Is.Not.Null);
+                Assert.That(string.IsNullOrWhiteSpace(entry.id), Is.False);
+                Assert.That(ids.Add(entry.id), Is.True, entry.id);
+                Assert.That(string.IsNullOrWhiteSpace(entry.title), Is.False, entry.id);
+                Assert.That(string.IsNullOrWhiteSpace(entry.text), Is.False, entry.id);
+            }
+        }
+
+        [Test]
         public void RecipesReferenceDefinedOutputResourcesAndPlans()
         {
             foreach (RecipeDefinition recipe in content.recipes)

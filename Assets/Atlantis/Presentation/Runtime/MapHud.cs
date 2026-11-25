@@ -1,0 +1,343 @@
+using System.Collections.Generic;
+using Atlantis.Core;
+using Atlantis.Creatures;
+using Atlantis.Player;
+using UnityEngine;
+
+namespace Atlantis.Presentation
+{
+    [RequireComponent(typeof(PlayerExploration), typeof(PlayerInputReader))]
+    public sealed class MapHud : MonoBehaviour
+    {
+        private const int Columns = 9;
+        private const int Rows = 7;
+        private const int PixelsPerCell = 8;
+        private const string ControlsLabel = "Harita  [M / View] Kapat    [F / ↑] Kişisel işaret    [Page Up/Down / ← →] Derinlik";
+        private const string LegendLabel = "↑ Kuzey   + İkmal   ● Mağara   ◇ Sonar   1–5 Kişisel işaret";
+
+        private readonly Dictionary<RefillZone, string> refillLabels = new();
+        private readonly Dictionary<ExplorationSite, string> caveLabels = new();
+        private readonly Dictionary<ExplorationSite, string> siteSignalLabels = new();
+        private readonly Dictionary<SonarSignal, string> sonarLabels = new();
+        private readonly string[] markerLabels = new string[MapState.MarkerLimit];
+
+        private PlayerExploration exploration;
+        private PlayerInputReader input;
+        private PlayerInventory inventory;
+        private ExplorationSite[] sites;
+        private RefillZone[] stations;
+        private MantaCreature[] mantas;
+        private string ownerId;
+        private Texture2D grid;
+        private MapState drawnMap;
+        private VisitedCell drawnOrigin;
+        private int drawnRevision;
+        private int? selectedLayer;
+        private int labeledLayer = -1;
+        private int labeledPlayerLayer = -1;
+        private string depthLabel;
+        private TabletPickup[] tablets;
+        private int labeledCaves = -1;
+        private int labeledTablets = -1;
+        private string progressLabel;
+        private Vector2 journalScroll;
+        private GUIStyle wrapped;
+
+        public bool IsOpen => input != null && input.IsMapOpen;
+        public int DisplayedDepthLayer => selectedLayer ?? exploration.CurrentCell?.depthLayer ?? 0;
+
+        public string SiteLabel(ExplorationSite site, SharkCreature shark, double now)
+        {
+            if (exploration.Discovery.HasLocation(site.LocationId))
+                return site.DisplayName;
+            if (!IsSignalVisible(site.SignalId, shark, now))
+                return null;
+
+            if (!siteSignalLabels.TryGetValue(site, out string label))
+                siteSignalLabels.Add(site, label = $"Sinyal: {site.DisplayName}");
+            return label;
+        }
+
+        public bool IsSignalVisible(string signalId, SharkCreature shark, double now) =>
+            shark != null && shark.HasSonar && exploration.Discovery.HasSignal(signalId) && shark.Sonar.IsVisible(signalId, now);
+
+        public bool IsRefillPinRevealed(RefillZone zone) =>
+            TryGetRefillPin(zone, out _, out _);
+
+        private bool TryGetRefillPin(RefillZone zone, out Vector3 world, out VisitedCell cell)
+        {
+            world = zone.RespawnPoint.position;
+            return exploration.Map.TryGetCell(exploration.RegionId, world.x, world.y - exploration.SurfaceY, world.z, out cell) &&
+                (zone.IsCamp || exploration.Map.HasVisited(cell));
+        }
+
+        private void Awake()
+        {
+            exploration = GetComponent<PlayerExploration>();
+            input = GetComponent<PlayerInputReader>();
+            inventory = GetComponent<PlayerInventory>();
+            ownerId = inventory.GetInstanceID().ToString();
+            for (int i = 0; i < markerLabels.Length; i++)
+                markerLabels[i] = (i + 1).ToString();
+        }
+
+        private void OnEnable() => input.MapLayerStepPressed += ChangeDepthLayer;
+        private void OnDisable() => input.MapLayerStepPressed -= ChangeDepthLayer;
+
+        private void ChangeDepthLayer(int step)
+        {
+            int layer = DisplayedDepthLayer;
+            if ((step < 0 && layer > 0) || (step > 0 && layer < int.MaxValue))
+                selectedLayer = layer + step;
+        }
+
+        private void LateUpdate()
+        {
+            if (!IsOpen)
+            {
+                selectedLayer = null;
+                journalScroll = Vector2.zero;
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (grid != null)
+                Destroy(grid);
+        }
+
+        private void OnGUI()
+        {
+            if (!IsOpen || exploration.CurrentCell is not VisitedCell playerCell)
+                return;
+
+            sites ??= FindObjectsByType<ExplorationSite>(FindObjectsSortMode.None);
+            stations ??= FindObjectsByType<RefillZone>(FindObjectsSortMode.None);
+            mantas ??= FindObjectsByType<MantaCreature>(FindObjectsSortMode.None);
+            tablets ??= FindObjectsByType<TabletPickup>(FindObjectsSortMode.None);
+            wrapped ??= new GUIStyle(GUI.skin.label) { wordWrap = true };
+            float width = Mathf.Min(Screen.width - 24f, 1140f);
+            float height = Mathf.Min(Screen.height - 24f, 680f);
+            Rect panel = new((Screen.width - width) * 0.5f, (Screen.height - height) * 0.5f, width, height);
+            float journalWidth = width * 0.34f;
+            int previousDepth = GUI.depth;
+            GUI.depth = -10;
+            GUI.Box(panel, GUIContent.none);
+
+            GUI.Label(new Rect(panel.x + 12f, panel.y + 8f, width - 24f, 24f), ControlsLabel);
+            Rect footer = new(panel.x + 12f, panel.yMax - 32f, width - 24f, 24f);
+            string message = Time.unscaledTime - inventory.LastMessageTime < 3f ? inventory.LastMessage : "";
+            GUI.Label(footer, message ?? "");
+
+            SharkCreature shark = SharkCreature.FindOwnedBy(inventory);
+            double now = Time.timeAsDouble;
+            Rect mapArea = new(panel.x + 12f, panel.y + 38f, width - journalWidth - 24f, height - 76f);
+            DrawMap(mapArea, playerCell, shark, now);
+            DrawJournal(new Rect(mapArea.xMax + 8f, mapArea.y, journalWidth - 8f, mapArea.height), shark, now);
+            GUI.depth = previousDepth;
+        }
+
+        private void DrawMap(Rect area, VisitedCell playerCell, SharkCreature shark, double now)
+        {
+            if (GUI.Button(new Rect(area.x, area.y, 26f, 22f), "−"))
+                ChangeDepthLayer(-1);
+            if (GUI.Button(new Rect(area.x + 30f, area.y, 26f, 22f), "+"))
+                ChangeDepthLayer(1);
+            if (GUI.Button(new Rect(area.x + 60f, area.y, 68f, 22f), "Oyuncu"))
+                selectedLayer = null;
+
+            int layer = DisplayedDepthLayer;
+            if (labeledLayer != layer || labeledPlayerLayer != playerCell.depthLayer)
+            {
+                labeledLayer = layer;
+                labeledPlayerLayer = playerCell.depthLayer;
+                depthLabel = $"Derinlik {LayerRange(layer)} · Oyuncu {LayerRange(playerCell.depthLayer)}";
+            }
+            GUI.Label(new Rect(area.x + 134f, area.y, area.width - 134f, 22f), depthLabel);
+
+            if (Event.current.type != EventType.Repaint)
+                return;
+
+            float tile = Mathf.Min(area.width / Columns, (area.height - 52f) / Rows);
+            if (tile <= 0f)
+                return;
+
+            VisitedCell origin = playerCell;
+            origin.x -= Columns / 2;
+            origin.z -= Rows / 2;
+            origin.depthLayer = layer;
+            RebuildGrid(origin);
+
+            Rect mapRect = new(area.x, area.y + 28f, tile * Columns, tile * Rows);
+            GUI.BeginGroup(mapRect);
+            GUI.DrawTexture(new Rect(0f, 0f, mapRect.width, mapRect.height), grid);
+            DrawPoints(origin, tile, shark, now);
+
+            float heading = transform.eulerAngles.y;
+            Vector2 player = Project(transform.position.x, transform.position.z, origin, tile);
+            Matrix4x4 previousMatrix = GUI.matrix;
+            GUIUtility.RotateAroundPivot(heading, player);
+            DrawPin(player, "▲", layer == playerCell.depthLayer ? Color.cyan : Color.gray);
+            GUI.matrix = previousMatrix;
+            GUI.EndGroup();
+            GUI.Label(new Rect(area.x, mapRect.yMax + 2f, area.width, 24f), LegendLabel);
+        }
+
+        private string LayerRange(int layer)
+        {
+            double depth = layer * (double)exploration.Map.DepthLayerSize;
+            return $"{depth:0}–{depth + exploration.Map.DepthLayerSize:0} m";
+        }
+
+        private void RebuildGrid(VisitedCell origin)
+        {
+            MapState map = exploration.Map;
+            if (grid != null && drawnMap == map && drawnOrigin.Equals(origin) && drawnRevision == map.Revision)
+                return;
+
+            grid ??= new Texture2D(Columns * PixelsPerCell, Rows * PixelsPerCell, TextureFormat.RGBA32, false)
+            {
+                filterMode = FilterMode.Point
+            };
+            Color32 fog = new(14, 29, 39, 255);
+            Color32 revealed = new(32, 94, 101, 255);
+            Color32 border = new(57, 77, 84, 255);
+            VisitedCell cell = origin;
+            for (int row = 0; row < Rows; row++)
+            for (int column = 0; column < Columns; column++)
+            {
+                cell.x = origin.x + column;
+                cell.z = origin.z + row;
+                Color32 fill = map.HasVisited(cell) ? revealed : fog;
+                for (int y = 0; y < PixelsPerCell; y++)
+                for (int x = 0; x < PixelsPerCell; x++)
+                    grid.SetPixel(column * PixelsPerCell + x, row * PixelsPerCell + y, x == 0 || y == 0 ? border : fill);
+            }
+
+            grid.Apply();
+            drawnMap = map;
+            drawnOrigin = origin;
+            drawnRevision = map.Revision;
+        }
+
+        private void DrawPoints(VisitedCell origin, float tile, SharkCreature shark, double now)
+        {
+            foreach (RefillZone station in stations)
+            {
+                if (station == null || !TryGetRefillPin(station, out Vector3 world, out VisitedCell cell) ||
+                    cell.depthLayer != origin.depthLayer)
+                    continue;
+                if (!refillLabels.TryGetValue(station, out string label))
+                    refillLabels.Add(station, label = "+ " + station.name);
+                DrawPin(Project(world.x, world.z, origin, tile), label, Color.green);
+            }
+
+            foreach (ExplorationSite site in sites)
+            {
+                if (site == null || !exploration.Discovery.HasLocation(site.LocationId))
+                    continue;
+                if (!caveLabels.TryGetValue(site, out string label))
+                    caveLabels.Add(site, label = "● " + site.DisplayName);
+                DrawWorldPin(site.transform.parent.position, label, Color.white, origin, tile);
+            }
+
+            if (shark != null)
+            {
+                foreach (SonarSignal signal in shark.RevealedSignals)
+                {
+                    if (signal == null || !signal.isActiveAndEnabled || !IsSignalVisible(signal.signalId, shark, now) ||
+                        IsDiscoveredSiteSignal(signal.signalId))
+                        continue;
+                    if (!sonarLabels.TryGetValue(signal, out string label))
+                        sonarLabels.Add(signal, label = "◇ Sinyal: " + signal.displayName);
+                    DrawWorldPin(signal.transform.position, label, Color.yellow, origin, tile);
+                }
+            }
+
+            for (int i = 0; i < exploration.Map.Markers.Count; i++)
+            {
+                MapMarker marker = exploration.Map.Markers[i];
+                if (marker.regionId == origin.regionId)
+                {
+                    Vector3 position = new(marker.x, marker.y + exploration.SurfaceY, marker.z);
+                    DrawWorldPin(position, markerLabels[i], new Color(1f, 0.7f, 0.3f), origin, tile);
+                }
+            }
+        }
+
+        private bool IsDiscoveredSiteSignal(string signalId)
+        {
+            foreach (ExplorationSite site in sites)
+                if (site != null && site.SignalId == signalId && exploration.Discovery.HasLocation(site.LocationId))
+                    return true;
+            return false;
+        }
+
+        private void DrawWorldPin(Vector3 world, string label, Color color, VisitedCell origin, float tile)
+        {
+            if (exploration.Map.TryGetCell(origin.regionId, world.x, world.y - exploration.SurfaceY, world.z, out var cell) &&
+                cell.depthLayer == origin.depthLayer)
+                DrawPin(Project(world.x, world.z, origin, tile), label, color);
+        }
+
+        private static Vector2 Project(float x, float z, VisitedCell origin, float tile) =>
+            new((x / MapState.CellSize - origin.x) * tile, (Rows - (z / MapState.CellSize - origin.z)) * tile);
+
+        private static void DrawPin(Vector2 point, string label, Color color)
+        {
+            Color previousColor = GUI.contentColor;
+            GUI.contentColor = color;
+            GUI.Label(new Rect(point.x - 5f, point.y - 10f, 190f, 20f), label);
+            GUI.contentColor = previousColor;
+        }
+
+        private void DrawJournal(Rect area, SharkCreature shark, double now)
+        {
+            int caves = exploration.DiscoveredCaves;
+            int collected = exploration.CollectedTablets;
+            if (labeledCaves != caves || labeledTablets != collected)
+            {
+                labeledCaves = caves;
+                labeledTablets = collected;
+                progressLabel = $"Mağaralar {caves}/{sites.Length}   Tabletler {collected}/{tablets.Length}";
+            }
+
+            GUILayout.BeginArea(area, GUI.skin.box);
+            GUILayout.Label("Keşif günlüğü");
+            GUILayout.Label(progressLabel, wrapped);
+            journalScroll = GUILayout.BeginScrollView(journalScroll);
+            foreach (ExplorationSite site in sites)
+            {
+                if (site != null && !exploration.Discovery.HasLocation(site.LocationId) && SiteLabel(site, shark, now) is string label)
+                    GUILayout.Label(label, wrapped);
+            }
+
+            foreach (string id in exploration.Discovery.JournalEntries)
+                DrawEntry(id);
+
+            foreach (MantaCreature manta in mantas)
+            {
+                if (manta == null || manta.State?.OwnerId != ownerId)
+                    continue;
+                DrawEntry("journal.manta");
+                break;
+            }
+            if (shark != null)
+                DrawEntry("journal.shark");
+
+            GUILayout.EndScrollView();
+            GUILayout.EndArea();
+        }
+
+        private void DrawEntry(string id)
+        {
+            JournalEntry entry = inventory.Content?.FindJournalEntry(id);
+            if (entry == null)
+                return;
+
+            GUILayout.Label(entry.title, wrapped);
+            GUILayout.Label(entry.text, wrapped);
+            GUILayout.Space(8f);
+        }
+    }
+}

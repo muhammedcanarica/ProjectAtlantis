@@ -12,13 +12,24 @@ namespace Atlantis.Presentation
         [SerializeField] private PlayerInventory inventory;
         [SerializeField] private PlayerInteractor interactor;
 
+        private PlayerInputReader input;
+        private PlayerVitals vitals;
         private GUIStyle label;
         private GUIStyle prompt;
+
+        private void Awake()
+        {
+            if (inventory != null)
+            {
+                input = inventory.GetComponent<PlayerInputReader>();
+                vitals = inventory.GetComponent<PlayerVitals>();
+            }
+        }
 
         private void OnGUI()
         {
             InventoryState state = inventory != null ? inventory.State : null;
-            if (state == null)
+            if (state == null || (input != null && input.IsMapOpen))
                 return;
 
             float scale = Mathf.Max(0.6f, Screen.height / 1080f);
@@ -88,16 +99,25 @@ namespace Atlantis.Presentation
             }
         }
 
+        public static (float Bearing, float Distance, float Depth) MeasureSignal(Transform view, Vector3 world, float surfaceY)
+        {
+            Vector3 offset = world - view.position;
+            Vector3 forward = Vector3.Cross(view.right, Vector3.up);
+            float bearing = Vector3.SignedAngle(forward, Vector3.ProjectOnPlane(offset, Vector3.up), Vector3.up);
+            return (bearing, offset.magnitude, Mathf.Max(0f, surfaceY - world.y));
+        }
+
         private void DrawSonarSignals(SharkCreature shark, Camera camera, float scale, float margin)
         {
             if (camera == null || Event.current.type != EventType.Repaint)
                 return;
 
-            float width = Mathf.Min(230f * scale, Screen.width - 2f * margin);
-            float height = 32f * scale;
+            float width = Mathf.Min(530f * scale, Screen.width - 2f * margin);
+            float height = 46f * scale;
             Vector2 center = new(Screen.width * 0.5f, Screen.height * 0.5f);
             Vector2 bounds = center - new Vector2(width * 0.5f + margin, height * 0.5f + margin);
             double now = Time.timeAsDouble;
+            float surfaceY = vitals != null ? vitals.Vitals?.Settings.waterSurfaceY ?? 0f : 0f;
             foreach (SonarSignal signal in shark.RevealedSignals)
             {
                 if (signal == null || !signal.isActiveAndEnabled || !shark.Sonar.IsVisible(signal.signalId, now))
@@ -123,10 +143,10 @@ namespace Atlantis.Presentation
                     offset /= Mathf.Max(horizontal, vertical);
                 }
 
-                float distance = Vector3.Distance(camera.transform.position, world);
+                var (bearing, distance, depth) = MeasureSignal(camera.transform, world, surfaceY);
                 Vector2 position = center + offset;
                 GUI.Box(new Rect(position.x - width * 0.5f, position.y - height * 0.5f, width, height),
-                    $"{icon} {signal.displayName}  {distance:0} m", prompt);
+                    $"{icon} {signal.displayName} · Yön {bearing:+0;-0;0}° · {distance:0} m · Derinlik {depth:0} m", prompt);
             }
         }
     }

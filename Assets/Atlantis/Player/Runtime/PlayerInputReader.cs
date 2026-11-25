@@ -24,10 +24,22 @@ namespace Atlantis.Player
         private InputAction interact;
         private InputAction command;
         private InputAction sonar;
+        private InputAction mapAction;
+        private InputAction markAction;
+        private InputAction shallowerMapLayer;
+        private InputAction deeperMapLayer;
+        private PlayerExploration exploration;
+        private PlayerVitals mapVitals;
+        private bool mapPausedSwimming;
+        private CursorLockMode previousCursorLock;
+        private bool previousCursorVisibility;
         private int menuClosedFrame = -1;
+
+        public bool IsMapOpen { get; private set; }
 
         public event Action CommandPressed;
         public event Action SonarPressed;
+        public event Action<int> MapLayerStepPressed;
 
         public void ResumeAfterMenu()
         {
@@ -60,6 +72,7 @@ namespace Atlantis.Player
             if (gameplay == null)
                 return;
 
+            CloseMap();
             gameplay.Disable();
             if (swim != null)
             {
@@ -78,6 +91,32 @@ namespace Atlantis.Player
         {
             if (Time.frameCount == menuClosedFrame)
                 return;
+
+            if (mapAction?.WasPressedThisFrame() == true && TryGetComponent(out exploration))
+            {
+                if (IsMapOpen)
+                    CloseMap();
+                else
+                    OpenMap();
+                return;
+            }
+
+            if (IsMapOpen)
+            {
+                if (releaseCursor.WasPressedThisFrame())
+                    CloseMap();
+                else
+                {
+                    if (markAction?.WasPressedThisFrame() == true)
+                        exploration.PlaceMarker();
+
+                    int step = (deeperMapLayer?.WasPressedThisFrame() == true ? 1 : 0) -
+                        (shallowerMapLayer?.WasPressedThisFrame() == true ? 1 : 0);
+                    if (step != 0)
+                        MapLayerStepPressed?.Invoke(step);
+                }
+                return;
+            }
 
             if (releaseCursor.WasPressedThisFrame())
                 SetCursorLocked(false);
@@ -119,6 +158,10 @@ namespace Atlantis.Player
             interact = map.FindAction("Interact");
             command = map.FindAction("Command");
             sonar = map.FindAction("Sonar");
+            mapAction = map.FindAction("Map");
+            markAction = map.FindAction("Mark");
+            shallowerMapLayer = map.FindAction("ShallowerMapLayer");
+            deeperMapLayer = map.FindAction("DeeperMapLayer");
             if (move == null || lookDelta == null || ascend == null || descend == null ||
                 sprint == null || releaseCursor == null || lockCursor == null)
             {
@@ -130,6 +173,44 @@ namespace Atlantis.Player
 
             gameplay = map;
             return true;
+        }
+
+        private void OpenMap()
+        {
+            if (!exploration.isActiveAndEnabled)
+                return;
+
+            IsMapOpen = true;
+            mapPausedSwimming = swim.enabled;
+            previousCursorLock = Cursor.lockState;
+            previousCursorVisibility = Cursor.visible;
+            if (mapPausedSwimming)
+                swim.enabled = false;
+            swim.MoveInput = Vector2.zero;
+            swim.VerticalInput = 0f;
+            swim.SprintInput = false;
+            look.LookInput = Vector2.zero;
+            SetCursorLocked(false);
+
+            if (TryGetComponent(out mapVitals))
+                mapVitals.Died += CloseMap;
+        }
+
+        private void CloseMap()
+        {
+            if (!IsMapOpen)
+                return;
+
+            IsMapOpen = false;
+            if (mapVitals != null)
+                mapVitals.Died -= CloseMap;
+            // A mounted diver's swim controller is restored by the mount.
+            if (mapPausedSwimming && swim != null)
+                swim.enabled = true;
+            mapPausedSwimming = false;
+            Cursor.lockState = previousCursorLock;
+            Cursor.visible = previousCursorVisibility;
+            menuClosedFrame = Time.frameCount;
         }
 
         private static void SetCursorLocked(bool locked)

@@ -26,3 +26,19 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 3ffa77d9e0bb08f43a2a5a01efdc0cab, type: 2}
   - {fileID: 11400000, guid: b0a291fd3e8395748a606137c5042e90, type: 2}
   - {fileID: 11400000, guid: 8f4f090f3623b7a4294c28d13e774d9a, type: 2}
+  journalEntries:
+  - id: journal.crystal_cave
+    title: Kristal Mağarası
+    text: Lagünün batı ucundaki geniş girişe vatozla yaklaşılabilir. İçerideki kristalleri başlangıç aletiyle çıkarabilirsin. Temel köpek balığı sonarı için iki kristal gerekir.
+  - id: journal.tablet_cave
+    title: Tablet Mağarası
+    text: Lagün ikmal noktasından doğuya yüz. Köpek balığı sonarı batıya bakan girişi gösterir. Kısa tünelin sonundaki odada bir tablet var.
+  - id: journal.first_tablet
+    title: Yol gözcüsünün tableti
+    text: Atlantis'in eski bir yol gözcüsüne ait seyir tabletinde halka biçimli bir şehir ve bir akıntı işareti var. Pelagos ekibinin defterindeki simge buna benziyor. Tablet tek başına koordinat vermiyor.
+  - id: journal.manta
+    title: Vatoz
+    text: Parazitlerini temizleyerek bağ kurduğun vatoza eyer takabilir ve onunla yüzebilirsin.
+  - id: journal.shark
+    title: Köpek balığı
+    text: Bağ kurduğun köpek balığı temel sonar takıldığında yakındaki sinyalleri tespit edebilir.

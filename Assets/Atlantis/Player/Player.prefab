@@ -18,6 +18,8 @@ GameObject:
   - component: {fileID: 6689566759889127942}
   - component: {fileID: 4599991442329859446}
   - component: {fileID: 4413079997694846651}
+  - component: {fileID: 2834983373975849639}
+  - component: {fileID: 3506620767052813537}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -184,6 +186,31 @@ MonoBehaviour:
   m_EditorClassIdentifier: Atlantis.Presentation::Atlantis.Presentation.InventoryHud
   inventory: {fileID: 6689566759889127942}
   interactor: {fileID: 4599991442329859446}
+--- !u!114 &2834983373975849639
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 941295606674783711}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: be542561a5f35034a99d39c4e82f8921, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.PlayerExploration
+  regionId: region.coral_gardens
+--- !u!114 &3506620767052813537
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 941295606674783711}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b58c7f2c8c313814382b3a773d6d08ad, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Atlantis.Presentation::Atlantis.Presentation.MapHud
 --- !u!1 &2786960034189353508
 GameObject:
   m_ObjectHideFlags: 0

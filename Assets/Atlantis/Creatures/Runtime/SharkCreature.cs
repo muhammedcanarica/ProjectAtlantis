@@ -718,12 +718,14 @@ namespace Atlantis.Creatures
             Vector3 center = transform.position;
             float radiusSquared = sonarItem.sonarRadius * sonarItem.sonarRadius;
             revealedSignals.RemoveAll(signal => signal == null || !Sonar.IsVisible(signal.signalId, now));
+            PlayerExploration exploration = owner != null ? owner.GetComponent<PlayerExploration>() : null;
             foreach (SonarSignal signal in FindObjectsByType<SonarSignal>(FindObjectsSortMode.None))
             {
                 if (!signal.isActiveAndEnabled || string.IsNullOrWhiteSpace(signal.signalId) ||
                     (signal.transform.position - center).sqrMagnitude > radiusSquared)
                     continue;
                 Sonar.Reveal(signal.signalId, now);
+                exploration?.MarkSignal(signal.signalId);
                 if (!revealedSignals.Contains(signal))
                     revealedSignals.Add(signal);
             }
