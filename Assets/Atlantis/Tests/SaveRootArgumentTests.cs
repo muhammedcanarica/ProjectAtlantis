@@ -159,6 +159,10 @@ namespace Atlantis.Tests.EditMode
                 MethodInfo resolve = typeof(SaveManager).GetMethod("ResolveSaveRoot", BindingFlags.NonPublic | BindingFlags.Static);
                 var args = new[] { "-atlantisSaveRoot", requested };
                 Assert.That(resolve.Invoke(null, new object[] { args, live, WorldId, SaveManager.TestSaveRoot }), Is.Null);
+                // Without the argument the Editor test root must pass the same isolation check.
+                Assert.That(resolve.Invoke(null, new object[] { Array.Empty<string>(), live, WorldId, SaveManager.TestSaveRoot }), Is.Null);
+                string isolated = Path.Combine(testDirectory, "editor-isolated");
+                Assert.That(resolve.Invoke(null, new object[] { Array.Empty<string>(), live, WorldId, isolated }), Is.EqualTo(isolated));
             }
             finally
             {

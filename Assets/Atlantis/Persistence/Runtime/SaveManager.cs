@@ -67,7 +67,12 @@ namespace Atlantis.Persistence
 
             int index = Array.IndexOf(args, SaveRootArgument);
             if (index < 0)
-                return Array.IndexOf(args, FpsProbeArgument) >= 0 ? null : testRoot ?? defaultRoot;
+            {
+                // An Editor test root is validated exactly like an explicit override.
+                if (testRoot != null)
+                    return ResolveSaveRoot(new[] { SaveRootArgument, testRoot }, defaultRoot, worldId, null);
+                return Array.IndexOf(args, FpsProbeArgument) >= 0 ? null : defaultRoot;
+            }
             if (index + 1 >= args.Length || Array.LastIndexOf(args, SaveRootArgument) != index)
                 return null;
 
