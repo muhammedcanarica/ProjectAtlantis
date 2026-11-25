@@ -1,10 +1,59 @@
 using Atlantis.Presentation;
 using NUnit.Framework;
+using UnityEngine;
 
 namespace Atlantis.Tests.EditMode
 {
     public sealed class FrameRateProbeTests
     {
+        [Test]
+        public void ParsesPositionAndViewAnglesUsingInvariantCulture()
+        {
+            var previous = System.Globalization.CultureInfo.CurrentCulture;
+            try
+            {
+                System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("tr-TR");
+                Assert.That(FrameRateProbe.TryParsePose(new[] { "game", "-atlantisFpsAt", "12.5,-8.25,60,180,-20.5" },
+                    out var position, out var angles), Is.True);
+                Assert.That(position, Is.EqualTo(new UnityEngine.Vector3(12.5f, -8.25f, 60f)));
+                Assert.That(angles, Is.EqualTo(new UnityEngine.Vector2(180f, -20.5f)));
+            }
+            finally
+            {
+                System.Globalization.CultureInfo.CurrentCulture = previous;
+            }
+        }
+
+        [TestCase("")]
+        [TestCase("1,2,3,4")]
+        [TestCase("1,2,3,4,5,6")]
+        [TestCase("1,NaN,3,4,5")]
+        [TestCase("1,2,Infinity,4,5")]
+        public void RejectsMalformedOrNonFinitePose(string pose)
+        {
+            Assert.That(FrameRateProbe.TryParsePose(new[] { "-atlantisFpsAt", pose }, out _, out _), Is.False);
+            Assert.That(FrameRateProbe.TryParsePose(new[] { "-atlantisFpsAt" }, out _, out _), Is.False);
+            Assert.That(FrameRateProbe.TryParsePose(System.Array.Empty<string>(), out _, out _), Is.False);
+        }
+
+        [Test]
+        public void RejectsDuplicatePoseArguments()
+        {
+            Assert.That(FrameRateProbe.TryParsePose(new[] { "-atlantisFpsAt", "0,0,0,0,0",
+                "-atlantisFpsAt", "1,1,1,1,1" }, out _, out _), Is.False);
+        }
+
+        [Test]
+        public void MovingOrRotatingTheCameraInvalidatesAStationaryProbe()
+        {
+            Vector3 start = new(48f, -4.3f, 110f);
+            Quaternion facing = Quaternion.Euler(6f, 67f, 0f);
+            Assert.That(FrameRateProbe.IsStationary(start, facing, start, facing), Is.True);
+            Assert.That(FrameRateProbe.IsStationary(start, facing, start + Vector3.right * 0.005f, facing), Is.True);
+            Assert.That(FrameRateProbe.IsStationary(start, facing, start + Vector3.right * 0.02f, facing), Is.False);
+            Assert.That(FrameRateProbe.IsStationary(start, facing, start, Quaternion.Euler(6f, 68f, 0f)), Is.False);
+        }
+
         [Test]
         public void ParsesOnlyAPositiveBoundedDuration()
         {

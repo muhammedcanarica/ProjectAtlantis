@@ -100,8 +100,8 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(InScene<UnderwaterAtmosphere>().Single().isActiveAndEnabled, Is.True);
             Terrain terrain = InScene<Terrain>().Single();
             Assert.That(terrain.GetComponent<TerrainCollider>().enabled, Is.True);
-            Assert.That(terrain.terrainData.size.x, Is.EqualTo(1000f));
-            Assert.That(terrain.terrainData.size.z, Is.EqualTo(1000f));
+            Assert.That(terrain.terrainData.size.x, Is.EqualTo(2000f));
+            Assert.That(terrain.terrainData.size.z, Is.EqualTo(2000f));
             Assert.That(terrain.terrainData.terrainLayers.Length, Is.EqualTo(3));
             Assert.That(terrain.transform.position.y + terrain.SampleHeight(new Vector3(0f, 0f, 180f)),
                 Is.InRange(-155f, -145f));
@@ -192,6 +192,81 @@ namespace Atlantis.Tests.PlayMode
                 new Vector3(12f, -18.7f, 19.5f));
             CheckCreatureRoute("Manta Waypoints", manta);
             CheckCreatureRoute("Shark Waypoints", InScene<SharkCreature>().Single().GetComponent<CharacterController>());
+        }
+
+        [UnityTest]
+        public IEnumerator DistantSilhouettesDoNotBlockThePlayerCapsule()
+        {
+            yield return Load(Prototype);
+            Transform horizon = InScene<MeshRenderer>().First(renderer => renderer.transform.parent != null &&
+                renderer.transform.parent.name == "Distant Ocean Silhouettes").transform.parent;
+            Assert.That(horizon.GetComponentsInChildren<Collider>(true), Is.Empty);
+            Physics.SyncTransforms();
+            Vector3 axis = Vector3.up * (player.height * 0.5f - player.radius);
+            foreach (MeshRenderer silhouette in horizon.GetComponentsInChildren<MeshRenderer>())
+            {
+                Bounds bounds = silhouette.bounds;
+                Vector3 center = new(bounds.center.x, bounds.center.y, bounds.min.z - 1f);
+                var hits = Physics.CapsuleCastAll(center - axis, center + axis, player.radius, Vector3.forward,
+                    bounds.size.z + 2f, Physics.AllLayers, QueryTriggerInteraction.Ignore);
+                Assert.That(hits.Any(hit => hit.collider.transform.IsChildOf(horizon)), Is.False, silhouette.name);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator FpsProbeRejectsBlockedAndOutOfRangePoses()
+        {
+            yield return Load(Prototype);
+            WorldBoundary boundary = InScene<WorldBoundary>().Single();
+            var check = typeof(FrameRateProbe).GetMethod("IsSafePose", BindingFlags.Static | BindingFlags.NonPublic);
+            bool Accepts(Vector3 position) => (bool)check.Invoke(null, new object[] { boundary, vitals, player, position });
+
+            Vector3 clear = new(48f, -5f, 110f);
+            Assert.That(Accepts(clear), Is.True);
+            Assert.That(Accepts(new Vector3(0f, 2.1f, 0f)), Is.False);
+            Assert.That(Accepts(new Vector3(48f, -31f, 110f)), Is.False);
+            Assert.That(Accepts(new Vector3(114f, -5f, 0f)), Is.False);
+            Assert.That(Accepts(new Vector3(126f, -5f, 0f)), Is.False);
+            Assert.That(Accepts(new Vector3(-36f, -29f, -62f)), Is.False);
+            var blocker = new GameObject("FPS pose blocker");
+            blocker.transform.position = clear;
+            blocker.AddComponent<BoxCollider>();
+            Assert.That(Accepts(clear), Is.False);
+
+            Vector3 before = player.transform.position;
+            var probe = new GameObject("Rejected FPS Probe").AddComponent<FrameRateProbe>();
+            typeof(FrameRateProbe).GetField("arguments", PrivateInstance).SetValue(probe,
+                new[] { "-atlantisFpsAt", "0,2.1,0,0,0" });
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("FrameRateProbe.*Run invalid"));
+            yield return null;
+            Assert.That(probe.enabled, Is.False);
+            Assert.That(player.transform.position, Is.EqualTo(before));
+            Assert.That(vitals.FreezeVitals, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator PositionedFpsProbeFreezesVitalsAndInvalidatesACameraMove()
+        {
+            yield return Load(Prototype);
+            var probe = new GameObject("Moving FPS Probe").AddComponent<FrameRateProbe>();
+            typeof(FrameRateProbe).GetField("arguments", PrivateInstance).SetValue(probe,
+                new[] { "-atlantisFpsAt", "48,-5,110,67,6" });
+            typeof(FrameRateProbe).GetField("duration", PrivateInstance).SetValue(probe, 60f);
+            typeof(FrameRateProbe).GetField("frameTimes", PrivateInstance).SetValue(probe, new float[100]);
+            yield return null;
+            Assert.That(vitals.FreezeVitals, Is.True);
+            Assert.That(player.transform.position, Is.EqualTo(new Vector3(48f, -5f, 110f)));
+            Camera camera = player.GetComponentInChildren<Camera>();
+            Assert.That(camera.transform.position.y, Is.EqualTo(-4.3f).Within(0.001f));
+            float oxygen = vitals.Vitals.Oxygen;
+            yield return null;
+            Assert.That(vitals.Vitals.Oxygen, Is.EqualTo(oxygen));
+
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("FrameRateProbe.*camera moved.*Run invalid"));
+            camera.transform.position += Vector3.right;
+            yield return null;
+            Assert.That(probe.enabled, Is.False);
+            Assert.That(vitals.FreezeVitals, Is.False);
         }
 
         [UnityTest]
@@ -336,13 +411,21 @@ namespace Atlantis.Tests.PlayMode
             yield return AimAt(mount, manta);
             yield return Tap(Key.E);
             Assert.That(manta.IsMounted, Is.True);
+            Camera view = player.GetComponentInChildren<Camera>();
+            Transform surface = InScene<UnderwaterAtmosphere>().Single().transform.Find("Water Surface");
+            Assert.That(surface.GetComponent<MeshFilter>().sharedMesh.vertexCount, Is.GreaterThan(4000));
+            Assert.That(surface.position, Is.EqualTo(UnderwaterAtmosphere.SnapSurfacePosition(view.transform.position, 0f)));
             player.transform.rotation = Quaternion.identity;
             WorldBoundary boundary = InScene<WorldBoundary>().Single();
             InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+            Vector3 mountedSurfaceStart = surface.position;
             for (float departure = Time.time; !boundary.IsOutside && Time.time - departure < 3f;)
                 yield return null;
             Assert.That(boundary.IsOutside, Is.True);
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return null;
+            Assert.That(surface.position, Is.Not.EqualTo(mountedSurfaceStart));
+            Assert.That(surface.position, Is.EqualTo(UnderwaterAtmosphere.SnapSurfacePosition(view.transform.position, 0f)));
             bool menuClosedWhileMounted = false;
             Assert.That(reader.TryOpenMenu(PlayerMenu.Map, close: () => menuClosedWhileMounted = manta.IsMounted), Is.True);
             for (float started = Time.time; manta.IsMounted && Time.time - started < 3f;)
@@ -545,6 +628,9 @@ namespace Atlantis.Tests.PlayMode
 
         private void CheckRoute(string label, params Vector3[] points)
         {
+            WorldBoundary boundary = InScene<WorldBoundary>().Single();
+            foreach (Vector3 point in points)
+                Assert.That(boundary.Contains(point, boundary.WarningDistance), Is.True, $"{label} at {point}");
             float distance = 0f;
             for (int index = 1; index < points.Length; index++)
             {

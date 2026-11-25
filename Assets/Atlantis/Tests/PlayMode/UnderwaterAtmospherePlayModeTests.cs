@@ -21,6 +21,7 @@ namespace Atlantis.Tests.PlayMode
         private Light sun;
         private ParticleSystem snow;
         private UnderwaterAtmosphere atmosphere;
+        private GameObject surface;
 
         [SetUp]
         public void SetUp()
@@ -45,6 +46,8 @@ namespace Atlantis.Tests.PlayMode
             SetField("vitalsProfile", profile);
             SetField("sun", sun);
             SetField("marineSnow", snow);
+            surface = Child("Water Surface");
+            SetField("waterSurface", surface.AddComponent<MeshRenderer>());
         }
 
         [UnityTearDown]
@@ -89,6 +92,7 @@ namespace Atlantis.Tests.PlayMode
         public IEnumerator SurfaceFogBlendsWhileParticlesAndCookieWaitForHysteresis()
         {
             profile.settings.waterSurfaceY = 2f;
+            SetField("waterSurface", null);
             SetField("causticCookie", Texture2D.whiteTexture);
             view.transform.position = Vector3.up * 1.99f;
             atmosphere.gameObject.SetActive(true);
@@ -125,6 +129,38 @@ namespace Atlantis.Tests.PlayMode
             yield return null;
             Assert.That(snow.isPlaying, Is.True);
             Assert.That(sun.cookie, Is.EqualTo(Texture2D.whiteTexture));
+        }
+
+        [Test]
+        public void CrestAndTroughDriveWaterBlendAndEffectsAtAStillCamera()
+        {
+            view.transform.position = Vector3.zero;
+            SetField("causticCookie", Texture2D.whiteTexture);
+            atmosphere.gameObject.SetActive(true);
+            var update = typeof(UnderwaterAtmosphere).GetMethod("UpdateAtmosphere",
+                BindingFlags.Instance | BindingFlags.NonPublic);
+            var properties = new MaterialPropertyBlock();
+            var renderer = surface.GetComponent<Renderer>();
+
+            void AssertState(float time, bool submerged, float expectedBlend)
+            {
+                update.Invoke(atmosphere, new object[] { time });
+                renderer.GetPropertyBlock(properties);
+                Assert.That(properties.GetFloat(Shader.PropertyToID("_WaterBlend")), Is.EqualTo(expectedBlend).Within(0.0001f));
+                Assert.That(snow.gameObject.activeSelf, Is.EqualTo(submerged));
+                Assert.That(sun.cookie, Is.EqualTo(submerged ? Texture2D.whiteTexture : null));
+                Assert.That(view.transform.position, Is.EqualTo(Vector3.zero));
+            }
+
+            float BlendAt(float time) => Mathf.SmoothStep(0f, 1f,
+                0.5f + UnderwaterAtmosphere.SampleSurfaceHeight(Vector2.zero, time));
+            Assert.That(UnderwaterAtmosphere.SampleSurfaceHeight(Vector2.zero, 0.8f), Is.LessThan(-0.12f));
+            Assert.That(UnderwaterAtmosphere.SampleSurfaceHeight(Vector2.zero, 2.5f), Is.GreaterThan(0.12f));
+            AssertState(0.8f, false, BlendAt(0.8f));
+            AssertState(0f, false, 0.5f);
+            AssertState(2.5f, true, BlendAt(2.5f));
+            AssertState(0f, true, 0.5f);
+            AssertState(0.8f, false, BlendAt(0.8f));
         }
 
         [UnityTest]
@@ -185,6 +221,25 @@ namespace Atlantis.Tests.PlayMode
 
             Assert.That(RenderSettings.fogDensity, Is.GreaterThan(shallowFog));
             Assert.That(snow.transform.position, Is.EqualTo(seat.position));
+        }
+
+        [UnityTest]
+        public IEnumerator WaterSurfaceSnapsToTheCameraOnFootAndOnMount()
+        {
+            atmosphere.gameObject.SetActive(true);
+            view.transform.position = new Vector3(3.3f, -5f, -5.6f);
+            yield return null;
+            Assert.That(surface.transform.position, Is.EqualTo(new Vector3(4f, 0f, -6f)));
+            view.transform.position += new Vector3(0.3f, 0f, 0.3f);
+            yield return null;
+            Assert.That(surface.transform.position, Is.EqualTo(new Vector3(4f, 0f, -6f)));
+
+            Transform seat = Child("Mount seat").transform;
+            seat.position = new Vector3(-7.3f, -12f, 9.5f);
+            view.transform.SetParent(seat, false);
+            view.transform.localPosition = new Vector3(0.5f, 1f, 0.1f);
+            yield return null;
+            Assert.That(surface.transform.position, Is.EqualTo(new Vector3(-6f, 0f, 10f)));
         }
 
         [UnityTest]

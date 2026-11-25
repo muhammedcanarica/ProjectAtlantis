@@ -10,12 +10,27 @@ namespace Atlantis.Presentation
     [DefaultExecutionOrder(200)]
     public sealed class UnderwaterAtmosphere : MonoBehaviour
     {
+        public const float SurfaceGridStep = 2f;
+        public const float AbyssFogStartDepth = 90f;
+        private const float AbyssFogDensity = 0.12f;
+        private static readonly Vector4 WaveA = new(0.8f, 0.6f, 2f * Mathf.PI / 20f, 0.23f);
+        private static readonly Vector4 WaveB = new(-0.6f, 0.8f, 2f * Mathf.PI / 13f, 0.16f);
+        private static readonly Vector4 WaveC = new(0.96f, -0.28f, 2f * Mathf.PI / 9f, 0.12f);
+        private static readonly Vector3 WaveSpeeds = new(1.55f, 1.9f, 2.3f);
         private static readonly int BaseColor = Shader.PropertyToID("_BaseColor");
         private static readonly int SurfaceScroll = Shader.PropertyToID("_SurfaceScroll");
         private static readonly int AtmosphereFog = Shader.PropertyToID("_AtmosphereFog");
         private static readonly int AtmosphereRange = Shader.PropertyToID("_AtmosphereRange");
         private static readonly int WaterBlend = Shader.PropertyToID("_WaterBlend");
         private static readonly int SkyAirWeight = Shader.PropertyToID("_SkyAirWeight");
+        private static readonly int AirHorizon = Shader.PropertyToID("_AirHorizon");
+        private static readonly int Zenith = Shader.PropertyToID("_Zenith");
+        private static readonly int SunDirection = Shader.PropertyToID("_SunDirection");
+        private static readonly int WaveAId = Shader.PropertyToID("_WaveA");
+        private static readonly int WaveBId = Shader.PropertyToID("_WaveB");
+        private static readonly int WaveCId = Shader.PropertyToID("_WaveC");
+        private static readonly int WavePhase = Shader.PropertyToID("_WavePhase");
+        private static readonly int AbyssFog = Shader.PropertyToID("_AbyssFog");
 
         [Header("Scene references")]
         [SerializeField] private VitalsProfile vitalsProfile;
@@ -24,6 +39,7 @@ namespace Atlantis.Presentation
         [SerializeField] private Volume volume;
         [SerializeField] private ParticleSystem marineSnow;
         [SerializeField] private Renderer waterSurface;
+        [SerializeField] private Renderer abyssFogLayer;
         [SerializeField] private Renderer[] sunRays;
 
         [Header("Water (curves use normalized depth)")]
@@ -32,7 +48,7 @@ namespace Atlantis.Presentation
             new Color(0.19f, 0.60f, 0.65f), new Color(0.035f, 0.17f, 0.25f), new Color(0.005f, 0.012f, 0.025f));
         [SerializeField] private AnimationCurve fogDensity = new(
             new Keyframe(0f, 0.023f), new Keyframe(0.4f, 0.043f), new Keyframe(1f, 0.08f));
-        [SerializeField] private AnimationCurve farClip = AnimationCurve.Linear(0f, 140f, 1f, 50f);
+        [SerializeField] private AnimationCurve farClip = AnimationCurve.Linear(0f, 220f, 1f, 60f);
         [SerializeField] private Gradient waterAmbient = DepthGradient(
             new Color(0.32f, 0.53f, 0.57f), new Color(0.10f, 0.22f, 0.28f), new Color(0.018f, 0.034f, 0.054f));
         [SerializeField] private Gradient waterSun = DepthGradient(
@@ -72,9 +88,12 @@ namespace Atlantis.Presentation
         private float originalFarClip;
         private UniversalAdditionalCameraData cameraData;
         private bool originalPostProcessing;
+        private CameraOverrideOption originalDepthOption;
+        private CameraOverrideOption originalColorOption;
         private bool? underwaterEffects;
         private Material originalSky;
         private Material runtimeSky;
+        private Color surfaceZenith;
         private bool renderSettingsCaptured;
         private (bool Enabled, FogMode Mode, Color Color, float Density) originalFog;
         private (AmbientMode Mode, Color Flat, Color Sky, Color Equator, Color Ground) originalAmbient;
@@ -94,15 +113,22 @@ namespace Atlantis.Presentation
 
         public (bool IsUnderwater, float Depth, Color FogColor, float FogDensity, float FarClip,
             Color AmbientColor, Color SunColor, float SunIntensity, Color Filter, float WaterWeight) Evaluate(float cameraY)
+            => Evaluate(cameraY, SurfaceY);
+
+        private (bool IsUnderwater, float Depth, Color FogColor, float FogDensity, float FarClip,
+            Color AmbientColor, Color SunColor, float SunIntensity, Color Filter, float WaterWeight)
+            Evaluate(float cameraY, float visualSurfaceY)
         {
-            float signedDepth = SurfaceY - cameraY;
+            float signedDepth = visualSurfaceY - cameraY;
             float blendWidth = Mathf.Max(0.01f, surfaceBlendHalfWidth);
             float weight = Mathf.SmoothStep(0f, 1f, 0.5f + 0.5f * signedDepth / blendWidth);
-            float depth = Mathf.Max(0f, signedDepth);
+            // The abyss floor stays beyond the clip plane while the air fog is still dominant.
+            float clipWeight = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.64f, 1f, signedDepth / blendWidth));
+            float depth = Mathf.Max(0f, SurfaceY - cameraY);
             float t = Mathf.Clamp01(depth / Mathf.Max(1f, deepestTuningDepth));
             return (signedDepth >= 0f, depth, Color.Lerp(airFogColor, waterFog.Evaluate(t), weight),
                 Mathf.Lerp(airFogDensity, Mathf.Max(0f, fogDensity.Evaluate(t)), weight),
-                Mathf.Lerp(airFarClip, farClip.Evaluate(t), weight), Color.Lerp(airAmbient, waterAmbient.Evaluate(t), weight),
+                Mathf.Lerp(airFarClip, farClip.Evaluate(t), clipWeight), Color.Lerp(airAmbient, waterAmbient.Evaluate(t), weight),
                 Color.Lerp(airSun, waterSun.Evaluate(t), weight),
                 Mathf.Lerp(airSunIntensity, Mathf.Max(0f, sunIntensity.Evaluate(t)), weight), waterFilter.Evaluate(t), weight);
         }
@@ -110,6 +136,7 @@ namespace Atlantis.Presentation
         private void OnEnable()
         {
             effectsProperties ??= new MaterialPropertyBlock();
+            surfaceZenith = new Color(0.20f, 0.47f, 0.72f);
             if (sun != null)
             {
                 originalSun = (sun.color, sun.intensity, sun.cookie);
@@ -141,7 +168,9 @@ namespace Atlantis.Presentation
             }
         }
 
-        private void LateUpdate()
+        private void LateUpdate() => UpdateAtmosphere(Time.time);
+
+        private void UpdateAtmosphere(float time)
         {
             if (gameObject.scene != SceneManager.GetActiveScene())
                 return;
@@ -161,13 +190,19 @@ namespace Atlantis.Presentation
                 if (originalSky != null && originalSky.HasProperty(SkyAirWeight))
                 {
                     runtimeSky = new Material(originalSky) { hideFlags = HideFlags.DontSave };
+                    if (runtimeSky.HasProperty(Zenith))
+                        surfaceZenith = runtimeSky.GetColor(Zenith);
                     RenderSettings.skybox = runtimeSky;
                 }
                 renderSettingsCaptured = true;
             }
 
             Vector3 cameraPosition = camera.transform.position;
-            var sample = Evaluate(cameraPosition.y);
+            Vector3 wavePhase = WaveSpeeds * time;
+            float visualSurfaceY = SurfaceY;
+            if (waterSurface != null)
+                visualSurfaceY += SampleSurfaceHeight(new Vector2(cameraPosition.x, cameraPosition.z), wavePhase);
+            var sample = Evaluate(cameraPosition.y, visualSurfaceY);
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Exponential;
             RenderSettings.fogColor = sample.FogColor;
@@ -176,22 +211,28 @@ namespace Atlantis.Presentation
             RenderSettings.ambientLight = sample.AmbientColor;
 
             float airWeight = 1f - sample.WaterWeight;
+            Light skySun = RenderSettings.sun;
+            Vector3 towardSun = skySun != null ? -skySun.transform.forward : Vector3.zero;
+            Vector4 lightDirection = new(towardSun.x, towardSun.y, towardSun.z, skySun != null ? 1f : 0f);
             if (runtimeSky != null)
             {
                 runtimeSky.SetColor(AtmosphereFog, sample.FogColor);
                 runtimeSky.SetFloat(SkyAirWeight, airWeight);
+                runtimeSky.SetVector(SunDirection, lightDirection);
             }
             camera.clearFlags = runtimeSky != null && airWeight > 0f ? CameraClearFlags.Skybox : CameraClearFlags.SolidColor;
             camera.backgroundColor = sample.FogColor;
             camera.farClipPlane = Mathf.Max(camera.nearClipPlane + 0.01f, sample.FarClip);
 
-            float height = cameraPosition.y - SurfaceY;
+            float height = cameraPosition.y - visualSurfaceY;
             float hysteresis = Mathf.Max(0.01f, effectsHysteresis);
             underwaterEffects = (underwaterEffects ?? sample.IsUnderwater) ? height < hysteresis : height <= -hysteresis;
             UpdateSun(underwaterEffects.Value, sample.SunColor, sample.SunIntensity);
             UpdateVolume(sample.WaterWeight, sample.Depth, sample.Filter);
             UpdateParticles(underwaterEffects.Value, cameraPosition);
-            UpdateSurface(sample.WaterWeight, sample.FogColor, sample.FogDensity, camera.farClipPlane);
+            UpdateSurface(cameraPosition, lightDirection, wavePhase, time, height, sample.WaterWeight, sample.FogColor,
+                sample.FogDensity, camera.farClipPlane);
+            UpdateAbyssFog(cameraPosition, sample.Depth, sample.FogColor);
             UpdateRays(sample.WaterWeight, sample.Depth, cameraPosition);
         }
 
@@ -204,7 +245,11 @@ namespace Atlantis.Presentation
                 activeCamera.farClipPlane = originalFarClip;
             }
             if (cameraData != null)
+            {
                 cameraData.renderPostProcessing = originalPostProcessing;
+                cameraData.requiresDepthOption = originalDepthOption;
+                cameraData.requiresColorOption = originalColorOption;
+            }
 
             activeCamera = camera;
             cameraData = null;
@@ -214,11 +259,19 @@ namespace Atlantis.Presentation
                 originalClearFlags = camera.clearFlags;
                 originalBackground = camera.backgroundColor;
                 originalFarClip = camera.farClipPlane;
-                if (volume != null)
+                if (volume != null || abyssFogLayer != null)
                 {
                     cameraData = camera.GetUniversalAdditionalCameraData();
                     originalPostProcessing = cameraData.renderPostProcessing;
-                    cameraData.renderPostProcessing = true;
+                    originalDepthOption = cameraData.requiresDepthOption;
+                    originalColorOption = cameraData.requiresColorOption;
+                    if (volume != null)
+                        cameraData.renderPostProcessing = true;
+                    if (abyssFogLayer != null)
+                    {
+                        cameraData.requiresDepthOption = CameraOverrideOption.On;
+                        cameraData.requiresColorOption = CameraOverrideOption.On;
+                    }
                 }
             }
         }
@@ -280,22 +333,83 @@ namespace Atlantis.Presentation
             }
         }
 
-        private void UpdateSurface(float waterWeight, Color fogColor, float density, float clip)
+        public static Vector3 SnapSurfacePosition(Vector3 cameraPosition, float surfaceY) =>
+            new(Mathf.Round(cameraPosition.x / SurfaceGridStep) * SurfaceGridStep, surfaceY,
+                Mathf.Round(cameraPosition.z / SurfaceGridStep) * SurfaceGridStep);
+
+        public static float SampleSurfaceHeight(Vector2 xz, float time) => SampleSurfaceHeight(xz, WaveSpeeds * time);
+
+        private static float SampleSurfaceHeight(Vector2 xz, Vector3 phases)
+        {
+            // Match the two triangles in each grid cell, including the center diagonal.
+            Vector2 origin = new(Mathf.Floor(xz.x / SurfaceGridStep) * SurfaceGridStep,
+                Mathf.Floor(xz.y / SurfaceGridStep) * SurfaceGridStep);
+            Vector2 fraction = (xz - origin) / SurfaceGridStep;
+            float larger = Mathf.Max(fraction.x, fraction.y);
+            float smaller = Mathf.Min(fraction.x, fraction.y);
+            Vector2 side = fraction.x > fraction.y ? Vector2.right : Vector2.up;
+            return WaveHeight(origin, phases) * (1f - larger)
+                + WaveHeight(origin + side * SurfaceGridStep, phases) * (larger - smaller)
+                + WaveHeight(origin + Vector2.one * SurfaceGridStep, phases) * smaller;
+        }
+
+        private static float WaveHeight(Vector2 xz, Vector3 phases) =>
+            WaveHeight(xz, WaveA, phases.x) + WaveHeight(xz, WaveB, phases.y) + WaveHeight(xz, WaveC, phases.z);
+
+        private static float WaveHeight(Vector2 xz, Vector4 wave, float phase) =>
+            wave.w * Mathf.Sin(wave.z * Vector2.Dot(xz, new Vector2(wave.x, wave.y)) - phase);
+
+        private void UpdateSurface(Vector3 cameraPosition, Vector4 lightDirection, Vector3 wavePhase, float time,
+            float visualHeight, float waterWeight, Color fogColor, float density, float clip)
         {
             if (waterSurface == null)
                 return;
 
-            Vector3 position = waterSurface.transform.position;
-            position.y = SurfaceY;
-            waterSurface.transform.position = position;
-            Vector2 offset = surfaceScrollSpeed * Time.time;
+            Vector3 position = SnapSurfacePosition(cameraPosition, SurfaceY);
+            if (waterSurface.transform.position != position)
+                waterSurface.transform.position = position;
+            Vector2 offset = surfaceScrollSpeed * time;
             effectsProperties.Clear();
             effectsProperties.SetColor(AtmosphereFog, fogColor);
-            effectsProperties.SetVector(AtmosphereRange, new Vector4(density, clip, 0f, 0f));
+            effectsProperties.SetColor(AirHorizon, airFogColor);
+            effectsProperties.SetColor(Zenith, surfaceZenith);
+            effectsProperties.SetVector(SunDirection, lightDirection);
+            effectsProperties.SetVector(AtmosphereRange, new Vector4(density, clip, visualHeight, 0f));
+            effectsProperties.SetVector(WaveAId, WaveA);
+            effectsProperties.SetVector(WaveBId, WaveB);
+            effectsProperties.SetVector(WaveCId, WaveC);
+            effectsProperties.SetVector(WavePhase, new Vector4(wavePhase.x, wavePhase.y, wavePhase.z, 0f));
+            effectsProperties.SetVector(AbyssFog, new Vector4(SurfaceY - AbyssFogStartDepth, AbyssFogDensity,
+                AbyssFogWeight(Mathf.Max(0f, SurfaceY - cameraPosition.y)), 0f));
             effectsProperties.SetFloat(WaterBlend, waterWeight);
             effectsProperties.SetVector(SurfaceScroll, new Vector4(Mathf.Repeat(offset.x, 1f),
                 Mathf.Repeat(offset.y, 1f), 0f, 0f));
             waterSurface.SetPropertyBlock(effectsProperties);
+        }
+
+        public static float AbyssFogTransmission(float cameraDepth, float objectDepth) =>
+            1f - AbyssFogWeight(cameraDepth) *
+            (1f - Mathf.Exp(-AbyssFogDensity * Mathf.Max(0f, objectDepth - AbyssFogStartDepth)));
+
+        private static float AbyssFogWeight(float cameraDepth) =>
+            1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(30f, 78f, cameraDepth));
+
+        private void UpdateAbyssFog(Vector3 cameraPosition, float cameraDepth, Color fogColor)
+        {
+            if (abyssFogLayer == null)
+                return;
+
+            float weight = AbyssFogWeight(cameraDepth);
+            abyssFogLayer.enabled = weight > 0f;
+            if (weight <= 0f)
+                return;
+
+            float startY = SurfaceY - AbyssFogStartDepth;
+            abyssFogLayer.transform.position = SnapSurfacePosition(cameraPosition, startY);
+            effectsProperties.Clear();
+            effectsProperties.SetColor(AtmosphereFog, fogColor);
+            effectsProperties.SetVector(AbyssFog, new Vector4(startY, AbyssFogDensity, weight, 1f));
+            abyssFogLayer.SetPropertyBlock(effectsProperties);
         }
 
         private void UpdateRays(float waterWeight, float depth, Vector3 cameraPosition)
@@ -375,6 +489,8 @@ namespace Atlantis.Presentation
             UpdateParticles(false, Vector3.zero);
             if (waterSurface != null)
                 waterSurface.SetPropertyBlock(null);
+            if (abyssFogLayer != null)
+                abyssFogLayer.enabled = false;
             if (sunRays != null)
             {
                 for (int i = 0; i < sunRays.Length; i++)

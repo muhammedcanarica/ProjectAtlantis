@@ -17,6 +17,7 @@ namespace Atlantis.Player
 
         public bool IsOutside { get; private set; }
         public bool IsNearBoundary { get; private set; }
+        public float WarningDistance => warningDistance;
         public string Warning => IsOutside ? "Bölge dışındasın · Güvenli noktaya dönülüyor"
             : IsNearBoundary ? "Bölge sınırına yaklaşıyorsun" : null;
 
@@ -34,8 +35,10 @@ namespace Atlantis.Player
                 Mathf.Clamp(point.z, -halfExtents.y + margin, halfExtents.y - margin));
 
         public bool CanPlaceRecoveryBag(Vector3 point, float radius) =>
-            Contains(point, radius) &&
-            (terrain == null || point.y - radius > terrain.transform.position.y + terrain.SampleHeight(point));
+            Contains(point, radius) && HasTerrainClearance(point, radius);
+
+        public bool HasTerrainClearance(Vector3 point, float clearance) =>
+            terrain == null || point.y - clearance > terrain.transform.position.y + terrain.SampleHeight(point);
 
         private void Update()
         {

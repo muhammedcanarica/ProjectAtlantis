@@ -21,6 +21,7 @@ namespace Atlantis.Player
         public bool IsRefilling { get; private set; }
         public bool IsAtCamp { get; private set; }
         public Vector3 CheckpointPosition { get; private set; }
+        public bool FreezeVitals { get; set; }
 
         public event Action<VitalsEvents> VitalsChanged;
         public event Action Died;
@@ -61,6 +62,9 @@ namespace Atlantis.Player
             if (IsRefilling && Depth <= Vitals.SafeDepth &&
                 (!wasRefilling || !previousCheckpoint.Equals(CheckpointPosition)))
                 CheckpointReached?.Invoke();
+
+            if (FreezeVitals)
+                return;
 
             VitalsEvents events = Vitals.Tick(new VitalsInput
             {

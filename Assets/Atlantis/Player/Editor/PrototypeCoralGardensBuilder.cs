@@ -27,10 +27,14 @@ namespace Atlantis.Player.Editor
         {
             Load<SceneAsset>(ScenePath);
             var first = new EditorBuildSettingsScene(ScenePath, true);
-            EditorBuildSettings.scenes = EditorBuildSettings.scenes
+            EditorBuildSettingsScene[] existing = EditorBuildSettings.scenes;
+            EditorBuildSettingsScene[] ordered = existing
                 .Where(scene => scene.path != ScenePath)
                 .OrderByDescending(scene => scene.path == TraversalPath)
                 .Prepend(first).ToArray();
+            if (!existing.Select(scene => (scene.path, scene.enabled))
+                .SequenceEqual(ordered.Select(scene => (scene.path, scene.enabled))))
+                EditorBuildSettings.scenes = ordered;
         }
 
         public static void Build(bool confirm)
@@ -108,9 +112,12 @@ namespace Atlantis.Player.Editor
             CreatureDefinition shark, WorldBoundary boundary, Material planMaterial, Shader lit)
         {
             Material limestone = CoralGardensGeometry.RockMaterial("Limestone", lit, new Color(0.37f, 0.46f, 0.37f));
-            Material basalt = CoralGardensGeometry.RockMaterial("Basalt", lit, new Color(0.23f, 0.31f, 0.34f));
+            Material basalt = CoralGardensGeometry.RockMaterial("Basalt", lit, new Color(0.23f, 0.31f, 0.34f),
+                smoothness: 0.04f);
             Material coral = CoralGardensGeometry.RockMaterial("Coral", lit, new Color(0.57f, 0.33f, 0.29f));
             CoralGardensGeometry.BuildOutcrops(reef, terrain, limestone, basalt, coral);
+            CoralGardensGeometry.BuildSouthernRidge(reef, terrain, basalt);
+            CoralGardensGeometry.BuildDistantSilhouettes(reef, basalt);
             TraversalBuilder.BuildWorkbench(reef, content, Camp, Placeholder("Obstacle"));
 
             TraversalBuilder.BuildResourceNodes(reef, content, "scrap", Placeholder("Scrap"), 0, new Vector3[]

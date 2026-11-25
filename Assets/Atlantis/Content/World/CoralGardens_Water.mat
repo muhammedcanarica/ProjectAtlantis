@@ -35,6 +35,10 @@ Material:
         m_Texture: {fileID: 2800000, guid: ee3dfbd60f76e344b8fb5a7a0f1c6a4e, type: 2}
         m_Scale: {x: 30, y: 30}
         m_Offset: {x: 0, y: 0}
+    - _WaveNormal:
+        m_Texture: {fileID: 2800000, guid: 15c6c9040debb444b9e5a49d4323d5a7, type: 2}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
     - _AddPrecomputedVelocity: 0
@@ -55,13 +59,21 @@ Material:
     - _XRMotionVectorsPass: 1
     - _ZWrite: 0
     m_Colors:
+    - _AbyssFog: {r: 0, g: 0, b: 0, a: 0}
+    - _AirHorizon: {r: 0.67, g: 0.82, b: 0.9, a: 1}
     - _AirTint: {r: 0.21999997, g: 0.68, b: 0.7, a: 0.44}
     - _AtmosphereFog: {r: 0.67, g: 0.82, b: 0.9, a: 1}
     - _AtmosphereRange: {r: 0.023, g: 140, b: 0, a: 0}
     - _BaseColor: {r: 0.22, g: 0.68, b: 0.7, a: 0.44}
     - _Color: {r: 0.21999997, g: 0.68, b: 0.7, a: 0.44}
+    - _SunDirection: {r: 0, g: 1, b: 0, a: 0}
     - _SurfaceScroll: {r: 0, g: 0, b: 0, a: 0}
     - _WaterTint: {r: 1.2, g: 2.1, b: 1.9, a: 0.48}
+    - _WaveA: {r: 0, g: 0, b: 0, a: 0}
+    - _WaveB: {r: 0, g: 0, b: 0, a: 0}
+    - _WaveC: {r: 0, g: 0, b: 0, a: 0}
+    - _WavePhase: {r: 0, g: 0, b: 0, a: 0}
+    - _Zenith: {r: 0.19999996, g: 0.4699999, b: 0.72, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1
 --- !u!114 &6032503238642154474

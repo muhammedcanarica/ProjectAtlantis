@@ -22,6 +22,14 @@ namespace Atlantis.Player
         public float Pitch { get; private set; }
         public bool AppliedLook { get; private set; }
 
+        public void SetView(float yaw, float pitch)
+        {
+            transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            Pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
+            if (cameraPivot != null)
+                cameraPivot.localRotation = Quaternion.Euler(Pitch, 0f, 0f);
+        }
+
         private void Update()
         {
             Vector2 delta = LookInput * Sensitivity + AnalogInput * (gamepadDegreesPerSecond * Time.deltaTime);

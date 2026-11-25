@@ -9,11 +9,14 @@ namespace Atlantis.Player.Editor
     internal static class CoralGardensGeometry
     {
         private const string WorldFolder = UnderwaterAtmosphereSetup.WorldFolder;
-        private const float HalfTerrainSize = 500f;
+        private const float HalfTerrainSize = 1000f;
         private const float TerrainBaseY = -155f;
         private const float TerrainHeight = 165f;
-        private const int HeightResolution = 513;
-        private const int LayerResolution = 256;
+        internal const float TerrainCeiling = -2f;
+        internal const float TerrainSmoothness = 0.14f;
+        // Keep the original terrain sample spacing while moving the perimeter past wide camera frusta.
+        private const int HeightResolution = 1025;
+        private const int LayerResolution = 512;
 
         internal static Terrain BuildTerrain()
         {
@@ -55,6 +58,9 @@ namespace Atlantis.Player.Editor
                 float lip = TrenchCoordinate(worldX, worldZ);
                 float cliffBand = Smooth(98f, 113f, lip) * (1f - Smooth(161f, 179f, lip));
                 float stone = Mathf.Max(Smooth(0.12f, 0.62f, grade), cliffBand * 0.9f);
+                float southernRock = Smooth(101f, 112f, -worldZ) * (1f - Smooth(136f, 158f, -worldZ))
+                    * (1f - Smooth(104f, 122f, worldX));
+                stone = Mathf.Max(stone, southernRock * Mathf.Lerp(0.92f, 1f, Smooth(0.16f, 0.42f, grade)));
                 float macro = Mathf.PerlinNoise(worldX * 0.013f + 61f, worldZ * 0.013f + 37f);
                 float reef = (1f - stone) * Mathf.Lerp(0.08f, 0.50f, Smooth(0.36f, 0.72f, macro));
                 colors[z, x, 0] = 1f - stone - reef;
@@ -103,9 +109,19 @@ namespace Atlantis.Player.Editor
 
             float radial = Mathf.Max(Mathf.Abs(x) * 0.94f, Mathf.Abs(z));
             float ridge = Smooth(84f, 130f, radial) * (1f - Smooth(157f, 260f, radial));
-            shelf += ridge * (16f + 7f * Mathf.Sin(x * 0.045f + z * 0.031f));
+            float east = Smooth(104f, 123f, x);
+            float south = Smooth(104f, 123f, -z);
+            float west = Smooth(105f, 125f, -x);
+            float ridgeVariation = Mathf.Sin(x * 0.045f + z * 0.031f);
+            shelf += ridge * (16f + 7f * ridgeVariation) * (1f - east);
+            // The warning band begins at 113 m. Break up the southern and western rim,
+            // and let the eastern shelf descend into open water before the boundary.
+            shelf += (south * (8f + 4f * ridgeVariation) + west * (5f - 3f * ridgeVariation))
+                * (1f - Smooth(130f, 170f, radial)) * (1f - east);
+            float eastLip = x + 6f * Mathf.Sin(z * 0.043f);
+            shelf -= east * 56f * Smooth(112f, 178f, eastLip);
             float farRim = Smooth(200f, 445f, radial);
-            shelf += farRim * (24f + 9f * Mathf.Cos(x * 0.025f - z * 0.017f));
+            shelf += farRim * (24f + 9f * Mathf.Cos(x * 0.025f - z * 0.017f)) * (1f - east);
 
             // The shelf breaks on the north side. Wiggle both edges of the trench across the map.
             float lip = TrenchCoordinate(x, z);
@@ -115,7 +131,12 @@ namespace Atlantis.Player.Editor
             float abyss = -150f + 4f * Mathf.Sin(x * 0.036f);
             const float noiseOffset = 317f;
             float noise = (Mathf.PerlinNoise(x * 0.021f + noiseOffset, z * 0.021f + 97f) - 0.5f) * 3.5f;
-            return Mathf.Clamp(Mathf.Lerp(shelf, abyss, trench) + noise, TerrainBaseY, TerrainBaseY + TerrainHeight);
+            float height = Mathf.Lerp(shelf, abyss, trench) + noise;
+            const float ceilingBlend = 8f;
+            float shoulder = TerrainCeiling - ceilingBlend;
+            if (height > shoulder)
+                height = TerrainCeiling - ceilingBlend * Mathf.Exp((shoulder - height) / ceilingBlend);
+            return Mathf.Max(height, TerrainBaseY);
         }
 
         private static float Coordinate(int index, int resolution) =>
@@ -154,7 +175,10 @@ namespace Atlantis.Player.Editor
                 float mottling = 0.48f + 0.12f * Mathf.Sin(u + v * 2f + Mathf.Cos(2f * u)) +
                     0.11f * Mathf.Cos(u * 3f - v * 2f) + 0.15f * Mathf.Sin(u * 11f + v * 13f) *
                     Mathf.Cos(u * 7f - v * 5f);
-                pixels[y * resolution + x] = Color.Lerp(dark, light, mottling);
+                Color color = Color.Lerp(dark, light, mottling);
+                // URP Terrain Lit reads smoothness from albedo alpha without a mask map; alpha 1 made the seabed a mirror.
+                color.a = TerrainSmoothness;
+                pixels[y * resolution + x] = color;
             }
             texture.wrapMode = TextureWrapMode.Repeat;
             texture.filterMode = FilterMode.Trilinear;
@@ -169,20 +193,27 @@ namespace Atlantis.Player.Editor
                 layer = new TerrainLayer();
             layer.diffuseTexture = texture;
             layer.tileSize = Vector2.one * tile;
-            layer.smoothness = 0.14f;
+            layer.smoothness = TerrainSmoothness;
             SaveAsset(layer, layerPath, createLayer);
             return layer;
         }
 
-        internal static Material RockMaterial(string name, Shader lit, Color color)
+        internal static Material RockMaterial(string name, Shader lit, Color color, float? smoothness = null)
         {
             string path = $"{WorldFolder}/CoralGardens_{name}.mat";
             Material material = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (material != null)
+            {
+                if (smoothness.HasValue && !Mathf.Approximately(material.GetFloat("_Smoothness"), smoothness.Value))
+                {
+                    material.SetFloat("_Smoothness", smoothness.Value);
+                    SaveAsset(material, path, false);
+                }
                 return material;
+            }
 
             material = new Material(lit) { color = color };
-            material.SetFloat("_Smoothness", 0.17f);
+            material.SetFloat("_Smoothness", smoothness ?? 0.17f);
             material.enableInstancing = true;
             AssetDatabase.CreateAsset(material, path);
             return material;
@@ -243,11 +274,45 @@ namespace Atlantis.Player.Editor
                 new Vector3(5f, -0.5f, -0.4f));
         }
 
+        internal static void BuildSouthernRidge(Transform parent, Terrain terrain, Material basalt)
+        {
+            for (int cluster = 0; cluster < 6; cluster++)
+            for (int rock = 0; rock < 3; rock++)
+            {
+                float x = -99f + cluster * 36f + rock * 7f;
+                float z = -120f - rock * 4f + 3f * Mathf.Sin(cluster * 2f);
+                var point = new Vector3(x, 0f, z);
+                var scale = new Vector3(5f + rock * 1.5f, 4f + (cluster + rock) % 3, 4f + rock);
+                float floor = terrain.transform.position.y + terrain.SampleHeight(point);
+                point.y = Mathf.Min(floor - 0.5f, TerrainCeiling - scale.y);
+                BuildRock(parent, $"Southern Ridge {cluster + 1}.{rock + 1}", point, scale,
+                    cluster * 27f + rock * 41f, basalt, (cluster + rock) % 3);
+            }
+        }
+
+        internal static void BuildDistantSilhouettes(Transform parent, Material basalt)
+        {
+            var horizon = new GameObject("Distant Ocean Silhouettes").transform;
+            horizon.SetParent(parent, false);
+            BuildRock(horizon, "Southwest Sea Mount", new Vector3(-204f, -52f, -183f),
+                new Vector3(58f, 39f, 30f), 18f, basalt, 2, collidable: false);
+            BuildRock(horizon, "South Ridge", new Vector3(-97f, -38f, -184f),
+                new Vector3(42f, 33f, 24f), -8f, basalt, 0, collidable: false);
+            BuildRock(horizon, "South Tower", new Vector3(-61f, -34f, -202f),
+                new Vector3(13f, 29f, 15f), 35f, basalt, 1, collidable: false);
+            BuildRock(horizon, "Far Trench Wall", new Vector3(-29f, -91f, 240f),
+                new Vector3(77f, 65f, 23f), -8f, basalt, 0, collidable: false);
+            BuildRock(horizon, "Far Trench Spire", new Vector3(40f, -94f, 223f),
+                new Vector3(23f, 65f, 23f), -32f, basalt, 1, collidable: false);
+            BuildRock(horizon, "Outer Trench Ridge", new Vector3(95f, -84f, 281f),
+                new Vector3(55f, 55f, 35f), 22f, basalt, 2, collidable: false);
+        }
+
         internal static void BuildRock(Transform parent, string name, Vector3 position, Vector3 scale, float yaw,
-            Material material, int variant)
+            Material material, int variant, bool collidable = true)
         {
             Mesh mesh = AssetDatabase.LoadAssetAtPath<Mesh>(RockMeshPath(variant));
-            GameObject rock = MeshObject(parent, name, mesh, material);
+            GameObject rock = MeshObject(parent, name, mesh, material, collidable);
             rock.transform.localPosition = position;
             rock.transform.localRotation = Quaternion.Euler(0f, yaw, 0f);
             rock.transform.localScale = scale;
@@ -361,7 +426,8 @@ namespace Atlantis.Player.Editor
             triangles.Add(d);
         }
 
-        private static GameObject MeshObject(Transform parent, string name, Mesh mesh, Material material)
+        private static GameObject MeshObject(Transform parent, string name, Mesh mesh, Material material,
+            bool collidable = true)
         {
             var rock = new GameObject(name);
             rock.transform.SetParent(parent, false);
@@ -370,7 +436,8 @@ namespace Atlantis.Player.Editor
             var renderer = rock.AddComponent<MeshRenderer>();
             renderer.sharedMaterial = material;
             renderer.shadowCastingMode = ShadowCastingMode.Off;
-            rock.AddComponent<MeshCollider>().sharedMesh = mesh;
+            if (collidable)
+                rock.AddComponent<MeshCollider>().sharedMesh = mesh;
             return rock;
         }
 

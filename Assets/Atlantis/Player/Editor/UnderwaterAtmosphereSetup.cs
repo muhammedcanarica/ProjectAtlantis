@@ -1,9 +1,13 @@
 using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Atlantis.Presentation;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+
+[assembly: InternalsVisibleTo("Atlantis.Tests.EditMode")]
 
 namespace Atlantis.Player.Editor
 {
@@ -22,7 +26,7 @@ namespace Atlantis.Player.Editor
         {
             EnsureWorldFolder();
             Texture2D caustic = GetTexture("CoralGardens_Caustics", 128, 128, TextureWrapMode.Repeat, CausticPixel);
-            Texture2D waves = GetTexture("CoralGardens_Waves", 128, 128, TextureWrapMode.Repeat, WavePixel);
+            Texture2D waves = GetTexture("CoralGardens_Waves", 128, 128, TextureWrapMode.Repeat, WaveNormalPixel);
             Texture2D rays = GetTexture("CoralGardens_RayGradient", 32, 64, TextureWrapMode.Clamp, (u, v) =>
             {
                 float across = 1f - Mathf.Abs(u * 2f - 1f);
@@ -36,8 +40,8 @@ namespace Atlantis.Player.Editor
             });
 
             Material surfaceMaterial = GetSurfaceMaterial(waves);
-            Material rayMaterial = GetTransparentMaterial("CoralGardens_SunRay", rays, Color.white, additive: true);
-            Material snowMaterial = GetTransparentMaterial("CoralGardens_MarineSnow", snow, Color.white, particle: true);
+            Material rayMaterial = GetSunRayMaterial(rays);
+            Material snowMaterial = GetSnowMaterial(snow);
 
             var root = new GameObject("Underwater Atmosphere");
             var atmosphere = root.AddComponent<UnderwaterAtmosphere>();
@@ -57,12 +61,23 @@ namespace Atlantis.Player.Editor
 
             UniversalAdditionalCameraData cameraData = camera.GetUniversalAdditionalCameraData();
             cameraData.renderPostProcessing = true;
+            cameraData.requiresColorOption = CameraOverrideOption.On;
+            cameraData.requiresDepthOption = CameraOverrideOption.On;
             camera.SetVolumeFrameworkUpdateMode(VolumeFrameworkUpdateMode.EveryFrame);
             PrefabUtility.RecordPrefabInstancePropertyModifications(cameraData);
 
-            Renderer surface = CreateQuad(root.transform, "Water Surface", surfaceMaterial);
-            surface.transform.SetPositionAndRotation(Vector3.up * waterY, Quaternion.Euler(90f, 0f, 0f));
-            surface.transform.localScale = new Vector3(340f, 340f, 1f);
+            GameObject water = CreateChild(root.transform, "Water Surface");
+            water.transform.position = UnderwaterAtmosphere.SnapSurfacePosition(camera.transform.position, waterY);
+            water.AddComponent<MeshFilter>().sharedMesh = GetSurfaceMesh();
+            var surface = water.AddComponent<MeshRenderer>();
+            surface.sharedMaterial = surfaceMaterial;
+            surface.shadowCastingMode = ShadowCastingMode.Off;
+            surface.receiveShadows = false;
+            Renderer abyss = CreateQuad(root.transform, "Abyss Fog", surfaceMaterial);
+            abyss.transform.SetPositionAndRotation(Vector3.up * (waterY - UnderwaterAtmosphere.AbyssFogStartDepth),
+                Quaternion.Euler(90f, 0f, 0f));
+            abyss.transform.localScale = new Vector3(1536f, 1536f, 1f);
+            abyss.enabled = false;
 
             var rayOffsets = new[] { new Vector3(-7f, 0f, 4f), new Vector3(5f, 0f, 6f),
                 new Vector3(-4f, 0f, -7f), new Vector3(7f, 0f, -5f) };
@@ -83,6 +98,7 @@ namespace Atlantis.Player.Editor
             serialized.FindProperty("volume").objectReferenceValue = volume;
             serialized.FindProperty("marineSnow").objectReferenceValue = CreateMarineSnow(root.transform, snowMaterial);
             serialized.FindProperty("waterSurface").objectReferenceValue = surface;
+            serialized.FindProperty("abyssFogLayer").objectReferenceValue = abyss;
             serialized.FindProperty("airFogDensity").floatValue = 0.0065f;
             serialized.FindProperty("causticCookie").objectReferenceValue = caustic;
             sun.GetUniversalAdditionalLightData().lightCookieSize =
@@ -111,7 +127,7 @@ namespace Atlantis.Player.Editor
             var material = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (material == null)
             {
-                material = new Material(shader) { mainTexture = waves, mainTextureScale = Vector2.one * 30f };
+                material = new Material(shader);
                 AssetDatabase.CreateAsset(material, path);
             }
             else if (material.shader != shader)
@@ -119,12 +135,85 @@ namespace Atlantis.Player.Editor
                 Color previousTint = material.color;
                 material.shader = shader;
                 material.SetColor("_AirTint", previousTint);
-                material.mainTexture = waves;
-                EditorUtility.SetDirty(material);
-                AssetDatabase.SaveAssetIfDirty(material);
             }
 
+            material.SetTexture("_WaveNormal", waves);
+            EditorUtility.SetDirty(material);
+            AssetDatabase.SaveAssetIfDirty(material);
             return material;
+        }
+
+        private static Mesh GetSurfaceMesh()
+        {
+            const string path = WorldFolder + "/CoralGardens_WaterSurface.asset";
+            var mesh = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+            bool created = mesh == null;
+            if (created)
+                mesh = new Mesh { name = "Coral Gardens Water Surface" };
+            FillSurfaceMesh(mesh);
+            if (created)
+                AssetDatabase.CreateAsset(mesh, path);
+            else
+            {
+                EditorUtility.SetDirty(mesh);
+                AssetDatabase.SaveAssetIfDirty(mesh);
+            }
+            return mesh;
+        }
+
+        internal static void FillSurfaceMesh(Mesh mesh)
+        {
+            const int cells = 64;
+            const int row = cells + 1;
+            const float outerRadius = 768f;
+            const float innerRadius = cells * UnderwaterAtmosphere.SurfaceGridStep * 0.5f;
+            var vertices = new List<Vector3>(row * row + 4 * cells);
+            var triangles = new List<int>((cells * cells + 4 * cells) * 6);
+            var perimeter = new int[4 * cells];
+
+            void AddQuad(int a, int b, int c, int d)
+            {
+                triangles.Add(a);
+                triangles.Add(b);
+                triangles.Add(c);
+                triangles.Add(a);
+                triangles.Add(c);
+                triangles.Add(d);
+            }
+
+            for (int z = 0; z < row; z++)
+            for (int x = 0; x < row; x++)
+            {
+                vertices.Add(new Vector3(x * UnderwaterAtmosphere.SurfaceGridStep - innerRadius, 0f,
+                    z * UnderwaterAtmosphere.SurfaceGridStep - innerRadius));
+                if (z < cells && x < cells)
+                {
+                    int a = z * row + x;
+                    AddQuad(a, a + row, a + row + 1, a + 1);
+                }
+            }
+
+            for (int i = 0; i < cells; i++)
+            {
+                perimeter[i] = i * row;
+                perimeter[cells + i] = cells * row + i;
+                perimeter[2 * cells + i] = (cells - i) * row + cells;
+                perimeter[3 * cells + i] = cells - i;
+            }
+
+            int outerStart = vertices.Count;
+            for (int i = 0; i < perimeter.Length; i++)
+            {
+                vertices.Add(vertices[perimeter[i]] * (outerRadius / innerRadius));
+                int next = (i + 1) % perimeter.Length;
+                AddQuad(perimeter[i], outerStart + i, outerStart + next, perimeter[next]);
+            }
+
+            mesh.Clear();
+            mesh.SetVertices(vertices);
+            mesh.SetTriangles(triangles, 0, false);
+            // Include vertex displacement in culling bounds.
+            mesh.bounds = new Bounds(Vector3.zero, new Vector3(outerRadius * 2f, 1.6f, outerRadius * 2f));
         }
 
         private static Material GetSkyMaterial()
@@ -219,23 +308,43 @@ namespace Atlantis.Player.Editor
             return particles;
         }
 
-        private static Material GetTransparentMaterial(string name, Texture2D texture, Color color,
-            bool additive = false, bool particle = false)
+        private static Material GetSunRayMaterial(Texture2D texture)
         {
-            string path = $"{WorldFolder}/{name}.mat";
+            const string path = WorldFolder + "/CoralGardens_SunRay.mat";
+            Shader shader = LoadWorldShader("CoralGardensSunRay");
+            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (material == null)
+            {
+                material = new Material(shader) { mainTexture = texture };
+                AssetDatabase.CreateAsset(material, path);
+            }
+            else if (material.shader != shader || material.mainTexture != texture)
+            {
+                material.shader = shader;
+                material.mainTexture = texture;
+                EditorUtility.SetDirty(material);
+                AssetDatabase.SaveAssetIfDirty(material);
+            }
+
+            return material;
+        }
+
+        private static Material GetSnowMaterial(Texture2D texture)
+        {
+            const string path = WorldFolder + "/CoralGardens_MarineSnow.mat";
             var existing = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (existing != null)
                 return existing;
 
-            string shaderName = particle ? "Universal Render Pipeline/Particles/Unlit" : "Universal Render Pipeline/Unlit";
+            const string shaderName = "Universal Render Pipeline/Particles/Unlit";
             Shader shader = Shader.Find(shaderName);
             if (shader == null)
                 throw new InvalidOperationException($"Missing shader {shaderName}.");
 
-            var material = new Material(shader) { color = color, mainTexture = texture };
-            BlendMode destination = additive ? BlendMode.One : BlendMode.OneMinusSrcAlpha;
+            var material = new Material(shader) { color = Color.white, mainTexture = texture };
+            const BlendMode destination = BlendMode.OneMinusSrcAlpha;
             material.SetFloat("_Surface", 1f);
-            material.SetFloat("_Blend", additive ? 2f : 0f);
+            material.SetFloat("_Blend", 0f);
             material.SetFloat("_Cull", (float)CullMode.Off);
             material.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
             material.SetFloat("_DstBlend", (float)destination);
@@ -283,14 +392,16 @@ namespace Atlantis.Player.Editor
             return texture;
         }
 
-        private static Color WavePixel(float u, float v)
+        internal static Color WaveNormalPixel(float u, float v)
         {
             float x = u * 2f * Mathf.PI;
             float y = v * 2f * Mathf.PI;
-            float broadWave = Mathf.Sin(x + y + 0.65f * Mathf.Sin(y));
-            float crossingWave = Mathf.Sin(2f * x - y + 0.4f * Mathf.Sin(x + y));
-            float value = 0.95f + 0.035f * broadWave + 0.015f * crossingWave;
-            return new Color(value, value, value, 1f);
+            float broad = 0.23f * Mathf.Cos(x + y + 0.65f * Mathf.Sin(y));
+            float crossing = 0.12f * Mathf.Cos(2f * x - y + 0.4f * Mathf.Sin(x + y));
+            float warp = 0.4f * Mathf.Cos(x + y);
+            var normal = new Vector3(-broad - (2f + warp) * crossing, 1f,
+                -(1f + 0.65f * Mathf.Cos(y)) * broad - (-1f + warp) * crossing).normalized;
+            return new Color(0.5f + 0.5f * normal.x, 0.5f + 0.5f * normal.z, normal.y, 1f);
         }
 
         private static Color CausticPixel(float u, float v)

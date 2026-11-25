@@ -1,29 +1,46 @@
 using System;
+using System.Globalization;
+using Atlantis.Player;
 using UnityEngine;
 
 namespace Atlantis.Presentation
 {
     // Opt-in standalone measurement: -atlantisFpsProbe <seconds> logs average FPS and 1% low, then quits.
+    [DefaultExecutionOrder(400)]
     public sealed class FrameRateProbe : MonoBehaviour
     {
         private const float WarmUpSeconds = 3f;
+        private const string PoseArgument = "-atlantisFpsAt";
+        private const float MaximumHeightAboveWater = 2f;
+        private const float PositionTolerance = 0.01f;
+        private const float RotationTolerance = 0.1f;
 
         private float duration;
         private float elapsed;
         private float[] frameTimes;
         private int count;
+        private string[] arguments;
+        private Camera view;
+        private PlayerVitals monitoredPlayer;
+        private bool originallyFrozen;
+        private Vector3 initialCameraPosition;
+        private Quaternion initialCameraRotation;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void StartFromCommandLine()
         {
-            float seconds = ParseSeconds(Environment.GetCommandLineArgs());
+            string[] args = Environment.GetCommandLineArgs();
+            float seconds = ParseSeconds(args);
             if (seconds <= 0f)
                 return;
 
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = -1;
+            // The player pauses when unfocused; a measurement must not depend on window focus.
+            Application.runInBackground = true;
             var probe = new GameObject("Frame Rate Probe").AddComponent<FrameRateProbe>();
             DontDestroyOnLoad(probe.gameObject);
+            probe.arguments = args;
             probe.duration = seconds;
             probe.frameTimes = new float[Mathf.CeilToInt(seconds * 1000f)];
         }
@@ -33,13 +50,124 @@ namespace Atlantis.Presentation
             for (int i = 0; i + 1 < args.Length; i++)
             {
                 if (args[i] == "-atlantisFpsProbe" &&
-                    float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float,
-                        System.Globalization.CultureInfo.InvariantCulture, out float seconds) &&
+                    float.TryParse(args[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out float seconds) &&
                     seconds > 0f && seconds <= 600f)
                     return seconds;
             }
 
             return 0f;
+        }
+
+        public static bool TryParsePose(string[] args, out Vector3 position, out Vector2 angles)
+        {
+            position = default;
+            angles = default;
+            int index = Array.IndexOf(args, PoseArgument);
+            if (index < 0 || index + 1 >= args.Length || Array.LastIndexOf(args, PoseArgument) != index ||
+                string.IsNullOrEmpty(args[index + 1]))
+                return false;
+
+            string[] parts = args[index + 1].Split(',');
+            if (parts.Length != 5)
+                return false;
+
+            var values = new float[5];
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (!float.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out values[i]) ||
+                    float.IsNaN(values[i]) || float.IsInfinity(values[i]))
+                    return false;
+            }
+
+            position = new Vector3(values[0], values[1], values[2]);
+            angles = new Vector2(values[3], values[4]);
+            return true;
+        }
+
+        private void Start()
+        {
+            // SaveManager restores the normal spawn before the probe applies an optional pose.
+            if (arguments == null)
+                return;
+
+            if (Array.IndexOf(arguments, PoseArgument) >= 0 && !TryApplyPose())
+                return;
+
+            view = Camera.main;
+            if (view == null)
+            {
+                Abort("A main camera is required.");
+                return;
+            }
+
+            initialCameraPosition = view.transform.position;
+            initialCameraRotation = view.transform.rotation;
+            Vector3 euler = initialCameraRotation.eulerAngles;
+            Debug.Log(FormattableString.Invariant($"[FrameRateProbe] CameraPosition={initialCameraPosition.x:F3},{initialCameraPosition.y:F3},{initialCameraPosition.z:F3} yaw={euler.y:F3} pitch={Mathf.DeltaAngle(0f, euler.x):F3} roll={Mathf.DeltaAngle(0f, euler.z):F3}"));
+
+            monitoredPlayer = view.GetComponentInParent<PlayerVitals>();
+            if (monitoredPlayer != null)
+            {
+                originallyFrozen = monitoredPlayer.FreezeVitals;
+                monitoredPlayer.FreezeVitals = true;
+                monitoredPlayer.Respawned += PlayerRelocated;
+                monitoredPlayer.ReturnedToCheckpoint += PlayerRelocated;
+            }
+        }
+
+        private bool TryApplyPose()
+        {
+            if (!TryParsePose(arguments, out Vector3 position, out Vector2 angles))
+            {
+                Abort("Invalid -atlantisFpsAt. Expected x,y,z,yawDeg,pitchDeg.");
+                return false;
+            }
+
+            WorldBoundary boundary = FindFirstObjectByType<WorldBoundary>();
+            if (boundary == null || !boundary.TryGetComponent(out PlayerVitals player) || player.Vitals == null ||
+                !boundary.TryGetComponent(out CharacterController controller) || !controller.enabled ||
+                !boundary.TryGetComponent(out FirstPersonLook look) || !IsSafePose(boundary, player, controller, position))
+            {
+                Abort("-atlantisFpsAt requires a clear position before the warning band, from 30 m below sea level to 2 m above it.");
+                return false;
+            }
+
+            controller.enabled = false;
+            controller.transform.position = position;
+            look.SetView(angles.x, angles.y);
+            controller.enabled = true;
+            // A fixed-pose measurement must ignore whatever real mouse, keyboard or gamepad input reaches the window.
+            if (controller.TryGetComponent(out PlayerInputReader input))
+                input.enabled = false;
+            if (controller.TryGetComponent(out PlayerSwimController swim))
+                swim.enabled = false;
+            return true;
+        }
+
+        private static bool IsSafePose(WorldBoundary boundary, PlayerVitals player, CharacterController controller, Vector3 position)
+        {
+            float depth = player.Vitals.Settings.waterSurfaceY - position.y;
+            if (depth < -MaximumHeightAboveWater || depth > Mathf.Min(30f, player.Vitals.SafeDepth) ||
+                !boundary.Contains(position, boundary.WarningDistance))
+                return false;
+
+            Vector3 center = position + controller.center;
+            Vector3 axis = Vector3.up * (controller.height * 0.5f - controller.radius);
+            if (!boundary.HasTerrainClearance(center - axis, controller.radius))
+                return false;
+
+            Physics.SyncTransforms();
+            int mask = 0;
+            for (int layer = 0; layer < 32; layer++)
+                if (!Physics.GetIgnoreLayerCollision(controller.gameObject.layer, layer))
+                    mask |= 1 << layer;
+            foreach (Collider hit in Physics.OverlapCapsule(center - axis, center + axis, controller.radius,
+                         mask, QueryTriggerInteraction.Ignore))
+            {
+                if (hit != controller)
+                    return false;
+            }
+            return true;
         }
 
         // Average = frames / time; 1% low = inverse of the mean of the slowest 1% frame times (TDD §09).
@@ -63,8 +191,23 @@ namespace Atlantis.Presentation
             return ((float)(count / total), (float)(slowest / slowTotal));
         }
 
-        private void Update()
+        public static bool IsStationary(Vector3 initialPosition, Quaternion initialRotation,
+            Vector3 position, Quaternion rotation) =>
+            (position - initialPosition).sqrMagnitude <= PositionTolerance * PositionTolerance &&
+            Quaternion.Angle(initialRotation, rotation) <= RotationTolerance;
+
+        private void LateUpdate()
         {
+            if (arguments == null)
+                return;
+
+            if (view == null || !view.isActiveAndEnabled || Camera.main != view ||
+                !IsStationary(initialCameraPosition, initialCameraRotation, view.transform.position, view.transform.rotation))
+            {
+                Abort("The camera moved or changed during the measurement.");
+                return;
+            }
+
             elapsed += Time.unscaledDeltaTime;
             if (elapsed < WarmUpSeconds)
                 return;
@@ -79,6 +222,25 @@ namespace Atlantis.Presentation
             Debug.Log($"[FrameRateProbe] {Screen.width}x{Screen.height} frames={count} avgFps={average:0.0} onePercentLowFps={low:0.0}");
             enabled = false;
             Application.Quit();
+        }
+
+        private void PlayerRelocated() => Abort("The player returned to a checkpoint during the measurement.");
+
+        private void Abort(string reason)
+        {
+            Debug.LogError($"[FrameRateProbe] {reason} Run invalid.");
+            enabled = false;
+            Application.Quit(1);
+        }
+
+        private void OnDisable()
+        {
+            if (monitoredPlayer == null)
+                return;
+            monitoredPlayer.Respawned -= PlayerRelocated;
+            monitoredPlayer.ReturnedToCheckpoint -= PlayerRelocated;
+            monitoredPlayer.FreezeVitals = originallyFrozen;
+            monitoredPlayer = null;
         }
     }
 }
