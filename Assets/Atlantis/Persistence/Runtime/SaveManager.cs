@@ -6,6 +6,11 @@ using Atlantis.Core;
 using Atlantis.Creatures;
 using Atlantis.Player;
 using UnityEngine;
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+#endif
 
 namespace Atlantis.Persistence
 {
@@ -72,7 +77,11 @@ namespace Atlantis.Persistence
                 if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
                     return null;
 
-                string fullPath = Path.GetFullPath(path);
+                string effectiveRoot = testRoot ?? path;
+                if (!Path.IsPathFullyQualified(effectiveRoot))
+                    return null;
+
+                string fullPath = Path.GetFullPath(effectiveRoot);
                 char separator = Path.DirectorySeparatorChar;
                 string candidate = fullPath.TrimEnd(separator, Path.AltDirectorySeparatorChar);
                 string root = Path.GetPathRoot(fullPath).TrimEnd(separator, Path.AltDirectorySeparatorChar);
@@ -84,19 +93,28 @@ namespace Atlantis.Persistence
                     candidate.Split(separator).Any(segment => segment.EndsWith(".") || segment.EndsWith(" "))))
                     return null;
 
-                string live = Path.GetFullPath(defaultRoot).TrimEnd(separator, Path.AltDirectorySeparatorChar);
-                if (IsWithin(candidate, live) || IsWithin(live, candidate))
+                string live = Path.GetFullPath(defaultRoot);
+                if (DirectoriesOverlap(candidate, live.TrimEnd(separator, Path.AltDirectorySeparatorChar)) ||
+                    !IsValidWorldId(worldId))
                     return null;
 
-                if (!IsValidWorldId(worldId) || !IsDirectDirectoryPath(Path.Combine(candidate, worldId)))
+                string world = Path.Combine(candidate, worldId);
+                if (!IsDirectDirectoryPath(world))
                     return null;
 
-                if (testRoot != null && !IsDirectDirectoryPath(Path.Combine(testRoot, worldId)))
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+                string physicalRoot = ResolvePhysicalDirectory(candidate);
+                string physicalWorld = ResolvePhysicalDirectory(world);
+                string physicalLiveRoot = ResolvePhysicalDirectory(live);
+                string physicalLiveWorld = ResolvePhysicalDirectory(Path.Combine(live, worldId));
+                if (DirectoriesOverlap(physicalRoot, physicalLiveRoot) || DirectoriesOverlap(physicalRoot, physicalLiveWorld) ||
+                    DirectoriesOverlap(physicalWorld, physicalLiveRoot) || DirectoriesOverlap(physicalWorld, physicalLiveWorld))
                     return null;
+#endif
 
-                return testRoot ?? fullPath;
+                return fullPath;
             }
-            catch (Exception error) when (IsSaveError(error))
+            catch (Exception error) when (IsSaveError(error) || error is DllNotFoundException || error is EntryPointNotFoundException)
             {
                 return null;
             }
@@ -106,25 +124,93 @@ namespace Atlantis.Persistence
             path.Equals(directory, StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith(directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
+        private static bool DirectoriesOverlap(string first, string second) =>
+            IsWithin(first, second) || IsWithin(second, first);
+
         private static bool IsDirectDirectoryPath(string path)
         {
             // Start at the world directory and check every component back to the filesystem root.
             for (var directory = new DirectoryInfo(path); directory != null; directory = directory.Parent)
             {
-                try
-                {
-                    FileAttributes attributes = File.GetAttributes(directory.FullName);
-                    if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
-                        return false;
-                }
-                catch (IOException error) when (error is FileNotFoundException || error is DirectoryNotFoundException)
-                {
-                    // Missing components can be created after validation. Other errors disable saving.
-                }
+                FileAttributes? attributes = GetDirectoryPathAttributes(directory.FullName);
+                if (attributes.HasValue &&
+                    (attributes.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                    return false;
             }
 
             return true;
         }
+
+        private static FileAttributes? GetDirectoryPathAttributes(string path)
+        {
+            try
+            {
+                return File.GetAttributes(path);
+            }
+            catch (IOException error) when (error is FileNotFoundException || error is DirectoryNotFoundException)
+            {
+                return null;
+            }
+        }
+
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+        private const uint FileFlagBackupSemantics = 0x02000000;
+        private const uint VolumeNameNt = 0x2;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share, IntPtr security,
+            FileMode disposition, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern uint GetFinalPathNameByHandleW(SafeFileHandle handle, StringBuilder path, uint capacity, uint flags);
+
+        private static string ResolvePhysicalDirectory(string path)
+        {
+            // Resolve the nearest existing ancestor so a missing directory can be checked before creation.
+            var missing = new Stack<string>();
+            for (var directory = new DirectoryInfo(path); directory != null; directory = directory.Parent)
+            {
+                FileAttributes? attributes = GetDirectoryPathAttributes(directory.FullName);
+                if (!attributes.HasValue)
+                {
+                    missing.Push(directory.Name);
+                    continue;
+                }
+
+                if ((attributes.Value & FileAttributes.Directory) == 0)
+                    throw new IOException($"Save path is not a directory: {directory.FullName}");
+
+                string nativePath = directory.FullName;
+                if (!nativePath.StartsWith(@"\\?\", StringComparison.Ordinal))
+                    nativePath = nativePath.StartsWith(@"\\", StringComparison.Ordinal)
+                        ? @"\\?\UNC\" + nativePath.Substring(2)
+                        : @"\\?\" + nativePath;
+
+                using SafeFileHandle handle = CreateFileW(nativePath, 0, FileShare.Read | FileShare.Write | FileShare.Delete,
+                    IntPtr.Zero, FileMode.Open, FileFlagBackupSemantics, IntPtr.Zero);
+                if (handle.IsInvalid)
+                    throw new IOException($"Could not open save directory (Win32 error {Marshal.GetLastWin32Error()}).");
+
+                // NT volume names allow comparisons across drive-letter aliases and mount points.
+                var buffer = new StringBuilder(260);
+                uint length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, VolumeNameNt);
+                if (length >= buffer.Capacity)
+                {
+                    buffer = new StringBuilder(checked((int)length));
+                    length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, VolumeNameNt);
+                }
+
+                if (length == 0 || length >= buffer.Capacity)
+                    throw new IOException($"Could not resolve save directory (Win32 error {Marshal.GetLastWin32Error()}).");
+
+                string physical = buffer.ToString().TrimEnd(Path.DirectorySeparatorChar);
+                return missing.Count == 0 ? physical : physical + Path.DirectorySeparatorChar +
+                    string.Join(Path.DirectorySeparatorChar.ToString(), missing);
+            }
+
+            throw new DirectoryNotFoundException($"Could not find an existing parent for save path: {path}");
+        }
+#endif
 
         private static bool IsValidWorldId(string id) =>
             !string.IsNullOrWhiteSpace(id) && id != "." && id != ".." &&

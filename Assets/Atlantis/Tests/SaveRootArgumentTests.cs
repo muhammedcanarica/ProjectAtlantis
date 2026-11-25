@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using Atlantis.Persistence;
 using NUnit.Framework;
 
@@ -105,6 +106,66 @@ namespace Atlantis.Tests.EditMode
                 Directory.Delete(junction);
             }
         }
+
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+        [Test]
+        public void OverrideRejectsLiveRootJunctionTargetAndItsChild()
+        {
+            string target = Directory.CreateDirectory(Path.Combine(testDirectory, "target")).FullName;
+            string live = Path.Combine(testDirectory, "saves");
+            CreateJunctionOrIgnore(live, target);
+            try
+            {
+                Assert.That(SaveManager.ResolveSaveRoot(new[] { "-atlantisSaveRoot", target }, live), Is.Null);
+                string child = Path.Combine(target, "new-probe");
+                Assert.That(SaveManager.ResolveSaveRoot(new[] { "-atlantisSaveRoot", child }, live), Is.Null);
+                Assert.That(Directory.Exists(child), Is.False);
+            }
+            finally
+            {
+                Directory.Delete(live);
+            }
+        }
+
+        [Test]
+        public void OverrideRejectsParentOfLiveWorldJunctionTarget()
+        {
+            string requested = Path.Combine(testDirectory, "probe");
+            string target = Directory.CreateDirectory(Path.Combine(requested, "target")).FullName;
+            string live = Directory.CreateDirectory(Path.Combine(testDirectory, "saves")).FullName;
+            string liveWorld = Path.Combine(live, WorldId);
+            CreateJunctionOrIgnore(liveWorld, target);
+            try
+            {
+                Assert.That(SaveManager.ResolveSaveRoot(new[] { "-atlantisSaveRoot", requested }, live), Is.Null);
+            }
+            finally
+            {
+                Directory.Delete(liveWorld);
+            }
+        }
+#endif
+
+#if UNITY_EDITOR
+        [Test]
+        public void OverrideRejectsEditorTestSaveRootEqualToLiveRoot()
+        {
+            string live = Directory.CreateDirectory(Path.Combine(testDirectory, "saves")).FullName;
+            string requested = Path.Combine(testDirectory, "probe");
+            string previousTestRoot = SaveManager.TestSaveRoot;
+            try
+            {
+                SaveManager.TestSaveRoot = live;
+                MethodInfo resolve = typeof(SaveManager).GetMethod("ResolveSaveRoot", BindingFlags.NonPublic | BindingFlags.Static);
+                var args = new[] { "-atlantisSaveRoot", requested };
+                Assert.That(resolve.Invoke(null, new object[] { args, live, WorldId, SaveManager.TestSaveRoot }), Is.Null);
+            }
+            finally
+            {
+                SaveManager.TestSaveRoot = previousTestRoot;
+            }
+        }
+#endif
 
         private static void CreateJunctionOrIgnore(string junction, string target)
         {
