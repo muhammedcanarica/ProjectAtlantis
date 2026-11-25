@@ -151,13 +151,19 @@ Shader "Atlantis/Coral Gardens Water"
                     (0.24 + 0.34 * saturate(-waterReflection.y) + 0.50 * reflectionVariation);
                 half3 underwaterColor = lerp(reflectedWater, windowColor, window);
 
+                float fogVisibility = exp(-_AtmosphereRange.x * distanceToSurface);
+                float farClip = max(1.0, _AtmosphereRange.y);
+                float distanceFade = 1.0 - smoothstep(0.60 * farClip, 0.95 * farClip, distanceToSurface);
+                float fogWeight = fogVisibility * distanceFade;
                 float fresnel = pow(1.0 - saturate(dot(view, normal)), 4.0);
-                half3 airColor = 0;
+                half3 airComposite = 0;
                 UNITY_BRANCH
                 if (_WaterBlend < 1.0)
                 {
                     float2 offset = TransformWorldToViewDir(normal - float3(0.0, 1.0, 0.0), false).xy;
-                    float strength = smoothstep(0.45, 1.4, _AtmosphereRange.z);
+                    // Finish fading the UV shift before the surface starts revealing the framebuffer.
+                    float strength = _WaterBlend > 0.0 ? 0.0 : smoothstep(0.50, 1.4, _AtmosphereRange.z);
+                    strength *= 1.0 - smoothstep(0.42 * farClip, 0.60 * farClip, distanceToSurface);
                     float2 refractedUV = saturate(screenUV + offset * (0.036 * strength) * (1.0 - fresnel));
                     float rawDepth = SampleSceneDepth(screenUV);
                     float refractedRawDepth = SampleSceneDepth(refractedUV);
@@ -173,18 +179,18 @@ Shader "Atlantis/Coral Gardens Water"
                     scene = lerp(scene, _AtmosphereFog.rgb, AbyssOpacity(refractedUV, refractedRawDepth));
                     half3 transmission = lerp(scene * half3(0.51, 0.85, 0.88), _AirTint.rgb * 0.63, 0.48);
                     float glint = pow(saturate(dot(normal, SafeNormalize(view + _SunDirection.xyz))), 120.0);
-                    airColor = lerp(transmission, SkyColor(reflected), fresnel)
+                    half3 airColor = lerp(transmission, SkyColor(reflected), fresnel)
                         + glint * _SunDirection.w * half3(1.4, 1.16, 0.82);
+                    float airOpacity = lerp(saturate(_AirTint.a + 0.16), 0.99, fresnel);
+                    airComposite = lerp(scene, lerp(_AtmosphereFog.rgb, airColor, fogWeight), airOpacity);
                 }
-                half3 surfaceColor = lerp(airColor, underwaterColor, _WaterBlend);
-                float fogVisibility = exp(-_AtmosphereRange.x * distanceToSurface);
-                float farClip = max(1.0, _AtmosphereRange.y);
-                float distanceFade = 1.0 - smoothstep(0.60 * farClip, 0.95 * farClip, distanceToSurface);
-                float airOpacity = lerp(saturate(_AirTint.a + 0.16), 0.99, fresnel);
                 float windowOpacity = saturate(0.74 + 0.46 * _WaterTint.a);
-                float opacity = lerp(airOpacity, lerp(0.86, windowOpacity, window) * sqrt(fogVisibility), _WaterBlend);
-                return half4(lerp(_AtmosphereFog.rgb, surfaceColor, fogVisibility * distanceFade),
-                    opacity * distanceFade);
+                float airCoverage = 1.0 - _WaterBlend;
+                float underwaterCoverage = _WaterBlend * lerp(0.86, windowOpacity, window) * sqrt(fogVisibility);
+                float coverage = airCoverage + underwaterCoverage;
+                half3 foggedUnderwater = lerp(_AtmosphereFog.rgb, underwaterColor, fogWeight);
+                half3 composite = (airComposite * airCoverage + foggedUnderwater * underwaterCoverage) / max(coverage, 0.0001);
+                return half4(composite, coverage * distanceFade);
             }
             ENDHLSL
         }

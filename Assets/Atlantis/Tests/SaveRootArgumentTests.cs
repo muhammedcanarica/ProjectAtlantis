@@ -29,6 +29,19 @@ namespace Atlantis.Tests.EditMode
         }
 
         [Test]
+        public void FpsProbeRequiresAnExplicitIsolatedSaveRoot()
+        {
+            string fallback = Path.Combine(Path.GetTempPath(), "Atlantis-default");
+            string isolated = Path.Combine(Path.GetTempPath(), "Atlantis-probe");
+            Assert.That(SaveManager.ResolveSaveRoot(new[] { "-atlantisFpsProbe", "15" }, fallback), Is.Null);
+            Assert.That(SaveManager.ResolveSaveRoot(new[] { "-atlantisFpsProbe" }, fallback), Is.Null);
+            Assert.That(SaveManager.ResolveSaveRoot(
+                new[] { "-atlantisFpsProbe", "15", "-atlantisSaveRoot", fallback }, fallback), Is.Null);
+            Assert.That(SaveManager.ResolveSaveRoot(
+                new[] { "-atlantisSaveRoot", isolated, "-atlantisFpsProbe", "15" }, fallback), Is.EqualTo(isolated));
+        }
+
+        [Test]
         public void RepeatedSaveRootDisablesSaving()
         {
             string root = Path.GetTempPath();

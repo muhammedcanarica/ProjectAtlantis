@@ -17,6 +17,7 @@ namespace Atlantis.Persistence
         private const double RetryDelaySeconds = 2d;
         private const string LocalPlayerId = "player.local";
         private const string SaveRootArgument = "-atlantisSaveRoot";
+        private const string FpsProbeArgument = "-atlantisFpsProbe";
 
         [SerializeField] private string worldId = "world.prototype_coral_gardens";
         [SerializeField] private int contentVersion = 1;
@@ -49,7 +50,7 @@ namespace Atlantis.Persistence
         public long SaveSequence { get; private set; }
         public SaveLoadResult? LoadResult { get; private set; }
 
-        // Null is an explicit invalid override. Callers must leave saving disabled in that case.
+        // Null disables saving, including probes without an explicit isolated root.
         public static string ResolveSaveRoot(string[] args, string defaultRoot)
         {
             if (Array.Exists(args, arg => arg != null && arg.StartsWith(SaveRootArgument + "=", StringComparison.Ordinal)))
@@ -57,7 +58,7 @@ namespace Atlantis.Persistence
 
             int index = Array.IndexOf(args, SaveRootArgument);
             if (index < 0)
-                return defaultRoot;
+                return Array.IndexOf(args, FpsProbeArgument) >= 0 ? null : defaultRoot;
             if (index + 1 >= args.Length || Array.LastIndexOf(args, SaveRootArgument) != index)
                 return null;
 
@@ -94,10 +95,17 @@ namespace Atlantis.Persistence
 
         private void Start()
         {
+            string testRoot = null;
 #if UNITY_EDITOR
             if (TestSaveRoot == string.Empty)
                 return;
+            testRoot = TestSaveRoot;
 #endif
+            Initialize(Environment.GetCommandLineArgs(), Path.Combine(Application.persistentDataPath, "saves"), testRoot);
+        }
+
+        private void Initialize(string[] args, string defaultRoot, string testRoot)
+        {
             inventory = InScene<PlayerInventory>().SingleOrDefault();
             if (inventory == null || inventory.Content == null ||
                 !inventory.TryGetComponent(out exploration) || !inventory.TryGetComponent(out vitals) ||
@@ -112,17 +120,18 @@ namespace Atlantis.Persistence
 
             try
             {
-                string defaultRoot = Path.Combine(Application.persistentDataPath, "saves");
-                string root = ResolveSaveRoot(Environment.GetCommandLineArgs(), defaultRoot);
-#if UNITY_EDITOR
-                root = root == null ? null : TestSaveRoot ?? root;
-#endif
+                string root = ResolveSaveRoot(args, defaultRoot);
                 if (root == null)
                 {
-                    inventory.Report("Geçersiz kayıt dizini. Bu oturumda kayıt kapalı.");
-                    Debug.LogWarning($"{SaveRootArgument} requires an absolute directory isolated from the live save tree. Saving is disabled.", this);
+                    bool probe = Array.IndexOf(args, FpsProbeArgument) >= 0;
+                    inventory.Report(probe ? "FPS ölçümünde kayıt kapalı." : "Geçersiz kayıt dizini. Bu oturumda kayıt kapalı.");
+                    if (probe)
+                        Debug.Log($"[SaveManager] FPS probe saves are disabled. Pass {SaveRootArgument} with an isolated absolute path to enable them.", this);
+                    else
+                        Debug.LogWarning($"{SaveRootArgument} requires an absolute directory isolated from the live save tree. Saving is disabled.", this);
                     return;
                 }
+                root = testRoot ?? root;
 
                 if (string.IsNullOrWhiteSpace(worldId) || worldId.Any(character =>
                     !(char.IsLetterOrDigit(character) || character == '.' || character == '_' || character == '-')) ||

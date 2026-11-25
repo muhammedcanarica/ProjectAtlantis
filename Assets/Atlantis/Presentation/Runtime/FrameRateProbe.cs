@@ -23,6 +23,10 @@ namespace Atlantis.Presentation
         private Camera view;
         private PlayerVitals monitoredPlayer;
         private bool originallyFrozen;
+        private PlayerInputReader playerInput;
+        private PlayerSwimController playerSwim;
+        private bool inputWasEnabled;
+        private bool swimWasEnabled;
         private Vector3 initialCameraPosition;
         private Quaternion initialCameraRotation;
 
@@ -100,11 +104,6 @@ namespace Atlantis.Presentation
                 return;
             }
 
-            initialCameraPosition = view.transform.position;
-            initialCameraRotation = view.transform.rotation;
-            Vector3 euler = initialCameraRotation.eulerAngles;
-            Debug.Log(FormattableString.Invariant($"[FrameRateProbe] CameraPosition={initialCameraPosition.x:F3},{initialCameraPosition.y:F3},{initialCameraPosition.z:F3} yaw={euler.y:F3} pitch={Mathf.DeltaAngle(0f, euler.x):F3} roll={Mathf.DeltaAngle(0f, euler.z):F3}"));
-
             monitoredPlayer = view.GetComponentInParent<PlayerVitals>();
             if (monitoredPlayer != null)
             {
@@ -112,7 +111,22 @@ namespace Atlantis.Presentation
                 monitoredPlayer.FreezeVitals = true;
                 monitoredPlayer.Respawned += PlayerRelocated;
                 monitoredPlayer.ReturnedToCheckpoint += PlayerRelocated;
+                if (monitoredPlayer.TryGetComponent(out playerInput))
+                {
+                    inputWasEnabled = playerInput.enabled;
+                    playerInput.enabled = false;
+                }
+                if (monitoredPlayer.TryGetComponent(out playerSwim))
+                {
+                    swimWasEnabled = playerSwim.enabled;
+                    playerSwim.enabled = false;
+                }
             }
+
+            initialCameraPosition = view.transform.position;
+            initialCameraRotation = view.transform.rotation;
+            Vector3 euler = initialCameraRotation.eulerAngles;
+            Debug.Log(FormattableString.Invariant($"[FrameRateProbe] CameraPosition={initialCameraPosition.x:F3},{initialCameraPosition.y:F3},{initialCameraPosition.z:F3} yaw={euler.y:F3} pitch={Mathf.DeltaAngle(0f, euler.x):F3} roll={Mathf.DeltaAngle(0f, euler.z):F3}"));
         }
 
         private bool TryApplyPose()
@@ -136,11 +150,6 @@ namespace Atlantis.Presentation
             controller.transform.position = position;
             look.SetView(angles.x, angles.y);
             controller.enabled = true;
-            // A fixed-pose measurement must ignore whatever real mouse, keyboard or gamepad input reaches the window.
-            if (controller.TryGetComponent(out PlayerInputReader input))
-                input.enabled = false;
-            if (controller.TryGetComponent(out PlayerSwimController swim))
-                swim.enabled = false;
             return true;
         }
 
@@ -240,6 +249,10 @@ namespace Atlantis.Presentation
             monitoredPlayer.Respawned -= PlayerRelocated;
             monitoredPlayer.ReturnedToCheckpoint -= PlayerRelocated;
             monitoredPlayer.FreezeVitals = originallyFrozen;
+            if (playerInput != null)
+                playerInput.enabled = inputWasEnabled;
+            if (playerSwim != null)
+                playerSwim.enabled = swimWasEnabled;
             monitoredPlayer = null;
         }
     }

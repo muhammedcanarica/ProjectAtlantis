@@ -59,12 +59,12 @@ namespace Atlantis.Player
             bool wasRefilling = IsRefilling;
             Vector3 previousCheckpoint = CheckpointPosition;
             UpdateLocation();
+            if (FreezeVitals)
+                return;
+
             if (IsRefilling && Depth <= Vitals.SafeDepth &&
                 (!wasRefilling || !previousCheckpoint.Equals(CheckpointPosition)))
                 CheckpointReached?.Invoke();
-
-            if (FreezeVitals)
-                return;
 
             VitalsEvents events = Vitals.Tick(new VitalsInput
             {
@@ -164,6 +164,9 @@ namespace Atlantis.Player
 
                 IsRefilling = true;
                 IsAtCamp |= zone.IsCamp && Depth <= Vitals.SafeDepth;
+                if (FreezeVitals)
+                    continue;
+
                 Transform point = zone.RespawnPoint;
                 Vector3 position = point.position;
                 if (GetDepth(position.y) > Vitals.SafeDepth)

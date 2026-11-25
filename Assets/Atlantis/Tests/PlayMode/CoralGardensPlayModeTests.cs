@@ -245,14 +245,104 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator FpsProbeDoesNotReadOrWriteDefaultSaveWithoutAnOverride()
+        {
+            SaveManager.TestSaveRoot = string.Empty;
+            yield return Load(Prototype);
+            string fallback = Path.Combine(saveRoot, "default");
+            string main = Path.Combine(fallback, WorldId, SaveFileStore.MainFile);
+            Directory.CreateDirectory(Path.GetDirectoryName(main));
+            const string sentinel = "{\"schemaVersion\":999}";
+            File.WriteAllText(main, sentinel);
+
+            LogAssert.Expect(LogType.Log,
+                new System.Text.RegularExpressions.Regex("SaveManager.*FPS probe saves are disabled"));
+            InitializeProbeSaves(fallback, "-atlantisFpsProbe", "60");
+            Assert.That(Saves.LoadResult, Is.Null);
+            Assert.That(Saves.RequestManualSave(), Is.False);
+            Saves.SaveOnExit();
+            Assert.That(Saves.SaveSequence, Is.Zero);
+            Assert.That(File.ReadAllText(main), Is.EqualTo(sentinel));
+            Assert.That(Directory.GetFiles(Path.GetDirectoryName(main)), Is.EqualTo(new[] { main }));
+        }
+
+        [UnityTest]
+        public IEnumerator PositionedFpsProbeWritesOnlyIsolatedRootWithoutChangingCheckpoint()
+        {
+            SaveManager.TestSaveRoot = string.Empty;
+            yield return Load(Prototype);
+            string fallback = Path.Combine(saveRoot, "default");
+            string isolated = Path.Combine(saveRoot, "isolated");
+            InitializeProbeSaves(fallback, "-atlantisFpsProbe", "60", "-atlantisSaveRoot", isolated);
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.Missing));
+
+            Vector3 originalCheckpoint = vitals.CheckpointPosition;
+            Vector3 target = Refill("Outer Refill");
+            Assert.That(target, Is.Not.EqualTo(originalCheckpoint));
+            int checkpointEvents = 0;
+            vitals.CheckpointReached += () => checkpointEvents++;
+            FrameRateProbe probe = StartProbe("-atlantisFpsProbe", "60", "-atlantisFpsAt",
+                FormattableString.Invariant($"{target.x},{target.y},{target.z},0,0"));
+            yield return null;
+            yield return null;
+            Assert.That(probe.enabled, Is.True);
+            Assert.That(player.transform.position, Is.EqualTo(target));
+            Assert.That(vitals.IsRefilling, Is.True);
+            Assert.That(vitals.CheckpointPosition, Is.EqualTo(originalCheckpoint));
+            Assert.That(checkpointEvents, Is.Zero);
+
+            Saves.SaveOnExit();
+            string path = Path.Combine(isolated, WorldId, SaveFileStore.MainFile);
+            Assert.That(File.Exists(path), Is.True);
+            var checkpoint = SaveData.ParseJson(File.ReadAllText(path)).playerStates.Single().checkpoint;
+            Assert.That(new Vector3(checkpoint.x, checkpoint.y, checkpoint.z), Is.EqualTo(originalCheckpoint));
+            Assert.That(Directory.Exists(fallback), Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator FpsProbeWithoutPoseLocksInputAndSwimmingBeforeSamplingCamera()
+        {
+            yield return Load(Prototype);
+            Camera camera = player.GetComponentInChildren<Camera>();
+            Vector3 position = camera.transform.position;
+            Quaternion rotation = camera.transform.rotation;
+            FrameRateProbe probe = StartProbe("-atlantisFpsProbe", "60");
+            yield return null;
+            Assert.That(reader.enabled, Is.False);
+            Assert.That(swim.enabled, Is.False);
+            Assert.That(typeof(FrameRateProbe).GetField("initialCameraPosition", PrivateInstance).GetValue(probe),
+                Is.EqualTo(position));
+            Assert.That(typeof(FrameRateProbe).GetField("initialCameraRotation", PrivateInstance).GetValue(probe),
+                Is.EqualTo(rotation));
+
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+            InputSystem.QueueStateEvent(mouse, new MouseState { delta = new Vector2(25f, -20f) });
+            yield return null;
+            yield return null;
+            Assert.That(camera.transform.position, Is.EqualTo(position));
+            Assert.That(camera.transform.rotation, Is.EqualTo(rotation));
+            Assert.That(probe.enabled, Is.True);
+            probe.enabled = false;
+            Assert.That(reader.enabled && swim.enabled, Is.True);
+        }
+
+        private static FrameRateProbe StartProbe(params string[] args)
+        {
+            var probe = new GameObject("FPS Probe Test").AddComponent<FrameRateProbe>();
+            typeof(FrameRateProbe).GetField("arguments", PrivateInstance).SetValue(probe, args);
+            typeof(FrameRateProbe).GetField("duration", PrivateInstance).SetValue(probe, 60f);
+            typeof(FrameRateProbe).GetField("frameTimes", PrivateInstance).SetValue(probe, new float[100]);
+            return probe;
+        }
+
+        private void InitializeProbeSaves(string fallback, params string[] args) =>
+            typeof(SaveManager).GetMethod("Initialize", PrivateInstance).Invoke(Saves, new object[] { args, fallback, null });
+
+        [UnityTest]
         public IEnumerator PositionedFpsProbeFreezesVitalsAndInvalidatesACameraMove()
         {
             yield return Load(Prototype);
-            var probe = new GameObject("Moving FPS Probe").AddComponent<FrameRateProbe>();
-            typeof(FrameRateProbe).GetField("arguments", PrivateInstance).SetValue(probe,
-                new[] { "-atlantisFpsAt", "48,-5,110,67,6" });
-            typeof(FrameRateProbe).GetField("duration", PrivateInstance).SetValue(probe, 60f);
-            typeof(FrameRateProbe).GetField("frameTimes", PrivateInstance).SetValue(probe, new float[100]);
+            FrameRateProbe probe = StartProbe("-atlantisFpsAt", "48,-5,110,67,6");
             yield return null;
             Assert.That(vitals.FreezeVitals, Is.True);
             Assert.That(player.transform.position, Is.EqualTo(new Vector3(48f, -5f, 110f)));
