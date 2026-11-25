@@ -189,7 +189,7 @@ namespace Atlantis.Tests.PlayMode
 
             Assert.That(manta.Bonding.State, Is.EqualTo(BondingState.Failed));
             Assert.That(manta.State.IsBonded, Is.False);
-            Assert.That(reader.enabled && swim.enabled, Is.True);
+            Assert.That(reader.enabled && !reader.HasMenu && swim.enabled, Is.True);
             AssertBondingStock();
 
             while (Time.timeAsDouble - failedAt < 9.5)
@@ -197,7 +197,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(Time.timeAsDouble - failedAt, Is.LessThan(10.0), "Retry must be attempted inside the cooldown.");
             interactor.Interact();
             Assert.That(manta.Bonding.State, Is.EqualTo(BondingState.Failed));
-            Assert.That(reader.enabled && swim.enabled, Is.True);
+            Assert.That(reader.enabled && !reader.HasMenu && swim.enabled, Is.True);
 
             while (Time.timeAsDouble - failedAt < 10.0)
                 yield return null;
@@ -221,7 +221,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(manta.Bonding.Submit(2, true, Time.timeAsDouble), Is.True);
             yield return null;
             Assert.That(manta.State.IsBonded, Is.True);
-            Assert.That(reader.enabled && swim.enabled, Is.True);
+            Assert.That(reader.enabled && !reader.HasMenu && swim.enabled, Is.True);
         }
 
         [UnityTest]
@@ -247,17 +247,19 @@ namespace Atlantis.Tests.PlayMode
             bench.Interact(inventory);
             yield return null;
             Assert.That(manta.Bonding.State, Is.EqualTo(BondingState.Active));
-            Assert.That(reader.enabled || swim.enabled, Is.False);
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.MantaBond));
+            Assert.That(swim.enabled, Is.False);
             SubmitValidBondSteps();
             yield return null;
             Assert.That(manta.State.IsBonded, Is.True);
-            Assert.That(reader.enabled && swim.enabled, Is.True);
+            Assert.That(reader.enabled && !reader.HasMenu && swim.enabled, Is.True);
 
             // The same workbench must be able to open now that bonding has released the controls.
             bench.Interact(inventory);
-            Assert.That(reader.enabled || swim.enabled, Is.False);
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.Workbench));
+            Assert.That(swim.enabled, Is.False);
             bench.enabled = false;
-            Assert.That(reader.enabled && swim.enabled, Is.True);
+            Assert.That(reader.enabled && !reader.HasMenu && swim.enabled, Is.True);
         }
 
         [UnityTest]
@@ -609,7 +611,8 @@ namespace Atlantis.Tests.PlayMode
                 Random.state = state;
             }
             Assert.That(manta.Bonding.State, Is.EqualTo(BondingState.Active));
-            Assert.That(reader.enabled || swim.enabled, Is.False);
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.MantaBond));
+            Assert.That(swim.enabled, Is.False);
         }
 
         private void SubmitValidBondSteps()
@@ -626,7 +629,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(manta.Bonding.State, Is.EqualTo(BondingState.Succeeded));
             Assert.That(manta.State.IsBonded, Is.True);
             Assert.That(manta.State.OwnerId, Is.EqualTo(inventory.GetInstanceID().ToString()));
-            Assert.That(reader.enabled && swim.enabled, Is.True);
+            Assert.That(reader.enabled && !reader.HasMenu && swim.enabled, Is.True);
         }
 
         private void EquipSaddle()

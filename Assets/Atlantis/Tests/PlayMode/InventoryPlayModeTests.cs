@@ -161,7 +161,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(vitals.IsRefilling, Is.False);
             Assert.That(interactor.Current, Is.SameAs(bench), "The workbench is in range outside the refill zone.");
             interactor.Interact();
-            Assert.That(reader.enabled, Is.True);
+            Assert.That(reader.HasMenu, Is.False);
             Assert.That(swim.enabled, Is.True);
             Assert.That(State.Equipment, Is.Empty);
             Assert.That(State.Bag.Count(Scrap), Is.EqualTo(1));
@@ -175,7 +175,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(vitals.IsRefilling, Is.True);
             Assert.That(State.AtRisk, Is.Empty);
             bench.Interact(inventory);
-            Assert.That(reader.enabled, Is.True, "Refilling does not bypass the workbench range.");
+            Assert.That(reader.HasMenu, Is.False, "Refilling does not bypass the workbench range.");
             Assert.That(swim.enabled, Is.True);
             Assert.That(State.Bank.Total, Is.EqualTo(17));
 
@@ -183,7 +183,7 @@ namespace Atlantis.Tests.PlayMode
             Physics.SyncTransforms();
             interactor.Interact();
             Assert.That(interactor.Current, Is.SameAs(bench));
-            Assert.That(reader.enabled, Is.False);
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.Workbench));
             Assert.That(swim.enabled, Is.False);
 
             Assert.That(State.Bank.Remove(Fiber, 2), Is.True);
@@ -212,7 +212,7 @@ namespace Atlantis.Tests.PlayMode
 
             MovePlayerTo(Checkpoint + Vector3.back * 4f);
             yield return null;
-            Assert.That(reader.enabled, Is.True);
+            Assert.That(reader.HasMenu, Is.False);
             Assert.That(swim.enabled, Is.True);
             Assert.That(State.Bank.Total, Is.EqualTo(7));
             MovePlayerTo(Checkpoint);
@@ -242,12 +242,12 @@ namespace Atlantis.Tests.PlayMode
             CampWorkbench bench = CreateWorkbench(new Vector3(0f, 0.5f, 2f));
             yield return null;
             interactor.Interact();
-            Assert.That(reader.enabled, Is.False);
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.Workbench));
             Assert.That(swim.enabled, Is.False);
 
             MovePlayerTo(Checkpoint + Vector3.back * 4f);
             yield return null;
-            Assert.That(reader.enabled, Is.True, "Leaving range closes the workbench.");
+            Assert.That(reader.HasMenu, Is.False, "Leaving range closes the workbench.");
             Assert.That(swim.enabled, Is.True);
 
             // Another system suspends the controls after the workbench has already closed.
@@ -259,7 +259,7 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator LeavingRefillWhileInRangeClosesMenuAndRestoresReleasedCursor()
+        public IEnumerator LeavingRefillWhileInRangeClosesMenuAndLocksCursor()
         {
             CreateRefillZone(Vector3.zero, Vector3.one * 2f);
             CampWorkbench bench = CreateWorkbench(new Vector3(0f, 0.5f, 2f));
@@ -267,7 +267,7 @@ namespace Atlantis.Tests.PlayMode
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = false;
             interactor.Interact();
-            Assert.That(reader.enabled, Is.False);
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.Workbench));
             Assert.That(Cursor.lockState, Is.EqualTo(CursorLockMode.None));
             Assert.That(Cursor.visible, Is.True);
 
@@ -277,12 +277,12 @@ namespace Atlantis.Tests.PlayMode
             yield return null;
             Assert.That(vitals.IsRefilling, Is.False);
             Assert.That(interactor.Current, Is.SameAs(bench), "The workbench is still in range.");
-            Assert.That(reader.enabled, Is.True);
+            Assert.That(reader.HasMenu, Is.False);
             Assert.That(swim.enabled, Is.True);
-            Assert.That(Cursor.lockState, Is.EqualTo(CursorLockMode.None));
+            Assert.That(Cursor.lockState, Is.EqualTo(CursorLockMode.Locked));
             Assert.That(Cursor.visible, Is.False);
             interactor.Interact();
-            Assert.That(reader.enabled, Is.True, "The menu cannot reopen outside refill.");
+            Assert.That(reader.HasMenu, Is.False, "The menu cannot reopen outside refill.");
         }
 
         [UnityTest]
@@ -293,7 +293,7 @@ namespace Atlantis.Tests.PlayMode
             yield return null;
             interactor.Interact();
             Assert.That(vitals.IsRefilling, Is.True);
-            Assert.That(reader.enabled, Is.False);
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.Workbench));
 
             int stock = 2;
             Assert.That(State.Harvest(Scrap, ref stock, 1).Accepted, Is.EqualTo(2));
@@ -326,7 +326,7 @@ namespace Atlantis.Tests.PlayMode
             Cursor.lockState = CursorLockMode.Locked;
             Cursor.visible = false;
             interactor.Interact();
-            Assert.That(reader.enabled, Is.False);
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.Workbench));
             Assert.That(swim.enabled, Is.False);
             Assert.That(Cursor.lockState, Is.EqualTo(CursorLockMode.None));
             Assert.That(Cursor.visible, Is.True);
@@ -343,7 +343,7 @@ namespace Atlantis.Tests.PlayMode
             int respawns = 0;
             vitals.Respawned += () =>
             {
-                readerEnabledAtRespawn = reader.enabled;
+                readerEnabledAtRespawn = reader.enabled && !reader.HasMenu;
                 respawns++;
             };
             yield return null;
@@ -351,7 +351,7 @@ namespace Atlantis.Tests.PlayMode
 
             Assert.That(respawns, Is.EqualTo(1));
             Assert.That(readerEnabledAtRespawn, Is.True, "The death event closes the menu before respawn.");
-            Assert.That(reader.enabled, Is.True);
+            Assert.That(reader.HasMenu, Is.False);
             Assert.That(swim.enabled, Is.True);
             Assert.That(Cursor.lockState, Is.EqualTo(CursorLockMode.Locked));
             Assert.That(Cursor.visible, Is.False);
@@ -365,7 +365,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(stock + State.Bag.Count(Scrap) + State.Bank.Count(Scrap) +
                 GetField<ResourceStore>(bags[0], "resources").Count(Scrap), Is.EqualTo(4));
             bench.Interact(inventory);
-            Assert.That(reader.enabled, Is.False, "The menu can be opened again after respawn.");
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.Workbench), "The menu can be opened again after respawn.");
         }
 
         [UnityTest]
@@ -575,7 +575,7 @@ namespace Atlantis.Tests.PlayMode
         private CraftResult? CraftAt(string outputId)
         {
             Assert.That(vitals.IsRefilling, Is.True);
-            Assert.That(reader.enabled, Is.False, "The workbench menu must be open.");
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.Workbench), "The workbench menu must be open.");
             RecipeDefinition recipe = content.recipes.Single(candidate => candidate.output.id == outputId);
             return InvokeCraftCommand(inventory, recipe);
         }

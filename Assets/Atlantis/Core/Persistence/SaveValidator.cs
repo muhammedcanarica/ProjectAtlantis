@@ -80,7 +80,33 @@ namespace Atlantis.Core
             if (!ValidExploration(save.exploration))
                 errors.Add("Invalid discoveries or map");
 
+            if (!TutorialState.IsValid(save.tutorial) || !ValidTutorialLinks(save, player))
+                errors.Add("Invalid tutorial progression");
+
             return errors;
+        }
+
+        private bool ValidTutorialLinks(SaveData save, PlayerSaveData player)
+        {
+            bool OwnsCreature(string slot, bool equipped) => save.creatureStates?.Any(creature =>
+                creature != null && creature.ownerId == PlayerId && !string.IsNullOrEmpty(creature.creatureId) &&
+                CreatureSlots.TryGetValue(creature.creatureId, out string actualSlot) && actualSlot == slot &&
+                (!equipped || creature.equipped?.Contains(slot) == true)) == true;
+
+            return save.tutorial.completed.All(step => step switch
+            {
+                "tablet" or "journal" => save.exploration?.findings?.Contains("finding.first_tablet") == true,
+                "crystal_cave" => save.exploration?.locations?.Contains("location.crystal_cave") == true,
+                "tablet_cave" => save.exploration?.locations?.Contains("location.tablet_cave") == true,
+                "scan" => save.exploration?.signals?.Contains("signal.tablet_cave") == true,
+                "saddle" => player?.equipment?.Contains("item.saddle") == true,
+                "sonar" => player?.equipment?.Contains("item.shark_sonar") == true,
+                "manta" => OwnsCreature("item.saddle", equipped: false),
+                "shark" or "command" => OwnsCreature("item.shark_sonar", equipped: false),
+                "equip_saddle" or "mount" or "dismount" => OwnsCreature("item.saddle", equipped: true),
+                "equip_sonar" => OwnsCreature("item.shark_sonar", equipped: true),
+                _ => true
+            });
         }
 
         private bool ValidAmounts(ItemAmount[] items, int capacity) =>

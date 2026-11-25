@@ -226,10 +226,10 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(shark.CurrentCommand, Is.EqualTo(CreatureCommand.Follow));
 
             InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Q));
-            yield return WaitUntil(() => !reader.enabled, 0.75, "Q should open the shark menu while mounted.");
+            yield return WaitUntil(() => reader.Menu == PlayerMenu.Shark, 0.75, "Q should open the shark menu while mounted.");
             Assert.That(Cursor.lockState, Is.EqualTo(CursorLockMode.None));
             InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Escape));
-            yield return WaitUntil(() => reader.enabled, 0.75, "Escape should restore the reader.");
+            yield return WaitUntil(() => reader.enabled && !reader.HasMenu, 0.75, "Escape should restore the reader.");
             Assert.That(manta.IsMounted, Is.True);
             Assert.That(interactor.Override, Is.SameAs(manta));
             Assert.That(swim.enabled, Is.False);
@@ -244,15 +244,21 @@ namespace Atlantis.Tests.PlayMode
             yield return WaitUntil(() => shark.CurrentCommand == CreatureCommand.Scan, 0.75,
                 "Right mouse should start Scan while the player is mounted.");
             InputSystem.QueueStateEvent(mouse, new MouseState());
-            yield return WaitUntil(() => !mouse.rightButton.isPressed, 0.25, "Release right mouse before cancelling.");
+            yield return WaitUntil(() => !mouse.rightButton.isPressed, 0.25, "Release sonar to test a second press.");
             InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Right));
-            yield return WaitUntil(() => shark.CurrentCommand == CreatureCommand.Wait, 0.5,
-                "A second right mouse press must cancel before the scan completes.");
+            yield return WaitUntil(() => mouse.rightButton.isPressed, 0.25, "Press sonar a second time.");
+            yield return null;
+            Assert.That(shark.CurrentCommand, Is.EqualTo(CreatureCommand.Scan));
+            InputSystem.QueueStateEvent(mouse, new MouseState());
+            yield return Tap(Key.Q);
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.Shark));
+            yield return Tap(Key.UpArrow);
+            yield return Tap(Key.UpArrow);
+            yield return Tap(Key.Enter);
+            Assert.That(shark.CurrentCommand, Is.EqualTo(CreatureCommand.Wait));
             Assert.That(shark.Sonar.CooldownRemaining(Time.timeAsDouble), Is.Zero);
             Assert.That(shark.Sonar.WasRevealed(wreck.signalId), Is.False);
             Assert.That(manta.IsMounted, Is.True);
-            InputSystem.QueueStateEvent(mouse, new MouseState());
-            yield return WaitUntil(() => !mouse.rightButton.isPressed, 0.25, "Release right mouse before retrying.");
             InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Right));
             yield return WaitUntil(() => shark.CurrentCommand == CreatureCommand.Scan, 0.75,
                 "The cancelled charge should permit an immediate retry.");
@@ -432,11 +438,11 @@ namespace Atlantis.Tests.PlayMode
             PlaceDiver(inventory, new Vector3(1f, -12f, -18.5f), Quaternion.identity);
             yield return null;
             workbench.Interact(inventory);
-            Assert.That(reader.enabled, Is.False);
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.Workbench));
             yield return Tap(Key.M);
             Assert.That(map.IsOpen, Is.False);
             yield return Tap(Key.Escape);
-            Assert.That(reader.enabled, Is.True);
+            Assert.That(reader.HasMenu, Is.False);
 
             int revision = exploration.Map.Revision;
             PlaceDiver(inventory, inventory.transform.position + Vector3.forward, Quaternion.identity);
@@ -581,7 +587,7 @@ namespace Atlantis.Tests.PlayMode
                 actions.devices = new InputDevice[] { keyboard, mouse, gamepad };
                 Cursor.lockState = CursorLockMode.Locked;
                 yield return Tap(Key.Q);
-                Assert.That(reader.enabled, Is.False, "The shark command menu should open.");
+                Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.Shark), "The shark command menu should open.");
                 yield return Tap(Key.M);
                 Assert.That(map.IsOpen, Is.False);
                 InputSystem.QueueStateEvent(gamepad, new GamepadState().WithButton(GamepadButton.Select));
@@ -591,7 +597,7 @@ namespace Atlantis.Tests.PlayMode
                 InputSystem.QueueStateEvent(gamepad, new GamepadState());
                 yield return WaitUntil(() => !gamepad.selectButton.isPressed, 1, "Release View.");
                 yield return Tap(Key.Escape);
-                Assert.That(reader.enabled, Is.True);
+                Assert.That(reader.HasMenu, Is.False);
 
                 yield return Tap(Key.M);
                 Assert.That(map.IsOpen, Is.True);
@@ -607,8 +613,7 @@ namespace Atlantis.Tests.PlayMode
                 yield return WaitUntil(() => mouse.rightButton.isPressed, 1, "Press sonar.");
                 yield return null;
                 InputSystem.QueueStateEvent(mouse, new MouseState());
-                Assert.That(map.IsOpen, Is.True);
-                Assert.That(reader.enabled, Is.True);
+                Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.Map));
                 Assert.That(commandPresses + sonarPresses + probe.Interactions, Is.Zero);
                 Assert.That(shark.CurrentCommand, Is.EqualTo(CreatureCommand.Wait));
             }

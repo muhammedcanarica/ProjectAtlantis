@@ -12,6 +12,7 @@ namespace Atlantis.Player
 
         public string NodeId => nodeId;
         public int Stock => stock;
+        public string ItemId => item != null ? item.id : null;
 
         public void RestoreStock(int amount)
         {
@@ -46,6 +47,8 @@ namespace Atlantis.Player
             if (stock <= 0)
                 Hide();
             inventory.Report(message, outcome.Accepted > 0);
+            if (outcome.Accepted > 0 && inventory.TryGetComponent(out PlayerExploration exploration))
+                exploration.RecordHarvest(ItemId, outcome.Accepted);
         }
 
         private void Hide()

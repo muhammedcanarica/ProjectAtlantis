@@ -6,7 +6,6 @@ using Atlantis.Core;
 using Atlantis.Creatures;
 using Atlantis.Player;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 namespace Atlantis.Persistence
 {
@@ -29,6 +28,7 @@ namespace Atlantis.Persistence
         private PlayerInventory inventory;
         private PlayerExploration exploration;
         private PlayerVitals vitals;
+        private PlayerInputReader input;
         private ResourceNode[] nodes;
         private MantaCreature[] mantas;
         private SharkCreature[] sharks;
@@ -39,6 +39,7 @@ namespace Atlantis.Persistence
         private int attemptedFrame = -1;
         private double retryAt;
         private double nextAutosave;
+        private bool exiting;
 
         public double WorldClock { get; private set; }
         public long SaveSequence { get; private set; }
@@ -55,6 +56,12 @@ namespace Atlantis.Persistence
                 !inventory.TryGetComponent(out exploration) || !inventory.TryGetComponent(out vitals) ||
                 vitals.Vitals == null)
                 return;
+
+            if (inventory.TryGetComponent(out input))
+            {
+                input.ManualSavePressed += SaveFromInput;
+                input.ControlledExitPressed += ExitFromInput;
+            }
 
             try
             {
@@ -110,6 +117,11 @@ namespace Atlantis.Persistence
 
         private void OnDestroy()
         {
+            if (input != null)
+            {
+                input.ManualSavePressed -= SaveFromInput;
+                input.ControlledExitPressed -= ExitFromInput;
+            }
             if (inventory != null)
                 inventory.SaveRequested -= RequestSave;
             if (vitals != null)
@@ -131,8 +143,19 @@ namespace Atlantis.Persistence
                 RequestSave();
             }
 
-            if (Keyboard.current?.f5Key.wasPressedThisFrame == true)
-                RequestManualSave();
+        }
+
+        private void SaveFromInput() => RequestManualSave();
+
+        private void ExitFromInput()
+        {
+            SaveOnExit();
+            if (store != null && pending)
+                return;
+#if !UNITY_EDITOR
+            exiting = true;
+            Application.Quit();
+#endif
         }
 
         public bool RequestManualSave()
@@ -159,7 +182,11 @@ namespace Atlantis.Persistence
 
         private void LateUpdate() => FlushPending();
 
-        private void OnApplicationQuit() => SaveOnExit();
+        private void OnApplicationQuit()
+        {
+            if (!exiting)
+                SaveOnExit();
+        }
 
         public void SaveOnExit()
         {
@@ -262,6 +289,7 @@ namespace Atlantis.Persistence
                 worldId = worldId,
                 worldClock = WorldClock,
                 exploration = exploration.ToSaveData(),
+                tutorial = exploration.Tutorial.ToSaveData(),
                 campBank = Amounts(state.Bank.Items),
                 nodeStates = nodes.Select(node => new NodeSaveData { nodeId = node.NodeId, stock = node.Stock }).ToArray(),
                 playerStates = new[]
@@ -315,10 +343,15 @@ namespace Atlantis.Persistence
             inventory.RestoreInventory(InventoryState.FromSaveData(player, save.campBank));
             exploration.LoadSaveData(save.exploration);
             vitals.RestoreCheckpoint(ToVector(player.checkpoint), player.oxygenCapacity, player.safeDepth);
+            exploration.RestoreTutorial(save.tutorial);
 
             var stocks = save.nodeStates.ToDictionary(node => node.nodeId);
             foreach (ResourceNode node in nodes)
+            {
+                if (save.MigratedFromVersionOne)
+                    exploration.Tutorial.RecordHarvest(node.ItemId, node.Stock - stocks[node.NodeId].stock);
                 node.RestoreStock(stocks[node.NodeId].stock);
+            }
 
             var creatures = save.creatureStates.ToDictionary(creature => creature.creatureId);
             foreach (MantaCreature manta in mantas)
@@ -331,6 +364,36 @@ namespace Atlantis.Persistence
                 Physics.SyncTransforms();
             foreach (RecoveryBagSaveData bag in save.recoveryBags)
                 RecoveryBag.Restore(vitals, bag.id, ToVector(bag.position), bag.resources, bag.createdAt);
+            if (save.MigratedFromVersionOne)
+                RestoreLegacyTutorial(save);
+            if (exploration.Discovery.HasFinding("finding.first_tablet") && exploration.Tutorial.Complete("tablet"))
+                RequestSave();
+        }
+
+        private void RestoreLegacyTutorial(SaveData save)
+        {
+            TutorialState tutorial = exploration.Tutorial;
+            if (exploration.Map.Markers.Count > 0)
+                tutorial.Complete("marker");
+            if (inventory.State.Equipment.Contains("item.saddle"))
+                tutorial.Complete("saddle");
+            if (inventory.State.Equipment.Contains("item.shark_sonar"))
+                tutorial.Complete("sonar");
+            if (mantas.Any(manta => manta.State.IsBonded))
+                tutorial.Complete("manta");
+            if (mantas.Any(manta => manta.State.Equipped.Contains("item.saddle")))
+                tutorial.Complete("equip_saddle");
+            if (sharks.Any(shark => shark.State.IsBonded))
+                tutorial.Complete("shark");
+            if (sharks.Any(shark => shark.HasSonar))
+                tutorial.Complete("equip_sonar");
+            if (exploration.Discovery.HasSignal("signal.tablet_cave"))
+                tutorial.Complete("scan");
+            if (exploration.Discovery.HasLocation("location.crystal_cave"))
+                tutorial.Complete("crystal_cave");
+            if (exploration.Discovery.HasLocation("location.tablet_cave"))
+                tutorial.Complete("tablet_cave");
+            tutorial.RecoverBag = save.recoveryBags.Length > 0;
         }
 
         private T[] InScene<T>() where T : Component =>

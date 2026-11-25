@@ -168,7 +168,7 @@ namespace Atlantis.Tests.EditMode
         {
             Store().Write(Snapshot());
             string path = Path.Combine(directory, filename);
-            const string future = "{\"schemaVersion\":2,\"newSchemaField\":[1,2]}";
+            const string future = "{\"schemaVersion\":3,\"newSchemaField\":[1,2]}";
             File.WriteAllText(path, future);
             SaveFileStore restarted = Store();
             Assert.That(restarted.Load(out _), Is.EqualTo(SaveLoadResult.NewerVersion));
@@ -255,6 +255,102 @@ namespace Atlantis.Tests.EditMode
             IsCheckpoint = point => point.y == -10,
             IsPlayerProgressionValid = _ => true
         };
+
+        [Test]
+        public void TutorialSkipAndDuplicateActionsDoNotAdvanceExpeditions()
+        {
+            var tutorial = new TutorialState();
+            tutorial.Skipped = true;
+            Assert.That(tutorial.CurrentStep, Is.EqualTo(TutorialState.Steps[0]));
+            Assert.That(tutorial.Complete("look"), Is.True);
+            Assert.That(tutorial.Complete("look"), Is.False);
+            Assert.That(tutorial.ReturnToCamp(), Is.False);
+
+            tutorial.LeaveCamp();
+            foreach (string step in new[] { "equip_saddle", "dismount", "mount" })
+                tutorial.Complete(step);
+            Assert.That(tutorial.ReturnToCamp(), Is.True);
+            Assert.That(tutorial.Expedition, Is.EqualTo(2));
+            Assert.That(tutorial.HasCompleted("marker"), Is.False);
+            Assert.That(tutorial.ReturnToCamp(), Is.False);
+            tutorial.LeaveCamp();
+            tutorial.Complete("tablet");
+            Assert.That(tutorial.ReturnToCamp(), Is.True);
+            Assert.That(tutorial.CurrentStep, Is.Null);
+            Assert.That(tutorial.HasCompleted("journal"), Is.False);
+            Assert.That(TutorialState.IsValid(tutorial.ToSaveData()), Is.True);
+        }
+
+        [Test]
+        public void TabletCompletesPrototypeBeforeCampAndQueuesOneResultWithoutFirstReturn()
+        {
+            var tutorial = new TutorialState();
+            Assert.That(tutorial.Complete("tablet"), Is.True);
+            Assert.That(tutorial.PrototypeGoalCompleted, Is.True);
+            Assert.That(tutorial.CurrentStep, Is.EqualTo("return_second"));
+            Assert.That(tutorial.Finished, Is.False);
+            Assert.That(tutorial.ResultPending, Is.False);
+
+            tutorial = TutorialState.FromSaveData(tutorial.ToSaveData());
+            Assert.That(tutorial.ReturnToCamp(), Is.True);
+            Assert.That(tutorial.HasCompleted("return_first"), Is.False);
+            Assert.That(tutorial.Finished, Is.True);
+            Assert.That(tutorial.Underway, Is.False);
+            Assert.That(TutorialState.IsValid(tutorial.ToSaveData()), Is.True);
+            tutorial = TutorialState.FromSaveData(tutorial.ToSaveData());
+            Assert.That(tutorial.ResultPending, Is.True);
+            Assert.That(tutorial.MarkResultShown(), Is.True);
+
+            tutorial = TutorialState.FromSaveData(tutorial.ToSaveData());
+            Assert.That(tutorial.PrototypeGoalCompleted, Is.True);
+            Assert.That(tutorial.ResultPending, Is.False);
+            Assert.That(tutorial.ReturnToCamp(), Is.False);
+            Assert.That(tutorial.MarkResultShown(), Is.False);
+        }
+
+        [TestCase("tablet")]
+        [TestCase("crystal_cave")]
+        [TestCase("tablet_cave")]
+        [TestCase("saddle")]
+        [TestCase("equip_sonar")]
+        [TestCase("manta")]
+        [TestCase("shark")]
+        public void TutorialStepsWithoutMatchingWorldStateUseBackup(string step)
+        {
+            Store().Write(Snapshot());
+            Store().Write(Snapshot());
+            string main = Path.Combine(directory, SaveFileStore.MainFile);
+            SaveData invalid = Read(main);
+            invalid.tutorial.completed = new[] { step };
+            File.WriteAllText(main, JsonUtility.ToJson(invalid));
+
+            Assert.That(Store().Load(out SaveData restored), Is.EqualTo(SaveLoadResult.LoadedBackup));
+            Assert.That(restored.tutorial.completed, Is.Empty);
+        }
+
+        [Test]
+        public void TutorialMigratesFromVersionOneAndRoundTrips()
+        {
+            // Unity's field order is stable, but the tutorial field need not be the last field in the JSON.
+            string legacyJson = JsonUtility.ToJson(Snapshot()).Replace("\"schemaVersion\":2", "\"schemaVersion\":1");
+            legacyJson = System.Text.RegularExpressions.Regex.Replace(legacyJson, ",\"tutorial\":\\{[^{}]*\\}", "");
+            Assert.That(legacyJson, Does.Not.Contain("\"tutorial\""));
+            SaveData migrated = SaveData.Migrate(SaveData.ParseJson(legacyJson));
+            Assert.That(migrated.schemaVersion, Is.EqualTo(2));
+            Assert.That(migrated.tutorial.completed, Is.Empty);
+            Assert.That(Validator().Validate(migrated), Is.Empty);
+            var tutorial = new TutorialState();
+            tutorial.Complete("look");
+            tutorial.Skipped = true;
+            SaveData snapshot = Snapshot();
+            snapshot.tutorial = tutorial.ToSaveData();
+            Assert.That(Validator().Validate(snapshot), Is.Empty);
+            SaveData restored = SaveData.ParseJson(UnityEngine.JsonUtility.ToJson(snapshot));
+            Assert.That(restored.tutorial.skipped, Is.True);
+            CollectionAssert.AreEqual(new[] { "look" }, restored.tutorial.completed);
+            restored.tutorial.completed = new[] { "invalid" };
+            CollectionAssert.Contains(Validator().Validate(restored), "Invalid tutorial progression");
+        }
 
         private static SaveData Snapshot() => new()
         {

@@ -207,6 +207,77 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator ProgressedVersionOneSaveMigratesAndReloadsThroughSaveManager()
+        {
+            yield return LoadTraversal();
+            yield return ArriveAt(Find<RefillZone>().Single(zone => zone.name == "Lagoon Refill Station"));
+            yield return ManualSave();
+
+            SaveData legacy = ReadMain();
+            TabletPickup tablet = Find<TabletPickup>().Single();
+            ExplorationSite cave = Find<ExplorationSite>().Single(site => site.LocationId == "location.crystal_cave");
+            MantaCreature manta = Find<MantaCreature>().Single();
+            legacy.schemaVersion = 1;
+            legacy.playerStates[0].equipment = new[] { SaddleId, SonarId };
+            legacy.exploration.locations = new[] { cave.LocationId };
+            legacy.exploration.findings = new[] { tablet.FindingId };
+            legacy.exploration.signals = new[] { tablet.RequiredSignalId };
+            legacy.exploration.journalEntries = new[] { cave.JournalEntryId, tablet.JournalEntryId };
+            foreach (CreatureSaveData creature in legacy.creatureStates)
+            {
+                creature.ownerId = legacy.playerStates[0].stablePlayerId;
+                creature.equipped = new[] { creature.creatureId == manta.State.Id ? SaddleId : SonarId };
+            }
+            string legacyJson = Regex.Replace(JsonUtility.ToJson(legacy), ",\"tutorial\":\\{[^{}]*\\}", "");
+            Assert.That(legacyJson, Does.Not.Contain("\"tutorial\""));
+            File.WriteAllText(MainPath(), legacyJson);
+
+            yield return LoadTraversal();
+            Assert.That(manager.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            CollectionAssert.IsSubsetOf(
+                new[] { "saddle", "sonar", "manta", "shark", "equip_saddle", "equip_sonar", "crystal_cave", "scan", "tablet" },
+                exploration.Tutorial.ToSaveData().completed);
+            Assert.That(exploration.Tutorial.HasCompleted("mount"), Is.False);
+            Assert.That(exploration.Tutorial.PrototypeGoalCompleted, Is.True);
+            Assert.That(exploration.Tutorial.CurrentStep, Is.EqualTo("return_second"));
+            Assert.That(exploration.Tutorial.Finished, Is.False);
+            SharkCreature shark = Find<SharkCreature>().Single();
+            Assert.That(shark.CancelTask(inventory), Is.False);
+            Assert.That(exploration.Tutorial.HasCompleted("command"), Is.False);
+            yield return ManualSave();
+            SaveData persisted = ReadMain();
+            Assert.That(persisted.schemaVersion, Is.EqualTo(2));
+            string[] expectedSteps = persisted.tutorial.completed;
+            persisted.tutorial.completed = expectedSteps.Where(step => step != "tablet").ToArray();
+            File.WriteAllText(MainPath(), JsonUtility.ToJson(persisted));
+
+            yield return LoadTraversal();
+            Assert.That(manager.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(exploration.Tutorial.ToSaveData().completed, Is.EqualTo(expectedSteps));
+            Assert.That(exploration.CollectedTablets, Is.EqualTo(1));
+            Assert.That(Find<MantaCreature>().Single().State.Equipped, Does.Contain(SaddleId));
+            Assert.That(Find<SharkCreature>().Single().HasSonar, Is.True);
+
+            var reader = inventory.GetComponent<PlayerInputReader>();
+            Assert.That(reader.Menu, Is.Not.EqualTo(PlayerMenu.ExpeditionResult));
+            yield return ArriveAt(Find<RefillZone>().Single(zone => zone.IsCamp));
+            yield return WaitUntil(() => reader.Menu == PlayerMenu.ExpeditionResult, 1,
+                "The tablet result should open on the first camp arrival.");
+            Assert.That(exploration.Tutorial.Finished, Is.True);
+            Assert.That(exploration.Tutorial.HasCompleted("return_first"), Is.False);
+            Assert.That(exploration.Tutorial.ResultPending, Is.False);
+            reader.CloseMenu(PlayerMenu.ExpeditionResult);
+            yield return ManualSave();
+            Assert.That(ReadMain().tutorial.resultPending, Is.False);
+
+            yield return LoadTraversal();
+            Assert.That(vitals.IsAtCamp, Is.True);
+            Assert.That(exploration.Tutorial.Finished, Is.True);
+            Assert.That(exploration.Tutorial.ResultPending, Is.False);
+            Assert.That(inventory.GetComponent<PlayerInputReader>().Menu, Is.EqualTo(PlayerMenu.None));
+        }
+
+        [UnityTest]
         public IEnumerator P06_CorruptMainUsesBackupAndReportsIt()
         {
             yield return LoadTraversal();

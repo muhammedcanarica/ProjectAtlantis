@@ -9,7 +9,7 @@ namespace Atlantis.Core
     [Serializable, DataContract]
     public sealed class SaveData
     {
-        public const int CurrentSchema = 1;
+        public const int CurrentSchema = 2;
         private static readonly DataContractJsonSerializer HeaderReader = new(typeof(SchemaHeader));
         private static readonly DataContractJsonSerializer SaveReader = new(typeof(SaveData));
 
@@ -42,6 +42,9 @@ namespace Atlantis.Core
         public CreatureSaveData[] creatureStates;
         [DataMember(IsRequired = true)]
         public RecoveryBagSaveData[] recoveryBags;
+        [DataMember]
+        public TutorialSaveData tutorial = new();
+        public bool MigratedFromVersionOne { get; private set; }
 
         public static SaveData ParseJson(string json)
         {
@@ -68,6 +71,11 @@ namespace Atlantis.Core
         {
             switch (data?.schemaVersion)
             {
+                case 1:
+                    data.schemaVersion = CurrentSchema;
+                    data.tutorial = new TutorialSaveData();
+                    data.MigratedFromVersionOne = true;
+                    return data;
                 case CurrentSchema:
                     return data;
                 default:

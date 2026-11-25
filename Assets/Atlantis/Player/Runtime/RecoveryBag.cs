@@ -136,6 +136,9 @@ namespace Atlantis.Player
                 : emptied ? $"{amount} kaynak geri alındı"
                 : $"Kısmi alım: {amount} alındı, {resources.Total} kaldı";
             inventory.Report(message, amount > 0);
+            if (emptied && amount > 0 && inventory.TryGetComponent(out PlayerExploration exploration) &&
+                !FindObjectsByType<RecoveryBag>(FindObjectsSortMode.None).Any(bag => bag.gameObject.scene == gameObject.scene))
+                exploration.Tutorial.RecoverBag = false;
             if (amount > 0)
                 inventory.RequestSave();
         }

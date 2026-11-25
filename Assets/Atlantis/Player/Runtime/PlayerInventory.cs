@@ -39,6 +39,12 @@ namespace Atlantis.Player
 
         public void RequestSave() => SaveRequested?.Invoke();
 
+        public void CompleteTutorial(string step)
+        {
+            if (TryGetComponent(out PlayerExploration exploration))
+                exploration.CompleteTutorial(step);
+        }
+
         public void RestoreInventory(InventoryState state)
         {
             State = state;
@@ -103,6 +109,10 @@ namespace Atlantis.Player
             }
 
             Report($"{recipe.displayName} üretildi", changed: true);
+            if (recipe.output.id == "item.saddle")
+                CompleteTutorial("saddle");
+            if (recipe.output.id == "item.shark_sonar")
+                CompleteTutorial("sonar");
             RequestSave();
             return result;
         }
@@ -128,6 +138,8 @@ namespace Atlantis.Player
                 return;
 
             RecoveryBag.Spawn(vitals, transform.position, State.TakeAtRisk());
+            if (TryGetComponent(out PlayerExploration exploration))
+                exploration.Tutorial.RecoverBag = true;
             Report("Riskli kaynaklar kurtarma çantasına düştü", changed: true);
         }
     }

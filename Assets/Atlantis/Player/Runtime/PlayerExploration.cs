@@ -11,7 +11,13 @@ namespace Atlantis.Player
 
         private PlayerInventory inventory;
         private PlayerVitals vitals;
+        private PlayerInputReader input;
         private VisitedCell? previousCell;
+        private Vector3 previousPosition;
+        private bool? wasAtCamp;
+        private float horizontalDistance, riseDistance, diveDistance;
+
+        public TutorialState Tutorial { get; private set; } = new();
 
         public DiscoveryState Discovery { get; private set; } = new();
         public MapState Map { get; private set; } = new();
@@ -25,11 +31,30 @@ namespace Atlantis.Player
         {
             inventory = GetComponent<PlayerInventory>();
             vitals = GetComponent<PlayerVitals>();
+            input = GetComponent<PlayerInputReader>();
+            previousPosition = transform.position;
+        }
+
+        private void OnEnable()
+        {
+            if (vitals == null)
+                return;
+            vitals.CheckpointReached += RecordRefill;
+            vitals.Respawned += ResetTutorialPosition;
+        }
+
+        private void OnDisable()
+        {
+            if (vitals == null)
+                return;
+            vitals.CheckpointReached -= RecordRefill;
+            vitals.Respawned -= ResetTutorialPosition;
         }
 
         private void LateUpdate()
         {
             Vector3 position = transform.position;
+            UpdateTutorial(position);
             float y = position.y - SurfaceY;
             if (!Map.TryGetCell(regionId, position.x, y, position.z, out VisitedCell cell) ||
                 (previousCell.HasValue && previousCell.Value.Equals(cell)))
@@ -39,9 +64,100 @@ namespace Atlantis.Player
             Map.Visit(cell);
         }
 
+        private void UpdateTutorial(Vector3 position)
+        {
+            Vector3 movement = position - previousPosition;
+            previousPosition = position;
+            if (vitals?.Vitals == null || input == null || Tutorial.Finished)
+                return;
+
+            Tutorial.Tick(Time.deltaTime);
+            if (vitals.IsAtCamp && !Tutorial.HasCompleted("refill"))
+                RecordRefill();
+            if (input.isActiveAndEnabled && !input.HasMenu)
+            {
+                if (input.AppliedLook)
+                    CompleteTutorial("look");
+                if (input.MoveInput.sqrMagnitude > 0f && !Tutorial.HasCompleted("swim"))
+                {
+                    horizontalDistance += new Vector2(movement.x, movement.z).magnitude;
+                    if (horizontalDistance >= 1.5f)
+                        CompleteTutorial("swim");
+                }
+                if (input.VerticalInput > 0f && !Tutorial.HasCompleted("ascend"))
+                {
+                    riseDistance += Mathf.Max(0f, movement.y);
+                    if (riseDistance >= 0.65f)
+                        CompleteTutorial("ascend");
+                }
+                if (input.VerticalInput < 0f && !Tutorial.HasCompleted("descend"))
+                {
+                    diveDistance += Mathf.Max(0f, -movement.y);
+                    if (diveDistance >= 0.65f)
+                        CompleteTutorial("descend");
+                }
+            }
+
+            if (wasAtCamp == true && !vitals.IsAtCamp && Tutorial.LeaveCamp())
+                inventory.RequestSave();
+            if (vitals.IsAtCamp && (wasAtCamp == false || Tutorial.PrototypeGoalCompleted) && Tutorial.ReturnToCamp())
+            {
+                inventory.Report(Tutorial.Finished ? "Prototip tamamlandı" : "İlk sefer tamamlandı. İkinci sefere çık.");
+                inventory.RequestSave();
+            }
+            wasAtCamp = vitals.IsAtCamp;
+        }
+
+        private void ResetTutorialPosition()
+        {
+            previousPosition = transform.position;
+            wasAtCamp = vitals.IsAtCamp;
+        }
+
+        private void RecordRefill()
+        {
+            if (!vitals.IsAtCamp)
+                return;
+            if (!Tutorial.HasCompleted("refill"))
+                inventory.Report("Kamp ikmalinde otomatik kayıt");
+            CompleteTutorial("refill");
+        }
+
+        public void CompleteTutorial(string step)
+        {
+            if (Tutorial.Complete(step))
+                inventory.RequestSave();
+        }
+
+        public void RecordHarvest(string itemId, int amount)
+        {
+            if (Tutorial.RecordHarvest(itemId, amount))
+                inventory.RequestSave();
+        }
+
+        public void RestoreTutorial(TutorialSaveData data)
+        {
+            Tutorial = TutorialState.FromSaveData(data);
+            ResetTutorialPosition();
+        }
+
+        public void MarkExpeditionResultShown()
+        {
+            if (Tutorial.MarkResultShown())
+                inventory.RequestSave();
+        }
+
+        public void RecordJournalViewed()
+        {
+            if (Tutorial.HasCompleted("tablet"))
+                CompleteTutorial("journal");
+        }
+
         public bool MarkSignal(string id)
         {
             bool discovered = Discovery.MarkSignal(id);
+            if (id == "signal.tablet_cave")
+                CompleteTutorial("scan");
             if (discovered)
                 inventory.RequestSave();
             return discovered;
@@ -53,6 +169,10 @@ namespace Atlantis.Player
                 return;
 
             Discovery.AddJournalEntry(site.JournalEntryId);
+            if (site.LocationId == "location.crystal_cave")
+                CompleteTutorial("crystal_cave");
+            if (site.LocationId == "location.tablet_cave")
+                CompleteTutorial("tablet_cave");
             inventory.Report($"Keşfedildi: {site.DisplayName}");
             inventory.RequestSave();
         }
@@ -63,6 +183,8 @@ namespace Atlantis.Player
                 return false;
 
             Discovery.AddJournalEntry(journalEntryId);
+            if (findingId == "finding.first_tablet")
+                CompleteTutorial("tablet");
             inventory.Report($"Günlüğe eklendi: {displayName}");
             inventory.RequestSave();
             return true;
@@ -72,6 +194,8 @@ namespace Atlantis.Player
         {
             Vector3 position = transform.position;
             bool added = Map.TryAddMarker(regionId, position.x, position.y - SurfaceY, position.z, out string reason);
+            if (added && vitals != null && vitals.IsAtCamp)
+                CompleteTutorial("marker");
             inventory.Report(added ? $"Kişisel işaret {Map.Markers.Count}/{MapState.MarkerLimit} eklendi" : reason);
         }
 

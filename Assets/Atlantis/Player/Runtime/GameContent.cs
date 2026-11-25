@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Atlantis.Player
@@ -15,6 +16,37 @@ namespace Atlantis.Player
         public ItemDefinition[] items;
         public RecipeDefinition[] recipes;
         public JournalEntry[] journalEntries;
+
+        public static IReadOnlyDictionary<string, (string Goal, string Hint)> TutorialSteps { get; } =
+            new Dictionary<string, (string, string)>
+            {
+                ["look"] = ("Etrafına bak", "Kampı incele."),
+                ["swim"] = ("Kampta yüz", "Yatay yönde yüz."),
+                ["ascend"] = ("Biraz yüksel", "Yukarı yüz."),
+                ["descend"] = ("Biraz alçal", "Aşağı yüz."),
+                ["refill"] = ("İkmal alanına gir", "İkmal oksijen ve sağlığı yeniler."),
+                ["marker"] = ("Kampa kişisel işaret koy", "Haritayı aç ve konumunu işaretle."),
+                ["scrap"] = ("3 hurda topla", "Hurdaya yaklaş ve etkileşime gir."),
+                ["fiber"] = ("2 lif topla", "Lif düğümlerini ara."),
+                ["saddle"] = ("Kampta eyer üret", "İkmalde tezgâhı aç ve eyer tarifini seç."),
+                ["manta"] = ("Vatozla bağ kur", "Vatoza yaklaş ve parazitleri seç."),
+                ["equip_saddle"] = ("Vatoza eyer tak", "Vatozla yeniden etkileşime gir."),
+                ["mount"] = ("Vatoza bin", "Eyerli vatozla etkileşime gir."),
+                ["dismount"] = ("Vatozdan in", "Açık suda etkileşim tuşuna bas."),
+                ["return_first"] = ("İlk seferi kampta kapat", "Haritadaki kamp işaretine dön."),
+                ["crystal_cave"] = ("Kristal Mağarası'na git", "Lagün tarafındaki kristal girişini ara."),
+                ["crystal"] = ("2 kristal çıkar", "Başlangıç aleti kristal için yeterli."),
+                ["more_scrap"] = ("2 hurda daha topla", "Sonar için toplam 5 hurda gerekir."),
+                ["shark"] = ("Köpek balığıyla bağ kur", "Gösterge güvenli aralıktayken besle."),
+                ["sonar"] = ("Kampta sonar üret", "Tezgâhta sonar tarifini seç."),
+                ["equip_sonar"] = ("Köpek balığına sonar tak", "Sonarla birlikte köpek balığına yaklaş."),
+                ["command"] = ("Köpek balığına komut ver", "Komut menüsünden bir görev seç."),
+                ["scan"] = ("Tablet sinyalini tara", "Sinyal menzili köpek balığının konumundan ölçülür."),
+                ["tablet_cave"] = ("Tablet Mağarası'na git", "Sinyalin yönünü, mesafesini ve derinliğini izle."),
+                ["tablet"] = ("İlk tableti al", "Mağaradaki tabletle etkileşime gir."),
+                ["journal"] = ("Bulgu günlüğünü aç", "Günlük haritanın sağ tarafında."),
+                ["return_second"] = ("Kampa dön — sefer sonucu", "Kampın konumunu haritadan kontrol et.")
+            };
 
         public JournalEntry FindJournalEntry(string id)
         {

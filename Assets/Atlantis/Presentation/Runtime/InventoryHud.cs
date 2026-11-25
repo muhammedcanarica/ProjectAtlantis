@@ -12,40 +12,185 @@ namespace Atlantis.Presentation
         [SerializeField] private PlayerInventory inventory;
         [SerializeField] private PlayerInteractor interactor;
 
+        private static readonly string[] PauseOptions = { "Devam", "Kaydet", "", "Çık" };
         private PlayerInputReader input;
         private PlayerVitals vitals;
+        private PlayerExploration exploration;
+        private MantaCreature[] mantas;
+        private Vector2 inventoryScroll;
+        private (string Step, int Expedition, bool Underway, bool Skipped, bool RecoverBag, bool Gamepad)? goalState;
+        private string goalText;
         private GUIStyle label;
         private GUIStyle prompt;
 
         private void Awake()
         {
-            if (inventory != null)
+            if (inventory == null)
+                return;
+            input = inventory.GetComponent<PlayerInputReader>();
+            vitals = inventory.GetComponent<PlayerVitals>();
+            exploration = inventory.GetComponent<PlayerExploration>();
+        }
+
+        private void OnEnable()
+        {
+            if (input != null)
             {
-                input = inventory.GetComponent<PlayerInputReader>();
-                vitals = inventory.GetComponent<PlayerVitals>();
+                input.InventoryAvailable = true;
+                input.PauseOptionSelected += SelectPauseOption;
+                input.MenuScrolled += ScrollInventory;
             }
+        }
+
+        private void OnDisable()
+        {
+            if (input != null)
+            {
+                input.InventoryAvailable = false;
+                input.PauseOptionSelected -= SelectPauseOption;
+                input.MenuScrolled -= ScrollInventory;
+                input.CloseMenu(PlayerMenu.Pause);
+                input.CloseMenu(PlayerMenu.Inventory);
+                input.CloseMenu(PlayerMenu.ExpeditionResult);
+            }
+        }
+
+        private void Update()
+        {
+            if (input != null && input.Menu != PlayerMenu.Inventory)
+                inventoryScroll = Vector2.zero;
+            if (input != null && exploration != null && exploration.Tutorial.ResultPending &&
+                input.TryOpenMenu(PlayerMenu.ExpeditionResult, 1, _ => input.CloseMenu(PlayerMenu.ExpeditionResult)))
+                exploration.MarkExpeditionResultShown();
+        }
+
+        private void ScrollInventory(float offset)
+        {
+            if (input.Menu == PlayerMenu.Inventory)
+                inventoryScroll.y = Mathf.Max(0f, inventoryScroll.y + offset);
         }
 
         private void OnGUI()
         {
             InventoryState state = inventory != null ? inventory.State : null;
-            if (state == null || (input != null && input.IsMapOpen))
+            if (state == null)
                 return;
 
-            float scale = Mathf.Max(0.6f, Screen.height / 1080f);
-            label ??= new GUIStyle(GUI.skin.label) { wordWrap = true };
-            prompt ??= new GUIStyle(GUI.skin.box) { alignment = TextAnchor.MiddleCenter, wordWrap = true };
-            label.fontSize = prompt.fontSize = Mathf.RoundToInt(20f * scale);
+            label = HudStyle.Label;
+            prompt = HudStyle.Prompt;
+            float scale = HudStyle.Scale;
             float margin = 16f * scale;
-            float width = Mathf.Min(440f * scale, Screen.width * 0.45f - margin);
+            SharkCreature shark = SharkCreature.FindOwnedBy(inventory);
+            mantas ??= FindObjectsByType<MantaCreature>(FindObjectsSortMode.None);
+            string ownerId = inventory.GetInstanceID().ToString();
+            MantaCreature manta = mantas.FirstOrDefault(candidate => candidate != null &&
+                candidate.State?.OwnerId == ownerId);
+            PlayerMenu menu = input != null ? input.Menu : PlayerMenu.None;
+            DrawGoal(margin);
+            if (menu == PlayerMenu.Map)
+                return;
 
+            DrawStatus(state, shark, manta, margin);
+            if (menu == PlayerMenu.Inventory)
+                DrawInventory(state, shark, manta);
+            else if (menu == PlayerMenu.Pause)
+                DrawPause();
+            else if (menu == PlayerMenu.ExpeditionResult)
+                DrawResult(shark, manta);
+            if (menu != PlayerMenu.None)
+                return;
+
+            if (shark != null && shark.HasSonar)
+                DrawSonarSignals(shark, inventory.GetComponentInChildren<Camera>(), scale, margin);
+
+            string currentPrompt = interactor != null ? interactor.CurrentPrompt : "";
+            float width = Mathf.Min(600f * scale, Screen.width - 2f * margin);
+            float x = (Screen.width - width) * 0.5f;
+            float y = Screen.height - 115f * scale;
+            if (!string.IsNullOrEmpty(currentPrompt))
+            {
+                string binding = interactor.Current is ResourceNode
+                    ? $"{Hint("E", "A")} {Hint("Sol fare", "RT")}"
+                    : Hint("E", "A");
+                GUI.Box(new Rect(x, y, width, 40f * scale),
+                    $"{binding} {currentPrompt}", prompt);
+            }
+            if (!string.IsNullOrEmpty(inventory.LastMessage) && Time.unscaledTime - inventory.LastMessageTime < 3f)
+                GUI.Box(new Rect(x, y + 44f * scale, width, 42f * scale), inventory.LastMessage, prompt);
+        }
+
+        private void DrawStatus(InventoryState state, SharkCreature shark, MantaCreature manta, float margin)
+        {
+            float width = Mathf.Min(380f * HudStyle.Scale, Screen.width * 0.27f);
             GUILayout.BeginArea(new Rect(Screen.width - width - margin, margin, width, Screen.height - 2f * margin));
-            GUILayout.BeginVertical(GUI.skin.box);
+            GUILayout.BeginVertical(HudStyle.Panel);
+            GUILayout.Label($"Çanta {state.Bag.Total}/{state.Bag.Capacity} {Hint("Tab", "X")}", label);
+            GUILayout.Label($"Alet: Kademe {state.ToolTier}", label);
+            if (manta != null && (manta.IsMounted || shark == null))
+                GUILayout.Label(manta.IsMounted ? "Vatoz: Binek" : "Vatoz: Bağlı", label);
+            if (shark != null)
+                DrawSharkStatus(shark);
+            GUILayout.EndVertical();
+            GUILayout.EndArea();
+        }
+
+        private void DrawGoal(float margin)
+        {
+            if (exploration == null)
+                return;
+
+            TutorialState tutorial = exploration.Tutorial;
+            string step = tutorial.CurrentStep;
+            var state = (step, tutorial.Expedition, tutorial.Underway, tutorial.Skipped,
+                tutorial.RecoverBag, input?.UsesGamepad == true);
+            if (goalState != state)
+            {
+                goalState = state;
+                goalText = "Prototip tamamlandı";
+                if (step != null && GameContent.TutorialSteps.TryGetValue(step, out var copy))
+                {
+                    goalText = step == "return_second" ? copy.Goal
+                        : !tutorial.Underway && (tutorial.Expedition == 2 || step == "return_first")
+                            ? $"Sefer {tutorial.Expedition} · Kamptan çık → {copy.Goal}"
+                            : $"Sefer {tutorial.Expedition} · {copy.Goal}";
+                    if (!tutorial.Skipped)
+                        goalText += "\n" + (tutorial.RecoverBag
+                            ? $"Kaynakların kurtarma çantasında. {Hint("E", "A")} Geri al."
+                            : copy.Hint + " " + StepControls(step));
+                }
+            }
+
+            float width = Mathf.Min(620f * HudStyle.Scale, Screen.width * 0.4f);
+            GUI.Box(new Rect((Screen.width - width) * 0.5f, margin, width, 82f * HudStyle.Scale), goalText, prompt);
+        }
+
+        private string StepControls(string step) => step switch
+        {
+            "look" => Hint("Fare", "Sağ analog"),
+            "swim" => Hint("WASD", "Sol analog"),
+            "ascend" => Hint("Space", "RB"),
+            "descend" => Hint("Ctrl", "LB"),
+            "marker" => $"{Hint("M", "View")} {Hint("F", "↑")}",
+            "return_first" or "return_second" or "journal" => Hint("M", "View"),
+            "command" => Hint("Q", "Y"),
+            "scan" => Hint("Sağ fare", "LT"),
+            "scrap" or "fiber" or "crystal" or "more_scrap" => Hint("Sol fare", "RT"),
+            _ => Hint("E", "A")
+        };
+
+        private void DrawInventory(InventoryState state, SharkCreature shark, MantaCreature manta)
+        {
+            GUILayout.BeginArea(HudStyle.Centered(560f, 680f), HudStyle.Panel);
+            GUILayout.Label("Envanter", label);
+            if (input.UsesGamepad)
+                GUILayout.Label("[Sağ analog] Kaydır", label);
+            Vector2 previousScroll = inventoryScroll;
+            inventoryScroll = GUILayout.BeginScrollView(inventoryScroll);
             GUILayout.Label($"Çanta {state.Bag.Total}/{state.Bag.Capacity}", label);
             foreach (var item in state.Bag.Items)
             {
                 state.AtRisk.TryGetValue(item.Key, out int risk);
-                string suffix = risk > 0 ? $" (risk {risk})" : "";
+                string suffix = risk > 0 ? $" (riskli: {risk})" : "";
                 GUILayout.Label($"{inventory.DisplayName(item.Key)} {item.Value}{suffix}", label);
             }
             GUILayout.Label($"Ekipman: {Names(state.Equipment)}", label);
@@ -54,27 +199,79 @@ namespace Atlantis.Presentation
                 ? string.Join(", ", state.Bank.Items.Select(item => $"{inventory.DisplayName(item.Key)} {item.Value}"))
                 : "—";
             GUILayout.Label($"Banka: {bank}", label);
-            SharkCreature shark = SharkCreature.FindOwnedBy(inventory);
-            if (shark != null)
-                DrawSharkStatus(shark);
-            GUILayout.EndVertical();
+            string creatures = manta != null ? (shark != null ? "Vatoz, köpek balığı" : "Vatoz")
+                : shark != null ? "Köpek balığı" : "—";
+            GUILayout.Label($"Canlılar: {creatures}", label);
+            GUILayout.EndScrollView();
+            if (inventoryScroll != previousScroll)
+                input.NotePointerInput();
+            bool close = GUILayout.Button($"Kapat {Hint("Esc", "B")}", HudStyle.Button);
             GUILayout.EndArea();
-
-            if (shark != null && shark.HasSonar)
-                DrawSonarSignals(shark, inventory.GetComponentInChildren<Camera>(), scale, margin);
-
-            if (Cursor.lockState != CursorLockMode.Locked)
-                return;
-
-            string currentPrompt = interactor != null ? interactor.CurrentPrompt : "";
-            float centerWidth = Mathf.Min(600f * scale, Screen.width - 2f * margin);
-            float centerX = (Screen.width - centerWidth) * 0.5f;
-            float centerY = Screen.height * 0.5f;
-            if (!string.IsNullOrEmpty(currentPrompt))
-                GUI.Box(new Rect(centerX, centerY - 20f * scale, centerWidth, 40f * scale), $"[E] {currentPrompt}", prompt);
-            if (!string.IsNullOrEmpty(inventory.LastMessage) && Time.unscaledTime - inventory.LastMessageTime < 3f)
-                GUI.Box(new Rect(centerX, centerY + 28f * scale, centerWidth, 42f * scale), inventory.LastMessage, prompt);
+            if (close)
+            {
+                input.NotePointerInput();
+                input.CloseMenu(PlayerMenu.Inventory);
+            }
         }
+
+        private void DrawPause()
+        {
+            GUILayout.BeginArea(HudStyle.Centered(460f, 370f), HudStyle.Panel);
+            GUILayout.Label("Duraklatıldı", label);
+            for (int row = 0; row < PauseOptions.Length; row++)
+            {
+                string option = row == 2 ? (exploration?.Tutorial.Skipped == true ? "Öğreticiyi aç" : "Öğreticiyi atla")
+                    : PauseOptions[row];
+                if (GUILayout.Button(input.RowLabel(row, option), HudStyle.Button))
+                {
+                    input.NotePointerInput();
+                    input.SelectPauseOption(row);
+                }
+            }
+            if (vitals == null || !vitals.IsRefilling || vitals.Depth > vitals.Vitals.SafeDepth)
+                GUILayout.Label("Manuel kayıt için güvenli ikmal noktasına dön.", label);
+            if (Time.unscaledTime - inventory.LastMessageTime < 3f)
+                GUILayout.Label(inventory.LastMessage ?? "", label);
+            GUILayout.EndArea();
+        }
+
+        private void SelectPauseOption(int row)
+        {
+            switch (row)
+            {
+                case 1:
+                    input.RequestManualSave();
+                    break;
+                case 2 when exploration != null:
+                    exploration.Tutorial.Skipped = !exploration.Tutorial.Skipped;
+                    inventory.RequestSave();
+                    break;
+                case 3:
+                    input.RequestExit();
+                    break;
+            }
+        }
+
+        private void DrawResult(SharkCreature shark, MantaCreature manta)
+        {
+            TutorialState tutorial = exploration.Tutorial;
+            GUILayout.BeginArea(HudStyle.Centered(520f, 310f), HudStyle.Panel);
+            GUILayout.Label("Prototip tamamlandı", label);
+            GUILayout.Label($"Süre: {System.Math.Floor(tutorial.Seconds / 60):0} dk " +
+                $"{System.Math.Floor(tutorial.Seconds % 60):0} sn", label);
+            GUILayout.Label($"Toplanan kaynak: {tutorial.Collected}", label);
+            GUILayout.Label($"Bağlar: {(manta != null ? 1 : 0) + (shark != null ? 1 : 0)}", label);
+            GUILayout.Label($"Bulgular: {exploration.CollectedTablets}", label);
+            bool close = GUILayout.Button(input.RowLabel(0, "Devam et"), HudStyle.Button);
+            GUILayout.EndArea();
+            if (close)
+            {
+                input.NotePointerInput();
+                input.CloseMenu(PlayerMenu.ExpeditionResult);
+            }
+        }
+
+        private string Hint(string keyboard, string gamepad) => input?.Hint(keyboard, gamepad) ?? $"[{keyboard}]";
 
         private string Names(HashSet<string> ids) =>
             ids.Count == 0 ? "—" : string.Join(", ", ids.Select(inventory.DisplayName));
@@ -148,6 +345,52 @@ namespace Atlantis.Presentation
                 GUI.Box(new Rect(position.x - width * 0.5f, position.y - height * 0.5f, width, height),
                     $"{icon} {signal.displayName} · Yön {bearing:+0;-0;0}° · {distance:0} m · Derinlik {depth:0} m", prompt);
             }
+        }
+    }
+
+    internal static class HudStyle
+    {
+        private static GUIStyle label, panel, prompt, button;
+        private static Texture2D panelTexture;
+
+        public static float Scale => Mathf.Max(0.6f, Screen.height / 1080f);
+        public static GUIStyle Label => Resize(label ??= new GUIStyle(GUI.skin.label) { wordWrap = true });
+        public static GUIStyle Panel
+        {
+            get
+            {
+                if (panelTexture == null)
+                {
+                    panelTexture = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
+                    panelTexture.SetPixel(0, 0, new Color(0.04f, 0.09f, 0.13f, 0.86f));
+                    panelTexture.Apply();
+                    panel = new GUIStyle(GUI.skin.box)
+                    {
+                        border = new RectOffset(),
+                        padding = new RectOffset(12, 12, 8, 8)
+                    };
+                    panel.normal.background = panelTexture;
+                }
+                return panel;
+            }
+        }
+        public static GUIStyle Prompt => Resize(prompt ??= new GUIStyle(Panel)
+        {
+            alignment = TextAnchor.MiddleCenter, wordWrap = true
+        });
+        public static GUIStyle Button => Resize(button ??= new GUIStyle(GUI.skin.button));
+
+        private static GUIStyle Resize(GUIStyle style)
+        {
+            style.fontSize = Mathf.RoundToInt(20f * Scale);
+            return style;
+        }
+
+        public static Rect Centered(float maxWidth, float maxHeight)
+        {
+            float width = Mathf.Min(maxWidth * Scale, Screen.width - 24f);
+            float height = Mathf.Min(maxHeight * Scale, Screen.height - 24f);
+            return new Rect((Screen.width - width) * 0.5f, (Screen.height - height) * 0.5f, width, height);
         }
     }
 }

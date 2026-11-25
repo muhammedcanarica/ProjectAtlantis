@@ -7,10 +7,12 @@ namespace Atlantis.Player
     {
         [SerializeField] private Transform cameraPivot;
         [SerializeField, Min(0f)] private float sensitivity = 0.1f;
+        [SerializeField, Min(0f)] private float gamepadDegreesPerSecond = 180f;
         [SerializeField] private float minPitch = -85f;
         [SerializeField] private float maxPitch = 85f;
 
         public Vector2 LookInput { get; set; }
+        public Vector2 AnalogInput { get; set; }
         public float Sensitivity
         {
             get => sensitivity;
@@ -18,16 +20,22 @@ namespace Atlantis.Player
         }
 
         public float Pitch { get; private set; }
+        public bool AppliedLook { get; private set; }
 
         private void Update()
         {
-            Vector2 delta = LookInput * Sensitivity;
+            Vector2 delta = LookInput * Sensitivity + AnalogInput * (gamepadDegreesPerSecond * Time.deltaTime);
             LookInput = Vector2.zero;
+            AnalogInput = Vector2.zero;
 
+            Quaternion previousRotation = transform.rotation;
+            float previousPitch = Pitch;
             transform.Rotate(Vector3.up, delta.x, Space.World);
             Pitch = Mathf.Clamp(Pitch - delta.y, minPitch, maxPitch);
             if (cameraPivot != null)
                 cameraPivot.localRotation = Quaternion.Euler(Pitch, 0f, 0f);
+            AppliedLook = (delta.x != 0f && !transform.rotation.Equals(previousRotation)) ||
+                (cameraPivot != null && Pitch != previousPitch);
         }
     }
 }

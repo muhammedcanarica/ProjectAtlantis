@@ -2,7 +2,6 @@ using System;
 using Atlantis.Core;
 using Atlantis.Player;
 using UnityEngine;
-using UnityEngine.InputSystem;
 using Random = UnityEngine.Random;
 
 namespace Atlantis.Creatures
@@ -27,11 +26,6 @@ namespace Atlantis.Creatures
 
         private PlayerInventory bondingPlayer;
         private PlayerInputReader bondingReader;
-        private PlayerSwimController bondingSwim;
-        private PlayerVitals bondingVitals;
-        private CursorLockMode previousCursorLock;
-        private bool previousCursorVisibility;
-        private int openedFrame;
         private bool[] parasiteTargets;
         private bool[] cleanedTargets;
 
@@ -81,10 +75,9 @@ namespace Atlantis.Creatures
 
             if (!ReferenceEquals(bondingPlayer, null))
             {
-                if (bondingPlayer == null || !bondingPlayer.isActiveAndEnabled ||
-                    (Time.frameCount != openedFrame && Keyboard.current?.escapeKey.wasPressedThisFrame == true))
+                if (bondingPlayer == null || !bondingPlayer.isActiveAndEnabled)
                 {
-                    CancelBonding();
+                    CloseBonding();
                     return;
                 }
 
@@ -105,7 +98,7 @@ namespace Atlantis.Creatures
 
         private void OnDisable()
         {
-            CancelBonding();
+            CloseBonding();
             ReleaseRider();
         }
 
@@ -159,7 +152,7 @@ namespace Atlantis.Creatures
             if (!State.IsBonded)
             {
                 if (inventory.TryGetComponent(out PlayerInputReader reader) && reader.isActiveAndEnabled)
-                    OpenBonding(inventory, reader, swim, vitals);
+                    OpenBonding(inventory, reader);
                 return;
             }
 
@@ -202,6 +195,7 @@ namespace Atlantis.Creatures
             riderController.enabled = false;
             riderInteractor.Override = this;
             rider.transform.position = seat.position;
+            inventory.CompleteTutorial("mount");
         }
 
         private static string OwnerId(PlayerInventory player) => player.GetInstanceID().ToString();
@@ -228,13 +222,16 @@ namespace Atlantis.Creatures
             if (State.TryEquip(itemId, inventory.State.Equipment))
             {
                 inventory.Report("Eyer takıldı");
+                inventory.CompleteTutorial("equip_saddle");
                 inventory.RequestSave();
             }
         }
 
-        private void OpenBonding(PlayerInventory inventory, PlayerInputReader reader, PlayerSwimController swim,
-            PlayerVitals vitals)
+        private void OpenBonding(PlayerInventory inventory, PlayerInputReader reader)
         {
+            if (reader.HasMenu)
+                return;
+
             double now = Time.timeAsDouble;
             if (!Bonding.TryStart(now))
             {
@@ -253,19 +250,13 @@ namespace Atlantis.Creatures
                 (parasiteTargets[i], parasiteTargets[other]) = (parasiteTargets[other], parasiteTargets[i]);
             }
 
+            if (!reader.TryOpenMenu(PlayerMenu.MantaBond, parasiteTargets.Length, SelectParasite, ClearBonding, isMiniGame: true))
+            {
+                Bonding.Cancel();
+                return;
+            }
             bondingPlayer = inventory;
             bondingReader = reader;
-            bondingSwim = swim;
-            bondingVitals = vitals;
-            bondingVitals.Died += CancelBonding;
-            bondingVitals.Respawned += CancelBonding;
-            previousCursorLock = Cursor.lockState;
-            previousCursorVisibility = Cursor.visible;
-            bondingReader.enabled = false;
-            bondingSwim.enabled = false;
-            Cursor.lockState = CursorLockMode.None;
-            Cursor.visible = true;
-            openedFrame = Time.frameCount;
         }
 
         private void FinishBonding()
@@ -273,6 +264,7 @@ namespace Atlantis.Creatures
             if (Bonding.State == BondingState.Succeeded)
             {
                 State.Bond(OwnerId(bondingPlayer));
+                bondingPlayer.CompleteTutorial("manta");
                 bondingPlayer.Report("Vatozla bağ kuruldu");
                 bondingPlayer.RequestSave();
                 CloseBonding();
@@ -287,39 +279,28 @@ namespace Atlantis.Creatures
         private static string RetryMessage(double remaining) =>
             $"Tekrar denemek için {Math.Ceiling(remaining):0} sn bekle";
 
-        private void CancelBonding()
-        {
-            if (ReferenceEquals(bondingPlayer, null))
-                return;
+        private void CloseBonding() => bondingReader?.CloseMenu(PlayerMenu.MantaBond);
 
+        private void ClearBonding()
+        {
             Bonding.Cancel();
-            CloseBonding();
+            bondingPlayer = null;
+            bondingReader = null;
         }
 
-        private void CloseBonding()
+        private void SelectParasite(int index)
         {
-            if (bondingVitals != null)
-            {
-                bondingVitals.Died -= CancelBonding;
-                bondingVitals.Respawned -= CancelBonding;
-            }
+            if (bondingPlayer == null || cleanedTargets[index])
+                return;
 
-            // Opening is gated on both components being enabled.
-            if (bondingSwim != null)
-                bondingSwim.enabled = true;
-            if (bondingReader != null)
-                bondingReader.ResumeAfterMenu();
-            Cursor.lockState = previousCursorLock;
-            Cursor.visible = previousCursorVisibility;
-            bondingPlayer = null;
-            bondingVitals = null;
-            bondingSwim = null;
-            bondingReader = null;
+            if (Bonding.Submit(index, parasiteTargets[index], Time.timeAsDouble))
+                cleanedTargets[index] = parasiteTargets[index];
+            FinishBonding();
         }
 
         private void OnGUI()
         {
-            if (bondingPlayer == null)
+            if (bondingPlayer == null || bondingReader.Menu != PlayerMenu.MantaBond)
                 return;
 
             float scale = Mathf.Max(0.6f, Screen.height / 1080f);
@@ -341,16 +322,16 @@ namespace Atlantis.Creatures
                     continue;
                 }
 
-                if (!GUI.Button(button, parasiteTargets[i] ? "Paraziti temizle" : "Hassas nokta"))
+                if (!GUI.Button(button, bondingReader.RowLabel(i, parasiteTargets[i] ? "Paraziti temizle" : "Hassas nokta")))
                     continue;
 
-                if (Bonding.Submit(i, parasiteTargets[i], Time.timeAsDouble))
-                    cleanedTargets[i] = parasiteTargets[i];
-                FinishBonding();
+                bondingReader.NotePointerInput();
+                SelectParasite(i);
                 return;
             }
 
-            GUI.Label(new Rect(panel.x + 12f, panel.yMax - rowHeight, width - 24f, rowHeight), "[Esc] İptal");
+            GUI.Label(new Rect(panel.x + 12f, panel.yMax - rowHeight, width - 24f, rowHeight),
+                bondingReader.Hint("Esc", "B") + " İptal");
         }
 
         private void Wander()
@@ -439,6 +420,7 @@ namespace Atlantis.Creatures
                     continue;
 
                 rider.transform.position = position;
+                rider.CompleteTutorial("dismount");
                 ReleaseRider();
                 return;
             }

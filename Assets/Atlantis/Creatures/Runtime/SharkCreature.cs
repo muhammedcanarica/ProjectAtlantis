@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using Atlantis.Core;
 using Atlantis.Player;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 namespace Atlantis.Creatures
 {
@@ -56,12 +55,7 @@ namespace Atlantis.Creatures
 
         private PlayerInventory menuPlayer;
         private PlayerInputReader menuReader;
-        private PlayerSwimController menuSwim;
-        private bool menuSwimWasEnabled;
         private PlayerVitals menuVitals;
-        private CursorLockMode previousCursorLock;
-        private bool previousCursorVisibility;
-        private int menuOpenedFrame;
         private double feedingStartedAt;
 
         public CreatureState State { get; private set; }
@@ -226,6 +220,7 @@ namespace Atlantis.Creatures
 
             InstallSonar(item);
             player.Report("Sonar takıldı");
+            player.CompleteTutorial("equip_sonar");
             player.RequestSave();
         }
 
@@ -240,9 +235,13 @@ namespace Atlantis.Creatures
                     moveTarget = GetMoveTarget(player);
                     break;
                 case CreatureCommand.Scan:
-                    return BeginScan(player);
+                    if (!BeginScan(player))
+                        return false;
+                    player.CompleteTutorial("command");
+                    return true;
                 case CreatureCommand.Return:
                     BeginReturn();
+                    player.CompleteTutorial("command");
                     return true;
                 case CreatureCommand.Follow:
                 case CreatureCommand.Wait:
@@ -251,10 +250,19 @@ namespace Atlantis.Creatures
                     return false;
             }
             SetCommand(command);
+            player.CompleteTutorial("command");
             return true;
         }
 
-        public bool CancelTask(PlayerInventory player) => TryCommand(player, CreatureCommand.Wait);
+        public bool CancelTask(PlayerInventory player)
+        {
+            if (!isActiveAndEnabled || !IsOwner(player) || !player.isActiveAndEnabled ||
+                CurrentCommand == CreatureCommand.Wait)
+                return false;
+            SetCommand(CreatureCommand.Wait);
+            player.CompleteTutorial("command");
+            return true;
+        }
 
         private bool IsOwner(PlayerInventory player) =>
             player != null && State?.OwnerId == player.GetInstanceID().ToString();
@@ -287,13 +295,7 @@ namespace Atlantis.Creatures
                 TryOpenMenu(owner);
         }
 
-        private void ScanFromInput()
-        {
-            if (CurrentCommand == CreatureCommand.Scan)
-                CancelTask(owner);
-            else
-                TryCommand(owner, CreatureCommand.Scan);
-        }
+        private void ScanFromInput() => TryCommand(owner, CreatureCommand.Scan);
 
         private void OnOwnerDied()
         {
@@ -336,53 +338,48 @@ namespace Atlantis.Creatures
                 !player.TryGetComponent(out PlayerVitals vitals) || !vitals.isActiveAndEnabled)
                 return false;
 
+            if (!reader.TryOpenMenu(PlayerMenu.Shark, State.IsBonded ? MenuCommands.Length + 2 : 1,
+                SelectMenuRow, ClearMenu, isMiniGame: !State.IsBonded))
+                return false;
             menuPlayer = player;
             menuReader = reader;
-            menuSwim = swim;
-            menuSwimWasEnabled = swim.enabled;
             menuVitals = vitals;
-            menuVitals.Died += CloseMenu;
-            menuVitals.Respawned += CloseMenu;
-            menuOpenedFrame = Time.frameCount;
-            previousCursorLock = Cursor.lockState;
-            previousCursorVisibility = Cursor.visible;
-            reader.enabled = false;
-            swim.enabled = false;
-            Cursor.lockState = CursorLockMode.None;
-            Cursor.visible = true;
             return true;
         }
 
-        private void CloseMenu()
-        {
-            if (ReferenceEquals(menuPlayer, null))
-                return;
+        private void CloseMenu() => menuReader?.CloseMenu(PlayerMenu.Shark);
 
+        private void ClearMenu()
+        {
             Bonding.Cancel();
-            if (menuVitals != null)
-            {
-                menuVitals.Died -= CloseMenu;
-                menuVitals.Respawned -= CloseMenu;
-            }
-            // A mounted diver's swim controller belongs to the mount, including if it dismounts during the menu.
-            if (menuSwim != null && (menuSwimWasEnabled || (menuPlayer != null && GetMount(menuPlayer) != null)))
-                menuSwim.enabled = menuSwimWasEnabled;
-            if (menuReader != null)
-                menuReader.ResumeAfterMenu();
-            Cursor.lockState = previousCursorLock;
-            Cursor.visible = previousCursorVisibility;
             menuPlayer = null;
             menuReader = null;
-            menuSwim = null;
             menuVitals = null;
+        }
+
+        private void SelectMenuRow(int row)
+        {
+            if (menuPlayer == null || menuReader.Menu != PlayerMenu.Shark)
+                return;
+
+            if (!State.IsBonded)
+            {
+                Feed(Time.timeAsDouble);
+                return;
+            }
+
+            if (row < MenuCommands.Length)
+                TryCommand(menuPlayer, MenuCommands[row].Command);
+            else if (row == MenuCommands.Length)
+                CancelTask(menuPlayer);
+            CloseMenu();
         }
 
         private void UpdateMenu(double now)
         {
             if (ReferenceEquals(menuPlayer, null))
                 return;
-            if (menuPlayer == null || !menuPlayer.isActiveAndEnabled ||
-                (Time.frameCount != menuOpenedFrame && Keyboard.current?.escapeKey.wasPressedThisFrame == true))
+            if (menuPlayer == null || !menuPlayer.isActiveAndEnabled)
             {
                 CloseMenu();
                 return;
@@ -393,8 +390,6 @@ namespace Atlantis.Creatures
             Bonding.Update(now);
             if (Bonding.State == BondingState.Failed)
                 FinishFeeding(now);
-            else if (Time.frameCount != menuOpenedFrame && Keyboard.current?.spaceKey.wasPressedThisFrame == true)
-                Feed(now);
         }
 
         private void Feed(double now)
@@ -412,6 +407,7 @@ namespace Atlantis.Creatures
             if (Bonding.State == BondingState.Succeeded)
             {
                 AssignOwner(menuPlayer, menuReader, menuVitals);
+                owner.CompleteTutorial("shark");
                 owner.RequestSave();
                 SetCommand(CreatureCommand.Follow);
                 owner.Report("Köpek balığıyla bağ kuruldu");
@@ -429,11 +425,11 @@ namespace Atlantis.Creatures
 
         private void OnGUI()
         {
-            if (menuPlayer == null)
+            if (menuPlayer == null || menuReader.Menu != PlayerMenu.Shark)
                 return;
 
             float width = Mathf.Min(410f, Screen.width - 24f);
-            float height = State.IsBonded ? 242f : 148f;
+            float height = State.IsBonded ? 242f : 176f;
             GUILayout.BeginArea(new Rect((Screen.width - width) / 2f, (Screen.height - height) / 2f, width, height),
                 GUI.skin.box);
             if (State.IsBonded)
@@ -446,22 +442,23 @@ namespace Atlantis.Creatures
         private void DrawCommands()
         {
             GUILayout.Label("Köpek balığı komutları");
-            foreach (var option in MenuCommands)
+            for (int row = 0; row < MenuCommands.Length; row++)
+                if (GUILayout.Button(menuReader.RowLabel(row, MenuCommands[row].Label)))
+                {
+                    menuReader.NotePointerInput();
+                    SelectMenuRow(row);
+                    return;
+                }
+            if (GUILayout.Button(menuReader.RowLabel(MenuCommands.Length, "Görevi iptal et")))
             {
-                if (!GUILayout.Button(option.Label))
-                    continue;
-                TryCommand(menuPlayer, option.Command);
-                CloseMenu();
-                return;
+                menuReader.NotePointerInput();
+                SelectMenuRow(MenuCommands.Length);
             }
-            if (GUILayout.Button("Görevi iptal et"))
+            else if (GUILayout.Button(menuReader.RowLabel(MenuCommands.Length + 1, "Kapat " + menuReader.Hint("Esc", "B"))))
             {
-                CancelTask(menuPlayer);
+                menuReader.NotePointerInput();
                 CloseMenu();
-                return;
             }
-            if (GUILayout.Button("Kapat [Esc]"))
-                CloseMenu();
         }
 
         private void DrawFeeding()
@@ -483,9 +480,14 @@ namespace Atlantis.Creatures
             GUI.color = color;
             GUI.DrawTexture(new Rect(bar.x + phase * (bar.width - 2f), bar.y, 2f, bar.height),
                 Texture2D.whiteTexture);
-            if (GUILayout.Button("Besle [Space]"))
+            GUILayout.Label(phase >= definition.feedingWindowStart && phase <= definition.feedingWindowEnd
+                ? "Şimdi besle" : "Güvenli aralığı bekle");
+            GUILayout.Label(menuReader.Hint("Esc", "B") + " İptal");
+            if (GUILayout.Button("Besle " + menuReader.Hint("Space", "A")))
+            {
+                menuReader.NotePointerInput();
                 Feed(now);
-            GUILayout.Label("[Esc] İptal");
+            }
         }
 
         private void SetCommand(CreatureCommand command)

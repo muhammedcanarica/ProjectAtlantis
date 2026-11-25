@@ -35,6 +35,12 @@ namespace Atlantis.Player
             current = Override == null ? FindTarget() : null;
         }
 
+        public void UseTool()
+        {
+            if (Override == null && FindTarget() is ResourceNode node)
+                node.Interact(inventory);
+        }
+
         public bool IsInRange(Collider target)
         {
             Transform origin = View;

@@ -4,47 +4,61 @@ using UnityEngine.InputSystem;
 
 namespace Atlantis.Player
 {
+    public enum PlayerMenu { None, Map, Inventory, Pause, Workbench, MantaBond, Shark, ExpeditionResult }
+
     [DefaultExecutionOrder(-100)]
     public sealed class PlayerInputReader : MonoBehaviour
     {
         [SerializeField] private InputActionAsset actions;
         [SerializeField] private PlayerSwimController swim;
         [SerializeField] private FirstPersonLook look;
-
         [SerializeField] private PlayerInteractor interactor;
 
         private InputActionMap gameplay;
-        private InputAction move;
-        private InputAction lookDelta;
-        private InputAction ascend;
-        private InputAction descend;
-        private InputAction sprint;
-        private InputAction releaseCursor;
-        private InputAction lockCursor;
-        private InputAction interact;
-        private InputAction command;
-        private InputAction sonar;
-        private InputAction mapAction;
-        private InputAction markAction;
-        private InputAction shallowerMapLayer;
-        private InputAction deeperMapLayer;
+        private InputAction move, lookDelta, analogLook, ascend, descend, sprint, interact, command, sonar;
+        private InputAction mapAction, mark, shallower, deeper, inventory, pause, back, cancel, submit, navigate;
+        private InputAction save, startPause, useTool;
+        private PlayerVitals vitals;
         private PlayerExploration exploration;
-        private PlayerVitals mapVitals;
-        private bool mapPausedSwimming;
-        private CursorLockMode previousCursorLock;
-        private bool previousCursorVisibility;
-        private int menuClosedFrame = -1;
+        private Action onClose;
+        private Action<int> onSubmit;
+        private int rowCount;
+        private int menuChangeFrame = -1;
+        private bool resumeSwimming;
+        private int previousNavigation;
+        private float previousTimeScale;
+        private PlayerMenu activeMenu;
+        private bool miniGame;
+        private bool miniGamePaused;
+        private int selectedRow, pauseRow;
 
-        public bool IsMapOpen { get; private set; }
+        public PlayerMenu Menu => miniGamePaused ? PlayerMenu.Pause : activeMenu;
+        public bool IsMapOpen => Menu == PlayerMenu.Map;
+        public bool HasMenu => Menu != PlayerMenu.None;
+        public int SelectedRow => miniGamePaused ? pauseRow : selectedRow;
+        public bool MapAvailable { get; set; }
+        public bool InventoryAvailable { get; set; }
+        public string RowLabel(int row, string text) => row == SelectedRow ? "▶ " + text : text;
+        public bool UsesGamepad { get; private set; }
+        public string Hint(string keyboard, string gamepad) => UsesGamepad ? $"[{gamepad}]" : $"[{keyboard}]";
+        public bool AppliedLook => look != null && look.AppliedLook;
+        public Vector2 MoveInput => swim.MoveInput;
+        public float VerticalInput => swim.VerticalInput;
 
         public event Action CommandPressed;
         public event Action SonarPressed;
+        public event Action ManualSavePressed;
+        public event Action ControlledExitPressed;
+        public event Action<int> PauseOptionSelected;
         public event Action<int> MapLayerStepPressed;
+        public event Action<float> MenuScrolled;
 
-        public void ResumeAfterMenu()
+        public void RequestManualSave() => ManualSavePressed?.Invoke();
+        public void RequestExit() => ControlledExitPressed?.Invoke();
+        public void NotePointerInput()
         {
-            menuClosedFrame = Time.frameCount;
-            enabled = true;
+            if (Event.current?.rawType is EventType.MouseUp or EventType.ScrollWheel)
+                UsesGamepad = false;
         }
 
         private void OnEnable()
@@ -62,81 +76,260 @@ namespace Atlantis.Player
                 return;
             }
 
+            TryGetComponent(out vitals);
+            TryGetComponent(out exploration);
+            if (vitals != null)
+            {
+                vitals.Died += CloseAllMenus;
+                vitals.Respawned += CloseAllMenus;
+            }
+            foreach (InputAction action in gameplay.actions)
+                action.performed += TrackDevice;
             gameplay.Enable();
-            if (Time.frameCount != menuClosedFrame)
-                SetCursorLocked(true);
+            SetCursorLocked(true);
         }
 
         private void OnDisable()
         {
+            if (vitals != null)
+            {
+                vitals.Died -= CloseAllMenus;
+                vitals.Respawned -= CloseAllMenus;
+            }
+            CloseAllMenus();
             if (gameplay == null)
                 return;
-
-            CloseMap();
+            foreach (InputAction action in gameplay.actions)
+                action.performed -= TrackDevice;
             gameplay.Disable();
+            ClearInput();
+            SetCursorLocked(false);
+        }
+
+        public bool TryOpenMenu(PlayerMenu menu, int rows = 0, Action<int> select = null, Action close = null,
+            bool isMiniGame = false)
+        {
+            if (HasMenu || menu == PlayerMenu.None || !isActiveAndEnabled)
+                return false;
+            if (menu == PlayerMenu.Map && (!MapAvailable || exploration == null || !exploration.isActiveAndEnabled))
+                return false;
+            if ((menu == PlayerMenu.Inventory || menu == PlayerMenu.Pause) && !InventoryAvailable)
+                return false;
+
+            activeMenu = menu;
+            miniGame = isMiniGame;
+            rowCount = rows;
+            selectedRow = 0;
+            onSubmit = select;
+            onClose = close;
+            menuChangeFrame = Time.frameCount;
+            previousNavigation = NavigationDirection();
+            resumeSwimming = swim.enabled;
+            if (resumeSwimming)
+                swim.enabled = false;
+            ClearInput();
+            SetCursorLocked(false);
+            if (menu == PlayerMenu.Pause)
+            {
+                previousTimeScale = Time.timeScale;
+                Time.timeScale = 0f;
+            }
+            if (menu == PlayerMenu.Map)
+                exploration?.RecordJournalViewed();
+            return true;
+        }
+
+        public void CloseMenu(PlayerMenu menu)
+        {
+            if (Menu == menu)
+                CloseMenu();
+            else if (miniGamePaused && activeMenu == menu)
+                CloseAllMenus();
+        }
+
+        private void CloseAllMenus()
+        {
+            if (miniGamePaused)
+                CloseMenu();
+            CloseMenu();
+        }
+
+        private void CloseMenu()
+        {
+            if (!HasMenu)
+                return;
+
+            if (Menu == PlayerMenu.Pause)
+                Time.timeScale = previousTimeScale;
+            menuChangeFrame = Time.frameCount;
+            if (miniGamePaused)
+            {
+                miniGamePaused = false;
+                previousNavigation = NavigationDirection();
+                return;
+            }
+            activeMenu = PlayerMenu.None;
+            miniGame = false;
+            if (resumeSwimming && swim != null)
+                swim.enabled = true;
+            SetCursorLocked(isActiveAndEnabled);
+            Action close = onClose;
+            onClose = null;
+            onSubmit = null;
+            close?.Invoke();
+        }
+
+        private void Update()
+        {
+            if (menuChangeFrame == Time.frameCount)
+                return;
+
+            if (Pressed(save))
+                RequestManualSave();
+            if (HasMenu)
+            {
+                UpdateMenu();
+                return;
+            }
+
+            if (Pressed(pause) || Pressed(startPause))
+                TryOpenMenu(PlayerMenu.Pause, 4, SelectPauseOption);
+            else if (Pressed(inventory))
+                TryOpenMenu(PlayerMenu.Inventory);
+            else if (Pressed(mapAction))
+                TryOpenMenu(PlayerMenu.Map);
+            if (HasMenu)
+                return;
+
+            swim.MoveInput = move.ReadValue<Vector2>();
+            swim.VerticalInput = (ascend.IsPressed() ? 1f : 0f) - (descend.IsPressed() ? 1f : 0f);
+            swim.SprintInput = sprint.IsPressed();
+            look.LookInput = lookDelta.ReadValue<Vector2>();
+            look.AnalogInput = analogLook?.ReadValue<Vector2>() ?? Vector2.zero;
+
+            if (Pressed(interact))
+                interactor?.Interact();
+            else if (Pressed(useTool))
+            {
+                SetCursorLocked(true);
+                interactor?.UseTool();
+            }
+            if (!HasMenu && Pressed(command))
+                CommandPressed?.Invoke();
+            if (!HasMenu && Pressed(sonar))
+                SonarPressed?.Invoke();
+        }
+
+        public bool MenuSubmitPressed => HasMenu && menuChangeFrame != Time.frameCount && Pressed(submit);
+
+        private void UpdateMenu()
+        {
+            if (!miniGamePaused && miniGame && InventoryAvailable && Pressed(startPause))
+            {
+                previousTimeScale = Time.timeScale;
+                Time.timeScale = 0f;
+                miniGamePaused = true;
+                pauseRow = 0;
+                menuChangeFrame = Time.frameCount;
+                previousNavigation = NavigationDirection();
+                return;
+            }
+            if (Pressed(back) || Pressed(cancel) || (Menu == PlayerMenu.Pause && Pressed(startPause)) ||
+                (IsMapOpen && Pressed(mapAction)) || (Menu == PlayerMenu.Inventory && Pressed(inventory)) ||
+                (Menu == PlayerMenu.Workbench && Pressed(interact) && interact.activeControl?.device is Keyboard))
+            {
+                CloseMenu();
+                return;
+            }
+
+            if (IsMapOpen || Menu == PlayerMenu.Inventory)
+            {
+                float scroll = analogLook?.ReadValue<Vector2>().y ?? 0f;
+                if (Mathf.Abs(scroll) > 0.15f)
+                    MenuScrolled?.Invoke(-scroll * 600f * Time.unscaledDeltaTime);
+            }
+
+            if (IsMapOpen)
+            {
+                if (Pressed(mark))
+                    exploration.PlaceMarker();
+                int step = (Pressed(deeper) ? 1 : 0) - (Pressed(shallower) ? 1 : 0);
+                if (step != 0)
+                    MapLayerStepPressed?.Invoke(step);
+                return;
+            }
+
+            int direction = NavigationDirection();
+            int rows = miniGamePaused ? 4 : rowCount;
+            if (rows > 0 && direction != 0 && direction != previousNavigation)
+            {
+                int next = (SelectedRow + direction + rows) % rows;
+                if (miniGamePaused)
+                    pauseRow = next;
+                else
+                    selectedRow = next;
+            }
+            previousNavigation = direction;
+            if (MenuSubmitPressed)
+            {
+                if (miniGamePaused)
+                    SelectPauseOption(pauseRow);
+                else
+                    onSubmit?.Invoke(selectedRow);
+            }
+        }
+
+        private int NavigationDirection()
+        {
+            Vector2 direction = navigate?.ReadValue<Vector2>() ?? Vector2.zero;
+            if (direction.sqrMagnitude < 0.25f)
+                return 0;
+            float axis = Mathf.Abs(direction.y) >= Mathf.Abs(direction.x) ? -direction.y : direction.x;
+            return axis > 0f ? 1 : -1;
+        }
+        public void SelectPauseOption(int row)
+        {
+            if (Menu != PlayerMenu.Pause)
+                return;
+            if (row == 0)
+                CloseMenu();
+            else
+                PauseOptionSelected?.Invoke(row);
+        }
+        private static bool Pressed(InputAction action) => action?.WasPressedThisFrame() == true;
+        private void TrackDevice(InputAction.CallbackContext context)
+        {
+            InputAction action = context.action;
+            bool used = action == save || (!HasMenu && action != navigate && action != submit &&
+                action != back && action != cancel && action != shallower && action != deeper && action != mark &&
+                (action != mapAction || MapAvailable) &&
+                ((action != inventory && action != pause && action != startPause) || InventoryAvailable));
+            if (HasMenu)
+            {
+                used |= action == back || action == cancel ||
+                    (action == startPause && InventoryAvailable && (miniGame || Menu == PlayerMenu.Pause)) ||
+                    ((miniGamePaused || rowCount > 0) && (action == submit ||
+                        (action == navigate && context.ReadValue<Vector2>().sqrMagnitude >= 0.25f))) ||
+                    (IsMapOpen && (action == mapAction || action == mark || action == shallower || action == deeper)) ||
+                    (Menu == PlayerMenu.Inventory && action == inventory) ||
+                    ((IsMapOpen || Menu == PlayerMenu.Inventory) && action == analogLook &&
+                        Mathf.Abs(context.ReadValue<Vector2>().y) > 0.15f) ||
+                    (Menu == PlayerMenu.Workbench && action == interact && context.control.device is Keyboard);
+            }
+            if (used)
+                UsesGamepad = context.control.device is Gamepad;
+        }
+
+        private void ClearInput()
+        {
             if (swim != null)
             {
                 swim.MoveInput = Vector2.zero;
                 swim.VerticalInput = 0f;
                 swim.SprintInput = false;
             }
-
             if (look != null)
-                look.LookInput = Vector2.zero;
-
-            SetCursorLocked(false);
-        }
-
-        private void Update()
-        {
-            if (Time.frameCount == menuClosedFrame)
-                return;
-
-            if (mapAction?.WasPressedThisFrame() == true && TryGetComponent(out exploration))
-            {
-                if (IsMapOpen)
-                    CloseMap();
-                else
-                    OpenMap();
-                return;
-            }
-
-            if (IsMapOpen)
-            {
-                if (releaseCursor.WasPressedThisFrame())
-                    CloseMap();
-                else
-                {
-                    if (markAction?.WasPressedThisFrame() == true)
-                        exploration.PlaceMarker();
-
-                    int step = (deeperMapLayer?.WasPressedThisFrame() == true ? 1 : 0) -
-                        (shallowerMapLayer?.WasPressedThisFrame() == true ? 1 : 0);
-                    if (step != 0)
-                        MapLayerStepPressed?.Invoke(step);
-                }
-                return;
-            }
-
-            if (releaseCursor.WasPressedThisFrame())
-                SetCursorLocked(false);
-            else if (lockCursor.WasPressedThisFrame())
-                SetCursorLocked(true);
-
-            swim.MoveInput = move.ReadValue<Vector2>();
-            swim.VerticalInput = (ascend.IsPressed() ? 1f : 0f) - (descend.IsPressed() ? 1f : 0f);
-            swim.SprintInput = sprint.IsPressed();
-            look.LookInput = Cursor.lockState == CursorLockMode.Locked
-                ? lookDelta.ReadValue<Vector2>()
-                : Vector2.zero;
-
-            if (Cursor.lockState == CursorLockMode.Locked && interact?.WasPressedThisFrame() == true)
-                interactor?.Interact();
-
-            if (isActiveAndEnabled && Cursor.lockState == CursorLockMode.Locked && command?.WasPressedThisFrame() == true)
-                CommandPressed?.Invoke();
-            if (isActiveAndEnabled && Cursor.lockState == CursorLockMode.Locked && sonar?.WasPressedThisFrame() == true)
-                SonarPressed?.Invoke();
+                look.LookInput = look.AnalogInput = Vector2.zero;
         }
 
         private bool CacheActions()
@@ -147,76 +340,48 @@ namespace Atlantis.Player
                 Debug.LogError("PlayerInputReader requires an Input Action Asset with a Gameplay map.", this);
                 return false;
             }
+            move = map?.FindAction("Move");
+            lookDelta = map?.FindAction("Look");
+            ascend = map?.FindAction("Ascend");
+            descend = map?.FindAction("Descend");
+            sprint = map?.FindAction("Sprint");
+            if (move == null || lookDelta == null || ascend == null || descend == null || sprint == null)
+            {
+                Debug.LogError("PlayerInputReader requires Swim and Look actions in the Gameplay map.", this);
+                return false;
+            }
 
-            move = map.FindAction("Move");
-            lookDelta = map.FindAction("Look");
-            ascend = map.FindAction("Ascend");
-            descend = map.FindAction("Descend");
-            sprint = map.FindAction("Sprint");
-            releaseCursor = map.FindAction("ReleaseCursor");
-            lockCursor = map.FindAction("LockCursor");
+            analogLook = map.FindAction("AnalogLook");
             interact = map.FindAction("Interact");
             command = map.FindAction("Command");
             sonar = map.FindAction("Sonar");
             mapAction = map.FindAction("Map");
-            markAction = map.FindAction("Mark");
-            shallowerMapLayer = map.FindAction("ShallowerMapLayer");
-            deeperMapLayer = map.FindAction("DeeperMapLayer");
-            if (move == null || lookDelta == null || ascend == null || descend == null ||
-                sprint == null || releaseCursor == null || lockCursor == null)
-            {
-                Debug.LogError(
-                    "PlayerInputReader requires Move, Look, Ascend, Descend, Sprint, ReleaseCursor, and LockCursor in Gameplay.",
-                    this);
-                return false;
-            }
-
+            mark = map.FindAction("Mark");
+            shallower = map.FindAction("ShallowerMapLayer");
+            deeper = map.FindAction("DeeperMapLayer");
+            inventory = map.FindAction("Inventory");
+            pause = map.FindAction("Pause");
+            back = map.FindAction("Back");
+            cancel = map.FindAction("Cancel");
+            submit = map.FindAction("Submit");
+            navigate = map.FindAction("Navigate");
+            save = map.FindAction("ManualSave");
+            startPause = map.FindAction("StartPause");
+            useTool = map.FindAction("UseTool");
             gameplay = map;
             return true;
-        }
-
-        private void OpenMap()
-        {
-            if (!exploration.isActiveAndEnabled)
-                return;
-
-            IsMapOpen = true;
-            mapPausedSwimming = swim.enabled;
-            previousCursorLock = Cursor.lockState;
-            previousCursorVisibility = Cursor.visible;
-            if (mapPausedSwimming)
-                swim.enabled = false;
-            swim.MoveInput = Vector2.zero;
-            swim.VerticalInput = 0f;
-            swim.SprintInput = false;
-            look.LookInput = Vector2.zero;
-            SetCursorLocked(false);
-
-            if (TryGetComponent(out mapVitals))
-                mapVitals.Died += CloseMap;
-        }
-
-        private void CloseMap()
-        {
-            if (!IsMapOpen)
-                return;
-
-            IsMapOpen = false;
-            if (mapVitals != null)
-                mapVitals.Died -= CloseMap;
-            // A mounted diver's swim controller is restored by the mount.
-            if (mapPausedSwimming && swim != null)
-                swim.enabled = true;
-            mapPausedSwimming = false;
-            Cursor.lockState = previousCursorLock;
-            Cursor.visible = previousCursorVisibility;
-            menuClosedFrame = Time.frameCount;
         }
 
         private static void SetCursorLocked(bool locked)
         {
             Cursor.lockState = locked ? CursorLockMode.Locked : CursorLockMode.None;
             Cursor.visible = !locked;
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (focused && isActiveAndEnabled)
+                SetCursorLocked(!HasMenu);
         }
     }
 }

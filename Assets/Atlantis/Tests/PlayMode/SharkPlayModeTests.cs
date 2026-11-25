@@ -410,7 +410,7 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator CommandAndSonarInputsAreGatedByCursorLock()
+        public IEnumerator CommandAndSonarInputsAreGatedByMenuFocus()
         {
             int commands = 0;
             int scans = 0;
@@ -423,7 +423,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(commands, Is.EqualTo(1));
             Assert.That(scans, Is.EqualTo(1));
 
-            Cursor.lockState = CursorLockMode.None;
+            Assert.That(reader.TryOpenMenu(PlayerMenu.Workbench), Is.True);
             yield return PressCommandAndSonar();
             Assert.That(Cursor.lockState, Is.EqualTo(CursorLockMode.None));
             Assert.That(commands, Is.EqualTo(1));

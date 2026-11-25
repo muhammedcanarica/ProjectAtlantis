@@ -18,6 +18,7 @@ namespace Atlantis.Player
         public DiverVitals Vitals { get; private set; }
         public float Depth { get; private set; }
         public bool IsRefilling { get; private set; }
+        public bool IsAtCamp { get; private set; }
         public Vector3 CheckpointPosition { get; private set; }
 
         public event Action<VitalsEvents> VitalsChanged;
@@ -99,6 +100,7 @@ namespace Atlantis.Player
         {
             Depth = GetDepth(transform.position.y);
             IsRefilling = Depth <= Vitals.Settings.surfaceRefillDepth;
+            IsAtCamp = false;
             UpdateRefillZones();
         }
 
@@ -125,6 +127,7 @@ namespace Atlantis.Player
 
             Vector3 playerPosition = transform.position;
             Transform nearestPoint = null;
+            bool foundCurrentCheckpoint = false;
             float nearestDistance = float.PositiveInfinity;
             for (int i = 0; i < count; i++)
             {
@@ -133,12 +136,16 @@ namespace Atlantis.Player
                     continue;
 
                 IsRefilling = true;
+                IsAtCamp |= zone.IsCamp && Depth <= Vitals.SafeDepth;
                 Transform point = zone.RespawnPoint;
                 Vector3 position = point.position;
                 if (GetDepth(position.y) > Vitals.SafeDepth)
                     continue;
                 if (position.Equals(CheckpointPosition))
-                    return;
+                {
+                    foundCurrentCheckpoint = true;
+                    continue;
+                }
 
                 float distance = (position - playerPosition).sqrMagnitude;
                 if (nearestPoint == null || distance < nearestDistance ||
@@ -149,7 +156,7 @@ namespace Atlantis.Player
                 }
             }
 
-            if (nearestPoint != null)
+            if (!foundCurrentCheckpoint && nearestPoint != null)
                 CheckpointPosition = nearestPoint.position;
         }
     }

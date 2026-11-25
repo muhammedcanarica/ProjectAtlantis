@@ -12,7 +12,6 @@ namespace Atlantis.Presentation
         private const int Columns = 9;
         private const int Rows = 7;
         private const int PixelsPerCell = 8;
-        private const string ControlsLabel = "Harita  [M / View] Kapat    [F / ↑] Kişisel işaret    [Page Up/Down / ← →] Derinlik";
         private const string LegendLabel = "↑ Kuzey   + İkmal   ● Mağara   ◇ Sonar   1–5 Kişisel işaret";
 
         private readonly Dictionary<RefillZone, string> refillLabels = new();
@@ -81,8 +80,28 @@ namespace Atlantis.Presentation
                 markerLabels[i] = (i + 1).ToString();
         }
 
-        private void OnEnable() => input.MapLayerStepPressed += ChangeDepthLayer;
-        private void OnDisable() => input.MapLayerStepPressed -= ChangeDepthLayer;
+        private void OnEnable()
+        {
+            input.MapAvailable = true;
+            input.MapLayerStepPressed += ChangeDepthLayer;
+            input.MenuScrolled += ScrollJournal;
+        }
+
+        private void OnDisable()
+        {
+            input.MapAvailable = false;
+            input.MapLayerStepPressed -= ChangeDepthLayer;
+            input.MenuScrolled -= ScrollJournal;
+            input.CloseMenu(PlayerMenu.Map);
+            journalScroll = Vector2.zero;
+            selectedLayer = null;
+        }
+
+        private void ScrollJournal(float offset)
+        {
+            if (IsOpen)
+                journalScroll.y = Mathf.Max(0f, journalScroll.y + offset);
+        }
 
         private void ChangeDepthLayer(int step)
         {
@@ -117,14 +136,22 @@ namespace Atlantis.Presentation
             tablets ??= FindObjectsByType<TabletPickup>(FindObjectsSortMode.None);
             wrapped ??= new GUIStyle(GUI.skin.label) { wordWrap = true };
             float width = Mathf.Min(Screen.width - 24f, 1140f);
-            float height = Mathf.Min(Screen.height - 24f, 680f);
-            Rect panel = new((Screen.width - width) * 0.5f, (Screen.height - height) * 0.5f, width, height);
+            float topInset = 112f * HudStyle.Scale;
+            float height = Mathf.Min(Screen.height - topInset - 12f, 680f);
+            Rect panel = new((Screen.width - width) * 0.5f, (Screen.height + topInset - height) * 0.5f, width, height);
             float journalWidth = width * 0.34f;
             int previousDepth = GUI.depth;
             GUI.depth = -10;
-            GUI.Box(panel, GUIContent.none);
+            GUI.Box(panel, GUIContent.none, HudStyle.Panel);
 
-            GUI.Label(new Rect(panel.x + 12f, panel.y + 8f, width - 24f, 24f), ControlsLabel);
+            string controls = $"Harita  {input.Hint("F", "↑")} Kişisel işaret    {input.Hint("Page Up/Down", "← →")} Derinlik";
+            GUI.Label(new Rect(panel.x + 12f, panel.y + 8f, width - 160f, 24f), controls);
+            if (GUI.Button(new Rect(panel.xMax - 132f, panel.y + 8f, 120f, 24f),
+                $"Kapat {input.Hint("M", "View")}"))
+            {
+                input.NotePointerInput();
+                input.CloseMenu(PlayerMenu.Map);
+            }
             Rect footer = new(panel.x + 12f, panel.yMax - 32f, width - 24f, 24f);
             string message = Time.unscaledTime - inventory.LastMessageTime < 3f ? inventory.LastMessage : "";
             GUI.Label(footer, message ?? "");
@@ -140,11 +167,20 @@ namespace Atlantis.Presentation
         private void DrawMap(Rect area, VisitedCell playerCell, SharkCreature shark, double now)
         {
             if (GUI.Button(new Rect(area.x, area.y, 26f, 22f), "−"))
+            {
+                input.NotePointerInput();
                 ChangeDepthLayer(-1);
+            }
             if (GUI.Button(new Rect(area.x + 30f, area.y, 26f, 22f), "+"))
+            {
+                input.NotePointerInput();
                 ChangeDepthLayer(1);
+            }
             if (GUI.Button(new Rect(area.x + 60f, area.y, 68f, 22f), "Oyuncu"))
+            {
+                input.NotePointerInput();
                 selectedLayer = null;
+            }
 
             int layer = DisplayedDepthLayer;
             if (labeledLayer != layer || labeledPlayerLayer != playerCell.depthLayer)
@@ -305,6 +341,9 @@ namespace Atlantis.Presentation
             GUILayout.BeginArea(area, GUI.skin.box);
             GUILayout.Label("Keşif günlüğü");
             GUILayout.Label(progressLabel, wrapped);
+            if (input.UsesGamepad)
+                GUILayout.Label("[Sağ analog] Kaydır", wrapped);
+            Vector2 previousScroll = journalScroll;
             journalScroll = GUILayout.BeginScrollView(journalScroll);
             foreach (ExplorationSite site in sites)
             {
@@ -326,6 +365,8 @@ namespace Atlantis.Presentation
                 DrawEntry("journal.shark");
 
             GUILayout.EndScrollView();
+            if (journalScroll != previousScroll)
+                input.NotePointerInput();
             GUILayout.EndArea();
         }
 
