@@ -261,3 +261,31 @@ Otorite: `SalvageWorld` sahne sahibidir ve iki tek yazıcıyı tutar: `SalvageAu
 | Kayıt | `SaveData.economy` opsiyonel blok (şema 2 korunur). Blok yoksa eski kayıttır: bakiye 0, teslim edilmiş nesneler satılmamış kargo olur. Doğrulayıcı bilinmeyen tanım/yükseltme/nokta, negatif bakiye ve aşırı seviyeyi reddeder; çanta/oksijen beklenen değeri tarif + mağaza seviyelerinin en büyüğüdür. |
 
 Başlangıç fiyatları (prototip, Inspector'dan değişir): Taşıma 50/100/200 kg (0/200/750), Kaldırma balonu 150/500/1000 kg (0/350/1250), Palet II hız x1,25 (250), Oksijen tüpü II 160 sn (300), Envanter II 24 yuva (200). Oksijen ve çanta seviye 1 değerleri mevcut başlangıçla aynıdır (120 sn, 12); tezgâhtaki Çanta genişletme (20) ve Derinlik modülü I (180 sn) korunur, uygulanan değer her zaman en büyüğüdür.
+
+**P3/P4 kapanışı (26.11.2026):** kullanıcı manuel testi PASS; EditMode 209/209, PlayMode 136/136 (Salvage 15/15), Windows build ve izole smoke PASS; gerçek ağ multiplayer NOT_RUN. Commitler 464b648, 321259f, 0fd5e4e push edildi.
+
+## 15 / Keşif, sonar ve Atlantis ipuçları (P5)
+
+Döngü: Tara → Sinyal bul → Konuma git → Batığı keşfet → Ganimetleri kurtar → Sat → Ekipman geliştir → Yeni ipucunu takip et. Eski köpek balığı sonarı (SonarSignal, mağara keşfi, tablet bulgusu) korunur; yeni el sonarı ayrı ve ekip geneli sistemdir. Aynı tuş (sağ fare / LT) ikisini birlikte tetikler.
+
+Otorite: `SalvageWorld` üçüncü tek yazıcıyı tutar: `ExpeditionState` (keşif noktası durumu, bulunan ipuçları, kazı ilerlemesi). Keşif ve hikâye ilerlemesi operasyon için ortaktır; bir ipucunu ikinci dalgıcın da alması `AlreadyDone` döner, ikinci ilerleme olmaz.
+
+| Kural | Uygulama |
+| --- | --- |
+| Keşif noktası | `PointOfInterestDefinition` (kimlik, ad, tür: ganimet alanı/batık/gömülü hazine/antik kalıntı, gerekli ipucu, başlangıçta görünür mü, isteğe bağlı ekipman şartı). Sahnedeki `PointOfInterest` konum ve keşif yarıçapını verir; çocukları içerdiği ganimet, kazı ve ipucudur. Durum: Bilinmiyor → Konum tespit edildi → Keşfedildi → Tamamlandı. |
+| Harita | Yalnız konumu tespit edilen noktalar işaretlenir. Başlangıçta yalnız kamp önü ganimet alanı görünür. |
+| El sonarı | Sonar I/II/III 40/100/200 m (0/400/1200). 3 sn bekleme, menü açıkken tarama yok. Yalnız kilidi açık ve tamamlanmamış noktalar; yaklaşık yön, mesafe, yükseklik farkı ve 5 kademeli güç. İçerik ve değer gösterilmez; ad yalnız keşiften veya ipucundan sonra. Görsel nabız + üretilmiş ses. |
+| Metal dedektörü | Pasif, başlangıçta sahip olunur (8 m; II 16 m, 300). En yakın kazılmamış yığına göre güç ve bip sıklığı artar; 2,5 m (veya menzilin %20'si) içinde yer belirlenir. |
+| Kazı | Belirlenen yığında her E bir kazı hamlesi: El küreği 1, Kum pompası 3 (250). Gerekli iş dolunca kazı bir kez tamamlanır, gizli ganimet/ipucu görünür. Kazı ilerlemesi kaydedilir. |
+| İpucu | `ClueDefinition` (kimlik, başlık, açıklama, gerekli ipuçları, açtığı noktalar). Bulunduğu nokta sahnedeki `PointOfInterest.clue` alanıdır. Hikâye eşyası çantaya girmez: satılamaz, ölümde düşmez, yeniden doğmaz, tek sefer ilerletir. |
+| İlk zincir | Kaptanın günlüğü (Eski ticaret gemisi) → Kayıp araştırma gemisi konumu; Araştırma kaydı → Çökmüş sütunlar konumu; Antik tablet (sütunlarda gömülü) → zincir tamam. |
+| Ganimet | Batık: sikke, hurda, sandık, ağır gemi parçası (120 kg, ortak taşıma veya Taşıma III), antik heykel (Balon II). Gömü alanı: paslı metal, eski sikke, antik yüzük, küçük sandık, antik seramik. Hepsi sabit ve tek seferlik; yenilenebilir ganimet yalnız spawn noktalarıdır. |
+| Kayıt | `SaveData.expedition` ve `SaveData.salvagePositions` opsiyonel (şema 2). Yoksa eski kayıt: başlangıç haritası. Yükleme ipucu zincirini sırayla yeniden oynatır; sırası atlanmış ipucu veya kilitli nokta durumu yok sayılır. Taşınıp bırakılan sabit ganimet konumu kaydedilir ve yüklemede oradan zemine oturur (yüzeydeki balonlu yük de oradan batar). |
+
+### Gerçek multiplayer için teknik öneri (uygulanmadı)
+
+- Paket: Netcode for GameObjects + Unity Transport (Unity 6 ile resmi, host otoritesi ve RPC modeli mevcut mimariye uyuyor). Steam için daha sonra Steam transport/relay denemesi.
+- Host, `SalvageWorld` nesnesinin tek sahibidir. `SalvageAuthority`, `OperationEconomy` ve `ExpeditionState` yalnız host'ta yazılır. Client çağrıları `ServerRpc` olur: TryCollect/TryGrab/Release/TryAttachBalloon (playerId = NGO clientId), TrySell/SellAll/TrySellResource/TryPurchase, TryLocate/TryDiscover/TryFindClue/TryDig. İstekler hedefini adlandırdığı için tekrar gelen RPC ikinci etki üretmez; yine de requestId ile sonuç önbelleği eklenmeli.
+- Senkron: nesne durumu ve taşıyıcılar `NetworkVariable`/olay delta'sı; taşınan nesne konumu host'tan 15–20 Hz; bakiye, kargo, seviye, ipucu ve kazı ilerlemesi güvenilir delta + geç katılım snapshot'ı (mevcut `ToSaveData` blokları snapshot olarak kullanılabilir).
+- Bağlantı kopması: host `PlayerLeft(playerId)` çağırır (mevcut). Yükseltmeler ekip geneli; kişisel kalanlar çanta, balon slotu ve konum.
+- İlk ağ görevi (M3 spike): iki build, localhost; aynı sandık/ipucu/satış için eşzamanlı istek, geç katılım, kopma/yeniden bağlanma. Hedef: 0 çift satış, 0 çift ipucu, 0 kalıcı durum farkı.
