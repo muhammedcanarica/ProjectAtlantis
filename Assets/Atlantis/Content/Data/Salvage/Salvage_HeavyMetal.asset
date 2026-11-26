@@ -1,0 +1,24 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9932e6f9261570947b63f0cdf6811def, type: 3}
+  m_Name: Salvage_HeavyMetal
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.SalvageDefinition
+  id: salvage.def.heavy_metal
+  displayName: "A\u011F\u0131r metal par\xE7as\u0131"
+  description: "Bir bat\u0131ktan kopmu\u015F kal\u0131n g\xF6vde par\xE7as\u0131."
+  weightKg: 80
+  weightClass: 2
+  baseValue: 200
+  requiredLiftKg: 80
+  methods: 4
+  isStoryItem: 0
+  inventoryItemId: 

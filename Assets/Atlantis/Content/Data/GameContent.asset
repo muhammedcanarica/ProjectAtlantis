@@ -21,6 +21,7 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 9e65347cfeeedb24c8925db28021f763, type: 2}
   - {fileID: 11400000, guid: cb3210d7b211c014cbfd7446aaf864b4, type: 2}
   - {fileID: 11400000, guid: 498f19f1a9fd4db48998a2ed6570673e, type: 2}
+  - {fileID: 11400000, guid: 898a1c40398f87342b21a58d79ffc706, type: 2}
   recipes:
   - {fileID: 11400000, guid: 39eb1d1da1753134d84113958d3a9609, type: 2}
   - {fileID: 11400000, guid: 3ffa77d9e0bb08f43a2a5a01efdc0cab, type: 2}
@@ -28,17 +29,26 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 8f4f090f3623b7a4294c28d13e774d9a, type: 2}
   journalEntries:
   - id: journal.crystal_cave
-    title: Kristal Mağarası
-    text: Lagünün batı ucundaki geniş girişe vatozla yaklaşılabilir. İçerideki kristalleri başlangıç aletiyle çıkarabilirsin. Temel köpek balığı sonarı için iki kristal gerekir.
+    title: "Kristal Ma\u011Faras\u0131"
+    text: "Lag\xFCn\xFCn bat\u0131 ucundaki geni\u015F giri\u015Fe vatozla yakla\u015F\u0131labilir.
+      \u0130\xE7erideki kristalleri ba\u015Flang\u0131\xE7 aletiyle \xE7\u0131karabilirsin.
+      Temel k\xF6pek bal\u0131\u011F\u0131 sonar\u0131 i\xE7in iki kristal gerekir."
   - id: journal.tablet_cave
-    title: Tablet Mağarası
-    text: Lagün ikmal noktasından doğuya yüz. Köpek balığı sonarı batıya bakan girişi gösterir. Kısa tünelin sonundaki odada bir tablet var.
+    title: "Tablet Ma\u011Faras\u0131"
+    text: "Lag\xFCn ikmal noktas\u0131ndan do\u011Fuya y\xFCz. K\xF6pek bal\u0131\u011F\u0131
+      sonar\u0131 bat\u0131ya bakan giri\u015Fi g\xF6sterir. K\u0131sa t\xFCnelin
+      sonundaki odada bir tablet var."
   - id: journal.first_tablet
-    title: Yol gözcüsünün tableti
-    text: Atlantis'in eski bir yol gözcüsüne ait seyir tabletinde halka biçimli bir şehir ve bir akıntı işareti var. Pelagos ekibinin defterindeki simge buna benziyor. Tablet tek başına koordinat vermiyor.
+    title: "Yol g\xF6zc\xFCs\xFCn\xFCn tableti"
+    text: "Atlantis'in eski bir yol g\xF6zc\xFCs\xFCne ait seyir tabletinde halka
+      bi\xE7imli bir \u015Fehir ve bir ak\u0131nt\u0131 i\u015Fareti var. Pelagos
+      ekibinin defterindeki simge buna benziyor. Tablet tek ba\u015F\u0131na koordinat
+      vermiyor."
   - id: journal.manta
     title: Vatoz
-    text: Parazitlerini temizleyerek bağ kurduğun vatoza eyer takabilir ve onunla yüzebilirsin.
+    text: "Parazitlerini temizleyerek ba\u011F kurdu\u011Fun vatoza eyer takabilir
+      ve onunla y\xFCzebilirsin."
   - id: journal.shark
-    title: Köpek balığı
-    text: Bağ kurduğun köpek balığı temel sonar takıldığında yakındaki sinyalleri tespit edebilir.
+    title: "K\xF6pek bal\u0131\u011F\u0131"
+    text: "Ba\u011F kurdu\u011Fun k\xF6pek bal\u0131\u011F\u0131 temel sonar tak\u0131ld\u0131\u011F\u0131nda
+      yak\u0131ndaki sinyalleri tespit edebilir."

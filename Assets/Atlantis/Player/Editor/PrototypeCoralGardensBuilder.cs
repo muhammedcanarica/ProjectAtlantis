@@ -90,6 +90,8 @@ namespace Atlantis.Player.Editor
 
             Transform reef = new GameObject("Coral Gardens").transform;
             BuildContents(reef, terrain, content, manta, shark, boundary, campMarker, lit);
+            player.AddComponent<SalvageCarrier>();
+            SalvageTestAreaBuilder.Build(reef, terrain, content, lit);
 
             var saveManager = new GameObject("Save Manager").AddComponent<SaveManager>();
             using var serializedSave = new SerializedObject(saveManager);
