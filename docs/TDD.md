@@ -240,3 +240,24 @@ Worktree ve disk: varsayılan tek ana çalışma klasörü. Geçici worktree yal
 Kaynak belgeler: Project Atlantis GDD v0.5 (24.11.2026), özellikle §03–§11; Project Atlantis TDD Hazırlık ve Süreç Notları (24.11.2026). Bu TDD'nin mimari tercihleri, sınıf isimleri, tick oranları, ek denge ve performans bütçeleri teknik önerilerdir; kaynak belgelerde onaylanmış gerçekler veya ölçüm sonucu değildir. GDD'deki tüm açık ürün kararları açık kalır.
 
 **v0.2 çıkış durumu:** TDD taslağı hazır; motor/paket uyumu, repo, kod, build, playtest, ağ ve donanım testleri henüz yapılmadı. Bir sonraki tasarım teslimi Art Bible; M0 uygulamasına geçmeden kritik teknik kararlar ve kapsam onaylanır.
+
+## 14 / Kurtarma ekonomisi (P1–P4, yeni tasarım yönü)
+
+Yeni yön (Project_Atlantis_Yeni_Oyun_Tasarimi.md, 26.11.2026): co-op artımlı kurtarma simülasyonu; döngü Bul → Kurtar → Taşı → Sat → Para kazan → Ekipman geliştir → Tekrar dal. Eski sistemler silinmez; bu bölüm onlarla çeliştiğinde yeni yön geçerlidir.
+
+**Durum (26.11.2026):** P1/P2 (ganimet verisi, envanter/taşıma/ortak taşıma/kaldırma balonu) kapandı: EditMode 189/189, PlayMode 129/129, Windows build ve izole smoke PASS, kullanıcı manuel testi PASS; gerçek ağ üzerinden multiplayer NOT_RUN. P3/P4 bu bölümdeki kurallarla eklendi.
+
+Otorite: `SalvageWorld` sahne sahibidir ve iki tek yazıcıyı tutar: `SalvageAuthority` (nesne durumu, playerId anahtarlı) ve `OperationEconomy` (bakiye, kargo, yükseltme seviyeleri). Yerel oyun bunları doğrudan çağırır; ağ adaptörü aynı çağrıları host'ta çalıştırır, client yalnız istek gönderir ve sonucu yansıtır. Ağ paketi henüz yoktur.
+
+| Kural | Uygulama |
+| --- | --- |
+| Ortak bakiye | Operasyon başına tek bakiye, başlangıç 0, negatif olamaz. Para yalnız satışla girer, yalnız mağaza alımıyla çıkar. |
+| Teslim ≠ satış | Teslim bölgesi yükü bir kez kargoya koyar (para yok). Satış terminali kargoyu tek tek veya topluca satar; satılan kayıt kargodan çıkar, tekrar satılamaz. |
+| Hikâye eşyası | Kargoda saklanır, hiçbir yoldan satılamaz, yeniden doğmaz. |
+| Küçük ganimet | Sikke/hurda çantadan, sonra kamp bankasından ganimet taban değeriyle satılır. |
+| Yükseltme | Ekip geneli seviye (seviye 1 = başlangıç). Yalnız bir sonraki seviye alınabilir; aynı seviye tekrar alınamaz; isteğe bağlı başka yükseltme şartı. Alınan seviye tüm dalgıçlara uygulanır. |
+| Tekrarlanan istek | İstekler hedefini adlandırır (kargo kimliği, hedef seviye); tekrar gelen istek ikinci kez ödeme/ücret üretmez. |
+| Yeniden doğma | Belirli noktalarda nokta başına tek sıradan ganimet; önceki nesne dünyadan çıkınca 120 sn sayaç, 25 m içinde dalgıç varken doğmaz. Nesil ve kalan süre kayda yazılır; yeniden yükleme sayacı sıfırlamaz, nesneyi çoğaltmaz. |
+| Kayıt | `SaveData.economy` opsiyonel blok (şema 2 korunur). Blok yoksa eski kayıttır: bakiye 0, teslim edilmiş nesneler satılmamış kargo olur. Doğrulayıcı bilinmeyen tanım/yükseltme/nokta, negatif bakiye ve aşırı seviyeyi reddeder; çanta/oksijen beklenen değeri tarif + mağaza seviyelerinin en büyüğüdür. |
+
+Başlangıç fiyatları (prototip, Inspector'dan değişir): Taşıma 50/100/200 kg (0/200/750), Kaldırma balonu 150/500/1000 kg (0/350/1250), Palet II hız x1,25 (250), Oksijen tüpü II 160 sn (300), Envanter II 24 yuva (200). Oksijen ve çanta seviye 1 değerleri mevcut başlangıçla aynıdır (120 sn, 12); tezgâhtaki Çanta genişletme (20) ve Derinlik modülü I (180 sn) korunur, uygulanan değer her zaman en büyüğüdür.
