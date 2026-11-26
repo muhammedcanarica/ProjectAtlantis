@@ -44,6 +44,9 @@ namespace Atlantis.Core
         public RecoveryBagSaveData[] recoveryBags;
         [DataMember]
         public TutorialSaveData tutorial = new();
+        // Optional: absent in older saves. Salvage ids that left the world (collected or delivered).
+        [DataMember]
+        public string[] recoveredSalvage;
         public bool MigratedFromVersionOne { get; private set; }
 
         public static SaveData ParseJson(string json)

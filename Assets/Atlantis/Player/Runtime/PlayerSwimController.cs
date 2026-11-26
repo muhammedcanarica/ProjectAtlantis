@@ -26,6 +26,8 @@ namespace Atlantis.Player
         public Vector3 Velocity { get; private set; }
         public float SwimSpeed => swimSpeed;
         public float SprintSpeed => sprintSpeed;
+        // Load slowdown from carried salvage; 1 means unencumbered.
+        public float SpeedMultiplier { get; set; } = 1f;
 
         private void Awake()
         {
@@ -51,7 +53,7 @@ namespace Atlantis.Player
             if (deltaTime <= 0f)
                 return;
 
-            float speed = SprintInput ? sprintSpeed : swimSpeed;
+            float speed = (SprintInput ? sprintSpeed : swimSpeed) * Mathf.Clamp01(SpeedMultiplier);
             Vector3 desired = SwimMath.DesiredVelocity(MoveInput, VerticalInput, transform.eulerAngles.y, speed);
             // Use the previous move's contacts before spending any acceleration on blocked directions.
             desired = RemoveInwardVelocity(desired);

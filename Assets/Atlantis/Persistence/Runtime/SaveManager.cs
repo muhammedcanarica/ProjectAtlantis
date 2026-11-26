@@ -486,6 +486,7 @@ namespace Atlantis.Persistence
                 worldClock = WorldClock,
                 exploration = exploration.ToSaveData(),
                 tutorial = exploration.Tutorial.ToSaveData(),
+                recoveredSalvage = SalvageWorld.Find()?.RecoveredIds() ?? Array.Empty<string>(),
                 campBank = Amounts(state.Bank.Items),
                 nodeStates = nodes.Select(node => new NodeSaveData { nodeId = node.NodeId, stock = node.Stock }).ToArray(),
                 playerStates = new[]
@@ -538,6 +539,8 @@ namespace Atlantis.Persistence
             PlayerSaveData player = save.playerStates[0];
             inventory.RestoreInventory(InventoryState.FromSaveData(player, save.campBank));
             exploration.LoadSaveData(save.exploration);
+            // Unknown ids are ignored, so an older or edited save can never duplicate or resurrect salvage.
+            SalvageWorld.Find()?.RestoreRecovered(save.recoveredSalvage);
             Vector3 checkpoint = ResolveCheckpoint(player.checkpoint);
             vitals.RestoreCheckpoint(checkpoint, player.oxygenCapacity, player.safeDepth);
             if (!checkpoint.Equals(ToVector(player.checkpoint)))

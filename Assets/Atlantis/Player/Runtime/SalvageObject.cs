@@ -1,0 +1,313 @@
+using Atlantis.Core;
+using UnityEngine;
+
+namespace Atlantis.Player
+{
+    [RequireComponent(typeof(Collider))]
+    public sealed class SalvageObject : MonoBehaviour, IInteractable
+    {
+        [SerializeField] private SalvageDefinition definition;
+        [SerializeField] private string salvageId;
+        [SerializeField] private float waterSurfaceY;
+        [SerializeField, Min(0.1f)] private float liftSpeed = 1.5f;
+        [SerializeField, Min(0f)] private float floatDepth = 0.6f;
+        [SerializeField, Min(0.1f)] private float sinkSpeed = 1.5f;
+        [SerializeField, Min(0.01f)] private float followSmoothTime = 0.2f;
+
+        private Collider body;
+        private Vector3 followVelocity;
+        private float? settleY;
+        private SalvageStatus lastStatus = SalvageStatus.InWorld;
+        private GameObject balloon;
+        private readonly RaycastHit[] groundHits = new RaycastHit[16];
+
+        public SalvageDefinition Definition => definition;
+        public string SalvageId => salvageId;
+        public float SurfaceRestY => waterSurfaceY - floatDepth;
+
+        private SalvageRecord Record => SalvageWorld.Find()?.Authority.Get(salvageId);
+
+        public string InfoText
+        {
+            get
+            {
+                string story = definition.isStoryItem ? "\nHikâye eşyası — satılamaz" : string.Empty;
+                return $"{definition.displayName.ToUpperInvariant()}\nAğırlık: {definition.weightKg:0.#} kg\n" +
+                    $"Tahmini değer: {definition.baseValue}\nGerekli ekipman: {definition.EquipmentHint}{story}";
+            }
+        }
+
+        private void Awake()
+        {
+            body = GetComponent<Collider>();
+            if (definition == null || string.IsNullOrWhiteSpace(salvageId))
+            {
+                Debug.LogError("SalvageObject requires a definition and a stable id.", this);
+                enabled = false;
+                return;
+            }
+
+            SalvageWorld world = SalvageWorld.Find();
+            if (world == null)
+            {
+                Debug.LogError("SalvageObject requires a SalvageWorld in the scene.", this);
+                enabled = false;
+                return;
+            }
+            world.Register(this);
+        }
+
+        public void Configure(SalvageDefinition salvage, string id, float surfaceY)
+        {
+            definition = salvage;
+            salvageId = id;
+            waterSurfaceY = surfaceY;
+        }
+
+        public string GetPrompt(PlayerInventory inventory)
+        {
+            SalvageRecord record = Record;
+            if (record == null || record.IsGone || inventory == null)
+                return string.Empty;
+
+            inventory.TryGetComponent(out SalvageCarrier carrier);
+            return ActionText(record, carrier, definition);
+        }
+
+        public static string ActionText(SalvageRecord record, SalvageCarrier carrier, SalvageDefinition definition)
+        {
+            string name = definition.displayName;
+            bool holding = carrier != null && carrier.Held != null && carrier.Held.SalvageId == record.Id;
+            if (holding)
+                return record.Status == SalvageStatus.Held ? $"Bırak ({name}) — ikinci dalgıç bekleniyor" : $"Bırak ({name})";
+            if ((record.Methods & SalvageTransport.Inventory) != 0)
+                return $"Topla: {name}";
+            if (record.Status == SalvageStatus.Lifting)
+                return $"{name} yüzeye çıkıyor";
+            if (record.Status == SalvageStatus.Surfaced)
+                return $"Tut ve tekneye çek: {name}";
+
+            float capacity = carrier != null ? carrier.LiftCapacityKg : 0f;
+            if ((record.Methods & SalvageTransport.Balloon) != 0)
+            {
+                float balloon = carrier != null ? carrier.BalloonCapacityKg : 0f;
+                if (balloon <= 0f)
+                    return $"Kaldırma balonu gerekli ({record.RequiredLiftKg:0} kg)";
+                return balloon < record.RequiredLiftKg
+                    ? $"Yetersiz kaldırma kapasitesi (balon {balloon:0}/{record.RequiredLiftKg:0} kg)"
+                    : "Kaldırma balonu bağla";
+            }
+
+            if ((record.Methods & SalvageTransport.CoopCarry) != 0)
+            {
+                if (record.Carriers.Count > 0)
+                    return $"Birlikte taşı ({record.CarryCapacityKg + capacity:0}/{record.RequiredLiftKg:0} kg)";
+                return capacity >= record.RequiredLiftKg ? $"Tut: {name}" :
+                    $"Birlikte taşı — tek başına yetersiz ({capacity:0}/{record.RequiredLiftKg:0} kg)";
+            }
+
+            if (record.Carriers.Count > 0)
+                return $"{name} başka dalgıçta";
+            return capacity >= record.RequiredLiftKg
+                ? $"Tut: {name}"
+                : $"Yetersiz kaldırma kapasitesi ({capacity:0}/{record.RequiredLiftKg:0} kg)";
+        }
+
+        public void Interact(PlayerInventory inventory)
+        {
+            SalvageWorld world = SalvageWorld.Find();
+            SalvageRecord record = Record;
+            if (world == null || record == null || record.IsGone || inventory == null ||
+                !inventory.TryGetComponent(out SalvageCarrier carrier))
+                return;
+
+            if (carrier.Held == this)
+            {
+                carrier.Release();
+                carrier.Report($"Bırakıldı: {definition.displayName}");
+                return;
+            }
+
+            // The authority would also reject it, but distance is only known on this side.
+            if (inventory.TryGetComponent(out PlayerInteractor interactor) && !interactor.IsInRange(body))
+                return;
+
+            SalvageResult result;
+            if ((record.Methods & SalvageTransport.Inventory) != 0)
+                result = Collect(world, carrier, inventory);
+            else if ((record.Methods & SalvageTransport.Balloon) != 0 && record.Status != SalvageStatus.Surfaced)
+                result = carrier.TryAttachBalloon(this);
+            else
+                result = carrier.TryGrab(this);
+
+            carrier.Report(Feedback(result, record, carrier));
+        }
+
+        private SalvageResult Collect(SalvageWorld world, SalvageCarrier carrier, PlayerInventory inventory)
+        {
+            InventoryState state = inventory.State;
+            if (string.IsNullOrEmpty(definition.inventoryItemId) || state.Bag.Total >= state.Bag.Capacity)
+                return SalvageResult.InsufficientCapacity;
+
+            SalvageResult result = world.Authority.TryCollect(carrier.PlayerId, salvageId);
+            if (result != SalvageResult.Success)
+                return result;
+
+            int stock = 1;
+            state.Harvest(definition.inventoryItemId, ref stock, 0);
+            inventory.Report($"Toplandı: {definition.displayName}", changed: true);
+            inventory.RequestSave();
+            return result;
+        }
+
+        private string Feedback(SalvageResult result, SalvageRecord record, SalvageCarrier carrier)
+        {
+            string name = definition.displayName;
+            switch (result)
+            {
+                case SalvageResult.Success:
+                    return record.Status switch
+                    {
+                        SalvageStatus.Collected => $"Toplandı: {name}",
+                        SalvageStatus.Lifting => $"Kaldırma balonu bağlandı: {name}",
+                        SalvageStatus.Held => $"{name} tutuluyor — kaldırmak için ikinci dalgıç gerekli",
+                        _ => $"Taşınıyor: {name}"
+                    };
+                case SalvageResult.InsufficientCapacity:
+                    if ((record.Methods & SalvageTransport.Inventory) != 0)
+                        return "Çanta dolu";
+                    return (record.Methods & SalvageTransport.Balloon) != 0 && carrier.BalloonCapacityKg <= 0f
+                        ? "Önce kaldırma balonu al"
+                        : "Yetersiz kaldırma kapasitesi";
+                case SalvageResult.AlreadyHolding:
+                    return "Elin dolu — önce taşıdığını bırak";
+                case SalvageResult.Unavailable:
+                    return $"{name} şu an alınamaz";
+                case SalvageResult.WrongMethod:
+                    return $"{name} bu yöntemle taşınamaz";
+                default:
+                    return $"{name} ile etkileşim reddedildi";
+            }
+        }
+
+        private void LateUpdate()
+        {
+            SalvageRecord record = Record;
+            if (record == null)
+                return;
+
+            if (record.IsGone)
+            {
+                gameObject.SetActive(false);
+                return;
+            }
+
+            if (record.Status != lastStatus)
+                OnStatusChanged(record.Status);
+
+            float dt = Time.deltaTime;
+            switch (record.Status)
+            {
+                case SalvageStatus.Carried:
+                    Vector3 target = CarrierCenter(record);
+                    transform.position = Vector3.SmoothDamp(transform.position, target, ref followVelocity,
+                        followSmoothTime, 8f, dt);
+                    break;
+                case SalvageStatus.Lifting:
+                    float y = Mathf.MoveTowards(transform.position.y, SurfaceRestY, liftSpeed * dt);
+                    transform.position = new Vector3(transform.position.x, y, transform.position.z);
+                    if (Mathf.Approximately(y, SurfaceRestY))
+                        SalvageWorld.Find().Authority.MarkSurfaced(salvageId);
+                    break;
+                case SalvageStatus.Surfaced:
+                    // Gentle bob that never rises above the rest height plus a few centimetres.
+                    float bob = SurfaceRestY + Mathf.Sin(Time.time * 1.3f) * 0.05f;
+                    transform.position = new Vector3(transform.position.x, bob, transform.position.z);
+                    break;
+                default:
+                    Settle(dt);
+                    break;
+            }
+        }
+
+        private void OnStatusChanged(SalvageStatus status)
+        {
+            lastStatus = status;
+            followVelocity = Vector3.zero;
+            settleY = null;
+            // A carried load must not shove its own carriers around.
+            body.isTrigger = status == SalvageStatus.Carried;
+            bool floating = status == SalvageStatus.Lifting || status == SalvageStatus.Surfaced ||
+                (status == SalvageStatus.Carried && Record?.BalloonCapacityKg > 0f);
+            if (floating && balloon == null)
+                balloon = CreateBalloon();
+            if (balloon != null)
+                balloon.SetActive(floating);
+        }
+
+        private Vector3 CarrierCenter(SalvageRecord record)
+        {
+            Vector3 sum = Vector3.zero;
+            int count = 0;
+            foreach (SalvageCarrier carrier in FindObjectsByType<SalvageCarrier>(FindObjectsSortMode.None))
+            {
+                if (carrier.Held == this)
+                {
+                    sum += carrier.HoldPoint;
+                    count++;
+                }
+            }
+            Vector3 center = count > 0 ? sum / count : transform.position;
+            // Towed floating loads stay at the surface.
+            if (record.BalloonCapacityKg > 0f)
+                center.y = SurfaceRestY;
+            return center;
+        }
+
+        private void Settle(float dt)
+        {
+            settleY ??= GroundRestY();
+            float y = Mathf.MoveTowards(transform.position.y, settleY.Value, sinkSpeed * dt);
+            transform.position = new Vector3(transform.position.x, y, transform.position.z);
+        }
+
+        private float GroundRestY()
+        {
+            Bounds bounds = body.bounds;
+            Vector3 origin = new(bounds.center.x, bounds.center.y + 50f, bounds.center.z);
+            int count = Physics.RaycastNonAlloc(origin, Vector3.down, groundHits, 250f, Physics.DefaultRaycastLayers,
+                QueryTriggerInteraction.Ignore);
+            float best = float.NegativeInfinity;
+            float bottom = bounds.min.y;
+            for (int i = 0; i < count; i++)
+            {
+                Collider hit = groundHits[i].collider;
+                if (hit == body || hit is CharacterController || hit.GetComponentInParent<SalvageObject>() != null)
+                    continue;
+                // The highest surface at or below the object's current bottom is where it rests.
+                float point = groundHits[i].point.y;
+                if (point <= bottom + 0.05f && point > best)
+                    best = point;
+            }
+
+            if (float.IsNegativeInfinity(best))
+                return transform.position.y;
+            return transform.position.y - (bottom - best);
+        }
+
+        private GameObject CreateBalloon()
+        {
+            GameObject sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            sphere.name = "Lift Balloon";
+            Destroy(sphere.GetComponent<Collider>());
+            sphere.transform.SetParent(transform, false);
+            sphere.transform.localPosition = Vector3.up * (body.bounds.extents.y / Mathf.Max(0.01f, transform.lossyScale.y) + 1.2f);
+            sphere.transform.localScale = new Vector3(1.4f, 1.8f, 1.4f) / Mathf.Max(0.01f, transform.lossyScale.x);
+            Renderer renderer = sphere.GetComponent<Renderer>();
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader != null)
+                renderer.material = new Material(shader) { color = new Color(0.95f, 0.62f, 0.12f) };
+            return sphere;
+        }
+    }
+}

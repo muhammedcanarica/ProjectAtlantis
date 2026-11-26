@@ -117,12 +117,19 @@ namespace Atlantis.Presentation
                 GUI.Box(new Rect(x, y, width, 40f * scale),
                     $"{binding} {currentPrompt}", prompt);
             }
+            if (interactor != null && interactor.Current is SalvageObject salvage)
+            {
+                float infoHeight = (InfoLines(salvage) * 22f + 14f) * scale;
+                GUI.Box(new Rect(x, y - infoHeight - 6f * scale, width, infoHeight), salvage.InfoText, prompt);
+            }
             string message = boundary != null ? boundary.Warning : null;
             if (message == null && Time.unscaledTime - inventory.LastMessageTime < 3f)
                 message = inventory.LastMessage;
             if (!string.IsNullOrEmpty(message))
                 GUI.Box(new Rect(x, y + 44f * scale, width, 42f * scale), message, prompt);
         }
+
+        private static int InfoLines(SalvageObject salvage) => salvage.Definition.isStoryItem ? 5 : 4;
 
         private void DrawStatus(InventoryState state, SharkCreature shark, MantaCreature manta, float margin)
         {
@@ -131,6 +138,11 @@ namespace Atlantis.Presentation
             GUILayout.BeginVertical(HudStyle.Panel);
             GUILayout.Label($"Çanta {state.Bag.Total}/{state.Bag.Capacity} {Hint("Tab", "X")}", label);
             GUILayout.Label($"Alet: Kademe {state.ToolTier}", label);
+            if (inventory.TryGetComponent(out SalvageCarrier salvageCarrier) && salvageCarrier.BalloonCapacityKg > 0f)
+                GUILayout.Label($"Kaldırma balonu: {salvageCarrier.BalloonCapacityKg:0} kg", label);
+            SalvageWorld salvageWorld = SalvageWorld.Find();
+            if (salvageWorld != null && salvageWorld.DeliveredCount > 0)
+                GUILayout.Label($"Tekneye teslim: {salvageWorld.DeliveredCount} (değer {salvageWorld.DeliveredValue})", label);
             if (manta != null && (manta.IsMounted || shark == null))
                 GUILayout.Label(manta.IsMounted ? "Vatoz: Binek" : "Vatoz: Bağlı", label);
             if (shark != null)

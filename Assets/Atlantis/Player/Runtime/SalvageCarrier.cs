@@ -1,0 +1,154 @@
+using Atlantis.Core;
+using UnityEngine;
+
+namespace Atlantis.Player
+{
+    // One diver's salvage hands: lift capacity, hold point, balloon slot and safe release on death or leave.
+    public sealed class SalvageCarrier : MonoBehaviour
+    {
+        [SerializeField, Min(1f)] private float liftCapacityKg = 40f;
+        [SerializeField, Min(0.5f)] private float holdDistance = 1.8f;
+        [SerializeField, Range(0.1f, 1f)] private float heaviestSpeedFactor = 0.45f;
+        [SerializeField, Min(0.5f)] private float maxGripDistance = 4f;
+
+        private PlayerInteractor interactor;
+        private PlayerSwimController swim;
+        private PlayerVitals vitals;
+        private PlayerInventory inventory;
+        private Transform view;
+
+        public string PlayerId { get; private set; }
+        public float LiftCapacityKg => liftCapacityKg;
+        public float BalloonCapacityKg { get; private set; }
+        public SalvageObject Held { get; private set; }
+
+        public Vector3 HoldPoint
+        {
+            get
+            {
+                Transform origin = view != null ? view : transform;
+                return origin.position + origin.forward * holdDistance - Vector3.up * 0.3f;
+            }
+        }
+
+        private void Awake()
+        {
+            PlayerId = "player." + GetInstanceID();
+            interactor = GetComponent<PlayerInteractor>();
+            swim = GetComponent<PlayerSwimController>();
+            vitals = GetComponent<PlayerVitals>();
+            inventory = GetComponent<PlayerInventory>();
+            Camera camera = GetComponentInChildren<Camera>();
+            view = camera != null ? camera.transform : null;
+        }
+
+        private void OnEnable()
+        {
+            if (vitals != null)
+                vitals.Died += LeaveSalvage;
+        }
+
+        // Disable/destroy stands in for a disconnect: nothing may stay locked to this diver.
+        private void OnDisable()
+        {
+            if (vitals != null)
+                vitals.Died -= LeaveSalvage;
+            LeaveSalvage();
+        }
+
+        private void Update()
+        {
+            SalvageWorld world = SalvageWorld.Find();
+            SalvageRecord record = Held != null && world != null ? world.Authority.Get(Held.SalvageId) : null;
+            if (Held != null && (record == null || world.Authority.HeldObject(PlayerId) != Held.SalvageId))
+            {
+                // The authority dropped the grip (delivery, balloon, another rule); mirror it locally.
+                ClearHeld();
+                record = null;
+            }
+
+            if (record != null && record.Status == SalvageStatus.Held &&
+                (Held.transform.position - transform.position).sqrMagnitude > maxGripDistance * maxGripDistance)
+            {
+                // Waiting for a partner but swam away: let go instead of leaving a dangling grip.
+                Release();
+                Report("Yük bırakıldı");
+                record = null;
+            }
+
+            if (swim != null)
+                swim.SpeedMultiplier = record != null && record.Status == SalvageStatus.Carried
+                    ? SpeedFactor(record.EffectiveLoadKg / Mathf.Max(1, record.Carriers.Count), liftCapacityKg,
+                        heaviestSpeedFactor)
+                    : 1f;
+        }
+
+        public static float SpeedFactor(float loadShareKg, float capacityKg, float heaviest) =>
+            Mathf.Lerp(1f, heaviest, Mathf.Clamp01(loadShareKg / Mathf.Max(0.01f, capacityKg)));
+
+        public void GiveBalloon(float capacityKg)
+        {
+            BalloonCapacityKg = Mathf.Max(0f, capacityKg);
+            Report($"Kaldırma balonu alındı ({BalloonCapacityKg:0} kg)");
+        }
+
+        public SalvageResult TryGrab(SalvageObject item)
+        {
+            SalvageWorld world = SalvageWorld.Find();
+            if (world == null || item == null)
+                return SalvageResult.UnknownObject;
+
+            SalvageResult result = world.Authority.TryGrab(PlayerId, item.SalvageId, liftCapacityKg);
+            if (result == SalvageResult.Success)
+            {
+                Held = item;
+                if (interactor != null)
+                    interactor.Override = item;
+            }
+            return result;
+        }
+
+        public SalvageResult TryAttachBalloon(SalvageObject item)
+        {
+            SalvageWorld world = SalvageWorld.Find();
+            if (world == null || item == null)
+                return SalvageResult.UnknownObject;
+            if (BalloonCapacityKg <= 0f)
+                return SalvageResult.InsufficientCapacity;
+
+            SalvageResult result = world.Authority.TryAttachBalloon(PlayerId, item.SalvageId, BalloonCapacityKg);
+            if (result == SalvageResult.Success)
+                BalloonCapacityKg = 0f;
+            return result;
+        }
+
+        public void Release()
+        {
+            SalvageWorld world = SalvageWorld.Find();
+            world?.Authority.Release(PlayerId);
+            ClearHeld();
+        }
+
+        public void Report(string message)
+        {
+            if (inventory != null)
+                inventory.Report(message);
+        }
+
+        private void LeaveSalvage()
+        {
+            SalvageWorld world = SalvageWorld.Find();
+            world?.Authority.PlayerLeft(PlayerId);
+            ClearHeld();
+        }
+
+        private void ClearHeld()
+        {
+            if (interactor != null && Held != null && ReferenceEquals(interactor.Override, Held))
+                interactor.Override = null;
+            Held = null;
+            if (swim != null)
+                swim.SpeedMultiplier = 1f;
+        }
+    }
+}
