@@ -22,6 +22,7 @@ MonoBehaviour:
   - {fileID: 11400000, guid: cb3210d7b211c014cbfd7446aaf864b4, type: 2}
   - {fileID: 11400000, guid: 498f19f1a9fd4db48998a2ed6570673e, type: 2}
   - {fileID: 11400000, guid: 898a1c40398f87342b21a58d79ffc706, type: 2}
+  - {fileID: 11400000, guid: 68c4b441e456f82489d4c366e0c73085, type: 2}
   recipes:
   - {fileID: 11400000, guid: 39eb1d1da1753134d84113958d3a9609, type: 2}
   - {fileID: 11400000, guid: 3ffa77d9e0bb08f43a2a5a01efdc0cab, type: 2}
@@ -58,9 +59,16 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 797a67a242c808e46aeb31390562f41b, type: 2}
   - {fileID: 11400000, guid: 1e85bda625ad09b4b8a6e9cc11080292, type: 2}
   - {fileID: 11400000, guid: e5de1e268afef0d41a576edc89cfc122, type: 2}
+  - {fileID: 11400000, guid: f3754349023b9404595662730915b632, type: 2}
+  - {fileID: 11400000, guid: 80519ae5776f15a41b3ca699dafe8b3b, type: 2}
+  - {fileID: 11400000, guid: 84385a17e74e57c4b8c1dfc26e0ff9ac, type: 2}
+  - {fileID: 11400000, guid: 71d1cdec7587a12408eb2583d7e199f6, type: 2}
   upgrades:
   - {fileID: 11400000, guid: 8280b0be466a19946ac33492b8fd533e, type: 2}
   - {fileID: 11400000, guid: ca95ab12a45566a4d92d35d8148201f4, type: 2}
   - {fileID: 11400000, guid: 3e463ed7807f8be4aba98fec2da3d594, type: 2}
   - {fileID: 11400000, guid: c2b780ad20730a545a6197339532364d, type: 2}
   - {fileID: 11400000, guid: 4638fcd2befcc0d43b15cc117c8f3929, type: 2}
+  - {fileID: 11400000, guid: d1b636355994f444881255952d07350f, type: 2}
+  - {fileID: 11400000, guid: 685a09c7f605d1949a994718bc0bb328, type: 2}
+  - {fileID: 11400000, guid: cc354314fbc782e47b1680b556caeb79, type: 2}

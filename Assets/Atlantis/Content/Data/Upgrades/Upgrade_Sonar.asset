@@ -1,0 +1,30 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e6c5bb1c69aa15248976727ac0adef1b, type: 3}
+  m_Name: Upgrade_Sonar
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.EquipmentUpgradeDefinition
+  id: upgrade.sonar
+  displayName: Sonar
+  description: "El sonar\u0131n\u0131n tarama menzili."
+  stat: 5
+  levels:
+  - name: Sonar I
+    price: 0
+    value: 40
+  - name: Sonar II
+    price: 400
+    value: 100
+  - name: Sonar III
+    price: 1200
+    value: 200
+  requiredUpgradeId: 
+  requiredLevel: 0

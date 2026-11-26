@@ -47,7 +47,8 @@ namespace Atlantis.Player.Editor
             ("spawn.heavy_metal.01", "HeavyMetal", new Vector2(-52f, -88f)),
         };
 
-        internal static void Build(Transform parent, Terrain terrain, GameContent content, Shader lit, Material refillMarker)
+        internal static (Transform Area, Dictionary<string, SalvageDefinition> Definitions, Dictionary<string, Material> Materials)
+            Build(Transform parent, Terrain terrain, GameContent content, Shader lit, Material refillMarker)
         {
             EnsureFolder();
             EnsureCoinItem(content);
@@ -72,6 +73,8 @@ namespace Atlantis.Player.Editor
 
             Transform area = new GameObject("Salvage Test Area").transform;
             area.SetParent(parent, false);
+            // The area doubles as the camp loot field point of interest, so it sits at the field's centre.
+            area.position = new Vector3(-32f, -14f, -72f);
             area.gameObject.AddComponent<SalvageWorld>();
 
             var materials = new Dictionary<string, Material>
@@ -92,6 +95,7 @@ namespace Atlantis.Player.Editor
             Boat(area, CoralGardensGeometry.RockMaterial("SalvageBoat", lit, new Color(0.82f, 0.84f, 0.86f)),
                 CoralGardensGeometry.RockMaterial("SalvageBalloon", lit, new Color(0.95f, 0.62f, 0.12f)),
                 CoralGardensGeometry.RockMaterial("SalvageTerminal", lit, new Color(0.2f, 0.55f, 0.75f)), refillMarker);
+            return (area, definitions, materials);
         }
 
         private static EquipmentUpgradeDefinition[] Upgrades()
@@ -118,7 +122,7 @@ namespace Atlantis.Player.Editor
         }
 
         // Created once; prices and values tuned in the Inspector survive rebuilds.
-        private static EquipmentUpgradeDefinition Upgrade(string file, string id, string name, string description,
+        internal static EquipmentUpgradeDefinition Upgrade(string file, string id, string name, string description,
             UpgradeStat stat, params (string name, int price, float value)[] levels)
         {
             string path = $"{UpgradeFolder}/Upgrade_{file}.asset";
@@ -139,7 +143,7 @@ namespace Atlantis.Player.Editor
             return upgrade;
         }
 
-        private static void EnsureContentLists(GameContent content, IEnumerable<SalvageDefinition> salvage,
+        internal static void EnsureContentLists(GameContent content, IEnumerable<SalvageDefinition> salvage,
             EquipmentUpgradeDefinition[] upgrades)
         {
             var allSalvage = new List<SalvageDefinition>(content.salvage ?? Array.Empty<SalvageDefinition>());
@@ -188,7 +192,7 @@ namespace Atlantis.Player.Editor
             AssetDatabase.SaveAssets();
         }
 
-        private static SalvageDefinition Definition(string file, string id, string name, string description, float weight,
+        internal static SalvageDefinition Definition(string file, string id, string name, string description, float weight,
             SalvageWeightClass weightClass, int value, float lift, SalvageTransport methods, string itemId)
         {
             string path = $"{SalvageFolder}/Salvage_{file}.asset";
@@ -218,7 +222,7 @@ namespace Atlantis.Player.Editor
             item.AddComponent<SalvageObject>().Configure(definition, id, 0f);
         }
 
-        private static GameObject Visual(Transform parent, Terrain terrain, Material material, string kind, Vector2 xz)
+        internal static GameObject Visual(Transform parent, Terrain terrain, Material material, string kind, Vector2 xz)
         {
             (PrimitiveType shape, Vector3 scale) = kind switch
             {
@@ -226,6 +230,10 @@ namespace Atlantis.Player.Editor
                 "ScrapMetal" => (PrimitiveType.Cube, new Vector3(0.8f, 0.25f, 0.5f)),
                 "TreasureChest" => (PrimitiveType.Cube, new Vector3(1f, 0.65f, 0.7f)),
                 "HeavyMetal" => (PrimitiveType.Cube, new Vector3(1.8f, 0.7f, 1.1f)),
+                "ShipPart" => (PrimitiveType.Cube, new Vector3(2.6f, 0.9f, 1.2f)),
+                "AncientRing" => (PrimitiveType.Cylinder, new Vector3(0.22f, 0.03f, 0.22f)),
+                "SmallChest" => (PrimitiveType.Cube, new Vector3(0.7f, 0.45f, 0.5f)),
+                "AncientCeramic" => (PrimitiveType.Capsule, new Vector3(0.45f, 0.4f, 0.45f)),
                 _ => (PrimitiveType.Capsule, new Vector3(1.1f, 1.3f, 1.1f)),
             };
 

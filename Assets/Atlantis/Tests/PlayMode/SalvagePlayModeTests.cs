@@ -81,7 +81,9 @@ namespace Atlantis.Tests.PlayMode
         public IEnumerator TestAreaIsPlayableWithAllSalvageWithinSafeDepth()
         {
             yield return Load();
-            SalvageObject[] items = InScene<SalvageObject>().Where(item => !item.Spawned).ToArray();
+            SalvageObject[] items = InScene<SalvageObject>()
+                .Where(item => !item.Spawned && item.GetComponentInParent<PointOfInterest>(true).Id == "poi.coral_loot_field")
+                .ToArray();
             Assert.That(items.Length, Is.EqualTo(12));
             Assert.That(items.Select(item => item.SalvageId).Distinct().Count(), Is.EqualTo(12));
             Assert.That(items.Select(item => item.Definition.weightClass).Distinct().Count(), Is.EqualTo(4));
@@ -493,6 +495,244 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(point.Current.SalvageId, Is.Not.EqualTo(first.SalvageId));
             Assert.That(InScene<SalvageObject>().Count(item => item.Spawned && item.transform.IsChildOf(point.transform) &&
                 item.gameObject.activeSelf), Is.EqualTo(1), "One item per point.");
+        }
+
+        // --- P5: sonar, metal detector, wreck and the Atlantis clue chain ----------------------------------
+
+        [UnityTest]
+        public IEnumerator ExplorationContentIsHiddenUntilFoundAndWithinSafeDepth()
+        {
+            yield return Load();
+            PointOfInterest[] points = InScene<PointOfInterest>().ToArray();
+            Assert.That(points.Select(point => point.Definition.kind).Distinct().Count(), Is.EqualTo(4));
+            Assert.That(points.Count(point => World.Expedition.Status(point.Id) != PoiStatus.Unknown), Is.EqualTo(1),
+                "Only the camp loot field is on the map at the start.");
+            Assert.That(points.All(point => point.transform.position.y > -30f), Is.True);
+            PointOfInterest wreck = Point("poi.merchant_wreck");
+            SalvageObject[] wreckLoot = wreck.GetComponentsInChildren<SalvageObject>(true);
+            Assert.That(wreckLoot.Select(item => item.Definition.weightClass).Distinct().Count(), Is.EqualTo(4),
+                "The wreck holds small, medium, heavy and massive salvage.");
+            Assert.That(wreck.Clue.id, Is.EqualTo("clue.captains_log"));
+            Assert.That(InScene<BuriedSalvage>().Count(), Is.GreaterThanOrEqualTo(5));
+            Assert.That(player.GetComponent<DiverInstruments>(), Is.Not.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator SonarFindsPointsByRangeAndTheUpgradeReachesFurther()
+        {
+            yield return Load();
+            var sonar = player.GetComponent<DiverInstruments>();
+            Teleport(InScene<RefillZone>().Single(zone => zone.IsCamp).RespawnPoint.position);
+            yield return null;
+            Assert.That(sonar.SonarRange, Is.EqualTo(40f));
+            Assert.That(sonar.Scan(), Is.EqualTo(SonarScanResult.Success));
+            Assert.That(sonar.Contacts.Select(point => point.Id), Does.Not.Contain("poi.merchant_wreck"), "81 m is out of range.");
+            Assert.That(World.Expedition.Status("poi.merchant_wreck"), Is.EqualTo(PoiStatus.Unknown));
+            Assert.That(sonar.Scan(), Is.EqualTo(SonarScanResult.Cooldown));
+
+            World.Economy.Restore(new EconomySaveData
+            {
+                balance = 400, cargo = Array.Empty<CargoSaveData>(), upgrades = Array.Empty<UpgradeLevelSaveData>(),
+                spawnPoints = Array.Empty<SpawnPointSaveData>()
+            });
+            yield return AtTerminal(Terminal(BoatTerminalKind.Shop));
+            Assert.That(Terminal(BoatTerminalKind.Shop).Buy(inventory, inventory.Content.FindUpgrade(UpgradeStat.SonarRange)),
+                Is.EqualTo(EconomyResult.Success));
+            Assert.That(sonar.SonarRange, Is.EqualTo(100f));
+            var reader = player.GetComponent<PlayerInputReader>();
+            Assert.That(reader.TryOpenMenu(PlayerMenu.Inventory), Is.True);
+            Assert.That(sonar.Scan(), Is.EqualTo(SonarScanResult.Unavailable), "No scans from inside a menu.");
+            reader.CloseMenu(PlayerMenu.Inventory);
+
+            Teleport(InScene<RefillZone>().Single(zone => zone.IsCamp).RespawnPoint.position);
+            yield return Seconds(3.2f);
+            Assert.That(sonar.Scan(), Is.EqualTo(SonarScanResult.Success));
+            Assert.That(sonar.Contacts.Select(point => point.Id), Does.Contain("poi.merchant_wreck"));
+            Assert.That(sonar.Contacts.Select(point => point.Id), Does.Not.Contain("poi.research_vessel"),
+                "Clue-locked points stay hidden whatever the range.");
+            Assert.That(World.Expedition.Status("poi.merchant_wreck"), Is.EqualTo(PoiStatus.Located));
+            PointOfInterest wreck = Point("poi.merchant_wreck");
+            Assert.That(sonar.Strength(wreck), Is.GreaterThan(0f).And.LessThan(0.3f));
+            Teleport(wreck.transform.position + new Vector3(0f, 6f, -20f));
+            yield return null;
+            Assert.That(sonar.Strength(wreck), Is.GreaterThan(0.7f), "The signal grows stronger up close.");
+            Assert.That(sonar.Bearing(wreck.transform.position), Does.Contain(" m"));
+        }
+
+        [UnityTest]
+        public IEnumerator MetalDetectorPinpointsAndTheDigRevealsLootExactlyOnce()
+        {
+            yield return Load();
+            var instruments = player.GetComponent<DiverInstruments>();
+            BuriedSalvage coin = Buried("buried.cache.old_coin");
+            Teleport(coin.transform.position + new Vector3(5f, 2f, 3f));
+            yield return null;
+            Assert.That(instruments.DetectorTarget, Is.SameAs(coin));
+            float far = instruments.DetectorStrength;
+            Assert.That(far, Is.GreaterThan(0f));
+            Assert.That(coin.Pinpointed, Is.False);
+
+            yield return FaceCollider(coin.GetComponent<Collider>());
+            Assert.That(instruments.DetectorStrength, Is.GreaterThan(far), "The detector reacts more strongly up close.");
+            Assert.That(coin.Pinpointed, Is.True);
+            Assert.That(interactor.CurrentPrompt, Does.StartWith("Kaz"));
+            interactor.Interact();
+            yield return null;
+            Assert.That(World.Expedition.DigProgress(coin.BuriedId), Is.EqualTo(1));
+            Assert.That(coin.Content.activeSelf, Is.False);
+            interactor.Interact();
+            yield return null;
+            Assert.That(coin.Excavated, Is.True);
+            Assert.That(coin.Content.activeSelf, Is.True, "The hidden loot appears.");
+            Assert.That(World.Expedition.TryDig(coin.BuriedId, 1, out bool again), Is.EqualTo(ExpeditionResult.AlreadyDone));
+            Assert.That(again, Is.False);
+
+            SalvageObject revealed = coin.Content.GetComponent<SalvageObject>();
+            yield return Collect(revealed.SalvageId);
+            Assert.That(inventory.State.Bag.Count("item.gold_coin"), Is.EqualTo(1));
+            InScene<SaveManager>().Single().SaveOnExit();
+
+            yield return Load();
+            coin = Buried("buried.cache.old_coin");
+            Assert.That(coin.Excavated, Is.True, "Digs are saved.");
+            Assert.That(World.Authority.Get(revealed.SalvageId).IsGone, Is.True, "Dug loot is not restored after pickup.");
+            Assert.That(inventory.State.Bag.Count("item.gold_coin"), Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator CaptainsLogStartsAThreeClueChainThatCountsOnceAndSurvivesDeath()
+        {
+            yield return Load();
+            PointOfInterest wreck = Point("poi.merchant_wreck");
+            Teleport(wreck.transform.position + Vector3.up * 4f);
+            yield return Seconds(0.5f);
+            Assert.That(World.Expedition.Status(wreck.Id), Is.EqualTo(PoiStatus.Discovered));
+            Assert.That(World.Expedition.Status("poi.research_vessel"), Is.EqualTo(PoiStatus.Unknown));
+
+            CluePickup research = Clue("clue.research_record");
+            Assert.That(research.IsAvailable(out _), Is.False, "The record needs the captain's log first.");
+            CluePickup log = Clue("clue.captains_log");
+            yield return FaceCollider(log.GetComponent<Collider>(), Hull("poi.merchant_wreck").forward);
+            Assert.That(interactor.CurrentPrompt, Is.EqualTo("İncele: Kaptanın günlüğü"));
+            interactor.Interact();
+            yield return null;
+            Assert.That(World.Expedition.HasClue("clue.captains_log"), Is.True);
+            Assert.That(World.LastClue.id, Is.EqualTo("clue.captains_log"));
+            Assert.That(World.Expedition.Status("poi.research_vessel"), Is.EqualTo(PoiStatus.Located), "The log reveals the vessel.");
+            yield return null;
+            Assert.That(log.GetComponent<Collider>().enabled, Is.False, "A found clue cannot be read again.");
+            Assert.That(World.Expedition.TryFindClue("clue.captains_log"), Is.EqualTo(ExpeditionResult.AlreadyDone));
+            Assert.That(World.Economy.Cargo, Is.Empty, "Story clues never become cargo.");
+
+            PlayerVitals vitals = player.GetComponent<PlayerVitals>();
+            ((Action)typeof(PlayerVitals).GetField("Died", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(vitals)).Invoke();
+            yield return null;
+            Assert.That(World.Expedition.HasClue("clue.captains_log"), Is.True, "Death never loses a clue.");
+
+            yield return FaceCollider(research.GetComponent<Collider>(), Hull("poi.research_vessel").forward);
+            interactor.Interact();
+            yield return null;
+            Assert.That(World.Expedition.Status("poi.ancient_ruin"), Is.EqualTo(PoiStatus.Located));
+
+            BuriedSalvage tabletDig = Buried("buried.ruin.tablet");
+            yield return FaceCollider(tabletDig.GetComponent<Collider>());
+            for (int i = 0; i < tabletDig.RequiredWork; i++)
+            {
+                interactor.Interact();
+                yield return null;
+            }
+            Assert.That(tabletDig.Excavated, Is.True);
+            CluePickup tablet = Clue("clue.ancient_tablet");
+            yield return null;
+            yield return FaceCollider(tablet.GetComponent<Collider>());
+            interactor.Interact();
+            yield return null;
+            Assert.That(World.Expedition.FoundClues,
+                Is.EqualTo(new[] { "clue.captains_log", "clue.research_record", "clue.ancient_tablet" }));
+        }
+
+        [UnityTest]
+        public IEnumerator ExpeditionProgressAndDroppedSalvageSurviveReload()
+        {
+            yield return Load();
+            CluePickup log = Clue("clue.captains_log");
+            yield return FaceCollider(log.GetComponent<Collider>(), Hull("poi.merchant_wreck").forward);
+            interactor.Interact();
+            yield return null;
+            BuriedSalvage chestDig = Buried("buried.cache.small_chest");
+            yield return FaceCollider(chestDig.GetComponent<Collider>());
+            interactor.Interact();
+            yield return null;
+            Assert.That(World.Expedition.DigProgress(chestDig.BuriedId), Is.EqualTo(1));
+
+            SalvageObject chest = Item("salvage.treasure_chest.01");
+            yield return Face(chest);
+            interactor.Interact();
+            yield return null;
+            Teleport(player.transform.position + new Vector3(6f, 1f, 0f));
+            yield return Seconds(1.5f);
+            interactor.Interact();
+            yield return Seconds(4f);
+            Vector3 dropped = chest.transform.position;
+            Assert.That(Vector3.Distance(dropped, chest.HomePosition), Is.GreaterThan(3f));
+            InScene<SaveManager>().Single().SaveOnExit();
+
+            yield return Load();
+            Assert.That(World.Expedition.HasClue("clue.captains_log"), Is.True);
+            Assert.That(World.Expedition.Status("poi.research_vessel"), Is.EqualTo(PoiStatus.Located));
+            Assert.That(World.Expedition.DigProgress("buried.cache.small_chest"), Is.EqualTo(1));
+            yield return Seconds(2f);
+            Assert.That(Vector3.Distance(Item("salvage.treasure_chest.01").transform.position, dropped), Is.LessThan(1f),
+                "A dropped load stays where it was left.");
+        }
+
+        [UnityTest]
+        public IEnumerator SaveWithoutExpeditionDataLoadsWithTheStartingMap()
+        {
+            yield return Load();
+            CluePickup log = Clue("clue.captains_log");
+            yield return FaceCollider(log.GetComponent<Collider>(), Hull("poi.merchant_wreck").forward);
+            interactor.Interact();
+            yield return null;
+            InScene<SaveManager>().Single().SaveOnExit();
+            string path = Path.Combine(saveRoot, "world.prototype_coral_gardens", "world.json");
+            string json = WithoutMember(File.ReadAllText(path), "expedition");
+            json = System.Text.RegularExpressions.Regex.Replace(json, ",\"salvagePositions\":\\[[^\\]]*\\]", "");
+            File.WriteAllText(path, json);
+            File.Delete(path + ".bak");
+
+            yield return Load();
+            Assert.That(InScene<SaveManager>().Single().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(World.Expedition.FoundClues, Is.Empty);
+            Assert.That(World.Expedition.Status("poi.coral_loot_field"), Is.Not.EqualTo(PoiStatus.Unknown),
+                "The camp loot field is known from the start (and discovered as soon as the diver spawns next to it).");
+            Assert.That(World.Expedition.Status("poi.research_vessel"), Is.EqualTo(PoiStatus.Unknown));
+        }
+
+        private Transform Hull(string id) => Point(id).transform.Find("Hull");
+
+        private PointOfInterest Point(string id) => InScene<PointOfInterest>().Single(point => point.Id == id);
+
+        private BuriedSalvage Buried(string id) => InScene<BuriedSalvage>().Single(buried => buried.BuriedId == id);
+
+        private CluePickup Clue(string id) => InScene<CluePickup>().Single(pickup => pickup.Clue.id == id);
+
+        // Like Face, but for any collider (clues, digs).
+        private IEnumerator FaceCollider(Collider target) => FaceCollider(target, Vector3.left);
+
+        // Approaches from a horizontal direction, e.g. through a wreck cabin's open front.
+        private IEnumerator FaceCollider(Collider target, Vector3 from)
+        {
+            Vector3 center = target.bounds.center;
+            from.y = 0f;
+            Vector3 offset = from.normalized * 1.6f + Vector3.up * 0.8f;
+            Vector3 eye = view.transform.position - player.transform.position;
+            Teleport(center + offset - eye);
+            Vector3 toTarget = -offset;
+            look.SetView(Mathf.Atan2(toTarget.x, toTarget.z) * Mathf.Rad2Deg,
+                -Mathf.Atan2(toTarget.y, new Vector2(toTarget.x, toTarget.z).magnitude) * Mathf.Rad2Deg);
+            yield return null;
+            yield return null;
         }
 
         private IEnumerator Collect(string id)
