@@ -50,6 +50,12 @@ namespace Atlantis.Core
         // Optional: absent before P3. Shared balance, boat cargo, team upgrades and salvage spawn points.
         [DataMember]
         public EconomySaveData economy;
+        // Optional: absent before P5. Shared points of interest, Atlantis clues and digs.
+        [DataMember]
+        public ExpeditionSaveData expedition;
+        // Optional: absent before P5. Fixed salvage that was moved and dropped but not recovered.
+        [DataMember]
+        public SalvagePositionSaveData[] salvagePositions;
         public bool MigratedFromVersionOne { get; private set; }
 
         public static SaveData ParseJson(string json)

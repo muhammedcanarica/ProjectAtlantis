@@ -79,6 +79,14 @@ namespace Atlantis.Player
             return null;
         }
 
+        // Value of the team's owned level for a stat, or the fallback when the content has no such upgrade.
+        public float UpgradeValue(Atlantis.Core.OperationEconomy economy, UpgradeStat stat, float fallback)
+        {
+            EquipmentUpgradeDefinition upgrade = FindUpgrade(stat);
+            UpgradeLevel level = upgrade != null && economy != null ? upgrade.At(economy.Level(upgrade.id)) : null;
+            return level != null && float.IsFinite(level.value) ? level.value : fallback;
+        }
+
         public EquipmentUpgradeDefinition FindUpgrade(UpgradeStat stat)
         {
             if (upgrades != null)

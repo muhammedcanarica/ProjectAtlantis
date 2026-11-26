@@ -24,6 +24,9 @@ namespace Atlantis.Core
         public ISet<string> SalvageDefinitions { get; set; }
         public IReadOnlyDictionary<string, int> UpgradeMaxLevels { get; set; }
         public ISet<string> SpawnPoints { get; set; }
+        public ISet<string> PointsOfInterest { get; set; }
+        public ISet<string> Clues { get; set; }
+        public ISet<string> Digs { get; set; }
 
         public IReadOnlyList<string> Validate(SaveData save)
         {
@@ -83,6 +86,9 @@ namespace Atlantis.Core
             if (!ValidEconomy(save.economy))
                 errors.Add("Invalid economy");
 
+            if (!ValidExpedition(save.expedition) || !ValidPositions(save.salvagePositions))
+                errors.Add("Invalid expedition");
+
             if (!ValidExploration(save.exploration))
                 errors.Add("Invalid discoveries or map");
 
@@ -132,6 +138,25 @@ namespace Atlantis.Core
                 economy.spawnPoints.All(point => SpawnPoints?.Contains(point.pointId) == true && point.generation >= 0 &&
                     float.IsFinite(point.remainingSeconds) && point.remainingSeconds >= 0f);
         }
+
+        private bool ValidExpedition(ExpeditionSaveData expedition)
+        {
+            if (expedition == null)
+                return true;
+            return expedition.pois != null && expedition.clues != null && expedition.digs != null &&
+                Unique(expedition.pois.Select(point => point?.poiId)) &&
+                expedition.pois.All(point => PointsOfInterest?.Contains(point.poiId) == true &&
+                    point.status >= (int)PoiStatus.Located && point.status <= (int)PoiStatus.Completed) &&
+                ValidIds(expedition.clues, Clues ?? new HashSet<string>()) &&
+                Unique(expedition.digs.Select(dig => dig?.buriedId)) &&
+                expedition.digs.All(dig => Digs?.Contains(dig.buriedId) == true && dig.progress > 0);
+        }
+
+        // Positions are only applied to known fixed salvage; here they must be finite and inside the world.
+        private static bool ValidPositions(SalvagePositionSaveData[] positions) =>
+            positions == null || (Unique(positions.Select(point => point?.id)) &&
+                positions.All(point => float.IsFinite(point.x) && float.IsFinite(point.y) && float.IsFinite(point.z) &&
+                    Math.Abs(point.x) < 5000f && Math.Abs(point.y) < 5000f && Math.Abs(point.z) < 5000f));
 
         private bool ValidAmounts(ItemAmount[] items, int capacity) =>
             items != null && Unique(items.Select(item => item.itemId)) &&

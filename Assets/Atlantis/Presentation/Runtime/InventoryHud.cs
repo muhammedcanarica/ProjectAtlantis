@@ -104,6 +104,8 @@ namespace Atlantis.Presentation
 
             if (shark != null && shark.HasSonar)
                 DrawSonarSignals(shark, inventory.GetComponentInChildren<Camera>(), scale, margin);
+            DrawInstruments(scale, margin);
+            DrawClue(scale);
 
             string currentPrompt = interactor != null ? interactor.CurrentPrompt : "";
             float width = Mathf.Min(600f * scale, Screen.width - 2f * margin);
@@ -127,6 +129,62 @@ namespace Atlantis.Presentation
                 message = inventory.LastMessage;
             if (!string.IsNullOrEmpty(message))
                 GUI.Box(new Rect(x, y + 44f * scale, width, 42f * scale), message, prompt);
+        }
+
+        // Hand sonar contacts and the metal detector meter, bottom left above the vitals.
+        private void DrawInstruments(float scale, float margin)
+        {
+            if (!inventory.TryGetComponent(out DiverInstruments instruments) || SalvageWorld.Find() is not { } world)
+                return;
+
+            var lines = new List<string>();
+            string ready = instruments.CooldownRemaining > 0f ? $"{instruments.CooldownRemaining:0.0} sn" : "hazır";
+            lines.Add($"SONAR {instruments.SonarRange:0} m · {ready} {Hint("Sağ fare", "LT")}");
+            foreach (PointOfInterest point in instruments.Contacts)
+            {
+                if (point == null)
+                    continue;
+                PoiStatus status = world.Expedition.Status(point.Id);
+                // Contacts never reveal contents or value; the name only after a visit or a clue.
+                string name = status >= PoiStatus.Discovered || point.Definition.requiredClue != null
+                    ? point.Definition.displayName : "Bilinmeyen sinyal";
+                lines.Add($"{name}  {instruments.Bearing(point.transform.position)}  {Bars(instruments.Strength(point))}");
+            }
+            if (Time.time - instruments.LastScanTime < 12f && instruments.Contacts.Count == 0)
+                lines.Add("Menzilde sinyal yok");
+            if (instruments.DetectorTarget != null)
+                lines.Add($"METAL DEDEKTÖRÜ {Bars(instruments.DetectorStrength)}" +
+                    (instruments.DetectorTarget.Pinpointed ? " · yer bulundu, kaz" : ""));
+
+            float width = Mathf.Min(460f * scale, Screen.width * 0.36f);
+            GUILayout.BeginArea(new Rect(margin, Screen.height * 0.32f, width, Screen.height * 0.5f));
+            GUILayout.BeginVertical(HudStyle.Panel);
+            foreach (string line in lines)
+                GUILayout.Label(line, label);
+            GUILayout.EndVertical();
+            GUILayout.EndArea();
+        }
+
+        private static string Bars(float strength)
+        {
+            int filled = Mathf.Clamp(Mathf.CeilToInt(strength * 5f), 0, 5);
+            return new string('▮', filled) + new string('▯', 5 - filled);
+        }
+
+        // A found Atlantis clue is shown in full for a few seconds; the map journal keeps it afterwards.
+        private void DrawClue(float scale)
+        {
+            SalvageWorld world = SalvageWorld.Find();
+            if (world == null || world.LastClue == null || Time.unscaledTime - world.LastClueTime > 8f)
+                return;
+            float width = Mathf.Min(640f * scale, Screen.width * 0.6f);
+            GUILayout.BeginArea(new Rect((Screen.width - width) * 0.5f, Screen.height * 0.18f, width, Screen.height * 0.5f));
+            GUILayout.BeginVertical(HudStyle.Panel);
+            GUILayout.Label("ATLANTİS İPUCU BULUNDU", label);
+            GUILayout.Label(world.LastClue.title, label);
+            GUILayout.Label(world.LastClue.description, label);
+            GUILayout.EndVertical();
+            GUILayout.EndArea();
         }
 
         private static int InfoLines(SalvageObject salvage) => salvage.Definition.isStoryItem ? 5 : 4;

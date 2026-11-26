@@ -453,6 +453,9 @@ namespace Atlantis.Persistence
                 UpgradeMaxLevels = (content.upgrades ?? Array.Empty<EquipmentUpgradeDefinition>())
                     .Where(upgrade => upgrade != null).ToDictionary(upgrade => upgrade.id, upgrade => upgrade.MaxLevel),
                 SpawnPoints = Ids(InScene<SalvageSpawnPoint>().Select(point => point.PointId)),
+                PointsOfInterest = Ids(InScene<PointOfInterest>().Select(point => point.Id)),
+                Clues = Ids(InScene<PointOfInterest>().Where(point => point.Clue != null).Select(point => point.Clue.id)),
+                Digs = Ids(InScene<BuriedSalvage>().Select(buried => buried.BuriedId)),
                 IsPlayerProgressionValid = (save, player) =>
                 {
                     int capacity = startingBagCapacity;
@@ -503,6 +506,8 @@ namespace Atlantis.Persistence
                 tutorial = exploration.Tutorial.ToSaveData(),
                 recoveredSalvage = SalvageWorld.Find()?.RecoveredIds() ?? Array.Empty<string>(),
                 economy = SalvageWorld.Find()?.CaptureEconomy(),
+                expedition = SalvageWorld.Find()?.Expedition.ToSaveData(),
+                salvagePositions = SalvageWorld.Find()?.CapturePositions() ?? Array.Empty<SalvagePositionSaveData>(),
                 campBank = Amounts(state.Bank.Items),
                 nodeStates = nodes.Select(node => new NodeSaveData { nodeId = node.NodeId, stock = node.Stock }).ToArray(),
                 playerStates = new[]
@@ -557,7 +562,7 @@ namespace Atlantis.Persistence
             exploration.LoadSaveData(save.exploration);
             // Unknown ids are ignored, so an older or edited save can never duplicate or resurrect salvage.
             // A save without an economy block predates P3 and is migrated without paying anything out.
-            SalvageWorld.Find()?.RestoreSave(save.recoveredSalvage, save.economy);
+            SalvageWorld.Find()?.RestoreSave(save.recoveredSalvage, save.economy, save.expedition, save.salvagePositions);
             Vector3 checkpoint = ResolveCheckpoint(player.checkpoint);
             vitals.RestoreCheckpoint(checkpoint, player.oxygenCapacity, player.safeDepth);
             if (!checkpoint.Equals(ToVector(player.checkpoint)))

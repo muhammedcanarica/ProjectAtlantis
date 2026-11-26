@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Atlantis.Player
 {
-    public enum UpgradeStat { CarryCapacity, BalloonCapacity, SwimSpeed, OxygenCapacity, BagCapacity }
+    public enum UpgradeStat { CarryCapacity, BalloonCapacity, SwimSpeed, OxygenCapacity, BagCapacity, SonarRange, DetectorRange, DigPower }
 
     [Serializable]
     public sealed class UpgradeLevel
@@ -36,6 +36,9 @@ namespace Atlantis.Player
             UpgradeStat.CarryCapacity or UpgradeStat.BalloonCapacity => $"{value:0} kg",
             UpgradeStat.SwimSpeed => $"hız x{value:0.##}",
             UpgradeStat.OxygenCapacity => $"{value:0} sn oksijen",
+            UpgradeStat.SonarRange => $"{value:0} m tarama",
+            UpgradeStat.DetectorRange => $"{value:0} m algılama",
+            UpgradeStat.DigPower => $"kazı gücü {value:0}",
             _ => $"{value:0} yuva"
         };
     }

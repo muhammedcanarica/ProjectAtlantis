@@ -12,7 +12,7 @@ namespace Atlantis.Presentation
         private const int Columns = 9;
         private const int Rows = 7;
         private const int PixelsPerCell = 8;
-        private const string LegendLabel = "↑ Kuzey   + İkmal   ● Mağara   ◇ Sonar   1–5 Kişisel işaret";
+        private const string LegendLabel = "↑ Kuzey   + İkmal   ● Mağara   ◆ Keşif noktası   ◇ Sonar   1–5 İşaret";
 
         private readonly Dictionary<RefillZone, string> refillLabels = new();
         private readonly Dictionary<ExplorationSite, string> caveLabels = new();
@@ -290,6 +290,17 @@ namespace Atlantis.Presentation
                 }
             }
 
+            // Points of interest appear only once located by sonar or a clue.
+            if (SalvageWorld.Find() is { } salvageWorld)
+                foreach (PointOfInterest point in salvageWorld.PointsOfInterest)
+                {
+                    PoiStatus status = point != null ? salvageWorld.Expedition.Status(point.Id) : PoiStatus.Unknown;
+                    if (status == PoiStatus.Unknown)
+                        continue;
+                    Color color = status == PoiStatus.Completed ? Color.gray : new Color(1f, 0.85f, 0.35f);
+                    DrawFlatPin(point.transform.position, "◆ " + PoiName(salvageWorld, point), color, origin, tile);
+                }
+
             for (int i = 0; i < exploration.Map.Markers.Count; i++)
             {
                 MapMarker marker = exploration.Map.Markers[i];
@@ -314,6 +325,72 @@ namespace Atlantis.Presentation
             if (exploration.Map.TryGetCell(origin.regionId, world.x, world.y - exploration.SurfaceY, world.z, out var cell) &&
                 cell.depthLayer == origin.depthLayer)
                 DrawPin(Project(world.x, world.z, origin, tile), label, color);
+        }
+
+        // Expedition pins ignore the depth layer: a located wreck is shown whatever layer the map displays.
+        private static void DrawFlatPin(Vector3 world, string label, Color color, VisitedCell origin, float tile) =>
+            DrawPin(Project(world.x, world.z, origin, tile), label, color);
+
+        private static string PoiName(SalvageWorld world, PointOfInterest point) =>
+            world.Expedition.Status(point.Id) >= PoiStatus.Discovered || point.Definition.requiredClue != null
+                ? point.Definition.displayName : "Bilinmeyen sinyal";
+
+        private static string PoiStatusLabel(PoiStatus status) => status switch
+        {
+            PoiStatus.Located => "Konum tespit edildi",
+            PoiStatus.Discovered => "Keşfedildi",
+            PoiStatus.Completed => "Tamamlandı",
+            _ => "Bilinmiyor"
+        };
+
+        // Wrecks, ruins, buried finds, Atlantis clues and the active goal. Unknown places stay hidden.
+        private void DrawExpedition()
+        {
+            if (SalvageWorld.Find() is not { } world || world.PointsOfInterest.Count == 0)
+                return;
+
+            DrawKind(world, "BATIKLAR", PoiKind.Shipwreck);
+            DrawKind(world, "ANTİK KALINTILAR", PoiKind.AncientRuin);
+            DrawKind(world, "GÖMÜLÜ HAZİNE VE GANİMET ALANLARI", PoiKind.BuriedTreasure, PoiKind.LootField);
+
+            GUILayout.Label("ATLANTİS İPUÇLARI", wrapped);
+            string goal = null;
+            foreach (PointOfInterest point in world.PointsOfInterest)
+            {
+                if (point == null || point.Clue == null)
+                    continue;
+                bool found = world.Expedition.HasClue(point.Clue.id);
+                GUILayout.Label($"- {point.Clue.title}: {(found ? "Bulundu" : "Bulunmadı")}", wrapped);
+                if (found)
+                    GUILayout.Label(point.Clue.description, wrapped);
+                else if (goal == null && world.Expedition.IsUnlocked(point.Id))
+                    goal = world.Expedition.Status(point.Id) == PoiStatus.Unknown
+                        ? "Sonarla yeni sinyal ara"
+                        : $"{point.Definition.displayName} — {point.Clue.title} ara";
+            }
+            GUILayout.Label($"Aktif hedef: {goal ?? "Bilinen tüm ipuçları bulundu"}", wrapped);
+            GUILayout.Space(10f);
+        }
+
+        private void DrawKind(SalvageWorld world, string title, params PoiKind[] kinds)
+        {
+            bool header = false;
+            foreach (PointOfInterest point in world.PointsOfInterest)
+            {
+                PoiStatus status = point != null ? world.Expedition.Status(point.Id) : PoiStatus.Unknown;
+                if (status == PoiStatus.Unknown || System.Array.IndexOf(kinds, point.Definition.kind) < 0)
+                    continue;
+                if (!header)
+                {
+                    GUILayout.Label(title, wrapped);
+                    header = true;
+                }
+                (int recovered, int total) = point.Progress(world);
+                string items = status >= PoiStatus.Discovered && total > 0 ? $" · ganimet {recovered}/{total}" : "";
+                GUILayout.Label($"- {PoiName(world, point)}: {PoiStatusLabel(status)}{items}", wrapped);
+            }
+            if (header)
+                GUILayout.Space(6f);
         }
 
         private static Vector2 Project(float x, float z, VisitedCell origin, float tile) =>
@@ -345,6 +422,7 @@ namespace Atlantis.Presentation
                 GUILayout.Label("[Sağ analog] Kaydır", wrapped);
             Vector2 previousScroll = journalScroll;
             journalScroll = GUILayout.BeginScrollView(journalScroll);
+            DrawExpedition();
             foreach (ExplorationSite site in sites)
             {
                 if (site != null && !exploration.Discovery.HasLocation(site.LocationId) && SiteLabel(site, shark, now) is string label)

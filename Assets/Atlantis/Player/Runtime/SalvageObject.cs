@@ -25,6 +25,7 @@ namespace Atlantis.Player
         public string SalvageId => salvageId;
         // Renewable loot created by a SalvageSpawnPoint; its point, not the recovered-id list, persists it.
         public bool Spawned { get; internal set; }
+        public Vector3 HomePosition { get; private set; }
         public float SurfaceRestY => waterSurfaceY - floatDepth;
 
         private SalvageRecord Record => SalvageWorld.Find()?.Authority.Get(salvageId);
@@ -56,7 +57,16 @@ namespace Atlantis.Player
                 enabled = false;
                 return;
             }
+            HomePosition = transform.position;
             world.Register(this);
+        }
+
+        // A reloaded drop spot; the object settles onto the seabed from there.
+        public void RestorePosition(Vector3 position)
+        {
+            transform.position = position;
+            settleY = null;
+            followVelocity = Vector3.zero;
         }
 
         private void OnDestroy() => SalvageWorld.Find()?.Unregister(this);

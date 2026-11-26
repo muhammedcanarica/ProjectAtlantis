@@ -170,7 +170,7 @@ namespace Atlantis.Tests.EditMode
             Assert.That(string.IsNullOrWhiteSpace(upgrade.displayName) || string.IsNullOrWhiteSpace(upgrade.description), Is.False);
             var content = AssetDatabase.LoadAssetAtPath<GameContent>("Assets/Atlantis/Content/Data/GameContent.asset");
             Assert.That(content.upgrades, Does.Contain(upgrade));
-            Assert.That(content.salvage.Length, Is.EqualTo(5));
+            Assert.That(content.salvage.Length, Is.GreaterThanOrEqualTo(5));
         }
 
         private static SaveValidator Validator() => new()

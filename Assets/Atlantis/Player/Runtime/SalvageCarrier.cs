@@ -76,12 +76,8 @@ namespace Atlantis.Player
                 vitals.Vitals.ApplyDepthTier(oxygen, vitals.Vitals.SafeDepth);
         }
 
-        private float Value(GameContent content, UpgradeStat stat, float fallback)
-        {
-            EquipmentUpgradeDefinition upgrade = content.FindUpgrade(stat);
-            UpgradeLevel level = upgrade?.At(economy.Level(upgrade.id));
-            return level != null && float.IsFinite(level.value) ? level.value : fallback;
-        }
+        private float Value(GameContent content, UpgradeStat stat, float fallback) =>
+            content.UpgradeValue(economy, stat, fallback);
 
         // Disable/destroy stands in for a disconnect: nothing may stay locked to this diver.
         private void OnDisable()
