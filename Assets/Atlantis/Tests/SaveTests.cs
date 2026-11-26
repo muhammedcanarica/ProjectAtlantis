@@ -253,7 +253,7 @@ namespace Atlantis.Tests.EditMode
             NodeStocks = new Dictionary<string, int> { ["node.one"] = 2 },
             CreatureSlots = new Dictionary<string, string> { ["manta.one"] = "saddle", ["manta.two"] = "saddle" },
             IsCheckpoint = point => point.y == -10,
-            IsPlayerProgressionValid = _ => true
+            IsPlayerProgressionValid = (_, _) => true
         };
 
         [Test]

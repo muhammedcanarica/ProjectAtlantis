@@ -138,11 +138,21 @@ namespace Atlantis.Presentation
             GUILayout.BeginVertical(HudStyle.Panel);
             GUILayout.Label($"Çanta {state.Bag.Total}/{state.Bag.Capacity} {Hint("Tab", "X")}", label);
             GUILayout.Label($"Alet: Kademe {state.ToolTier}", label);
-            if (inventory.TryGetComponent(out SalvageCarrier salvageCarrier) && salvageCarrier.BalloonCapacityKg > 0f)
-                GUILayout.Label($"Kaldırma balonu: {salvageCarrier.BalloonCapacityKg:0} kg", label);
             SalvageWorld salvageWorld = SalvageWorld.Find();
-            if (salvageWorld != null && salvageWorld.DeliveredCount > 0)
-                GUILayout.Label($"Tekneye teslim: {salvageWorld.DeliveredCount} (değer {salvageWorld.DeliveredValue})", label);
+            if (salvageWorld != null)
+            {
+                OperationEconomy economy = salvageWorld.Economy;
+                GUILayout.Label($"Operasyon bakiyesi: {economy.Balance}", label);
+                if (economy.Cargo.Count > 0)
+                    GUILayout.Label($"Teknede: {economy.SellableCount} satılabilir (tahmini {economy.SellableValue})", label);
+            }
+            if (inventory.TryGetComponent(out SalvageCarrier salvageCarrier))
+            {
+                GUILayout.Label($"Taşıma kapasitesi: {salvageCarrier.LiftCapacityKg:0} kg", label);
+                GUILayout.Label(salvageCarrier.BalloonCapacityKg > 0f
+                    ? $"Kaldırma balonu: {salvageCarrier.BalloonCapacityKg:0} kg (hazır)"
+                    : $"Kaldırma balonu: yok (teknede {salvageCarrier.OwnedBalloonKg:0} kg)", label);
+            }
             if (manta != null && (manta.IsMounted || shark == null))
                 GUILayout.Label(manta.IsMounted ? "Vatoz: Binek" : "Vatoz: Bağlı", label);
             if (shark != null)

@@ -1,0 +1,202 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Atlantis.Core;
+using Atlantis.Player;
+using NUnit.Framework;
+using UnityEditor;
+
+namespace Atlantis.Tests.EditMode
+{
+    public sealed class EconomyTests
+    {
+        private OperationEconomy economy;
+
+        [SetUp]
+        public void SetUp()
+        {
+            economy = new OperationEconomy();
+            Assert.That(economy.TryAddCargo(new CargoEntry("chest", "salvage.def.treasure_chest", 100, false)), Is.True);
+            Assert.That(economy.TryAddCargo(new CargoEntry("statue", "salvage.def.ancient_statue", 500, false)), Is.True);
+            Assert.That(economy.TryAddCargo(new CargoEntry("tablet", "salvage.def.story", 900, true)), Is.True);
+        }
+
+        [Test]
+        public void StartsAtZeroAndDeliveryAloneEarnsNothing()
+        {
+            Assert.That(new OperationEconomy().Balance, Is.Zero);
+            Assert.That(economy.Balance, Is.Zero);
+            Assert.That(economy.SellableCount, Is.EqualTo(2));
+            Assert.That(economy.SellableValue, Is.EqualTo(600));
+        }
+
+        [Test]
+        public void CargoIsSoldExactlyOnce()
+        {
+            Assert.That(economy.TryAddCargo(new CargoEntry("chest", "salvage.def.treasure_chest", 100, false)), Is.False,
+                "The same load cannot enter cargo twice.");
+            Assert.That(economy.TrySell("chest", out int earned), Is.EqualTo(EconomyResult.Success));
+            Assert.That(earned, Is.EqualTo(100));
+            Assert.That(economy.TrySell("chest", out earned), Is.EqualTo(EconomyResult.UnknownItem));
+            Assert.That(earned, Is.Zero);
+            Assert.That(economy.Balance, Is.EqualTo(100));
+        }
+
+        [Test]
+        public void StoryItemsAreNeverSold()
+        {
+            Assert.That(economy.TrySell("tablet", out _), Is.EqualTo(EconomyResult.NotSellable));
+            Assert.That(economy.SellAllCargo(), Is.EqualTo(600));
+            Assert.That(economy.Cargo.Select(entry => entry.Id), Is.EqualTo(new[] { "tablet" }));
+            Assert.That(economy.SellAllCargo(), Is.Zero);
+            Assert.That(economy.Balance, Is.EqualTo(600));
+        }
+
+        [Test]
+        public void InvalidCargoIsRejected()
+        {
+            Assert.That(economy.TryAddCargo(null), Is.False);
+            Assert.That(economy.TryAddCargo(new CargoEntry("", "salvage.def.x", 1, false)), Is.False);
+            Assert.That(economy.TryAddCargo(new CargoEntry("neg", "salvage.def.x", -5, false)), Is.False);
+        }
+
+        [Test]
+        public void BagSalvageSellsFromBagThenBankWithoutOverselling()
+        {
+            var inventory = new InventoryState(12);
+            inventory.Bag.TryAdd("item.gold_coin", 2);
+            inventory.Bank.TryAdd("item.gold_coin", 1);
+            Assert.That(economy.TrySellResource(inventory, "item.gold_coin", 4, 150, out long earned),
+                Is.EqualTo(EconomyResult.InvalidAmount));
+            Assert.That(inventory.Bag.Count("item.gold_coin"), Is.EqualTo(2), "A rejected sale changes nothing.");
+            Assert.That(economy.TrySellResource(inventory, "item.gold_coin", 1, -1, out _), Is.EqualTo(EconomyResult.InvalidAmount));
+            Assert.That(economy.TrySellResource(inventory, "item.gold_coin", 0, 150, out _), Is.EqualTo(EconomyResult.InvalidAmount));
+
+            Assert.That(economy.TrySellResource(inventory, "item.gold_coin", 3, 150, out earned), Is.EqualTo(EconomyResult.Success));
+            Assert.That(earned, Is.EqualTo(450));
+            Assert.That(inventory.Bag.Count("item.gold_coin") + inventory.Bank.Count("item.gold_coin"), Is.Zero);
+            Assert.That(economy.TrySellResource(inventory, "item.gold_coin", 1, 150, out _), Is.EqualTo(EconomyResult.InvalidAmount));
+            Assert.That(economy.Balance, Is.EqualTo(450));
+        }
+
+        [Test]
+        public void PurchasesNeedFundsOrderAndHappenOnce()
+        {
+            Assert.That(economy.Level("upgrade.carry"), Is.EqualTo(1));
+            Assert.That(economy.TryPurchase("upgrade.carry", 2, 3, 200), Is.EqualTo(EconomyResult.InsufficientFunds));
+            economy.SellAllCargo();
+            Assert.That(economy.TryPurchase("upgrade.carry", 3, 3, 200), Is.EqualTo(EconomyResult.RequiresPreviousLevel));
+            Assert.That(economy.TryPurchase("upgrade.carry", 2, 3, -1), Is.EqualTo(EconomyResult.InvalidAmount));
+            Assert.That(economy.TryPurchase("", 2, 3, 0), Is.EqualTo(EconomyResult.UnknownItem));
+            Assert.That(economy.TryPurchase("upgrade.carry", 2, 3, 200), Is.EqualTo(EconomyResult.Success));
+            Assert.That(economy.TryPurchase("upgrade.carry", 2, 3, 200), Is.EqualTo(EconomyResult.AlreadyOwned));
+            Assert.That(economy.Balance, Is.EqualTo(400));
+            Assert.That(economy.TryPurchase("upgrade.fins", 2, 2, 100, "upgrade.carry", 3),
+                Is.EqualTo(EconomyResult.MissingRequirement));
+            Assert.That(economy.TryPurchase("upgrade.fins", 2, 2, 100), Is.EqualTo(EconomyResult.Success));
+            Assert.That(economy.TryPurchase("upgrade.fins", 3, 2, 0), Is.EqualTo(EconomyResult.MaxLevel));
+            Assert.That(economy.Balance, Is.EqualTo(300));
+        }
+
+        [Test]
+        public void SaveRoundTripKeepsBalanceCargoAndLevels()
+        {
+            economy.TrySell("chest", out _);
+            economy.TryPurchase("upgrade.bag", 2, 2, 50);
+            EconomySaveData saved = economy.ToSaveData(new[]
+            {
+                new SpawnPointSaveData { pointId = "spawn.a", generation = 3, active = false, remainingSeconds = 40f }
+            });
+
+            var restored = new OperationEconomy();
+            restored.Restore(saved);
+            Assert.That(restored.Balance, Is.EqualTo(50));
+            Assert.That(restored.Cargo.Select(entry => entry.Id), Is.EquivalentTo(new[] { "statue", "tablet" }));
+            Assert.That(restored.Cargo.Single(entry => entry.Id == "tablet").IsSellable, Is.False);
+            Assert.That(restored.Level("upgrade.bag"), Is.EqualTo(2));
+            Assert.That(saved.spawnPoints.Single().generation, Is.EqualTo(3));
+
+            restored.Restore(null);
+            Assert.That(restored.Balance, Is.Zero);
+            Assert.That(restored.Cargo, Is.Empty);
+        }
+
+        [Test]
+        public void OldSaveJsonHasNoEconomyBlock()
+        {
+            SaveData save = SaveData.ParseJson("{\"schemaVersion\":2,\"contentVersion\":1,\"worldId\":\"w\",\"saveSequence\":1," +
+                "\"worldClock\":0,\"exploration\":{\"signals\":[],\"locations\":[],\"findings\":[],\"journalEntries\":[]," +
+                "\"cells\":[],\"markers\":[]},\"campBank\":[],\"nodeStates\":[],\"playerStates\":[],\"creatureStates\":[]," +
+                "\"recoveryBags\":[]}");
+            Assert.That(save, Is.Not.Null);
+            Assert.That(save.economy, Is.Null);
+            Assert.That(Validator().Validate(save), Has.No.Member("Invalid economy"));
+        }
+
+        [TestCase(-1L, "salvage.def.treasure_chest", 0, "upgrade.carry", 2, "spawn.a")]
+        [TestCase(0L, "salvage.def.unknown", 0, "upgrade.carry", 2, "spawn.a")]
+        [TestCase(0L, "salvage.def.treasure_chest", -3, "upgrade.carry", 2, "spawn.a")]
+        [TestCase(0L, "salvage.def.treasure_chest", 0, "upgrade.unknown", 2, "spawn.a")]
+        [TestCase(0L, "salvage.def.treasure_chest", 0, "upgrade.carry", 4, "spawn.a")]
+        [TestCase(0L, "salvage.def.treasure_chest", 0, "upgrade.carry", 2, "spawn.unknown")]
+        public void ValidatorRejectsTamperedEconomy(long balance, string definition, int value, string upgrade, int level,
+            string point)
+        {
+            Assert.That(Validator().Validate(SaveWith(balance, definition, value, upgrade, level, point)),
+                Has.Member("Invalid economy"));
+        }
+
+        [Test]
+        public void ValidatorAcceptsAValidEconomy()
+        {
+            Assert.That(Validator().Validate(SaveWith(10, "salvage.def.treasure_chest", 100, "upgrade.carry", 3, "spawn.a")),
+                Has.No.Member("Invalid economy"));
+        }
+
+        [TestCase("Carry", "upgrade.carry", UpgradeStat.CarryCapacity, new[] { 0, 200, 750 }, new[] { 50f, 100f, 200f })]
+        [TestCase("Balloon", "upgrade.balloon", UpgradeStat.BalloonCapacity, new[] { 0, 350, 1250 }, new[] { 150f, 500f, 1000f })]
+        [TestCase("Fins", "upgrade.fins", UpgradeStat.SwimSpeed, new[] { 0, 250 }, new[] { 1f, 1.25f })]
+        [TestCase("Oxygen", "upgrade.oxygen", UpgradeStat.OxygenCapacity, new[] { 0, 300 }, new[] { 120f, 160f })]
+        [TestCase("Bag", "upgrade.bag", UpgradeStat.BagCapacity, new[] { 0, 200 }, new[] { 12f, 24f })]
+        public void UpgradeDefinitionsMatchTheBrief(string file, string id, UpgradeStat stat, int[] prices, float[] values)
+        {
+            var upgrade = AssetDatabase.LoadAssetAtPath<EquipmentUpgradeDefinition>(
+                $"Assets/Atlantis/Content/Data/Upgrades/Upgrade_{file}.asset");
+            Assert.That(upgrade, Is.Not.Null, "Rebuild Prototype_CoralGardens to create upgrade data.");
+            Assert.That(upgrade.id, Is.EqualTo(id));
+            Assert.That(upgrade.stat, Is.EqualTo(stat));
+            Assert.That(upgrade.levels.Select(level => level.price), Is.EqualTo(prices));
+            Assert.That(upgrade.levels.Select(level => level.value), Is.EqualTo(values));
+            Assert.That(string.IsNullOrWhiteSpace(upgrade.displayName) || string.IsNullOrWhiteSpace(upgrade.description), Is.False);
+            var content = AssetDatabase.LoadAssetAtPath<GameContent>("Assets/Atlantis/Content/Data/GameContent.asset");
+            Assert.That(content.upgrades, Does.Contain(upgrade));
+            Assert.That(content.salvage.Length, Is.EqualTo(5));
+        }
+
+        private static SaveValidator Validator() => new()
+        {
+            WorldId = "w", ContentVersion = 1, PlayerId = "p", RegionId = "r",
+            Resources = new HashSet<string>(), Equipment = new HashSet<string>(), Plans = new HashSet<string>(),
+            Signals = new HashSet<string>(), JournalEntries = new HashSet<string>(),
+            LocationJournals = new Dictionary<string, string>(), FindingJournals = new Dictionary<string, string>(),
+            NodeStocks = new Dictionary<string, int>(), CreatureSlots = new Dictionary<string, string>(),
+            IsCheckpoint = _ => true, IsPlayerProgressionValid = (_, _) => true,
+            SalvageDefinitions = new HashSet<string> { "salvage.def.treasure_chest" },
+            UpgradeMaxLevels = new Dictionary<string, int> { ["upgrade.carry"] = 3 },
+            SpawnPoints = new HashSet<string> { "spawn.a" }
+        };
+
+        private static SaveData SaveWith(long balance, string definition, int value, string upgrade, int level, string point) => new()
+        {
+            schemaVersion = SaveData.CurrentSchema, contentVersion = 1, worldId = "w", saveSequence = 1, worldClock = 0,
+            tutorial = new TutorialSaveData(),
+            economy = new EconomySaveData
+            {
+                balance = balance,
+                cargo = new[] { new CargoSaveData { id = "salvage.x", definitionId = definition, value = value } },
+                upgrades = new[] { new UpgradeLevelSaveData { upgradeId = upgrade, level = level } },
+                spawnPoints = new[] { new SpawnPointSaveData { pointId = point, generation = 1, remainingSeconds = 0f } }
+            }
+        };
+    }
+}

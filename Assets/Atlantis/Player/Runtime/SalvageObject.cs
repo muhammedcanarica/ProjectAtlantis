@@ -23,6 +23,8 @@ namespace Atlantis.Player
 
         public SalvageDefinition Definition => definition;
         public string SalvageId => salvageId;
+        // Renewable loot created by a SalvageSpawnPoint; its point, not the recovered-id list, persists it.
+        public bool Spawned { get; internal set; }
         public float SurfaceRestY => waterSurfaceY - floatDepth;
 
         private SalvageRecord Record => SalvageWorld.Find()?.Authority.Get(salvageId);
@@ -56,6 +58,8 @@ namespace Atlantis.Player
             }
             world.Register(this);
         }
+
+        private void OnDestroy() => SalvageWorld.Find()?.Unregister(this);
 
         public void Configure(SalvageDefinition salvage, string id, float surfaceY)
         {

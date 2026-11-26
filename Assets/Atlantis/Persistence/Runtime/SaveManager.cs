@@ -448,11 +448,26 @@ namespace Atlantis.Persistence
                 NodeStocks = nodes.ToDictionary(node => node.NodeId, node => node.Stock),
                 CreatureSlots = slots,
                 IsCheckpoint = point => checkpoints.Contains(ToVector(point)) || legacyCheckpoints.Contains(ToVector(point)),
-                IsPlayerProgressionValid = player =>
+                SalvageDefinitions = Ids((content.salvage ?? Array.Empty<SalvageDefinition>())
+                    .Where(salvage => salvage != null).Select(salvage => salvage.id)),
+                UpgradeMaxLevels = (content.upgrades ?? Array.Empty<EquipmentUpgradeDefinition>())
+                    .Where(upgrade => upgrade != null).ToDictionary(upgrade => upgrade.id, upgrade => upgrade.MaxLevel),
+                SpawnPoints = Ids(InScene<SalvageSpawnPoint>().Select(point => point.PointId)),
+                IsPlayerProgressionValid = (save, player) =>
                 {
                     int capacity = startingBagCapacity;
                     float oxygen = startingVitals.Settings.oxygenCapacity;
                     float depth = startingVitals.Settings.safeDepth;
+                    // Shop upgrades raise bag and oxygen to at least their owned level.
+                    foreach (UpgradeLevelSaveData owned in save.economy?.upgrades ?? Array.Empty<UpgradeLevelSaveData>())
+                    {
+                        EquipmentUpgradeDefinition upgrade = content.upgrades?.FirstOrDefault(item => item != null && item.id == owned.upgradeId);
+                        float value = upgrade?.At(owned.level)?.value ?? 0f;
+                        if (upgrade?.stat == UpgradeStat.BagCapacity)
+                            capacity = Mathf.Max(capacity, Mathf.RoundToInt(value));
+                        if (upgrade?.stat == UpgradeStat.OxygenCapacity)
+                            oxygen = Mathf.Max(oxygen, value);
+                    }
                     foreach (RecipeDefinition recipe in content.recipes)
                     {
                         if (!player.equipment.Contains(recipe.output.id))
@@ -487,6 +502,7 @@ namespace Atlantis.Persistence
                 exploration = exploration.ToSaveData(),
                 tutorial = exploration.Tutorial.ToSaveData(),
                 recoveredSalvage = SalvageWorld.Find()?.RecoveredIds() ?? Array.Empty<string>(),
+                economy = SalvageWorld.Find()?.CaptureEconomy(),
                 campBank = Amounts(state.Bank.Items),
                 nodeStates = nodes.Select(node => new NodeSaveData { nodeId = node.NodeId, stock = node.Stock }).ToArray(),
                 playerStates = new[]
@@ -540,7 +556,8 @@ namespace Atlantis.Persistence
             inventory.RestoreInventory(InventoryState.FromSaveData(player, save.campBank));
             exploration.LoadSaveData(save.exploration);
             // Unknown ids are ignored, so an older or edited save can never duplicate or resurrect salvage.
-            SalvageWorld.Find()?.RestoreRecovered(save.recoveredSalvage);
+            // A save without an economy block predates P3 and is migrated without paying anything out.
+            SalvageWorld.Find()?.RestoreSave(save.recoveredSalvage, save.economy);
             Vector3 checkpoint = ResolveCheckpoint(player.checkpoint);
             vitals.RestoreCheckpoint(checkpoint, player.oxygenCapacity, player.safeDepth);
             if (!checkpoint.Equals(ToVector(player.checkpoint)))

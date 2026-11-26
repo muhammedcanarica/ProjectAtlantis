@@ -4,7 +4,7 @@ using UnityEngine.InputSystem;
 
 namespace Atlantis.Player
 {
-    public enum PlayerMenu { None, Map, Inventory, Pause, Workbench, MantaBond, Shark, ExpeditionResult }
+    public enum PlayerMenu { None, Map, Inventory, Pause, Workbench, MantaBond, Shark, ExpeditionResult, Terminal }
 
     [DefaultExecutionOrder(-100)]
     public sealed class PlayerInputReader : MonoBehaviour
@@ -139,6 +139,15 @@ namespace Atlantis.Player
             return true;
         }
 
+        // Menus whose rows change while open (boat terminals) keep the selection in range.
+        public void SetMenuRows(int rows)
+        {
+            if (!HasMenu || miniGamePaused)
+                return;
+            rowCount = Mathf.Max(0, rows);
+            selectedRow = rowCount == 0 ? 0 : Mathf.Clamp(selectedRow, 0, rowCount - 1);
+        }
+
         public void CloseMenu(PlayerMenu menu)
         {
             if (Menu == menu)
@@ -236,7 +245,7 @@ namespace Atlantis.Player
             }
             if (Pressed(back) || Pressed(cancel) || (Menu == PlayerMenu.Pause && Pressed(startPause)) ||
                 (IsMapOpen && Pressed(mapAction)) || (Menu == PlayerMenu.Inventory && Pressed(inventory)) ||
-                (Menu == PlayerMenu.Workbench && Pressed(interact) && interact.activeControl?.device is Keyboard))
+                (Menu is PlayerMenu.Workbench or PlayerMenu.Terminal && Pressed(interact) && interact.activeControl?.device is Keyboard))
             {
                 CloseMenu();
                 return;
@@ -314,7 +323,7 @@ namespace Atlantis.Player
                     (Menu == PlayerMenu.Inventory && action == inventory) ||
                     ((IsMapOpen || Menu == PlayerMenu.Inventory) && action == analogLook &&
                         Mathf.Abs(context.ReadValue<Vector2>().y) > 0.15f) ||
-                    (Menu == PlayerMenu.Workbench && action == interact && context.control.device is Keyboard);
+                    (Menu is PlayerMenu.Workbench or PlayerMenu.Terminal && action == interact && context.control.device is Keyboard);
             }
             if (used)
                 UsesGamepad = context.control.device is Gamepad;

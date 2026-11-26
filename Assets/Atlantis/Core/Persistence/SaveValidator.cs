@@ -20,7 +20,10 @@ namespace Atlantis.Core
         public IReadOnlyDictionary<string, int> NodeStocks { get; set; }
         public IReadOnlyDictionary<string, string> CreatureSlots { get; set; }
         public Func<SavePosition, bool> IsCheckpoint { get; set; }
-        public Func<PlayerSaveData, bool> IsPlayerProgressionValid { get; set; }
+        public Func<SaveData, PlayerSaveData, bool> IsPlayerProgressionValid { get; set; }
+        public ISet<string> SalvageDefinitions { get; set; }
+        public IReadOnlyDictionary<string, int> UpgradeMaxLevels { get; set; }
+        public ISet<string> SpawnPoints { get; set; }
 
         public IReadOnlyList<string> Validate(SaveData save)
         {
@@ -53,7 +56,7 @@ namespace Atlantis.Core
                 float.IsFinite(player.safeDepth) && player.safeDepth >= 0 &&
                 ValidAmounts(player.bag, player.bagCapacity) && ValidAmounts(player.atRisk, player.bagCapacity) &&
                 ValidIds(player.equipment, Equipment) && ValidIds(player.plans, Plans) &&
-                IsPlayerProgressionValid(player) &&
+                IsPlayerProgressionValid(save, player) &&
                 player.atRisk.All(risk => player.bag.Any(item =>
                     item.itemId == risk.itemId && item.amount >= risk.amount));
             if (!playerValid)
@@ -76,6 +79,9 @@ namespace Atlantis.Core
                     bag.createdAt < 0 || bag.createdAt > save.worldClock ||
                     !ValidAmounts(bag.resources, int.MaxValue) || bag.resources.Length == 0))
                 errors.Add("Invalid recovery bags");
+
+            if (!ValidEconomy(save.economy))
+                errors.Add("Invalid economy");
 
             if (!ValidExploration(save.exploration))
                 errors.Add("Invalid discoveries or map");
@@ -107,6 +113,24 @@ namespace Atlantis.Core
                 "equip_sonar" => OwnsCreature("item.shark_sonar", equipped: true),
                 _ => true
             });
+        }
+
+        // A missing block is an older save; a present one must only reference known content.
+        private bool ValidEconomy(EconomySaveData economy)
+        {
+            if (economy == null)
+                return true;
+
+            return economy.balance >= 0 && economy.cargo != null && economy.upgrades != null &&
+                economy.spawnPoints != null &&
+                Unique(economy.cargo.Select(entry => entry?.id)) &&
+                economy.cargo.All(entry => entry.value >= 0 && SalvageDefinitions?.Contains(entry.definitionId) == true) &&
+                Unique(economy.upgrades.Select(level => level?.upgradeId)) &&
+                economy.upgrades.All(level => UpgradeMaxLevels != null &&
+                    UpgradeMaxLevels.TryGetValue(level.upgradeId, out int max) && level.level >= 1 && level.level <= max) &&
+                Unique(economy.spawnPoints.Select(point => point?.pointId)) &&
+                economy.spawnPoints.All(point => SpawnPoints?.Contains(point.pointId) == true && point.generation >= 0 &&
+                    float.IsFinite(point.remainingSeconds) && point.remainingSeconds >= 0f);
         }
 
         private bool ValidAmounts(ItemAmount[] items, int capacity) =>

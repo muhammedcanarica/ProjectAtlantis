@@ -6,7 +6,8 @@ namespace Atlantis.Player
     // One diver's salvage hands: lift capacity, hold point, balloon slot and safe release on death or leave.
     public sealed class SalvageCarrier : MonoBehaviour
     {
-        [SerializeField, Min(1f)] private float liftCapacityKg = 40f;
+        [Tooltip("Fallback when the content has no carry upgrade; otherwise the owned upgrade level sets it.")]
+        [SerializeField, Min(1f)] private float liftCapacityKg = 50f;
         [SerializeField, Min(0.5f)] private float holdDistance = 1.8f;
         [SerializeField, Range(0.1f, 1f)] private float heaviestSpeedFactor = 0.45f;
         [SerializeField, Min(0.5f)] private float maxGripDistance = 4f;
@@ -16,10 +17,13 @@ namespace Atlantis.Player
         private PlayerVitals vitals;
         private PlayerInventory inventory;
         private Transform view;
+        private OperationEconomy economy;
 
         public string PlayerId { get; private set; }
         public float LiftCapacityKg => liftCapacityKg;
         public float BalloonCapacityKg { get; private set; }
+        // Balloon size the team owns; the boat rack hands out one balloon of this size.
+        public float OwnedBalloonKg { get; private set; }
         public SalvageObject Held { get; private set; }
 
         public Vector3 HoldPoint
@@ -46,6 +50,37 @@ namespace Atlantis.Player
         {
             if (vitals != null)
                 vitals.Died += LeaveSalvage;
+            economy = SalvageWorld.Find()?.Economy;
+            if (economy != null)
+                economy.Changed += ApplyUpgrades;
+        }
+
+        private void Start() => ApplyUpgrades();
+
+        // Applies the team's upgrade levels. Bag and oxygen only ever grow, so crafted upgrades are kept.
+        public void ApplyUpgrades()
+        {
+            GameContent content = inventory != null ? inventory.Content : null;
+            if (economy == null || content == null)
+                return;
+
+            liftCapacityKg = Mathf.Max(1f, Value(content, UpgradeStat.CarryCapacity, liftCapacityKg));
+            OwnedBalloonKg = Value(content, UpgradeStat.BalloonCapacity, 0f);
+            if (swim != null)
+                swim.UpgradeSpeedMultiplier = Value(content, UpgradeStat.SwimSpeed, 1f);
+            if (inventory.State != null)
+                inventory.State.Bag.Capacity = Mathf.Max(inventory.State.Bag.Capacity,
+                    Mathf.RoundToInt(Value(content, UpgradeStat.BagCapacity, 0f)));
+            float oxygen = Value(content, UpgradeStat.OxygenCapacity, 0f);
+            if (vitals != null && vitals.Vitals != null && oxygen > vitals.Vitals.OxygenCapacity)
+                vitals.Vitals.ApplyDepthTier(oxygen, vitals.Vitals.SafeDepth);
+        }
+
+        private float Value(GameContent content, UpgradeStat stat, float fallback)
+        {
+            EquipmentUpgradeDefinition upgrade = content.FindUpgrade(stat);
+            UpgradeLevel level = upgrade?.At(economy.Level(upgrade.id));
+            return level != null && float.IsFinite(level.value) ? level.value : fallback;
         }
 
         // Disable/destroy stands in for a disconnect: nothing may stay locked to this diver.
@@ -53,6 +88,8 @@ namespace Atlantis.Player
         {
             if (vitals != null)
                 vitals.Died -= LeaveSalvage;
+            if (economy != null)
+                economy.Changed -= ApplyUpgrades;
             LeaveSalvage();
         }
 

@@ -1,0 +1,359 @@
+using System;
+using System.Collections.Generic;
+using Atlantis.Core;
+using UnityEngine;
+
+namespace Atlantis.Player
+{
+    public enum BoatTerminalKind { Sales, Shop }
+
+    // Salvage boat station: the sales terminal sells cargo and bag salvage, the shop buys the next upgrade level.
+    // Every action goes through SalvageWorld.Economy, the single writer a future host would own.
+    [DefaultExecutionOrder(120)]
+    [RequireComponent(typeof(Collider))]
+    public sealed class BoatTerminal : MonoBehaviour, IInteractable
+    {
+        [SerializeField] private BoatTerminalKind kind;
+
+        private readonly List<Row> rows = new();
+        private Collider terminalCollider;
+        private PlayerInventory activeInventory;
+        private PlayerInteractor interactor;
+        private PlayerInputReader reader;
+        private Vector2 scroll;
+
+        private readonly struct Row
+        {
+            public Row(string title, string detail, string button, Func<string> action)
+            {
+                Title = title;
+                Detail = detail;
+                Button = button;
+                Action = action;
+            }
+
+            public string Title { get; }
+            public string Detail { get; }
+            public string Button { get; }
+            public Func<string> Action { get; }
+        }
+
+        public BoatTerminalKind Kind => kind;
+
+        public void Configure(BoatTerminalKind terminalKind) => kind = terminalKind;
+
+        private void Awake() => terminalCollider = GetComponent<Collider>();
+
+        public string GetPrompt(PlayerInventory inventory) =>
+            kind == BoatTerminalKind.Sales ? "Satış terminalini aç" : "Ekipman mağazasını aç";
+
+        public void Interact(PlayerInventory inventory)
+        {
+            if (activeInventory != null || !CanUse(inventory) ||
+                !inventory.TryGetComponent(out PlayerInputReader targetReader) || !targetReader.isActiveAndEnabled)
+                return;
+
+            activeInventory = inventory;
+            interactor = inventory.GetComponent<PlayerInteractor>();
+            reader = targetReader;
+            Rebuild();
+            if (!reader.TryOpenMenu(PlayerMenu.Terminal, rows.Count, SelectRow, ClearMenu))
+                ClearMenu();
+            scroll = Vector2.zero;
+        }
+
+        // --- Commands. Each validates the diver and returns player-facing feedback. -------------------------
+
+        public EconomyResult Sell(PlayerInventory actor, string cargoId)
+        {
+            if (!TryEconomy(actor, out OperationEconomy economy, out GameContent content))
+                return EconomyResult.UnknownItem;
+
+            CargoEntry entry = Find(economy.Cargo, cargoId);
+            EconomyResult result = economy.TrySell(cargoId, out int earned);
+            Report(actor, result == EconomyResult.Success
+                ? $"Satıldı: {Name(content, entry)} (+{earned})"
+                : result == EconomyResult.NotSellable ? "Hikâye eşyaları satılamaz" : "Bu yük artık kargoda değil", result);
+            return result;
+        }
+
+        public long SellAll(PlayerInventory actor)
+        {
+            if (!TryEconomy(actor, out OperationEconomy economy, out GameContent content))
+                return 0;
+
+            long earned = economy.SellAllCargo();
+            var bagItems = new List<string>(SellableBagItems(actor, content).Keys);
+            foreach (string itemId in bagItems)
+            {
+                SalvageDefinition definition = content.FindSalvageForItem(itemId);
+                int amount = actor.State.Bag.Count(itemId) + actor.State.Bank.Count(itemId);
+                if (economy.TrySellResource(actor.State, itemId, amount, definition.baseValue, out long value) ==
+                    EconomyResult.Success)
+                    earned += value;
+            }
+
+            Report(actor, earned > 0 ? $"Tüm ganimet satıldı (+{earned})" : "Satılacak ganimet yok",
+                earned > 0 ? EconomyResult.Success : EconomyResult.UnknownItem);
+            return earned;
+        }
+
+        public EconomyResult SellItem(PlayerInventory actor, string itemId)
+        {
+            if (!TryEconomy(actor, out OperationEconomy economy, out GameContent content))
+                return EconomyResult.UnknownItem;
+
+            SalvageDefinition definition = content.FindSalvageForItem(itemId);
+            if (definition == null)
+            {
+                Report(actor, "Bu eşya satılamaz", EconomyResult.NotSellable);
+                return EconomyResult.NotSellable;
+            }
+
+            int amount = actor.State.Bag.Count(itemId) + actor.State.Bank.Count(itemId);
+            EconomyResult result = amount > 0
+                ? economy.TrySellResource(actor.State, itemId, amount, definition.baseValue, out long earned)
+                : EconomyResult.InvalidAmount;
+            Report(actor, result == EconomyResult.Success
+                ? $"Satıldı: {amount} × {definition.displayName} (+{(long)amount * definition.baseValue})"
+                : "Satılacak eşya kalmadı", result);
+            return result;
+        }
+
+        public EconomyResult Buy(PlayerInventory actor, EquipmentUpgradeDefinition upgrade)
+        {
+            if (!TryEconomy(actor, out OperationEconomy economy, out _) || upgrade == null)
+                return EconomyResult.UnknownItem;
+
+            int next = economy.Level(upgrade.id) + 1;
+            UpgradeLevel level = upgrade.At(next);
+            EconomyResult result = level == null
+                ? EconomyResult.MaxLevel
+                : economy.TryPurchase(upgrade.id, next, upgrade.MaxLevel, level.price, upgrade.requiredUpgradeId,
+                    upgrade.requiredLevel);
+            Report(actor, result switch
+            {
+                EconomyResult.Success => $"Satın alındı: {LevelName(upgrade, next)} ({upgrade.Format(level.value)})",
+                EconomyResult.InsufficientFunds => $"Yetersiz bakiye: {level.price} gerekli",
+                EconomyResult.MaxLevel => $"{upgrade.displayName} en yüksek seviyede",
+                EconomyResult.MissingRequirement => "Önce gereken ekipmanı al",
+                _ => "Satın alma reddedildi"
+            }, result);
+            return result;
+        }
+
+        // --- Menu ------------------------------------------------------------------------------------------
+
+        private bool CanUse(PlayerInventory inventory) =>
+            inventory != null && inventory.isActiveAndEnabled &&
+            inventory.TryGetComponent(out PlayerInteractor target) && target.isActiveAndEnabled &&
+            target.IsInRange(terminalCollider);
+
+        private bool TryEconomy(PlayerInventory actor, out OperationEconomy economy, out GameContent content)
+        {
+            economy = SalvageWorld.Find()?.Economy;
+            content = actor != null ? actor.Content : null;
+            if (economy != null && content != null && CanUse(actor))
+                return true;
+            if (actor != null)
+                actor.Report("Terminale yaklaş");
+            return false;
+        }
+
+        private void Report(PlayerInventory actor, string message, EconomyResult result)
+        {
+            actor.Report(message, changed: result == EconomyResult.Success);
+            if (result == EconomyResult.Success)
+                actor.RequestSave();
+            if (actor == activeInventory)
+            {
+                Rebuild();
+                reader?.SetMenuRows(rows.Count);
+            }
+        }
+
+        private void Update()
+        {
+            if (!ReferenceEquals(activeInventory, null) && !CanUse(activeInventory))
+                Close();
+        }
+
+        private void OnDisable() => Close();
+
+        private void Close() => reader?.CloseMenu(PlayerMenu.Terminal);
+
+        private void ClearMenu()
+        {
+            activeInventory = null;
+            interactor = null;
+            reader = null;
+        }
+
+        private void SelectRow(int row)
+        {
+            if (activeInventory == null || row < 0 || row >= rows.Count)
+                return;
+            if (rows[row].Action == null)
+                return;
+            string close = rows[row].Action();
+            if (close == "close")
+                Close();
+        }
+
+        private void Rebuild()
+        {
+            rows.Clear();
+            OperationEconomy economy = SalvageWorld.Find()?.Economy;
+            GameContent content = activeInventory != null ? activeInventory.Content : null;
+            if (economy != null && content != null)
+            {
+                if (kind == BoatTerminalKind.Sales)
+                    BuildSales(economy, content);
+                else
+                    BuildShop(economy, content);
+            }
+            rows.Add(new Row("", "", "Kapat", () => "close"));
+        }
+
+        private void BuildSales(OperationEconomy economy, GameContent content)
+        {
+            PlayerInventory actor = activeInventory;
+            foreach (CargoEntry entry in economy.Cargo)
+            {
+                string id = entry.Id;
+                string name = Name(content, entry);
+                rows.Add(entry.IsSellable
+                    ? new Row(name, $"Kargo · değer {entry.Value}", "Sat", () => { Sell(actor, id); return null; })
+                    : new Row(name, "Hikâye eşyası — satılamaz, kayıtta saklanır", null, null));
+            }
+
+            foreach (var item in SellableBagItems(actor, content))
+            {
+                string itemId = item.Key;
+                SalvageDefinition definition = content.FindSalvageForItem(itemId);
+                rows.Add(new Row(definition.displayName,
+                    $"Çanta + banka · {item.Value} adet × {definition.baseValue} = {(long)item.Value * definition.baseValue}",
+                    "Hepsini sat", () => { SellItem(actor, itemId); return null; }));
+            }
+
+            if (rows.Count > 0)
+                rows.Add(new Row("Tümünü sat", $"Kargo {economy.SellableValue} + çanta ganimeti", "Tümünü sat",
+                    () => { SellAll(actor); return null; }));
+        }
+
+        private void BuildShop(OperationEconomy economy, GameContent content)
+        {
+            if (content.upgrades == null)
+                return;
+            PlayerInventory actor = activeInventory;
+            foreach (EquipmentUpgradeDefinition upgrade in content.upgrades)
+            {
+                if (upgrade == null || upgrade.MaxLevel == 0)
+                    continue;
+                int current = economy.Level(upgrade.id);
+                UpgradeLevel now = upgrade.At(current);
+                UpgradeLevel next = upgrade.At(current + 1);
+                string detail = $"{upgrade.description}\nŞu an: {LevelName(upgrade, current)} · {upgrade.Format(now.value)}";
+                if (next == null)
+                {
+                    rows.Add(new Row(upgrade.displayName, detail + "\nEn yüksek seviye", null, null));
+                    continue;
+                }
+
+                detail += $"\nSonraki: {LevelName(upgrade, current + 1)} · {upgrade.Format(next.value)} · fiyat {next.price}";
+                if (economy.Balance < next.price)
+                    detail += $" (eksik {next.price - economy.Balance})";
+                EquipmentUpgradeDefinition captured = upgrade;
+                rows.Add(new Row(upgrade.displayName, detail, $"Satın al ({next.price})",
+                    () => { Buy(actor, captured); return null; }));
+            }
+        }
+
+        private static Dictionary<string, int> SellableBagItems(PlayerInventory actor, GameContent content)
+        {
+            var items = new Dictionary<string, int>();
+            foreach (var item in actor.State.Bag.Items)
+                if (content.FindSalvageForItem(item.Key) != null)
+                    items[item.Key] = item.Value;
+            foreach (var item in actor.State.Bank.Items)
+                if (content.FindSalvageForItem(item.Key) != null)
+                    items[item.Key] = items.TryGetValue(item.Key, out int bag) ? bag + item.Value : item.Value;
+            return items;
+        }
+
+        private static string Name(GameContent content, CargoEntry entry)
+        {
+            SalvageDefinition definition = entry != null ? content.FindSalvage(entry.DefinitionId) : null;
+            return definition != null ? definition.displayName : entry?.Id ?? "?";
+        }
+
+        private static CargoEntry Find(IReadOnlyList<CargoEntry> cargo, string id)
+        {
+            foreach (CargoEntry entry in cargo)
+                if (entry.Id == id)
+                    return entry;
+            return null;
+        }
+
+        private static string LevelName(EquipmentUpgradeDefinition upgrade, int level)
+        {
+            UpgradeLevel data = upgrade.At(level);
+            return data != null && !string.IsNullOrEmpty(data.name) ? data.name : $"{upgrade.displayName} {level}";
+        }
+
+        private void OnGUI()
+        {
+            if (activeInventory == null || reader == null || reader.Menu != PlayerMenu.Terminal)
+                return;
+
+            OperationEconomy economy = SalvageWorld.Find()?.Economy;
+            float width = Mathf.Min(600f, Screen.width * 0.55f);
+            float height = Mathf.Min(560f, Screen.height - 20f);
+            GUILayout.BeginArea(new Rect((Screen.width - width) * 0.5f, (Screen.height - height) * 0.5f, width, height),
+                GUI.skin.box);
+            GUILayout.Label(kind == BoatTerminalKind.Sales ? "Satış terminali" : "Ekipman mağazası");
+            GUILayout.Label(economy == null ? "" : kind == BoatTerminalKind.Sales
+                ? $"Bakiye: {economy.Balance} · Kargo: {economy.SellableCount} satılabilir (tahmini {economy.SellableValue})"
+                : $"Bakiye: {economy.Balance}");
+
+            scroll = GUILayout.BeginScrollView(scroll, GUILayout.Height(Mathf.Max(40f, height - 130f)));
+            if (rows.Count == 1)
+                GUILayout.Label(kind == BoatTerminalKind.Sales ? "Kargo boş. Ganimeti teknenin altına getir." : "Mağaza boş.");
+            int clicked = -1;
+            for (int row = 0; row < rows.Count - 1; row++)
+                if (DrawRow(row))
+                    clicked = row;
+            GUILayout.EndScrollView();
+
+            string message = Time.unscaledTime - activeInventory.LastMessageTime < 3f ? activeInventory.LastMessage : "";
+            GUILayout.Label(message ?? "");
+            bool close = GUILayout.Button(reader.RowLabel(rows.Count - 1, "Kapat"));
+            GUILayout.EndArea();
+            // Act after layout so a sale that changes the row list cannot break this frame's GUI groups.
+            if (clicked >= 0)
+            {
+                reader.NotePointerInput();
+                SelectRow(clicked);
+            }
+            else if (close)
+            {
+                reader.NotePointerInput();
+                Close();
+            }
+        }
+
+        private bool DrawRow(int row)
+        {
+            Row data = rows[row];
+            GUILayout.BeginVertical(GUI.skin.box);
+            GUILayout.Label(data.Title);
+            GUILayout.Label(data.Detail);
+            bool previous = GUI.enabled;
+            GUI.enabled = previous && data.Action != null;
+            bool clicked = data.Button != null && GUILayout.Button(reader.RowLabel(row, data.Button));
+            GUI.enabled = previous;
+            GUILayout.EndVertical();
+            return clicked;
+        }
+    }
+}

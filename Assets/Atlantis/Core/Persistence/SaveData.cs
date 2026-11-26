@@ -47,6 +47,9 @@ namespace Atlantis.Core
         // Optional: absent in older saves. Salvage ids that left the world (collected or delivered).
         [DataMember]
         public string[] recoveredSalvage;
+        // Optional: absent before P3. Shared balance, boat cargo, team upgrades and salvage spawn points.
+        [DataMember]
+        public EconomySaveData economy;
         public bool MigratedFromVersionOne { get; private set; }
 
         public static SaveData ParseJson(string json)

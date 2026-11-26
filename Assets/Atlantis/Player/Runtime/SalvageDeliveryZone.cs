@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Atlantis.Player
 {
-    // Temporary boat drop-off: carried or floated salvage inside the box is recovered exactly once.
+    // Boat drop-off: carried or floated salvage inside the box goes into the cargo hold exactly once.
     [RequireComponent(typeof(BoxCollider))]
     public sealed class SalvageDeliveryZone : MonoBehaviour
     {
@@ -30,12 +30,14 @@ namespace Atlantis.Player
                 if (!world.Authority.TryDeliver(item.SalvageId))
                     continue;
 
-                world.RecordDelivery(item.Definition);
+                world.RecordDelivery(item);
                 reporter ??= FindFirstObjectByType<PlayerInventory>();
                 if (reporter != null)
                 {
-                    string value = item.Definition.isStoryItem ? "hikâye eşyası kaydedildi" : $"+{item.Definition.baseValue}";
-                    reporter.Report($"Tekneye teslim edildi: {item.Definition.displayName} ({value})");
+                    string value = item.Definition.isStoryItem
+                        ? "hikâye eşyası, satılamaz"
+                        : $"tahmini değer {item.Definition.baseValue}, satış terminalinden sat";
+                    reporter.Report($"Kargoya alındı: {item.Definition.displayName} ({value})", changed: true);
                     reporter.RequestSave();
                 }
             }

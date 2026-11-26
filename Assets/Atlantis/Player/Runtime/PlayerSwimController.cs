@@ -28,6 +28,8 @@ namespace Atlantis.Player
         public float SprintSpeed => sprintSpeed;
         // Load slowdown from carried salvage; 1 means unencumbered.
         public float SpeedMultiplier { get; set; } = 1f;
+        // Fin upgrades; separate from SpeedMultiplier, which carried loads overwrite every frame.
+        public float UpgradeSpeedMultiplier { get; set; } = 1f;
 
         private void Awake()
         {
@@ -53,7 +55,7 @@ namespace Atlantis.Player
             if (deltaTime <= 0f)
                 return;
 
-            float speed = (SprintInput ? sprintSpeed : swimSpeed) * Mathf.Clamp01(SpeedMultiplier);
+            float speed = (SprintInput ? sprintSpeed : swimSpeed) * Mathf.Clamp01(SpeedMultiplier) * Mathf.Clamp(UpgradeSpeedMultiplier, 1f, 2f);
             Vector3 desired = SwimMath.DesiredVelocity(MoveInput, VerticalInput, transform.eulerAngles.y, speed);
             // Use the previous move's contacts before spending any acceleration on blocked directions.
             desired = RemoveInwardVelocity(desired);

@@ -2,14 +2,19 @@ using UnityEngine;
 
 namespace Atlantis.Player
 {
-    // Temporary balloon source until the shop exists (P4). Each diver carries one balloon at a time.
+    // Boat balloon rack: hands out one balloon of the size the team owns. A fixed capacity (> 0) is only for
+    // tests and development scenes; the playable scenes never place one, so the shop gates balloon size.
     [RequireComponent(typeof(Collider))]
     public sealed class LiftBalloonRack : MonoBehaviour, IInteractable
     {
         [SerializeField] private string label = "Kaldırma balonu";
-        [SerializeField, Min(1f)] private float capacityKg = 500f;
+        [SerializeField, Min(0f)] private float capacityKg;
 
         public float CapacityKg => capacityKg;
+        public bool UsesOwnedBalloon => capacityKg <= 0f;
+
+        private static float Capacity(LiftBalloonRack rack, SalvageCarrier carrier) =>
+            rack.UsesOwnedBalloon ? carrier.OwnedBalloonKg : rack.capacityKg;
 
         public void Configure(string balloonLabel, float capacity)
         {
@@ -21,9 +26,12 @@ namespace Atlantis.Player
         {
             if (inventory == null || !inventory.TryGetComponent(out SalvageCarrier carrier))
                 return string.Empty;
-            return Mathf.Approximately(carrier.BalloonCapacityKg, capacityKg)
-                ? $"{label} hazır ({capacityKg:0} kg)"
-                : $"Al: {label} ({capacityKg:0} kg)";
+            float capacity = Capacity(this, carrier);
+            if (capacity <= 0f)
+                return $"{label}: önce mağazadan balon al";
+            return Mathf.Approximately(carrier.BalloonCapacityKg, capacity)
+                ? $"{label} hazır ({capacity:0} kg)"
+                : $"Al: {label} ({capacity:0} kg)";
         }
 
         public void Interact(PlayerInventory inventory)
@@ -31,7 +39,8 @@ namespace Atlantis.Player
             if (inventory != null && inventory.TryGetComponent(out SalvageCarrier carrier) &&
                 inventory.TryGetComponent(out PlayerInteractor interactor) &&
                 interactor.IsInRange(GetComponent<Collider>()))
-                carrier.GiveBalloon(capacityKg);
+                if (Capacity(this, carrier) > 0f)
+                    carrier.GiveBalloon(Capacity(this, carrier));
         }
     }
 }

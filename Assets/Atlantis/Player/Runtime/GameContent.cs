@@ -16,6 +16,8 @@ namespace Atlantis.Player
         public ItemDefinition[] items;
         public RecipeDefinition[] recipes;
         public JournalEntry[] journalEntries;
+        public SalvageDefinition[] salvage;
+        public EquipmentUpgradeDefinition[] upgrades;
 
         public static IReadOnlyDictionary<string, (string Goal, string Hint)> TutorialSteps { get; } =
             new Dictionary<string, (string, string)>
@@ -55,6 +57,34 @@ namespace Atlantis.Player
                     if (entry != null && entry.id == id)
                         return entry;
 
+            return null;
+        }
+
+        public SalvageDefinition FindSalvage(string id)
+        {
+            if (salvage != null)
+                foreach (SalvageDefinition definition in salvage)
+                    if (definition != null && definition.id == id)
+                        return definition;
+            return null;
+        }
+
+        // Bag items that are also salvage (coins, scrap) sell for the salvage base value.
+        public SalvageDefinition FindSalvageForItem(string itemId)
+        {
+            if (salvage != null && !string.IsNullOrEmpty(itemId))
+                foreach (SalvageDefinition definition in salvage)
+                    if (definition != null && definition.inventoryItemId == itemId && !definition.isStoryItem)
+                        return definition;
+            return null;
+        }
+
+        public EquipmentUpgradeDefinition FindUpgrade(UpgradeStat stat)
+        {
+            if (upgrades != null)
+                foreach (EquipmentUpgradeDefinition upgrade in upgrades)
+                    if (upgrade != null && upgrade.stat == stat)
+                        return upgrade;
             return null;
         }
 
