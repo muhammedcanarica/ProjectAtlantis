@@ -81,15 +81,26 @@ namespace Atlantis.Tests.PlayMode
         public IEnumerator TestAreaIsPlayableWithAllSalvageWithinSafeDepth()
         {
             yield return Load();
-            SalvageObject[] items = InScene<SalvageObject>().ToArray();
+            SalvageObject[] items = InScene<SalvageObject>().Where(item => !item.Spawned).ToArray();
             Assert.That(items.Length, Is.EqualTo(12));
             Assert.That(items.Select(item => item.SalvageId).Distinct().Count(), Is.EqualTo(12));
             Assert.That(items.Select(item => item.Definition.weightClass).Distinct().Count(), Is.EqualTo(4));
             Assert.That(items.All(item => item.transform.position.y > -30f && item.transform.position.y < -10f), Is.True);
             Assert.That(items.Max(item => -item.transform.position.y) - items.Min(item => -item.transform.position.y),
                 Is.GreaterThan(6f), "Salvage should sit at different depths.");
-            Assert.That(InScene<LiftBalloonRack>().Select(rack => rack.CapacityKg), Is.EquivalentTo(new[] { 150f, 500f }));
+            // Normal play has no free balloons: the single boat rack only hands out the size the team bought.
+            Assert.That(InScene<LiftBalloonRack>().Single().UsesOwnedBalloon, Is.True);
             Assert.That(InScene<SalvageDeliveryZone>().Count(), Is.EqualTo(1));
+            Assert.That(InScene<BoatTerminal>().Select(terminal => terminal.Kind),
+                Is.EquivalentTo(new[] { BoatTerminalKind.Sales, BoatTerminalKind.Shop }));
+            Assert.That(InScene<RefillZone>().Count(zone => zone.name == "Boat Refill"), Is.EqualTo(1));
+            SalvageSpawnPoint[] points = InScene<SalvageSpawnPoint>().ToArray();
+            Assert.That(points.Length, Is.EqualTo(7));
+            Assert.That(points.All(point => !point.Definition.isStoryItem && point.Current != null), Is.True);
+            Assert.That(points.All(point => point.transform.position.y > -30f), Is.True);
+            Assert.That(World.Economy.Balance, Is.Zero);
+            Assert.That(carrier.LiftCapacityKg, Is.EqualTo(50f));
+            Assert.That(carrier.OwnedBalloonKg, Is.EqualTo(150f));
             Assert.That(carrier, Is.Not.Null);
             Assert.That(inventory.Content.FindItem("item.gold_coin"), Is.Not.Null);
         }
@@ -191,7 +202,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(partner.TryGrab(heavy), Is.EqualTo(SalvageResult.Success));
             yield return null;
             Assert.That(record.Status, Is.EqualTo(SalvageStatus.Carried));
-            Assert.That(record.CarryCapacityKg, Is.EqualTo(80f));
+            Assert.That(record.CarryCapacityKg, Is.EqualTo(100f), "Two starting carry kits (50 kg each).");
             partner.transform.position += Vector3.up * 2f;
             Teleport(player.transform.position + Vector3.up * 2f);
             yield return Seconds(1.5f);
@@ -284,9 +295,257 @@ namespace Atlantis.Tests.PlayMode
             yield return null;
             Assert.That(record.Status, Is.EqualTo(SalvageStatus.Delivered));
             Assert.That(statue.gameObject.activeSelf, Is.False);
-            Assert.That(World.DeliveredValue, Is.EqualTo(500));
-            Assert.That(World.DeliveredCount, Is.EqualTo(1));
+            Assert.That(World.Economy.Cargo.Select(entry => entry.Id), Is.EqualTo(new[] { statue.SalvageId }));
+            Assert.That(World.Economy.SellableValue, Is.EqualTo(500));
+            Assert.That(World.Economy.Balance, Is.Zero, "Delivery alone pays nothing.");
             Assert.That(carrier.Held, Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator DeliveredChestIsSoldOnceAtTheSalesTerminal()
+        {
+            yield return Load();
+            SalvageObject chest = Item("salvage.treasure_chest.01");
+            yield return DeliverByHand(chest);
+            Assert.That(World.Economy.Cargo.Single().Id, Is.EqualTo(chest.SalvageId));
+            Assert.That(World.Economy.Balance, Is.Zero);
+
+            BoatTerminal sales = Terminal(BoatTerminalKind.Sales);
+            Teleport(InScene<RefillZone>().Single(zone => zone.IsCamp).RespawnPoint.position);
+            yield return null;
+            Assert.That(sales.Sell(inventory, chest.SalvageId), Is.EqualTo(EconomyResult.UnknownItem),
+                "The terminal only works for a diver at the boat.");
+            yield return AtTerminal(sales);
+            Assert.That(interactor.CurrentPrompt, Is.EqualTo("Satış terminalini aç"));
+            interactor.Interact();
+            yield return null;
+            Assert.That(player.GetComponent<PlayerInputReader>().Menu, Is.EqualTo(PlayerMenu.Terminal));
+
+            Assert.That(sales.Sell(inventory, chest.SalvageId), Is.EqualTo(EconomyResult.Success));
+            Assert.That(World.Economy.Balance, Is.EqualTo(100));
+            Assert.That(sales.Sell(inventory, chest.SalvageId), Is.EqualTo(EconomyResult.UnknownItem), "Sold once only.");
+            Assert.That(sales.SellAll(inventory), Is.Zero);
+            Assert.That(World.Economy.Balance, Is.EqualTo(100));
+            Assert.That(World.Authority.TryDeliver(chest.SalvageId), Is.False, "A sold load cannot come back as cargo.");
+        }
+
+        [UnityTest]
+        public IEnumerator BagCoinsAndScrapSellAndTheShopAppliesTheUpgrade()
+        {
+            yield return Load();
+            yield return Collect("salvage.gold_coin.01");
+            yield return Collect("salvage.scrap_metal.01");
+            BoatTerminal shop = Terminal(BoatTerminalKind.Shop);
+            EquipmentUpgradeDefinition carry = inventory.Content.FindUpgrade(UpgradeStat.CarryCapacity);
+            yield return AtTerminal(shop);
+            Assert.That(shop.Buy(inventory, carry), Is.EqualTo(EconomyResult.InsufficientFunds));
+            Assert.That(carrier.LiftCapacityKg, Is.EqualTo(50f));
+
+            BoatTerminal sales = Terminal(BoatTerminalKind.Sales);
+            yield return AtTerminal(sales);
+            Assert.That(sales.SellAll(inventory), Is.EqualTo(158));
+            Assert.That(inventory.State.Bag.Count("item.gold_coin") + inventory.State.Bag.Count("item.scrap"), Is.Zero);
+            Assert.That(sales.SellItem(inventory, "item.gold_coin"), Is.EqualTo(EconomyResult.InvalidAmount));
+
+            yield return AtTerminal(shop);
+            Assert.That(shop.Buy(inventory, carry), Is.EqualTo(EconomyResult.InsufficientFunds), "158 < 200");
+            yield return Collect("salvage.gold_coin.03");
+            yield return AtTerminal(sales);
+            sales.SellAll(inventory);
+            yield return AtTerminal(shop);
+            Assert.That(shop.Buy(inventory, carry), Is.EqualTo(EconomyResult.Success));
+            Assert.That(World.Economy.Balance, Is.EqualTo(108));
+            Assert.That(World.Economy.TryPurchase(carry.id, 2, carry.MaxLevel, 200), Is.EqualTo(EconomyResult.AlreadyOwned),
+                "A repeated purchase request is rejected.");
+            Assert.That(World.Economy.TryPurchase(carry.id, 4, carry.MaxLevel, 0), Is.EqualTo(EconomyResult.MaxLevel));
+            Assert.That(World.Economy.Balance, Is.EqualTo(108));
+            Assert.That(carrier.LiftCapacityKg, Is.EqualTo(100f));
+
+            SalvageObject heavy = Item("salvage.heavy_metal.02");
+            yield return Face(heavy);
+            Assert.That(interactor.CurrentPrompt, Does.StartWith("Tut"), "The upgrade lifts 80 kg alone.");
+            interactor.Interact();
+            yield return null;
+            Assert.That(World.Authority.Get(heavy.SalvageId).Status, Is.EqualTo(SalvageStatus.Carried));
+        }
+
+        [UnityTest]
+        public IEnumerator BoatRackHandsOutOnlyTheBalloonTheTeamOwns()
+        {
+            yield return Load();
+            LiftBalloonRack rack = InScene<LiftBalloonRack>().Single();
+            yield return AtTerminal(rack.GetComponent<Collider>());
+            interactor.Interact();
+            yield return null;
+            Assert.That(carrier.BalloonCapacityKg, Is.EqualTo(150f));
+
+            yield return Collect("salvage.gold_coin.01");
+            yield return Collect("salvage.gold_coin.02");
+            yield return Collect("salvage.gold_coin.03");
+            yield return AtTerminal(Terminal(BoatTerminalKind.Sales));
+            Terminal(BoatTerminalKind.Sales).SellAll(inventory);
+            yield return AtTerminal(Terminal(BoatTerminalKind.Shop));
+            Assert.That(Terminal(BoatTerminalKind.Shop).Buy(inventory,
+                inventory.Content.FindUpgrade(UpgradeStat.BalloonCapacity)), Is.EqualTo(EconomyResult.Success));
+            Assert.That(carrier.OwnedBalloonKg, Is.EqualTo(500f));
+            yield return AtTerminal(rack.GetComponent<Collider>());
+            interactor.Interact();
+            yield return null;
+            Assert.That(carrier.BalloonCapacityKg, Is.EqualTo(500f));
+        }
+
+        [UnityTest]
+        public IEnumerator FinsOxygenAndBagUpgradesChangeTheDiver()
+        {
+            yield return Load();
+            var swim = player.GetComponent<PlayerSwimController>();
+            PlayerVitals vitals = player.GetComponent<PlayerVitals>();
+            World.Economy.Restore(new EconomySaveData
+            {
+                balance = 750, cargo = Array.Empty<CargoSaveData>(), upgrades = Array.Empty<UpgradeLevelSaveData>(),
+                spawnPoints = Array.Empty<SpawnPointSaveData>()
+            });
+            yield return AtTerminal(Terminal(BoatTerminalKind.Shop));
+            foreach (UpgradeStat stat in new[] { UpgradeStat.SwimSpeed, UpgradeStat.OxygenCapacity, UpgradeStat.BagCapacity })
+                Assert.That(Terminal(BoatTerminalKind.Shop).Buy(inventory, inventory.Content.FindUpgrade(stat)),
+                    Is.EqualTo(EconomyResult.Success), stat.ToString());
+            Assert.That(World.Economy.Balance, Is.Zero);
+            Assert.That(swim.UpgradeSpeedMultiplier, Is.EqualTo(1.25f));
+            Assert.That(vitals.Vitals.OxygenCapacity, Is.EqualTo(160f));
+            Assert.That(inventory.State.Bag.Capacity, Is.EqualTo(24));
+        }
+
+        [UnityTest]
+        public IEnumerator BalanceCargoAndUpgradesSurviveSaveAndReload()
+        {
+            yield return Load();
+            yield return Collect("salvage.gold_coin.01");
+            yield return Collect("salvage.gold_coin.02");
+            yield return AtTerminal(Terminal(BoatTerminalKind.Sales));
+            Terminal(BoatTerminalKind.Sales).SellAll(inventory);
+            yield return AtTerminal(Terminal(BoatTerminalKind.Shop));
+            Terminal(BoatTerminalKind.Shop).Buy(inventory, inventory.Content.FindUpgrade(UpgradeStat.BagCapacity));
+            SalvageObject chest = Item("salvage.treasure_chest.01");
+            yield return DeliverByHand(chest);
+            Assert.That(World.Economy.Balance, Is.EqualTo(100));
+            InScene<SaveManager>().Single().SaveOnExit();
+
+            yield return Load();
+            Assert.That(InScene<SaveManager>().Single().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(World.Economy.Balance, Is.EqualTo(100));
+            Assert.That(World.Economy.Cargo.Single().Id, Is.EqualTo(chest.SalvageId), "Unsold cargo is kept.");
+            Assert.That(World.Economy.Level("upgrade.bag"), Is.EqualTo(2));
+            Assert.That(inventory.State.Bag.Capacity, Is.EqualTo(24));
+            Assert.That(Item(chest.SalvageId).gameObject.activeSelf, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator OlderSaveWithoutEconomyLoadsAndKeepsDeliveriesAsUnsoldCargo()
+        {
+            yield return Load();
+            SalvageObject chest = Item("salvage.treasure_chest.01");
+            yield return DeliverByHand(chest);
+            InScene<SaveManager>().Single().SaveOnExit();
+            string path = Path.Combine(saveRoot, "world.prototype_coral_gardens", "world.json");
+            File.WriteAllText(path, WithoutMember(File.ReadAllText(path), "economy"));
+            File.Delete(path + ".bak");
+
+            yield return Load();
+            Assert.That(InScene<SaveManager>().Single().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(World.Economy.Balance, Is.Zero);
+            Assert.That(World.Economy.Cargo.Select(entry => entry.Id), Is.EqualTo(new[] { chest.SalvageId }));
+        }
+
+        [UnityTest]
+        public IEnumerator SpawnPointRenewsOnlyAfterRecoveryOutOfSightAndReloadCannotDuplicate()
+        {
+            yield return Load();
+            SalvageSpawnPoint point = InScene<SalvageSpawnPoint>().First(spawn => spawn.Definition.methods == SalvageTransport.Inventory);
+            SalvageObject first = point.Current;
+            string itemId = first.Definition.inventoryItemId;
+            yield return Face(first);
+            interactor.Interact();
+            yield return null;
+            yield return null;
+            Assert.That(point.Active, Is.False);
+            Assert.That(point.RemainingSeconds, Is.GreaterThan(60f));
+            int carried = inventory.State.Bag.Count(itemId);
+
+            InScene<SaveManager>().Single().SaveOnExit();
+            yield return Load();
+            point = InScene<SalvageSpawnPoint>().Single(spawn => spawn.PointId == point.PointId);
+            Assert.That(point.Active, Is.False, "Reloading does not restock the point.");
+            Assert.That(point.RemainingSeconds, Is.GreaterThan(60f), "Reloading does not reset the timer early.");
+            Assert.That(point.Current, Is.Null);
+            Assert.That(inventory.State.Bag.Count(itemId), Is.EqualTo(carried));
+
+            point.ExpireTimer();
+            Teleport(point.transform.position + Vector3.up * 3f);
+            yield return null;
+            yield return null;
+            Assert.That(point.Active, Is.False, "Loot never pops in next to a diver.");
+
+            Teleport(point.transform.position + Vector3.right * 60f);
+            yield return null;
+            yield return null;
+            Assert.That(point.Active, Is.True);
+            Assert.That(point.Generation, Is.EqualTo(2));
+            Assert.That(point.Current.SalvageId, Is.Not.EqualTo(first.SalvageId));
+            Assert.That(InScene<SalvageObject>().Count(item => item.Spawned && item.transform.IsChildOf(point.transform) &&
+                item.gameObject.activeSelf), Is.EqualTo(1), "One item per point.");
+        }
+
+        private IEnumerator Collect(string id)
+        {
+            yield return Face(Item(id));
+            interactor.Interact();
+            yield return null;
+            Assert.That(World.Authority.Get(id).Status, Is.EqualTo(SalvageStatus.Collected), id);
+        }
+
+        private IEnumerator DeliverByHand(SalvageObject load)
+        {
+            yield return Face(load);
+            interactor.Interact();
+            yield return null;
+            Assert.That(World.Authority.Get(load.SalvageId).Status, Is.EqualTo(SalvageStatus.Carried));
+            Teleport(SalvageZoneCenter() + new Vector3(-1.8f, 0f, 0f));
+            for (int frame = 0; frame < 150 && World.Authority.Get(load.SalvageId).Status != SalvageStatus.Delivered; frame++)
+                yield return null;
+            Assert.That(World.Authority.Get(load.SalvageId).Status, Is.EqualTo(SalvageStatus.Delivered));
+        }
+
+        private BoatTerminal Terminal(BoatTerminalKind kind) => InScene<BoatTerminal>().Single(terminal => terminal.Kind == kind);
+
+        private IEnumerator AtTerminal(Component target) => AtTerminal(target.GetComponent<Collider>());
+
+        // Aims the diver at a boat station from 1.5 m away.
+        private IEnumerator AtTerminal(Collider target)
+        {
+            Vector3 center = target.bounds.center;
+            Vector3 eye = view.transform.position - player.transform.position;
+            Teleport(center + new Vector3(0f, 0f, -1.5f) - eye);
+            look.SetView(0f, 0f);
+            yield return null;
+            yield return null;
+        }
+
+        // Removes one top-level JSON member, as written by JsonUtility, to fake an older save.
+        private static string WithoutMember(string json, string name)
+        {
+            int start = json.IndexOf($",\"{name}\":", StringComparison.Ordinal);
+            Assert.That(start, Is.GreaterThan(0));
+            int index = json.IndexOf('{', start);
+            int depth = 0;
+            do
+            {
+                if (json[index] == '{')
+                    depth++;
+                else if (json[index] == '}')
+                    depth--;
+                index++;
+            } while (depth > 0);
+            return json.Remove(start, index - start);
         }
 
         [UnityTest]

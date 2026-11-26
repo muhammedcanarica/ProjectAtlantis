@@ -13,6 +13,8 @@ namespace Atlantis.Player.Editor
     {
         private const string DataFolder = "Assets/Atlantis/Content/Data";
         private const string SalvageFolder = DataFolder + "/Salvage";
+        private const string UpgradeFolder = DataFolder + "/Upgrades";
+        private const float RespawnSeconds = 120f;
         internal const string CoinItemId = "item.gold_coin";
         internal static readonly Vector3 BoatPosition = new(-30f, 0.25f, -76f);
 
@@ -33,7 +35,19 @@ namespace Atlantis.Player.Editor
             ("salvage.ancient_statue.01", "AncientStatue", new Vector2(0f, -80f)),
         };
 
-        internal static void Build(Transform parent, Terrain terrain, GameContent content, Shader lit)
+        // Renewable ordinary loot (never story items) so income never runs dry once the fixed loot is gone.
+        private static readonly (string id, string file, Vector2 xz)[] SpawnPoints =
+        {
+            ("spawn.gold_coin.01", "GoldCoin", new Vector2(-48f, -70f)),
+            ("spawn.gold_coin.02", "GoldCoin", new Vector2(-20f, -60f)),
+            ("spawn.scrap_metal.01", "ScrapMetal", new Vector2(-40f, -90f)),
+            ("spawn.scrap_metal.02", "ScrapMetal", new Vector2(-56f, -66f)),
+            ("spawn.treasure_chest.01", "TreasureChest", new Vector2(-22f, -90f)),
+            ("spawn.treasure_chest.02", "TreasureChest", new Vector2(-44f, -56f)),
+            ("spawn.heavy_metal.01", "HeavyMetal", new Vector2(-52f, -88f)),
+        };
+
+        internal static void Build(Transform parent, Terrain terrain, GameContent content, Shader lit, Material refillMarker)
         {
             EnsureFolder();
             EnsureCoinItem(content);
@@ -71,11 +85,79 @@ namespace Atlantis.Player.Editor
 
             foreach ((string id, string file, Vector2 xz) in Placements)
                 Place(area, terrain, definitions[file], materials[file], file, id, xz);
+            foreach ((string id, string file, Vector2 xz) in SpawnPoints)
+                SpawnPoint(area, terrain, definitions[file], materials[file], file, id, xz);
 
-            Material rackMaterial = CoralGardensGeometry.RockMaterial("SalvageBalloon", lit, new Color(0.95f, 0.62f, 0.12f));
-            Rack(area, terrain, "Küçük kaldırma balonu", 150f, new Vector2(-33f, -66f), rackMaterial, 0.7f);
-            Rack(area, terrain, "Büyük kaldırma balonu", 500f, new Vector2(-31f, -68f), rackMaterial, 1f);
-            Boat(area, CoralGardensGeometry.RockMaterial("SalvageBoat", lit, new Color(0.82f, 0.84f, 0.86f)));
+            EnsureContentLists(content, definitions.Values, Upgrades());
+            Boat(area, CoralGardensGeometry.RockMaterial("SalvageBoat", lit, new Color(0.82f, 0.84f, 0.86f)),
+                CoralGardensGeometry.RockMaterial("SalvageBalloon", lit, new Color(0.95f, 0.62f, 0.12f)),
+                CoralGardensGeometry.RockMaterial("SalvageTerminal", lit, new Color(0.2f, 0.55f, 0.75f)), refillMarker);
+        }
+
+        private static EquipmentUpgradeDefinition[] Upgrades()
+        {
+            if (!AssetDatabase.IsValidFolder(UpgradeFolder))
+                AssetDatabase.CreateFolder(DataFolder, "Upgrades");
+
+            // Level 1 is the starting gear; bag and oxygen level 1 match the existing starting values (12, 120 s).
+            return new[]
+            {
+                Upgrade("Carry", "upgrade.carry", "Taşıma ekipmanı", "Tek başına taşıyabileceğin yük.",
+                    UpgradeStat.CarryCapacity, ("Taşıma ekipmanı I", 0, 50f), ("Taşıma ekipmanı II", 200, 100f),
+                    ("Taşıma ekipmanı III", 750, 200f)),
+                Upgrade("Balloon", "upgrade.balloon", "Kaldırma balonu", "Teknedeki raftan alınan balonun kapasitesi.",
+                    UpgradeStat.BalloonCapacity, ("Kaldırma balonu I", 0, 150f), ("Kaldırma balonu II", 350, 500f),
+                    ("Kaldırma balonu III", 1250, 1000f)),
+                Upgrade("Fins", "upgrade.fins", "Palet", "Daha hızlı yüzme.", UpgradeStat.SwimSpeed,
+                    ("Palet I", 0, 1f), ("Palet II", 250, 1.25f)),
+                Upgrade("Oxygen", "upgrade.oxygen", "Oksijen tüpü", "Daha uzun dalış.", UpgradeStat.OxygenCapacity,
+                    ("Oksijen tüpü I", 0, 120f), ("Oksijen tüpü II", 300, 160f)),
+                Upgrade("Bag", "upgrade.bag", "Envanter", "Çantada daha fazla yuva.", UpgradeStat.BagCapacity,
+                    ("Envanter I", 0, 12f), ("Envanter II", 200, 24f)),
+            };
+        }
+
+        // Created once; prices and values tuned in the Inspector survive rebuilds.
+        private static EquipmentUpgradeDefinition Upgrade(string file, string id, string name, string description,
+            UpgradeStat stat, params (string name, int price, float value)[] levels)
+        {
+            string path = $"{UpgradeFolder}/Upgrade_{file}.asset";
+            var existing = AssetDatabase.LoadAssetAtPath<EquipmentUpgradeDefinition>(path);
+            if (existing != null)
+                return existing;
+
+            var upgrade = ScriptableObject.CreateInstance<EquipmentUpgradeDefinition>();
+            upgrade.id = id;
+            upgrade.displayName = name;
+            upgrade.description = description;
+            upgrade.stat = stat;
+            upgrade.levels = Array.ConvertAll(levels, level => new UpgradeLevel
+            {
+                name = level.name, price = level.price, value = level.value
+            });
+            AssetDatabase.CreateAsset(upgrade, path);
+            return upgrade;
+        }
+
+        private static void EnsureContentLists(GameContent content, IEnumerable<SalvageDefinition> salvage,
+            EquipmentUpgradeDefinition[] upgrades)
+        {
+            var allSalvage = new List<SalvageDefinition>(content.salvage ?? Array.Empty<SalvageDefinition>());
+            foreach (SalvageDefinition definition in salvage)
+                if (!allSalvage.Contains(definition))
+                    allSalvage.Add(definition);
+            var allUpgrades = new List<EquipmentUpgradeDefinition>(content.upgrades ?? Array.Empty<EquipmentUpgradeDefinition>());
+            foreach (EquipmentUpgradeDefinition upgrade in upgrades)
+                if (!allUpgrades.Contains(upgrade))
+                    allUpgrades.Add(upgrade);
+            if (content.salvage != null && content.upgrades != null &&
+                allSalvage.Count == content.salvage.Length && allUpgrades.Count == content.upgrades.Length)
+                return;
+
+            content.salvage = allSalvage.ToArray();
+            content.upgrades = allUpgrades.ToArray();
+            EditorUtility.SetDirty(content);
+            AssetDatabase.SaveAssets();
         }
 
         private static void EnsureFolder()
@@ -131,6 +213,13 @@ namespace Atlantis.Player.Editor
         private static void Place(Transform area, Terrain terrain, SalvageDefinition definition, Material material,
             string kind, string id, Vector2 xz)
         {
+            GameObject item = Visual(area, terrain, material, kind, xz);
+            item.name = $"{definition.displayName} ({id})";
+            item.AddComponent<SalvageObject>().Configure(definition, id, 0f);
+        }
+
+        private static GameObject Visual(Transform parent, Terrain terrain, Material material, string kind, Vector2 xz)
+        {
             (PrimitiveType shape, Vector3 scale) = kind switch
             {
                 "GoldCoin" => (PrimitiveType.Cylinder, new Vector3(0.35f, 0.04f, 0.35f)),
@@ -141,8 +230,7 @@ namespace Atlantis.Player.Editor
             };
 
             GameObject item = GameObject.CreatePrimitive(shape);
-            item.name = $"{definition.displayName} ({id})";
-            item.transform.SetParent(area, false);
+            item.transform.SetParent(parent, false);
             item.transform.localScale = scale;
             float ground = Ground(terrain, xz);
             float halfHeight = shape == PrimitiveType.Capsule || shape == PrimitiveType.Cylinder ? scale.y : scale.y * 0.5f;
@@ -155,22 +243,24 @@ namespace Atlantis.Player.Editor
                 box.size = new Vector3(1f, 2f, 1f);
             }
             item.GetComponent<Renderer>().sharedMaterial = material;
-            item.AddComponent<SalvageObject>().Configure(definition, id, 0f);
+            return item;
         }
 
-        private static void Rack(Transform area, Terrain terrain, string label, float capacity, Vector2 xz, Material material,
-            float size)
+        private static void SpawnPoint(Transform area, Terrain terrain, SalvageDefinition definition, Material material,
+            string kind, string id, Vector2 xz)
         {
-            GameObject rack = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            rack.name = label;
-            rack.transform.SetParent(area, false);
-            rack.transform.localScale = Vector3.one * size;
-            rack.transform.position = new Vector3(xz.x, Ground(terrain, xz) + size * 0.5f + 0.4f, xz.y);
-            rack.GetComponent<Renderer>().sharedMaterial = material;
-            rack.AddComponent<LiftBalloonRack>().Configure(label, capacity);
+            var point = new GameObject($"Salvage Spawn ({id})");
+            point.transform.SetParent(area, false);
+            GameObject template = Visual(point.transform, terrain, material, kind, xz);
+            template.name = "Template";
+            Vector3 position = template.transform.position;
+            point.transform.position = position;
+            template.transform.position = position;
+            template.SetActive(false);
+            point.AddComponent<SalvageSpawnPoint>().Configure(id, definition, template, RespawnSeconds, 0f);
         }
 
-        private static void Boat(Transform area, Material material)
+        private static void Boat(Transform area, Material material, Material balloon, Material terminal, Material refillMarker)
         {
             GameObject hull = GameObject.CreatePrimitive(PrimitiveType.Cube);
             hull.name = "Salvage Boat (teslimat)";
@@ -188,6 +278,27 @@ namespace Atlantis.Player.Editor
             box.size = new Vector3(10f, 6f, 12f);
             box.isTrigger = true;
             zone.AddComponent<SalvageDeliveryZone>();
+
+            // Operation centre just under the hull: oxygen refill and safe checkpoint, cargo sales, shop, balloons.
+            TestTraversalSceneBuilder.BuildRefillStation("Boat Refill", BoatPosition + new Vector3(0f, -2.6f, 0f),
+                refillMarker, area);
+            Station(area, "Satış terminali", PrimitiveType.Cube, BoatPosition + new Vector3(2.1f, -1.8f, 1.6f), terminal)
+                .AddComponent<BoatTerminal>().Configure(BoatTerminalKind.Sales);
+            Station(area, "Ekipman mağazası", PrimitiveType.Cube, BoatPosition + new Vector3(2.1f, -1.8f, -1.6f), terminal)
+                .AddComponent<BoatTerminal>().Configure(BoatTerminalKind.Shop);
+            Station(area, "Kaldırma balonu rafı", PrimitiveType.Sphere, BoatPosition + new Vector3(-2.1f, -1.8f, 0f), balloon)
+                .AddComponent<LiftBalloonRack>().Configure("Kaldırma balonu", 0f);
+        }
+
+        private static GameObject Station(Transform area, string name, PrimitiveType shape, Vector3 position, Material material)
+        {
+            GameObject station = GameObject.CreatePrimitive(shape);
+            station.name = name;
+            station.transform.SetParent(area, false);
+            station.transform.position = position;
+            station.transform.localScale = Vector3.one * 0.8f;
+            station.GetComponent<Renderer>().sharedMaterial = material;
+            return station;
         }
 
         internal static float Ground(Terrain terrain, Vector2 xz) =>

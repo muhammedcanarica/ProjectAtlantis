@@ -1,0 +1,27 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e6c5bb1c69aa15248976727ac0adef1b, type: 3}
+  m_Name: Upgrade_Oxygen
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.EquipmentUpgradeDefinition
+  id: upgrade.oxygen
+  displayName: "Oksijen t\xFCp\xFC"
+  description: "Daha uzun dal\u0131\u015F."
+  stat: 3
+  levels:
+  - name: "Oksijen t\xFCp\xFC I"
+    price: 0
+    value: 120
+  - name: "Oksijen t\xFCp\xFC II"
+    price: 300
+    value: 160
+  requiredUpgradeId: 
+  requiredLevel: 0

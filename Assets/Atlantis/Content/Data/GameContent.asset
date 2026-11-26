@@ -52,3 +52,15 @@ MonoBehaviour:
     title: "K\xF6pek bal\u0131\u011F\u0131"
     text: "Ba\u011F kurdu\u011Fun k\xF6pek bal\u0131\u011F\u0131 temel sonar tak\u0131ld\u0131\u011F\u0131nda
       yak\u0131ndaki sinyalleri tespit edebilir."
+  salvage:
+  - {fileID: 11400000, guid: 7e42ab8f745a484439b7c611f1cfef29, type: 2}
+  - {fileID: 11400000, guid: 7e2621a3205841442bcbd3be7faab6aa, type: 2}
+  - {fileID: 11400000, guid: 797a67a242c808e46aeb31390562f41b, type: 2}
+  - {fileID: 11400000, guid: 1e85bda625ad09b4b8a6e9cc11080292, type: 2}
+  - {fileID: 11400000, guid: e5de1e268afef0d41a576edc89cfc122, type: 2}
+  upgrades:
+  - {fileID: 11400000, guid: 8280b0be466a19946ac33492b8fd533e, type: 2}
+  - {fileID: 11400000, guid: ca95ab12a45566a4d92d35d8148201f4, type: 2}
+  - {fileID: 11400000, guid: 3e463ed7807f8be4aba98fec2da3d594, type: 2}
+  - {fileID: 11400000, guid: c2b780ad20730a545a6197339532364d, type: 2}
+  - {fileID: 11400000, guid: 4638fcd2befcc0d43b15cc117c8f3929, type: 2}
