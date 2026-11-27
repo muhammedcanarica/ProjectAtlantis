@@ -17,6 +17,7 @@ namespace Atlantis.Player.Editor
     {
         private const string ScenePath = "Assets/Atlantis/Scenes/Test_Traversal.unity";
         private const string PrefabPath = "Assets/Atlantis/Player/Player.prefab";
+        public const string WorldId = "world.test_traversal";
         private const string InputPath = "Assets/Atlantis/Player/Input/AtlantisControls.inputactions";
         private const string ContentPath = "Assets/Atlantis/Content";
         private const string MaterialFolder = ContentPath + "/Placeholder";
@@ -120,7 +121,10 @@ namespace Atlantis.Player.Editor
             BuildInventoryObjects(content, shader, obstacle, markerA);
             BuildCrystalCave(lagoon, content, shader, obstacle);
             SpawnPlayer(prefab, scene, camp.RespawnPoint);
-            new GameObject("Save Manager").AddComponent<SaveManager>();
+            // Own save world: opened without an isolated root it must never read or quarantine Coral Gardens' save.
+            var saveManager = new SerializedObject(new GameObject("Save Manager").AddComponent<SaveManager>());
+            saveManager.FindProperty("worldId").stringValue = WorldId;
+            saveManager.ApplyModifiedPropertiesWithoutUndo();
             ConfigureLighting();
 
             if (!EditorSceneManager.SaveScene(scene))

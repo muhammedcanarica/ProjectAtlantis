@@ -98,6 +98,7 @@ namespace Atlantis.Core
                 PreserveCorrupt(MainPath);
             if (backup == FileState.Corrupt)
                 PreserveCorrupt(BackupPath);
+            PreserveOlderSchema(main == FileState.Valid ? MainPath : backup == FileState.Valid ? BackupPath : null);
 
             if (main == FileState.Valid)
                 File.Replace(temporary, MainPath, BackupPath);
@@ -144,6 +145,29 @@ namespace Atlantis.Core
             save = parsed;
             return FileState.Valid;
         }
+
+        // The first write in a newer schema keeps an untouched copy of the older file (e.g. world.v2.json); the
+        // .bak rotation alone would overwrite it after two saves.
+        private void PreserveOlderSchema(string path)
+        {
+            if (path == null)
+                return;
+            int schema;
+            try
+            {
+                schema = parse(File.ReadAllText(path, Encoding.UTF8))?.schemaVersion ?? SaveData.CurrentSchema;
+            }
+            catch (Exception error) when (error is IOException || error is ArgumentException ||
+                error is FormatException || error is InvalidDataException)
+            {
+                return;
+            }
+            string copy = Path.Combine(directory, OlderSchemaFile(schema));
+            if (schema < SaveData.CurrentSchema && !File.Exists(copy))
+                File.Copy(path, copy);
+        }
+
+        public static string OlderSchemaFile(int schema) => $"world.v{schema}.json";
 
         private static void PreserveCorrupt(string path) =>
             File.Move(path, path + $".corrupt-{DateTime.UtcNow:yyyyMMddTHHmmssfffffffZ}-{Guid.NewGuid():N}");

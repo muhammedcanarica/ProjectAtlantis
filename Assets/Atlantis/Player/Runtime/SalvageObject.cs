@@ -96,6 +96,9 @@ namespace Atlantis.Player
 
         private void OnDestroy() => SalvageWorld.Find()?.Unregister(this);
 
+        // The ground below changed (excavation); the resting height is searched again on the next frame.
+        public void ResetGroundRest() => settleY = null;
+
         public void Configure(SalvageDefinition salvage, string id, float surfaceY)
         {
             definition = salvage;

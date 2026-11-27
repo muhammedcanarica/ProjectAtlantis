@@ -37,8 +37,14 @@ namespace Atlantis.Player
         public bool CanPlaceRecoveryBag(Vector3 point, float radius) =>
             Contains(point, radius) && HasTerrainClearance(point, radius);
 
-        public bool HasTerrainClearance(Vector3 point, float clearance) =>
-            terrain == null || point.y - clearance > terrain.transform.position.y + terrain.SampleHeight(point);
+        public bool HasTerrainClearance(Vector3 point, float clearance)
+        {
+            // Inside an excavation region the dug surface is the ground, not the terrain under it.
+            ExcavationSite site = ExcavationSite.Find();
+            if (site != null && site.TryGroundHeight(point, out float ground))
+                return point.y - clearance > ground;
+            return terrain == null || point.y - clearance > terrain.transform.position.y + terrain.SampleHeight(point);
+        }
 
         private void Update()
         {

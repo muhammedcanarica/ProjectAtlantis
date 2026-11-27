@@ -168,12 +168,53 @@ namespace Atlantis.Tests.EditMode
         {
             Store().Write(Snapshot());
             string path = Path.Combine(directory, filename);
-            const string future = "{\"schemaVersion\":3,\"newSchemaField\":[1,2]}";
+            string future = $"{{\"schemaVersion\":{SaveData.CurrentSchema + 1},\"newSchemaField\":[1,2]}}";
             File.WriteAllText(path, future);
             SaveFileStore restarted = Store();
             Assert.That(restarted.Load(out _), Is.EqualTo(SaveLoadResult.NewerVersion));
             Assert.Throws<InvalidOperationException>(() => restarted.Write(Snapshot()));
             Assert.That(File.ReadAllText(path), Is.EqualTo(future));
+        }
+
+        [Test]
+        public void VersionTwoSaveMigratesThroughTheRealReaderAndKeepsAnUntouchedCopy()
+        {
+            string legacy = JsonUtility.ToJson(Snapshot())
+                .Replace($"\"schemaVersion\":{SaveData.CurrentSchema}", "\"schemaVersion\":2");
+            legacy = System.Text.RegularExpressions.Regex.Replace(legacy, ",\"excavation\":\\{.*?\"exposed\":\\[[^\\]]*\\]\\}", "");
+            Assert.That(legacy, Does.Not.Contain("\"excavation\""));
+            Directory.CreateDirectory(directory);
+            string main = Path.Combine(directory, SaveFileStore.MainFile);
+            File.WriteAllText(main, legacy);
+
+            SaveFileStore store = Store();
+            Assert.That(store.Load(out SaveData loaded), Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(loaded.schemaVersion, Is.EqualTo(SaveData.CurrentSchema));
+            Assert.That(loaded.excavation, Is.Null);
+            store.Write(loaded);
+            store.Write(loaded);
+            store.Write(loaded);
+
+            string copy = Path.Combine(directory, SaveFileStore.OlderSchemaFile(2));
+            Assert.That(File.ReadAllText(copy), Is.EqualTo(legacy), "the v2 file is kept byte for byte");
+            Assert.That(SaveData.ParseJson(File.ReadAllText(main)).schemaVersion, Is.EqualTo(SaveData.CurrentSchema));
+            Assert.That(SaveData.ParseJson(File.ReadAllText(Path.Combine(directory, SaveFileStore.BackupFile))).schemaVersion,
+                Is.EqualTo(SaveData.CurrentSchema));
+        }
+
+        [Test]
+        public void VersionTwoBackupIsKeptWhenOnlyTheBackupIsReadable()
+        {
+            string legacy = JsonUtility.ToJson(Snapshot())
+                .Replace($"\"schemaVersion\":{SaveData.CurrentSchema}", "\"schemaVersion\":2");
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, SaveFileStore.MainFile), "{\"schemaVersion\":");
+            File.WriteAllText(Path.Combine(directory, SaveFileStore.BackupFile), legacy);
+
+            SaveFileStore store = Store();
+            Assert.That(store.Load(out SaveData loaded), Is.EqualTo(SaveLoadResult.LoadedBackup));
+            store.Write(loaded);
+            Assert.That(File.ReadAllText(Path.Combine(directory, SaveFileStore.OlderSchemaFile(2))), Is.EqualTo(legacy));
         }
 
         private SaveFileStore Store()
@@ -332,11 +373,11 @@ namespace Atlantis.Tests.EditMode
         public void TutorialMigratesFromVersionOneAndRoundTrips()
         {
             // Unity's field order is stable, but the tutorial field need not be the last field in the JSON.
-            string legacyJson = JsonUtility.ToJson(Snapshot()).Replace("\"schemaVersion\":2", "\"schemaVersion\":1");
+            string legacyJson = JsonUtility.ToJson(Snapshot()).Replace($"\"schemaVersion\":{SaveData.CurrentSchema}", "\"schemaVersion\":1");
             legacyJson = System.Text.RegularExpressions.Regex.Replace(legacyJson, ",\"tutorial\":\\{[^{}]*\\}", "");
             Assert.That(legacyJson, Does.Not.Contain("\"tutorial\""));
             SaveData migrated = SaveData.Migrate(SaveData.ParseJson(legacyJson));
-            Assert.That(migrated.schemaVersion, Is.EqualTo(2));
+            Assert.That(migrated.schemaVersion, Is.EqualTo(SaveData.CurrentSchema));
             Assert.That(migrated.tutorial.completed, Is.Empty);
             Assert.That(Validator().Validate(migrated), Is.Empty);
             var tutorial = new TutorialState();

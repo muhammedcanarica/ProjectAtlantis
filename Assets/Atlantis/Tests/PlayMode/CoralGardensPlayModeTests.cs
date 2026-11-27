@@ -549,7 +549,14 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(InScene<RecoveryBag>().Single().transform.position, Is.EqualTo(oldBagPosition));
             exploration.Tutorial.RecoverBag = true;
             Saves.SaveOnExit();
-            Assert.That(File.Exists(Path.Combine(saveRoot, WorldId, SaveFileStore.MainFile)), Is.True);
+            // Test_Traversal now has its own save world (D01). Saves from before shared Coral Gardens' id, so the
+            // old-save path is reproduced by placing the traversal save where Coral Gardens reads it.
+            string traversalSave = Path.Combine(saveRoot, "world.test_traversal", SaveFileStore.MainFile);
+            Assert.That(File.Exists(traversalSave), Is.True);
+            Directory.CreateDirectory(Path.Combine(saveRoot, WorldId));
+            Assert.That(File.ReadAllText(traversalSave), Does.Contain("\"worldId\":\"world.test_traversal\""));
+            File.WriteAllText(Path.Combine(saveRoot, WorldId, SaveFileStore.MainFile),
+                File.ReadAllText(traversalSave).Replace("\"worldId\":\"world.test_traversal\"", $"\"worldId\":\"{WorldId}\""));
 
             yield return Load(Prototype);
             Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));

@@ -27,6 +27,8 @@ namespace Atlantis.Core
         public ISet<string> PointsOfInterest { get; set; }
         public ISet<string> Clues { get; set; }
         public ISet<string> Digs { get; set; }
+        // Null when the scene has no excavation region; the block is then carried over unchanged.
+        public Func<ExcavationSaveData, bool> IsExcavationValid { get; set; }
 
         public IReadOnlyList<string> Validate(SaveData save)
         {
@@ -85,6 +87,9 @@ namespace Atlantis.Core
 
             if (!ValidEconomy(save.economy))
                 errors.Add("Invalid economy");
+
+            if (IsExcavationValid != null && !IsExcavationValid(save.excavation))
+                errors.Add("Invalid excavation");
 
             if (!ValidExpedition(save.expedition) || !ValidPositions(save.salvagePositions) ||
                 (save.goals != null && !ValidIds(save.goals, new HashSet<string>(OperationGoals.Steps))))

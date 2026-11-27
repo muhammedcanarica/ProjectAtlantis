@@ -24,7 +24,7 @@ namespace Atlantis.Tests.PlayMode
     {
         private const string ScenePath = "Assets/Atlantis/Scenes/Test_Traversal.unity";
         private const string CleanupSceneName = "Save test cleanup";
-        private const string WorldId = "world.prototype_coral_gardens";
+        private const string WorldId = "world.test_traversal";
         private const string ScrapId = "item.scrap";
         private const string SaddleId = "item.saddle";
         private const string TabletId = "finding.first_tablet";
@@ -207,6 +207,29 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator VersionTwoSaveLoadsThroughSaveManagerAndKeepsTheOldFile()
+        {
+            yield return LoadTraversal();
+            yield return ArriveAt(Find<RefillZone>().Single(zone => zone.name == "Lagoon Refill Station"));
+            inventory.State.Bag.TryAdd(ScrapId, 3);
+            yield return ManualSave();
+
+            string legacyJson = JsonUtility.ToJson(ReadMain())
+                .Replace($"\"schemaVersion\":{SaveData.CurrentSchema}", "\"schemaVersion\":2");
+            legacyJson = Regex.Replace(legacyJson, ",\"excavation\":\\{.*?\"exposed\":\\[[^\\]]*\\]\\}", "");
+            Assert.That(legacyJson, Does.Not.Contain("\"excavation\""));
+            File.WriteAllText(MainPath(), legacyJson);
+
+            yield return LoadTraversal();
+            Assert.That(manager.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(inventory.State.Bag.Count(ScrapId), Is.EqualTo(3));
+            yield return ManualSave();
+            Assert.That(ReadMain().schemaVersion, Is.EqualTo(SaveData.CurrentSchema));
+            string copy = Path.Combine(Path.GetDirectoryName(MainPath()), SaveFileStore.OlderSchemaFile(2));
+            Assert.That(File.ReadAllText(copy), Is.EqualTo(legacyJson));
+        }
+
+        [UnityTest]
         public IEnumerator ProgressedVersionOneSaveMigratesAndReloadsThroughSaveManager()
         {
             yield return LoadTraversal();
@@ -246,7 +269,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(exploration.Tutorial.HasCompleted("command"), Is.False);
             yield return ManualSave();
             SaveData persisted = ReadMain();
-            Assert.That(persisted.schemaVersion, Is.EqualTo(2));
+            Assert.That(persisted.schemaVersion, Is.EqualTo(SaveData.CurrentSchema));
             string[] expectedSteps = persisted.tutorial.completed;
             persisted.tutorial.completed = expectedSteps.Where(step => step != "tablet").ToArray();
             File.WriteAllText(MainPath(), JsonUtility.ToJson(persisted));
@@ -563,7 +586,14 @@ namespace Atlantis.Tests.PlayMode
             }
             tablet.SetActive(true);
             Physics.SyncTransforms();
-            new GameObject("Recovery test save manager").AddComponent<SaveManager>();
+            var saveObject = new GameObject("Recovery test save manager");
+            saveObject.SetActive(false);
+            using (var serialized = new SerializedObject(saveObject.AddComponent<SaveManager>()))
+            {
+                serialized.FindProperty("worldId").stringValue = WorldId;
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+            saveObject.SetActive(true);
             yield return null;
             yield return null;
             BindLoadedScene();

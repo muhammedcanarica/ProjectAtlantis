@@ -43,6 +43,8 @@ namespace Atlantis.Persistence
         private SharkCreature[] sharks;
         private PlanPickup[] pickups;
         private SaveFileStore store;
+        // A scene without an excavation region writes back the block it loaded, so no dug ground is lost.
+        private ExcavationSaveData carriedExcavation;
         private bool pending;
         private bool reportSuccess;
         private int attemptedFrame = -1;
@@ -279,9 +281,17 @@ namespace Atlantis.Persistence
                 SaveValidator validator = MakeValidator();
                 store = new SaveFileStore(worldDirectory, save => JsonUtility.ToJson(save),
                     SaveData.ParseJson, save => validator.Validate(save).Count == 0);
+                var loadWatch = System.Diagnostics.Stopwatch.StartNew();
                 LoadResult = store.Load(out SaveData data);
                 if (data != null)
                     Restore(data);
+                // Measurement runs only: load time and save size for the performance report.
+                if (Array.IndexOf(args, FpsProbeArgument) >= 0)
+                {
+                    string mainFile = Path.Combine(worldDirectory, SaveFileStore.MainFile);
+                    Debug.Log($"[SaveManager] {LoadResult} in {loadWatch.Elapsed.TotalMilliseconds:0.0} ms, " +
+                        $"main {(File.Exists(mainFile) ? new FileInfo(mainFile).Length : 0)} bytes");
+                }
 
                 switch (LoadResult)
                 {
@@ -456,6 +466,7 @@ namespace Atlantis.Persistence
                 PointsOfInterest = Ids(InScene<PointOfInterest>().Select(point => point.Id)),
                 Clues = Ids(InScene<PointOfInterest>().Where(point => point.Clue != null).Select(point => point.Clue.id)),
                 Digs = Ids(InScene<BuriedSalvage>().Select(buried => buried.BuriedId)),
+                IsExcavationValid = ExcavationSite.Find() is ExcavationSite site ? site.IsValidSave : null,
                 IsPlayerProgressionValid = (save, player) =>
                 {
                     int capacity = startingBagCapacity;
@@ -509,6 +520,7 @@ namespace Atlantis.Persistence
                 expedition = SalvageWorld.Find()?.Expedition.ToSaveData(),
                 salvagePositions = SalvageWorld.Find()?.CapturePositions() ?? Array.Empty<SalvagePositionSaveData>(),
                 goals = SalvageWorld.Find()?.Goals.ToSaveData() ?? Array.Empty<string>(),
+                excavation = ExcavationSite.Find() is ExcavationSite site ? site.Capture() : carriedExcavation,
                 campBank = Amounts(state.Bank.Items),
                 nodeStates = nodes.Select(node => new NodeSaveData { nodeId = node.NodeId, stock = node.Stock }).ToArray(),
                 playerStates = new[]
@@ -561,6 +573,11 @@ namespace Atlantis.Persistence
             PlayerSaveData player = save.playerStates[0];
             inventory.RestoreInventory(InventoryState.FromSaveData(player, save.campBank));
             exploration.LoadSaveData(save.exploration);
+            // Ground first: buried objects and dropped loads are placed on the restored surface.
+            if (ExcavationSite.Find() is ExcavationSite site)
+                site.Restore(save.excavation);
+            else
+                carriedExcavation = save.excavation;
             // Unknown ids are ignored, so an older or edited save can never duplicate or resurrect salvage.
             // A save without an economy block predates P3 and is migrated without paying anything out.
             SalvageWorld.Find()?.RestoreSave(save.recoveredSalvage, save.economy, save.expedition, save.salvagePositions,

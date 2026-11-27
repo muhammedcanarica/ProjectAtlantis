@@ -9,7 +9,7 @@ namespace Atlantis.Core
     [Serializable, DataContract]
     public sealed class SaveData
     {
-        public const int CurrentSchema = 2;
+        public const int CurrentSchema = 3;
         private static readonly DataContractJsonSerializer HeaderReader = new(typeof(SchemaHeader));
         private static readonly DataContractJsonSerializer SaveReader = new(typeof(SaveData));
 
@@ -59,6 +59,9 @@ namespace Atlantis.Core
         // Optional: absent before P6. Operation goals already reached.
         [DataMember]
         public string[] goals;
+        // Optional: absent before schema 3 (D01). Excavated ground and carried sediment.
+        [DataMember]
+        public ExcavationSaveData excavation;
         public bool MigratedFromVersionOne { get; private set; }
 
         public static SaveData ParseJson(string json)
@@ -90,6 +93,10 @@ namespace Atlantis.Core
                     data.schemaVersion = CurrentSchema;
                     data.tutorial = new TutorialSaveData();
                     data.MigratedFromVersionOne = true;
+                    return data;
+                case 2:
+                    // Schema 3 only adds the optional excavation block; every older field is kept as is.
+                    data.schemaVersion = CurrentSchema;
                     return data;
                 case CurrentSchema:
                     return data;
