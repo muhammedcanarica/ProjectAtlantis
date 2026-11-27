@@ -133,7 +133,7 @@ M3 ağ testi önerisi: 0/80/150 ms RTT, %0/%1/%3 paket kaybı; iki oyuncuda ayn�
 
 ## 08 / Görsel, ses, UI ve içerik üretimi
 
-URP başlangıcı: tek kamera, su altı sis/renk geçişi, sade ışık ve stilize shader; gerçek hacimsel okyanus ve karmaşık caustics başlangıç zorunluluğu değil. Sis görüş mesafesini ve atmosferi destekler; uzak geometri culling ile ayrıca elenir. Şeffaf denizanası/partikül overdraw ölçülür. M1 placeholder mesh, M4 temsilî üretim kalitesi; Art Bible hazırlanmadığından renk paleti, poligon ve texture bütçesi geçici.
+Uygulanan görsel dil (V01): `docs/GorselStil.md`. URP başlangıcı: tek kamera, su altı sis/renk geçişi, sade ışık ve stilize shader; gerçek hacimsel okyanus ve karmaşık caustics başlangıç zorunluluğu değil. Sis görüş mesafesini ve atmosferi destekler; uzak geometri culling ile ayrıca elenir. Şeffaf denizanası/partikül overdraw ölçülür. M1 placeholder mesh, M4 temsilî üretim kalitesi; Art Bible hazırlanmadığından renk paleti, poligon ve texture bütçesi geçici.
 
 Blender → FBX → Unity prefab: metre ölçeği (1 Unity unit = 1 m), tutarlı ileri yön, pivot ve rig; malzeme isimleri, animasyon klipleri ve LOD'lar kayıt altında. Vatoz yüzme ve binme, köpek balığı yüzme/dönüş animasyonu ilk iki canlı için gerekli. Collider basit şekillerden; görsel mesh karmaşıksa convex veya bileşik primitive, dinamik detaylı MeshCollider varsayılan değil. Lisans kaynağı, üretici ve kullanım hakkı content registry'de tutulur. Asset ve ses üretiminde final kalite onayını insan verir.
 
@@ -306,6 +306,8 @@ Tasarım değerleri ve eski/yeni ekonomi tablosu: `docs/GDD_Kurtarma.md`.
 | Harita | Etiketler harita içinde tutulur, harita dışı pinler kenara oturur, çakışan etiketler aşağı kayar. |
 | Performans | Dedektör, taşınan yük merkezi, yeniden doğma ve keşif noktası kontrolleri her karede `FindObjectsByType` yerine `SalvageWorld` kayıtlarını kullanır. |
 
+**P6 kapanışı (27.11.2026):** Kullanıcı P6 build'ini oynadı, geri bildirimi olumlu. Sonuçlar: EditMode 228/228, PlayMode 146/146, E2E PASS, build PASS, smoke PASS, multiplayer NOT_RUN. Push: `origin/main` = `5aefea1`.
+
 ## 17 / N01 — gerçek multiplayer uygulama planı (uygulanmadı)
 
 Paketler (bu görevde kurulmadı): Unity paket kaydı Unity 6000.3.9f1 için `com.unity.netcode.gameobjects` 2.14.0 ve `com.unity.transport` 2.7.5 sunuyor (26.11.2026, Package Manager araması). N01'in ilk adımı bu sürümleri kurup derlemeyi ve örnek host/client bağlantısını doğrulamaktır.
@@ -323,3 +325,33 @@ Paketler (bu görevde kurulmadı): Unity paket kaydı Unity 6000.3.9f1 için `co
 | Bağlantı kopması | Host `SalvageAuthority.PlayerLeft(playerId)` çağırır (bugün `OnDisable` ile test ediliyor): yük düşer, kilit kalmaz. Kişisel çanta/konum client yeniden bağlanınca host kaydından gelir. Host kopması oturumu bitirir (prototipte host migration yok). |
 
 N01 kabul testi: iki build, localhost; aynı sandık, aynı ipucu, aynı satış için eşzamanlı istek; geç katılım; kopma/yeniden bağlanma. Hedef 0 çift satış, 0 çift ipucu, 0 kalıcı durum farkı. Bu testler yapılmadan multiplayer PASS raporlanmaz.
+
+## 18 / V01 — görsel kimlik, 3D modeller ve oynanabilirlik
+
+Stil kararları ve palet: `docs/GorselStil.md`. Blender yok; 51 model `VisualModels.cs` + `ModelKit.cs` ile Unity içinde kodla üretilir (`Atlantis → Build Visual Models`, sahne kurucu da çağırır). Harici asset yok.
+
+| Konu | Karar |
+| --- | --- |
+| Prefab yapısı | Oyun kökü (collider, bileşen, id/ağırlık/değer değişmedi) + "Model" çocuğu. Collider modelin sınırından hesaplanır, kök önce konumlanır. |
+| Ganimet | 10 tür kendi modeliyle (`Loot_*`); ağır yükte balon `Gear_LiftBalloon` prefabı, `floatDepth` model yüksekliğinden. |
+| Tekne ve istasyonlar | `Boat_Salvage` (collider yok, görsel), operasyon platformu, teslim beşiği (tetikleyici aynı), satış/mağaza/oksijen/balon rafı; kamp tezgâhı ve bankası. Etiketler `WorldLabel` + derinlik testli `Atlantis/WorldLabelText`. |
+| Batıklar ve harabe | Ticaret batığı (loft ahşap gövde, MeshCollider), araştırma gemisi, kırık direk; harabede sütunlar Capsule, parçalar MeshCollider, kürsü collider'sız. |
+| Görsel olaylar | Oynanış koduna yalnız olay eklendi: `BuriedSalvage.Dug`, `SalvageObject.Landed`, `SalvageWorld.Delivered`, `DiverInstruments.Scanned`. Görsel tepkiler Presentation'da (`SalvageEffects`, `LiftBalloonVisual`, `BalloonRackVisual`, `DiverViewModel`, `InteractionHighlight`). |
+| Taşıma | Tutma noktası 0,85 m aşağı alındı (yük görüşü kapatmasın). |
+| Ölçüm | `FrameRateProbe` draw call ve batch'i de yazar (ProfilerRecorder, release build'de çalışır). |
+
+V01 performans (1920×1080, `-atlantisFpsProbe 20 -atlantisFpsAt`, aynı 4 poz, Editor arkada açık, RTX 3060 Laptop). Önce = V01 öncesi build, sonra = V01 build:
+
+| Poz | Ort. FPS önce → sonra | %1 low önce → sonra | Draw call önce → sonra |
+| --- | --- | --- | --- |
+| Kamp | 450,4 → 376,6 / 469,7 / 456,2 | 51,2 → 15,0 / 75,6 / 78,8 | 133 → 295 |
+| Batık | 471,2 → 464,8 | 94,2 → 78,4 | 226 → 411 |
+| Gömü | 526,6 → 464,0 | 105,6 → 72,8 | 185 → 307 |
+| Tekne | 603,1 → 608,5 | 83,3 → 94,5 | 86 → 168 |
+
+Kampta ilk koşu (build sonrası ilk açılış) bir takılma içerdi; iki tekrar normal. Draw call artışı alt-mesh başına malzeme ve dekordan gelir; tüm pozlar 375+ FPS.
+
+Doğrulama: EditMode 228/228, PlayMode 147/147 (yeni model–collider testi dahil); smoke (izole kayıt kökü, iki açılış, ikinci açılış kaydı sürdürdü, gerçek kayıt değişmedi) PASS; multiplayer NOT_RUN.
+
+Kalan placeholder (Coral Gardens ve Test_Traversal'da ortak eski içerik): köpek balığı ve vatoz gövdeleri, eski ilk tablet (`TabletPickup`), Derinlik Modülü I planı.
+
