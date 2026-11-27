@@ -289,3 +289,37 @@ Otorite: `SalvageWorld` üçüncü tek yazıcıyı tutar: `ExpeditionState` (ke�
 - Senkron: nesne durumu ve taşıyıcılar `NetworkVariable`/olay delta'sı; taşınan nesne konumu host'tan 15–20 Hz; bakiye, kargo, seviye, ipucu ve kazı ilerlemesi güvenilir delta + geç katılım snapshot'ı (mevcut `ToSaveData` blokları snapshot olarak kullanılabilir).
 - Bağlantı kopması: host `PlayerLeft(playerId)` çağırır (mevcut). Yükseltmeler ekip geneli; kişisel kalanlar çanta, balon slotu ve konum.
 - İlk ağ görevi (M3 spike): iki build, localhost; aynı sandık/ipucu/satış için eşzamanlı istek, geç katılım, kopma/yeniden bağlanma. Hedef: 0 çift satış, 0 çift ipucu, 0 kalıcı durum farkı.
+
+**P5 kapanışı (26.11.2026):** kullanıcı P5 manuel testlerini yaptı ve hata bildirmedi (senaryolar tek tek doğrulanmadı); EditMode 225/225, PlayMode 142/142 (Salvage 21/21), Windows build ve izole smoke PASS; gerçek ağ multiplayer NOT_RUN. Commitler 2855874, ba03448, 2b14dc7 push edildi.
+
+## 16 / Bütünleşik döngü ve stabilizasyon (P6)
+
+Tasarım değerleri ve eski/yeni ekonomi tablosu: `docs/GDD_Kurtarma.md`.
+
+| Konu | Karar |
+| --- | --- |
+| Sonar tuşu | Tek tuş, tek sonar. `SharkCreature.HandlesSonarKey`: sonarlı ve sahibine 30 m yakın köpek balığı tuşu alır; `DiverInstruments.CompanionSonar` aynı kuralı sorar ve el sonarı taramaz. Aksi halde el sonarı tarar. Menü açıkken ikisi de tetiklenmez. |
+| Sonar menzili | Kişi listede 12 sn kalır ama yön/mesafe/güç yalnız menzil içindeyken canlıdır; dışında "menzil dışında, son konum haritada" görünür. |
+| Kayıtta nesne durumu | `salvagePositions` artık `floating` (0 duruyor/bırakıldı, 1 yükseliyor, 2 yüzeyde) ve `balloonKg` taşır (opsiyonel). Yükseliyor/yüzeyde yük balonuyla geri gelir (`SalvageAuthority.RestoreFloating`, kapasite yeniden doğrulanır). Elde taşınan yük yüklemede bulunduğu yerde bırakılır ve zemine oturur; balonla çekilen yük yüzeyde kalır. Teslim/satılmış nesneler `recoveredSalvage` ile gider. Yenilenen (spawn) ganimet yalnız noktasının durumuyla saklanır. |
+| Operasyon hedefleri | `OperationGoals` (Core): 10 sırasız kilometre taşı ("yüz" yalnız hareket girdisiyle sayılır; kayıttan konum yüklemek veya ışınlanma saymaz), `SaveData.goals` (opsiyonel); eski kayıtta mevcut durumdan çıkarılır. HUD yalnız ilk açık hedefi gösterir; "Öğreticiyi atla" gizler. Coral Gardens'ta eski yaratık öğreticisi gösterilmez. |
+| Tümünü sat | Tarif malzemesi (hurda) hariç; tek satırdan satılabilir. |
+| Harita | Etiketler harita içinde tutulur, harita dışı pinler kenara oturur, çakışan etiketler aşağı kayar. |
+| Performans | Dedektör, taşınan yük merkezi, yeniden doğma ve keşif noktası kontrolleri her karede `FindObjectsByType` yerine `SalvageWorld` kayıtlarını kullanır. |
+
+## 17 / N01 — gerçek multiplayer uygulama planı (uygulanmadı)
+
+Paketler (bu görevde kurulmadı): Unity paket kaydı Unity 6000.3.9f1 için `com.unity.netcode.gameobjects` 2.14.0 ve `com.unity.transport` 2.7.5 sunuyor (26.11.2026, Package Manager araması). N01'in ilk adımı bu sürümleri kurup derlemeyi ve örnek host/client bağlantısını doğrulamaktır.
+
+| Sistem | Bağlantı |
+| --- | --- |
+| Oyuncu oluşturma ve bağlantı | `NetworkManager` + Unity Transport; Player prefab'ı `NetworkObject` olur ve host tarafından spawn edilir. Oyuncu kimliği `playerId = "player." + OwnerClientId` (bugünkü `SalvageCarrier.PlayerId` yerine). Bağlantı onayında içerik/protokol sürümü kontrol edilir. |
+| Oyuncu hareketi | Owner-authoritative `NetworkTransform` (client kendi CharacterController'ını sürer, host mesafe sınırlarını doğrular). Prediction yalnız gecikme kabul edilemezse. |
+| Nesne sahipliği | `SalvageWorld` host'ta tek yazıcı. Her `SalvageObject` bir `NetworkObject`; durum (`SalvageStatus`, taşıyıcılar, balon) host'tan `NetworkVariable` ile; konumu host simüle eder ve `NetworkTransform` ile yayar. |
+| Kurtarma ve taşıma | `ServerRpc`: Collect, Grab, Release, AttachBalloon; host menzil ve kapasiteyi doğrular (`SalvageAuthority` aynı kalır), sonuç `ClientRpc` geri bildirimi olur. Teslim bölgesi yalnız host'ta çalışır. |
+| Ortak ekonomi | `OperationEconomy` host'ta; bakiye/kargo/seviye değişiklikleri güvenilir delta ile tüm client'lara. Sell/SellAll/SellResource/Purchase `ServerRpc` + requestId sonuç önbelleği (bugün istekler zaten hedefini adlandırıyor; tekrar ikinci etki üretmez). |
+| Ekipman yükseltmeleri | Ekip geneli seviye host'ta; her client `SalvageCarrier.ApplyUpgrades` ile kendi dalgıcına uygular. Balon slotu ve çanta kişisel kalır. |
+| Keşif ve hikâye | `ExpeditionState` host'ta: Locate/Discover/FindClue/Dig `ServerRpc`; ikinci dalgıcın aynı isteği `AlreadyDone`. Sonar sorgusu client'ta yapılabilir, Locate host'ta doğrulanır. Hedefler (`OperationGoals`) ekip geneli. |
+| Kayıt ve geç katılım | Yalnız host kaydeder (mevcut `SaveManager`). Geç katılan client'a snapshot: `EconomySaveData`, `ExpeditionSaveData`, `recoveredSalvage`, `salvagePositions` (+ yüzen durum), goals; sonra delta'lar. |
+| Bağlantı kopması | Host `SalvageAuthority.PlayerLeft(playerId)` çağırır (bugün `OnDisable` ile test ediliyor): yük düşer, kilit kalmaz. Kişisel çanta/konum client yeniden bağlanınca host kaydından gelir. Host kopması oturumu bitirir (prototipte host migration yok). |
+
+N01 kabul testi: iki build, localhost; aynı sandık, aynı ipucu, aynı satış için eşzamanlı istek; geç katılım; kopma/yeniden bağlanma. Hedef 0 çift satış, 0 çift ipucu, 0 kalıcı durum farkı. Bu testler yapılmadan multiplayer PASS raporlanmaz.
