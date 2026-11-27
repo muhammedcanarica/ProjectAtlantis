@@ -1,5 +1,7 @@
 # Project Atlantis — Görsel Stil Rehberi
 
+> **27.11.2026:** Görsel dil GDD v1.0 §08 ile uyumlu ve geçerli. Çelişen konularda `docs/Project_Atlantis_GDD_v1.0.md` esas alınır.
+
 Sürüm: 1.1 (V02, 27.11.2026; 1.0 = V01) · Kapsam: Coral Gardens prototipi · Durum: GDD/TDD'deki "görsel dil serbest alan" kapsamında yaratıcı öneri; son kalite onayı kullanıcıda.
 
 ## 1. Hedef

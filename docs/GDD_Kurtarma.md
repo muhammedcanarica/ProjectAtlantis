@@ -1,5 +1,7 @@
 # Project Atlantis — Kurtarma Oyunu Tasarım Notları (GDD eki)
 
+> **27.11.2026:** Yeni ana tasarım `docs/Project_Atlantis_GDD_v1.0.md` ve `docs/Project_Atlantis_TDD_v1.0.md`. Bu belge tarihsel referanstır; çelişen konularda v1.0 geçerlidir. Geçiş: `docs/ATL-D00_Gecis_Plani.md`.
+
 Sürüm: P6 (26.11.2026). `docs/GDD.pdf` güvenli biçimde düzenlenemediği için yeni tasarım yönü ve P1–P6 kararları burada, sürümlü Markdown olarak tutulur. Çelişkide bu belge ve `docs/TDD.md` §14–§16 geçerlidir. Kaynak: Project_Atlantis_Yeni_Oyun_Tasarimi.md (kullanıcı, 26.11.2026).
 
 ## 1. Oyun özü

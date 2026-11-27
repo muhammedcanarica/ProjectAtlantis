@@ -1,0 +1,131 @@
+# Project Atlantis | Game Design Document
+**v1.0 · 27 Kasım 2026 · PC · 1–4 oyuncu · Low Poly**
+
+Durum: Tasarım yönü onaylandı; sayısal denge ve içerik ayrıntıları prototipte doğrulanacak. Bu belge yeni tasarım için ana GDD'dir. Eski kurtarma tasarımıyla çelişen konularda bu belge esas alınmalıdır. Kaynak kod henüz bu tasarıma geçirilmedi.
+
+## 01 | Vizyon ve tasarım ilkeleri
+Küçük bir dalış teknesi ve basit bir kürekle başla. Deniz tabanını kaz, tortudan değerli malzemeleri ayır, gömülü hazineleri ve batıkları kurtar. Gelirinle yeni aletler, araçlar ve gemiler satın al; tekrar eden işleri otomatikleştir. Sonunda Atlantis'in büyük kazı operasyonlarını tamamlayıp merkezindeki sarayı ortaya çıkar.
+
+Tür: keşif odaklı incremental kazı ve kurtarma simülasyonu. Tek başına veya dört kişiye kadar co-op. Birinci şahıs dalış, araçlarda makineye uygun kontrol. Atmosfer sığ bölgelerde rahatlatıcı, derinlerde gizemli ve zaman zaman ürkütücü; korku veya survival oyunu değil.
+
+| Tasarım sütunu | Oyuncuya verdiği sebep |
+|---|---|
+| Kazı ve keşif | Kumun altındaki bilinmeyeni merak etmek; dünyada kalıcı değişim görmek. |
+| Çeşitlilik | Yeni ekipmanla yeni bir iş yapabilmek; aynı hareketi sürekli tekrarlamamak. |
+| Ekonomik büyüme | Daha büyük kurtarma işleri, makineler ve gemiler için yatırım yapmak. |
+| Özgürlük | Aynı anda farklı hedefler arasından seçim yapmak. |
+| Tamamlanabilirlik | Büyük keşifleri tamamlayıp Atlantis sarayını açığa çıkarmak. |
+
+Moon Sweepers'tan alınan ders: tekrarlanan hareket, sınırlı ekipman ve keşif eksikliği oyuncuyu sıkıyor. Sadece daha hızlı kazma veya daha büyük sayılar üretme yeterli değildir. Her büyük yatırım yeni bir eylem, erişim veya operasyon açmalıdır.
+
+Kapsam dışı: koleksiyon, müze, eser kataloğu ve set tamamlama; zorunlu üs inşası, crafting tarif zincirleri, açlık/susuzluk, ekipman dayanıklılığı, eser hasarı, savaş, zorunlu süreli görevler ve sonsuz final sonrası grind. Süre hedefi veya takvim kısıtı konulmaz.
+
+## 02 | Oyun döngüsü ve motivasyon
+**Keşfet → Kaz → Kurtar → İşle ve sat → Satın al → Yeni olanaklara eriş → Tekrar keşfet.**
+
+Her dalışın tamamı aynı döngüyü izlemek zorunda değil. Oyuncu tortu kazarken bir sandığın köşesini görebilir, küçük kazıyı bırakıp sandığı kurtarabilir veya daha ağır bir nesneyi haritada işaretleyip uygun araçla dönebilir. Büyük keşifler el yapımı ve sabit; küçük ganimetler rastgele dağıtılır. Ana hedefler rastgele şansa bağlı değildir.
+
+| Motivasyon | Örnek |
+|---|---|
+| Anlık | Dedektör sinyaline bak; kumdan çıkan nesneyi tanı. |
+| Kısa vadeli | Tortuyu ele, satış yap ve vakum satın al. |
+| Orta vadeli | Gömülü batığı aç, vinçli gemiye yatırım yap. |
+| Uzun vadeli | Yeni derinliklere eriş, otomasyon kur, Atlantis'e ulaş. |
+| Nihai | Zorunlu büyük operasyonları tamamla, merkez sarayını ortaya çıkar. |
+
+Önerilen başlangıç: küçük tekne, basit tüp, kürek, küçük envanter, manuel elek ve fener; görünür yarı gömülü ilk sandık. Kısa bağlamsal öğretici, atlanabilir; uzun metin yok. İlk satıştan sonra anlamlı ekipman alımı mümkün olmalı. Oyuncunun ilerlemesi için ilk gelir yolu garantili olmalı; nadir ganimet zorunlu olmamalı.
+
+Oturum örneği: tortu kaz → elekten gümüş ve sikke çıkar → vakum al → gömülü bir batığı keşfet → kaldırma kapasitesi yetersiz ağır yükü işaretle → alternatif mineral veya hazine avından gelir kazan → daha güçlü balonla geri dön. İleride robotlar normal tortuyu işlerken oyuncu yeni bir mağarayı araştırır.
+
+## 03 | Kazı, malzeme ve eleme
+Yumuşak zeminlerde serbest kazı; özel kazı alanlarında daha derin kazı. Kazılan yüzey gerçekten değişir, gömülü objeler kademeli görünür. Kaya ve enkaz gibi doğal engeller uygun araç gerektirir. Eserlere yanlış aletle kalıcı hasar verilemez; uyumsuz alet verimsiz veya etkisiz olabilir. Ekipman eskimez.
+
+| İş | Araç ve oynanış |
+|---|---|
+| Yumuşak tortu | Kürekle küçük darbeler; vakumla sürekli emiş. |
+| Hassas temizlik | Fırça veya basınçlı su ile fosil, heykel ve mimariyi açığa çıkarma. |
+| Sert katman | Matkapla kaya açma; kepçe ile çakıl/tortu kaldırma. |
+| Endüstriyel | Sürülebilir kepçe/buldozer veya robotla geniş alan kazma. |
+
+Küçük tortu ve ganimet envantere alınır; büyük yük fiziksel kalır. Envanter dolduğunda kazıdan kazanılan tortu kaybolmamalı. Tortu, doğrudan satılan ana ürün değildir: değerli mineral, mücevher ve küçük eserler eleme ile ayrılır. Örnek kaynaklar bakır, gümüş, altın, kehribar, yakut, zümrüt, elmas, antik sikke. Liste ve nadirlik oranları taslaktır.
+
+Eleme başlangıçta kısa bir manuel etkileşimdir; daha sonra titreşimli elek, tamburlu ayırıcı ve otomatik sistemlerle angarya azalır. Aynı tortudan tekrar ödül çıkmaz. Büyük eserler zeminde fiziksel olarak açığa çıkar ve ayrıca kurtarılır; eleme sonucunda büyük batık oluşmaz.
+
+Büyük keşifler ve kazı izleri kalıcıdır. Belirli kaynak alanları kontrollü yenilenebilir; bu yenilenme açılan yapıyı, geçidi veya fosili tekrar gömmez. Özel bölgeye erişim için gereken kaynaklar tükenip oyuncuyu kilitlememelidir.
+
+## 04 | Kurtarma, satış ve ilerleme
+| Yük sınıfı | Örnek / yöntem |
+|---|---|
+| Küçük | Sikke, yüzük, mineral: envanter. |
+| Elle taşınan | Sandık, seramik: basit etkileşim, kapasite kontrolü. |
+| Orta | Top, çapa, heykel: uygun balon veya ortak taşıma. |
+| Ağır | Motor, büyük heykel: vinç, seçilebilir bağlantı noktaları. |
+| Devasa | Batık, denizaltı: çoklu ekipman, engel temizleme, dengeli kaldırma. |
+
+Büyük batıklar parçalara ayrılarak veya bütün halde kurtarılabilir. Her iki yöntem de gerçek seçenek olmalı; bütün kurtarma ile parçalama aynı ödülü iki kez vermemeli. Küçük yükte bağlama basit, büyük yükte nokta seçimi ve kapasite planı anlamlıdır. Fizik eğlence için sadeleştirilir; halat kopması veya ekipman hasarı önerilmez. Tek oyuncu da bütün zorunlu işleri yapabilmelidir.
+
+Teslimat ve satış ayrı adımlardır. Satış terminalinden doğrudan satış veya isteğe bağlı özel sipariş. Siparişin süresiz olması önerilir; fiyat farkı alternatif iş yaratır. Ortak operasyon bütçesi vardır; kişisel para sistemi yok. Ekipman satın alınır, ikinci el fiyatına satılabilir. Kullanılabilir başlangıç seti kaybedilemez. Öneri: yeniden satış alış fiyatından düşük, kritik ekipman satışı ilerlemeyi kalıcı kilitlememeli.
+
+Başta sık ve anlamlı alımlar, sonra daha büyük yatırımlar. Kazanç yolları: tortudan mineral, küçük hazine, büyük kurtarma, isteğe bağlı sipariş ve otomasyon. Fiyatlar, ağırlıklar, kapasiteler ve ölüm cezası oranı dengelenmemiştir; eski P6 fiyatları yalnız referanstır. Para birimi şimdilik soyut oyun parasıdır.
+
+## 05 | Ekipmanlar, gemiler ve otomasyon
+| Ekipman ailesi | Önerilen içerik |
+|---|---|
+| Kazı | Kürek, vakum, matkap, kepçe, buldozer. |
+| Hassas işlem | Fırça, basınçlı su tabancası. |
+| Keşif | Dedektör, sonar, araştırma drone'u. |
+| Kurtarma | Balon, halat, vinç, mıknatıs, metal kesici, kıskaç. |
+| Ulaşım/dalış | Scooter, mini denizaltı, tüp, palet, fener, basınç modülü. |
+| İşleme/otomasyon | Elek, ayırıcı, pompa, boru, kazıcı ve taşıma robotu. |
+| Korunma | Yem/dikkat dağıtıcı ve uzaklaştırıcı ekipman. |
+
+Ekipmanlar parayla alınır; crafting zorunlu değildir. Gelişim tek sıra olmak zorunda değil. Araçlar türüne göre sürülebilir veya uzaktan kontrol edilebilir. Önerilen dört gemi: küçük dalış teknesi → kurtarma teknesi (vinç/elek) → araştırma gemisi (araç ve gelişmiş sonar) → endüstriyel kazı gemisi (ağır vinç ve otomasyon). Yeni gemi satın alınır; gemi sayısı ve kesin donanımı taslaktır.
+
+Otomasyon basit, modüler, fiziksel bağlantılı: kazıcı → pompa → boru → ayırıcı → gemi. Oyuncu makineleri yerleştirir, portları seçer; boru bağlantısı otomatik hizalanır. Elektrik, voltaj, yakıt ve karmaşık üretim tarifleri kapsam dışı. Çevrimdışı üretim yok. Gemi yer değiştirirken kurulu sistemin durumu güvenli biçimde korunmalı; ayrıntısı teknik tasarımda doğrulanır.
+
+Robotlar belirlenen kaynak alanını işler; özel nesne veya yapı ile karşılaşınca ilgili işi durdurup bildirim verir. Büyük keşif, özel bağlantılar ve final oyuncu müdahalesi gerektirir. Otomasyon eski angaryayı azaltır; oyuncuyu yalnızca para sayacı izlemeye bırakmaz.
+
+## 06 | Dünya ve bölgeler
+Aynı açık okyanus, özel erişim bölgeleri. Gemide haritadan konum seçilerek otomatik ulaşım; gemi sürmek zorunlu değil. Su altında erişilebilir alanlar arasında serbest hareket. Basınç ekipmanı ve doğal engeller birlikte ilerlemeyi belirler. Bölge isimleri, sayıları ve içerik dağılımı aşağıda öneri olarak verilmiştir.
+
+| Bölge | Ayırt edici oynanış / büyük keşif |
+|---|---|
+| Sığ sular | Kürek, eleme, ilk gömülü ticaret batığı. |
+| Yosun ormanı | Dedektör, hassas kazı, yardımcı canlılar, gömülü yapı. |
+| Batık mezarlığı | İç keşif, balon/vinç, büyük yolcu batığı. |
+| Fosil vadisi | Hassas temizlik, dev deniz canlısı iskeleti. |
+| Kayalık kanyon | Matkap, araç kullanımı, kristal mağarası. |
+| Derin mağaralar | Karanlık/dar geçit, uzaktan robot, antik geçit. |
+| Antik liman | Büyük kazı, otomasyon, gömülü antik yol. |
+| Atlantis | Çok aşamalı operasyon, merkez sarayı. |
+
+Bölgeler doğrusal görev listesi değil; erişim şartını sağlayan oyuncu farklı gelir alanları arasında geçiş yapabilir. Büyük keşiflerin sabit konumları, küçük ganimetlerin değişken dağılımı vardır. İşaretlenen ağır nesneye veya kapalı geçide yeni ekipmanla geri dönmek önemli bir motivasyondur. Bütün okyanusun temizlenmesi zorunlu değildir.
+
+Derinlik, bölge boyutları ve kaynak dağılımı prototip sonrası belirlenir. Gemi seyahatinde güvenli dönüş/oyuncu onayı ve aktif operasyonların korunması önerilir. Boş alanlarda uzun yüzme süreleri yerine anlamlı keşif yoğunluğu hedeflenir.
+
+## 07 | Dalış, canlılar ve ortak oyun
+Oksijen, sağlık ve basınç sistemi korunur; gelişmiş ekipmanla yeni derinlikler açılır. Ölümde küçük miktarda ortak para kaybı ve güvenli dönüş. Ekipman ve kalıcı keşif kaybı yok; ayrıca ganimet düşürme cezası önerilmez. Kesinti tek ölüm için bir kez uygulanır, bakiye negatif olmaz. Kesin tutar/üst sınır açıktır.
+
+| Canlı (örnek) | Rol |
+|---|---|
+| Manta | Binek ve ulaşım. |
+| Eğitilebilir köpek balığı | Gömülü nesneleri tespit. |
+| Ahtapot | Dar boşluklardan küçük nesne çıkarma. |
+| Yunus / kaplumbağa | Keşif yardımı / taşıma (aday içerik). |
+| Tehlikeli köpek balığı / müren | Kaçınma, dikkat dağıtma, uzaklaştırma. |
+| Denizanası / dev derinlik canlısı | Bölgesel tehlike ve atmosfer (aday içerik). |
+
+Evcilleştirme kısa mini oyunlarla yapılır. Bağ kalıcıdır; canlı türüne göre çağrılır, takip eder, binek olur veya göreve gider. Besleme, bakım ve zorunlu tekrar mini oyunları ana döngü değildir. Tehlikelerden kaçılır veya uzaklaştırıcı ekipman kullanılır, savaş yoktur. Türler ve mini oyun kuralları örnek, biyolojik gerçekçilik iddiası yoktur.
+
+1–4 oyuncu, ortak bakiye ve ortak dünya ilerlemesi. Herkes istediği işi yapabilir; kalıcı sınıf yok. Bir oyuncu kazarken diğeri tarar, vinç kullanır veya keşfeder. Ekipman erişimi ve araç rezervasyonları ortak ekonomiyi adil kullanmalı. Solo oyuncunun zorunlu operasyonları tamamlayabilmesi şarttır. Multiplayer, çekirdek içerik doğrulandıktan sonra geliştirilir.
+
+## 08 | Görsel dil, final ve kabul
+Low Poly: belirgin siluetler, okunaklı istasyonlar, sade malzeme paleti, düşük poligonlu modeller. Sığ bölgeler sıcak/aydınlık; derinler soğuk ve karanlık ama etkileşimler okunabilir. Kazı aleti, tortu hareketi, ses, kaldırma balonu ve makine animasyonu fiziksel etkiyi göstermeli. HUD oksijen, envanter, araç kapasitesi ve bağlamsal etkileşimi önceliklendirir. Renk tek bilgi kanalı değildir. V02'de düşen HUD/istasyon okunabilirliği yeni prototipte tekrar test edilir.
+
+Hikâye minimum: kısa çevresel işaretler, haritada görülen konumlar, ortaya çıkan mimari. Uzun günlük zinciri, diyalog ve koleksiyon zorunlu değil. Önemli rota erişimi ekipman ve gerçek keşiflerden gelir.
+
+Final: Atlantis bölgesini bul → belirlenmiş büyük kazı operasyonlarını tamamla → ağır enkazı kaldır ve gerekli geçitleri aç → merkezdeki sarayı görünür hale getir. Bitiş koşulu fiziksel operasyon hedeflerinin tamamlanması ve sarayın açılmasıdır; bütün haritanın kazılması gerekmez. Final ödülü şehrin görünümü ve tamamlanma ekranı; boss veya sonsuz oyun zorunlu değil. Kesin operasyon listesi taslaktır.
+
+Prototip kabulü: oyuncu kazı yapmayı eğlenceli bulmalı; bir sonraki keşfi merak etmeli; yeni alet gerçekten farklı iş açmalı; sıkıldığında başka gelir/keşif yolu olmalı; zemin değişimi gözle görülmeli. Önerilen değerlendirme 1–5 ölçeğinde kazı hissi, keşif merakı, ekipman çeşitliliği, HUD okunabilirliği ve devam etme isteği. Hedef 4/5'e yaklaşmak; kullanıcı testi olmadan başarı iddia edilmez.
+
+Açık kararlar: kesin bölge boyutları/derinlikleri, kaynak yenilenme kuralları, fiyatlar/kapasiteler, gemi ve makine sayısı, canlı türleri, ölüm kesintisi, final hedef listesi, performans/dil/yayın hedefleri. Geliştirme sırası ve teknik doğrulama için eşlik eden TDD v1.0 kullanılır.

@@ -1,5 +1,7 @@
 # Project Atlantis | Technical Design Document v0.2
 
+> **27.11.2026:** Yeni ana tasarım `docs/Project_Atlantis_GDD_v1.0.md` ve `docs/Project_Atlantis_TDD_v1.0.md`. Bu belge tarihsel referanstır; çelişen konularda v1.0 geçerlidir. Geçiş: `docs/ATL-D00_Gecis_Plani.md`.
+
 24.11.2026 · Teknik tasarım taslağı · GDD v0.5 referansı
 
 **Amaç:** Keşif, canlılarla bağ kurma ve ekipman geliştirme döngüsünü küçük, oynanabilir bir prototipten güvenilir bir co-op PC oyununa taşımak. Bu belge tasarım önerisidir; kod, build veya test sonucu değildir.
@@ -396,3 +398,4 @@ V01 build'i eski probe ile ölçüldü. Eski probe, ısınma süresine sığmaya
 
 V02'de sahne yüklenirken ilk karelerde 4,2–4,4 sn takılma ölçüldü. Bunun ~0,23 sn'si prosedürel ambiyans üretimi. Collision mesh ön pişirmesi denendi ve etkisizdi (4,04 → 4,15 sn), geri alındı. Kalanın büyük olasılıkla ilk karede shader ve pipeline oluşturma olduğu düşünülüyor. Oynanış sırasında 50 ms'yi aşan kare yok.
 
+V02 kapanışı (27.11.2026): kullanıcı manuel testi 8/8 PASS; commit'ler push edildi (`origin/main` = `84007d9`). Kullanıcı puanları: ganimet/modeller 4, tekne 4, istasyon/HUD 3, batık 3, kalıntı 3, ekipman/efekt/canlılık 3, devam etme isteği 3. V01'e göre HUD ve istasyonlar 5 → 3, tekne 5 → 4 geriledi; devam isteği 3'te kaldı. Sonraki iş yeni tasarıma geçiştir: `docs/ATL-D00_Gecis_Plani.md`.
