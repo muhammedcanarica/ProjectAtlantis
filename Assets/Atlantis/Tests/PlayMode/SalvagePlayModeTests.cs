@@ -495,6 +495,102 @@ namespace Atlantis.Tests.PlayMode
                 item.gameObject.activeSelf), Is.EqualTo(1), "One item per point.");
         }
 
+        // --- V02: exploration sites stay swimmable -----------------------------------------------------------
+
+        // A diver-sized capsule (r 0.4, 1.8 m) is swept along each route chain (every waypoint and every segment
+        // between consecutive waypoints). Ruin points are (x, height above the seabed, z) around (-80, 60).
+        [UnityTest]
+        public IEnumerator RuinRouteFromGateToTabletAndSideChambersIsSwimmable()
+        {
+            yield return Load();
+            Func<Vector3, Vector3> ruin = local =>
+            {
+                Terrain terrain = Terrain.activeTerrain;
+                var p = new Vector3(-80f + local.x, 0f, 60f + local.z);
+                p.y = terrain.SampleHeight(p) + terrain.transform.position.y + local.y;
+                return p;
+            };
+            AssertRoute("ruin", ruin, ("approach", new Vector3(0f, 2.5f, -34f)), ("gate", new Vector3(0f, 3.4f, -22f)),
+                ("over the inner steps", new Vector3(0f, 3.4f, -15f)), ("avenue", new Vector3(0f, 1.6f, -12f)), ("sanctum door", new Vector3(0f, 1.6f, -7.5f)),
+                ("above tablet", new Vector3(0f, 1.8f, -1.2f)));
+            AssertRoute("ruin", ruin, ("west opening", new Vector3(-7.6f, 1.3f, 0f)), ("west passage", new Vector3(-11f, 1.3f, 0f)),
+                ("west chamber", new Vector3(-17f, 1.3f, 0f)));
+            AssertRoute("ruin", ruin, ("east opening", new Vector3(7.6f, 1.3f, 0f)), ("east passage", new Vector3(11f, 1.3f, 0f)),
+                ("east chamber", new Vector3(17f, 1.3f, 0f)));
+            AssertRoute("ruin", ruin, ("north exit over the fallen wall", new Vector3(0f, 4.2f, 7.5f)), ("north outside, past the glyph slab", new Vector3(3.5f, 4.2f, 14f)));
+            Assert.That(InScene<BuriedSalvage>().Any(dig => dig.BuriedId == "buried.ruin.tablet"), Is.True);
+        }
+
+        // Wreck routes in each hull's own frame (the hull transform carries yaw, the 8° list and the scale); balloon
+        // loads need their whole footprint free all the way up.
+        [UnityTest]
+        public IEnumerator WreckSectionsAreSwimmableAndBalloonLoadsHaveOpenWater()
+        {
+            yield return Load();
+            Transform merchant = GameObject.Find("Eski ticaret gemisi").transform.Find("Hull");
+            Transform vessel = GameObject.Find("Kayıp araştırma gemisi").transform.Find("Hull");
+            Func<Vector3, Vector3> m = merchant.TransformPoint, v = vessel.TransformPoint;
+            AssertRoute("merchant", m, ("breach outside", new Vector3(4.6f, 2.6f, 2.03f)), ("hold", new Vector3(0.15f, 2.6f, 2.03f)));
+            AssertRoute("merchant", m, ("hold rear", new Vector3(0f, 2.79f, 3.8f)), ("lower deck", new Vector3(0f, 3.0f, 5.5f)));
+            AssertRoute("merchant", m, ("bow passage", new Vector3(-1.39f, 3.29f, 7.25f)), ("bow gap", new Vector3(-1.39f, 3.29f, 8.62f)),
+                ("hidden corner", new Vector3(-1.15f, 3.29f, 9.34f)));
+            AssertRoute("merchant", m, ("below hatch", new Vector3(-0.38f, 2.4f, -1.35f)), ("deck hatch", new Vector3(-0.38f, 4.77f, -1.35f)));
+            AssertRoute("merchant", m, ("cabin door", new Vector3(0f, 4.77f, -5.75f)), ("captain's cabin", new Vector3(0f, 4.77f, -6.82f)));
+            AssertRoute("vessel", v, ("aft door", new Vector3(0f, 6.745f, -3.35f)), ("lab", new Vector3(0f, 6.825f, -0.95f)));
+            AssertRoute("vessel", v, ("starboard breach", new Vector3(3.12f, 2.875f, -5.875f)));
+            string[] lifted = { "statue", "cannon" };
+            foreach (string kind in lifted)
+            {
+                SalvageObject load = InScene<SalvageObject>().Single(item => item.SalvageId.StartsWith("salvage.wreck.") && item.SalvageId.Contains(kind));
+                Bounds bounds = load.GetComponent<Collider>().bounds;
+                bool roofed = Physics.BoxCastAll(new Vector3(bounds.center.x, bounds.max.y + 0.1f, bounds.center.z),
+                        new Vector3(bounds.extents.x, 0.05f, bounds.extents.z), Vector3.up, Quaternion.identity, 25f, ~0,
+                        QueryTriggerInteraction.Ignore)
+                    .Any(hit => !hit.transform.IsChildOf(load.transform) && hit.collider.GetComponent<CharacterController>() == null);
+                Assert.That(roofed, Is.False, $"{load.SalvageId} needs open water above its whole footprint for the balloon.");
+            }
+        }
+
+        // A drop spot saved before V02 that is now inside new geometry falls back to the item's home position.
+        [UnityTest]
+        public IEnumerator RestoredDropSpotInsideNewGeometryFallsBackHome()
+        {
+            yield return Load();
+            SalvageObject chest = World.FindObject("salvage.wreck.treasure_chest.01");
+            Vector3 home = chest.HomePosition;
+            Transform gate = InScene<MeshCollider>().First(collider => collider.name == "Ruin_Gate").transform;
+            chest.RestorePosition(gate.TransformPoint(new Vector3(5.25f, 3f, 0f)));
+            Assert.That(chest.transform.position, Is.EqualTo(home), "Inside a pylon: back home.");
+            Vector3 open = home + Vector3.up * 3f;
+            chest.RestorePosition(open);
+            Assert.That(chest.transform.position, Is.EqualTo(open), "Open water keeps the saved spot.");
+        }
+
+        private static readonly Func<Collider, bool> Solid = hit => hit.GetComponent<CharacterController>() == null &&
+            hit.GetComponentInParent<SalvageObject>() == null && hit.GetComponentInParent<CluePickup>() == null;
+
+        private static void AssertRoute(string site, Func<Vector3, Vector3> toWorld, params (string name, Vector3 local)[] chain)
+        {
+            Vector3? previous = null;
+            string previousName = null;
+            foreach ((string name, Vector3 local) in chain)
+            {
+                Vector3 p = toWorld(local);
+                bool blocked = Physics.OverlapCapsule(p + Vector3.down * 0.5f, p + Vector3.up * 0.5f, 0.4f, ~0,
+                    QueryTriggerInteraction.Ignore).Any(Solid);
+                Assert.That(blocked, Is.False, $"{site} {name} at {p} is blocked for a diver.");
+                if (previous is Vector3 from)
+                {
+                    Vector3 delta = p - from;
+                    bool cut = Physics.CapsuleCastAll(from + Vector3.down * 0.5f, from + Vector3.up * 0.5f, 0.4f, delta.normalized,
+                        delta.magnitude, ~0, QueryTriggerInteraction.Ignore).Any(hit => Solid(hit.collider));
+                    Assert.That(cut, Is.False, $"{site}: the way from {previousName} to {name} is blocked.");
+                }
+                previous = p;
+                previousName = name;
+            }
+        }
+
         // --- V01: models must not change what players interact with -----------------------------------------
 
         [UnityTest]
@@ -651,7 +747,7 @@ namespace Atlantis.Tests.PlayMode
             yield return null;
             Assert.That(World.Expedition.HasClue("clue.captains_log"), Is.True, "Death never loses a clue.");
 
-            yield return FaceCollider(research.GetComponent<Collider>(), Hull("poi.research_vessel").forward);
+            yield return FaceCollider(research.GetComponent<Collider>(), Hull("poi.research_vessel").right);
             interactor.Interact();
             yield return null;
             Assert.That(World.Expedition.Status("poi.ancient_ruin"), Is.EqualTo(PoiStatus.Located));
@@ -856,7 +952,7 @@ namespace Atlantis.Tests.PlayMode
             yield return FaceCollider(Clue("clue.captains_log").GetComponent<Collider>(), Hull("poi.merchant_wreck").forward);
             interactor.Interact();
             yield return null;
-            yield return FaceCollider(Clue("clue.research_record").GetComponent<Collider>(), Hull("poi.research_vessel").forward);
+            yield return FaceCollider(Clue("clue.research_record").GetComponent<Collider>(), Hull("poi.research_vessel").right);
             interactor.Interact();
             yield return null;
             BuriedSalvage tabletDig = Buried("buried.ruin.tablet");

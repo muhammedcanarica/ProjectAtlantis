@@ -23,6 +23,89 @@ namespace Atlantis.Player.Editor
             ("13_surface_from_below", new Vector3(-20f, -6f, -40f), 0f, -62f),
         };
 
+        // V02 exploration views: eye = (x, height above the seabed, z) so they survive terrain/layout changes.
+        public static readonly (string Name, Vector3 Eye, float Yaw, float Pitch)[] ExplorationPoses =
+        {
+            ("v2_01_start_zone", new Vector3(-30f, 2.2f, -48f), 200f, 10f),
+            ("v2_02_ruin_far", new Vector3(-80f, 5f, 18f), 0f, 4f),
+            ("v2_03_ruin_approach", new Vector3(-80f, 5.5f, 33f), 0f, 14f),
+            ("v2_04_ruin_centre", new Vector3(-83f, 4.5f, 54f), 30f, 32f),
+            ("v2_04b_ruin_colossus", new Vector3(-62f, 2f, 30f), -60f, -12f),
+            ("v2_04c_ruin_side_chamber", new Vector3(-91f, 1.8f, 60f), -90f, 8f),
+            ("v2_05_merchant_far", new Vector3(18f, 4f, -96f), 45f, 4f),
+            ("v2_06_merchant_breach", new Vector3(52f, 2.2f, -75f), -55f, 6f),
+            ("v2_07_merchant_deck", new Vector3(44f, 7f, -72f), 35f, 40f),
+            ("v2_08_research_interior", new Vector3(82f, 3.5f, -36f), 123f, 20f),
+            ("v2_09_cache_zone", new Vector3(-85f, 2.2f, -55f), 0f, 22f),
+            ("v2_20_kelp_corridor", new Vector3(-81f, 2.5f, -22f), 0f, 6f),
+            ("v2_21_fish_start", new Vector3(-53f, 2.5f, -62f), 75f, 6f),
+            ("v2_22_fish_wreck", new Vector3(6f, 3f, -60f), 72f, 4f),
+        };
+
+        // Views inside a wreck, in its hull frame: (site anchor name, view name, eye, yaw relative to the hull, pitch).
+        public static readonly (string Site, string Name, Vector3 Eye, float Yaw, float Pitch)[] HullPoses =
+        {
+            ("Eski ticaret gemisi", "v2_10_merchant_breach_in", new Vector3(6.8f, 2.6f, 2.0f), -90f, 6f),
+            ("Eski ticaret gemisi", "v2_11_merchant_hold", new Vector3(0.6f, 2.7f, 3.2f), 200f, 18f),
+            ("Eski ticaret gemisi", "v2_12_merchant_lower", new Vector3(0f, 3.0f, 3.6f), 0f, 8f),
+            ("Eski ticaret gemisi", "v2_13_merchant_hidden", new Vector3(-1.39f, 3.3f, 7.4f), 15f, 10f),
+            ("Eski ticaret gemisi", "v2_14_merchant_cabin", new Vector3(0f, 5.0f, -5.0f), 180f, 14f),
+            ("Eski ticaret gemisi", "v2_15_merchant_deck", new Vector3(1.5f, 9.5f, 4f), 200f, 42f),
+            ("Eski ticaret gemisi", "v2_16_merchant_hatch_up", new Vector3(-0.38f, 2.5f, -1.35f), 0f, -70f),
+            ("Kayıp araştırma gemisi", "v2_17_research_lab", new Vector3(1.2f, 7.0f, -0.9f), -90f, 18f),
+            ("Kayıp araştırma gemisi", "v2_18_research_breach", new Vector3(6.5f, 3.0f, -5.9f), -90f, 8f),
+            ("Kayıp araştırma gemisi", "v2_19_research_outside", new Vector3(14f, 9f, 6f), -120f, 22f),
+        };
+
+        // Shark and manta seen from the side at their current positions.
+        public static string RenderCreatures(string folder, int width = 1600, int height = 900)
+        {
+            Directory.CreateDirectory(folder);
+            int count = 0;
+            foreach ((string name, float distance) in new[] { ("Shark", 4.5f), ("Manta", 8f) })
+            {
+                GameObject creature = GameObject.Find(name);
+                if (creature == null)
+                    continue;
+                Transform t = creature.transform;
+                Vector3 eye = t.position + t.right * distance + Vector3.up * 1.2f;
+                Vector3 to = t.position - eye;
+                Render(folder, "v2_23_" + name.ToLowerInvariant(), eye, Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg,
+                    -Mathf.Atan2(to.y, new Vector2(to.x, to.z).magnitude) * Mathf.Rad2Deg, width, height);
+                count++;
+            }
+            return $"{count} creature views";
+        }
+
+        public static string RenderHullViews(string folder, int width = 1600, int height = 900)
+        {
+            Directory.CreateDirectory(folder);
+            int count = 0;
+            foreach (var pose in HullPoses)
+            {
+                GameObject site = GameObject.Find(pose.Site);
+                Transform hull = site != null ? site.transform.Find("Hull") : null;
+                if (hull == null)
+                    continue;
+                Render(folder, pose.Name, hull.TransformPoint(pose.Eye), hull.eulerAngles.y + pose.Yaw, pose.Pitch, width, height);
+                count++;
+            }
+            return $"{count} hull views in {folder}";
+        }
+
+        public static string RenderExploration(string folder, int width = 1600, int height = 900)
+        {
+            Directory.CreateDirectory(folder);
+            Terrain terrain = Terrain.activeTerrain;
+            foreach (var pose in ExplorationPoses)
+            {
+                Vector3 eye = pose.Eye;
+                eye.y += terrain.SampleHeight(eye) + terrain.transform.position.y;
+                Render(folder, pose.Name, eye, pose.Yaw, pose.Pitch, width, height);
+            }
+            return $"{ExplorationPoses.Length} views in {folder}";
+        }
+
         public static string RenderAll(string folder, int width = 1600, int height = 900)
         {
             Directory.CreateDirectory(folder);

@@ -68,12 +68,30 @@ namespace Atlantis.Player
             world.Register(this);
         }
 
-        // A reloaded drop spot; the object settles onto the seabed from there.
+        // A reloaded drop spot; the object settles onto the seabed from there. A spot that is now inside solid
+        // geometry (e.g. an older save from before a wreck got its interior) falls back to the home position.
         public void RestorePosition(Vector3 position)
         {
             transform.position = position;
             settleY = null;
             followVelocity = Vector3.zero;
+            if (Blocked())
+                transform.position = HomePosition;
+        }
+
+        private bool Blocked()
+        {
+            Collider body = GetComponent<Collider>();
+            if (body == null)
+                return false;
+            Physics.SyncTransforms();
+            Bounds bounds = body.bounds;
+            foreach (Collider hit in Physics.OverlapBox(bounds.center, bounds.extents * 0.85f, Quaternion.identity, ~0,
+                         QueryTriggerInteraction.Ignore))
+                if (hit != body && !(hit is TerrainCollider) && hit.GetComponent<CharacterController>() == null &&
+                    hit.GetComponentInParent<SalvageObject>() == null)
+                    return true;
+            return false;
         }
 
         private void OnDestroy() => SalvageWorld.Find()?.Unregister(this);

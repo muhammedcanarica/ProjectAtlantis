@@ -295,6 +295,10 @@ namespace Atlantis.Player.Editor
             ["Gem"] = (new Color(0.75f, 0.08f, 0.15f), 0.85f, 0f, new Color(0.35f, 0.02f, 0.05f)),
         };
 
+        // Site files add their own colours here (before building) instead of editing the shared palette.
+        public static void AddColor(string key, Color color, float smoothness = 0.12f, float metallic = 0f, Color emission = default) =>
+            Palette.TryAdd(key, (color, smoothness, metallic, emission));
+
         public static Material Material(string key)
         {
             EnsureFolder(MaterialFolder);

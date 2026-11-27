@@ -26,10 +26,6 @@ namespace Atlantis.Player.Editor
                 ("Boat_Salvage", SalvageBoat), ("Station_Sales", SalesTerminal), ("Station_Shop", ShopRack),
                 ("Station_Oxygen", OxygenStation), ("Station_BalloonRack", BalloonRack), ("Station_Platform", Platform),
                 ("Station_Workbench", Workbench), ("Station_Bank", BankChest), ("Station_DeliveryCradle", DeliveryCradle),
-                // Wrecks and ruins
-                ("Wreck_Merchant", MerchantWreck), ("Wreck_Research", ResearchWreck), ("Wreck_BrokenMast", BrokenMast),
-                ("Ruin_Column", Column), ("Ruin_ColumnBroken", BrokenColumn), ("Ruin_ColumnDrum", ColumnDrum),
-                ("Ruin_Wall", RuinWall), ("Ruin_GlyphSlab", GlyphSlab), ("Ruin_Dais", Dais),
                 // Seabed
                 ("Decor_CoralBranch", CoralBranch), ("Decor_CoralBrain", CoralBrain), ("Decor_CoralFan", CoralFan),
                 ("Decor_Seaweed", Seaweed), ("Decor_Shell", Shell), ("Decor_Plank", Plank), ("Decor_Barrel", Barrel),
@@ -41,7 +37,13 @@ namespace Atlantis.Player.Editor
                 ("Node_ScrapPile", ScrapPile), ("Node_FiberKelp", FiberKelp), ("Node_Crystal", CrystalCluster),
                 ("Dig_SandMound", SandMound),
             };
-            foreach ((string name, Action<MeshBuilder> build) in recipes)
+            // Exploration sites own their models (one file per site, see Sites/).
+            var all = new List<(string name, Action<MeshBuilder> build)>(recipes);
+            all.AddRange(MerchantWreckSite.Recipes);
+            all.AddRange(ResearchVesselSite.Recipes);
+            all.AddRange(RuinSite.Recipes);
+            all.AddRange(OceanLifeModels.Recipes);
+            foreach ((string name, Action<MeshBuilder> build) in all)
             {
                 var builder = new MeshBuilder();
                 build(builder);
@@ -58,7 +60,7 @@ namespace Atlantis.Player.Editor
             AssetDatabase.SaveAssets();
         }
 
-        private static Vector2[] P(params float[] xy)
+        internal static Vector2[] P(params float[] xy)
         {
             var points = new Vector2[xy.Length / 2];
             for (int i = 0; i < points.Length; i++)
@@ -67,7 +69,7 @@ namespace Atlantis.Player.Editor
         }
 
         // Maps lathe/extrude local axes onto chosen world axes.
-        private static Matrix4x4 Axes(Vector3 position, Vector3 x, Vector3 y, Vector3 z)
+        internal static Matrix4x4 Axes(Vector3 position, Vector3 x, Vector3 y, Vector3 z)
         {
             // A mirrored basis would flip triangle winding (inside-out faces); flipping z keeps it a rotation.
             // Lathes are symmetric around y and extrusions are centred on z, so the shape is unchanged.
@@ -81,7 +83,7 @@ namespace Atlantis.Player.Editor
             return m;
         }
 
-        private static Vector2[] Arc(float radius, float from, float to, int steps)
+        internal static Vector2[] Arc(float radius, float from, float to, int steps)
         {
             var points = new Vector2[steps + 1];
             for (int i = 0; i <= steps; i++)
@@ -92,7 +94,7 @@ namespace Atlantis.Player.Editor
             return points;
         }
 
-        private static void Moss(MeshBuilder b, float x, float y, float z, float size) =>
+        internal static void Moss(MeshBuilder b, float x, float y, float z, float size) =>
             b.Sphere(At(x, y, z), new Vector3(size, size * 0.18f, size * 0.7f), 8, 4, "Moss");
 
         // ---------------------------------------------------------------------------------------------- Loot
@@ -441,164 +443,6 @@ namespace Atlantis.Player.Editor
         }
 
         // ------------------------------------------------------------------------------------ Wrecks & ruins
-
-        private static void MerchantWreck(MeshBuilder b)
-        {
-            // Old wooden merchant hull in the existing wreck layout (beam 6.4 m, -10..13.5 m), open top,
-            // broken starboard side between z 0..10 above 1.2 m so divers can swim in.
-            float[] heights = { 0f, 0.6f, 1.2f, 2.2f, 3.2f };
-            var sections = new List<(float, float[])>
-            {
-                (-10f, new[] { 2.2f, 2.6f, 2.8f, 2.95f, 3.0f }), (-6f, new[] { 2.5f, 2.95f, 3.1f, 3.2f, 3.2f }),
-                (-2f, new[] { 2.6f, 3.05f, 3.2f, 3.25f, 3.25f }), (2f, new[] { 2.6f, 3.05f, 3.2f, 3.25f, 3.25f }),
-                (6f, new[] { 2.3f, 2.85f, 3.05f, 3.15f, 3.2f }), (10f, new[] { 1.3f, 1.9f, 2.3f, 2.55f, 2.7f }),
-                (12.5f, new[] { 0.3f, 0.6f, 1.0f, 1.3f, 1.5f }), (13.6f, new[] { 0.02f, 0.05f, 0.18f, 0.4f, 0.62f })
-            };
-            b.Hull(At(0, 0, 0), sections, heights, "WoodWreck", "WoodWreck", -1f, true, new Rect(2f, 1.2f, 8f, 2.2f));
-            b.Extrude(Axes(new Vector3(0, 0, -10f), Vector3.right, Vector3.up, Vector3.forward),
-                new[] { new Vector2(-2.2f, 0f), new Vector2(2.2f, 0f), new Vector2(3.0f, 3.2f), new Vector2(-3.0f, 3.2f) }, 0.2f, "WoodWreck");
-            b.Box(At(0, 0.05f, 1f), new Vector3(4.6f, 0.1f, 21f), "WoodDark");
-            // Gunwale caps and exposed ribs around the breach.
-            for (int side = -1; side <= 1; side += 2)
-                b.Box(At(side * 3.22f, 3.25f, -4f), new Vector3(0.16f, 0.1f, 12f), "WoodDark");
-            for (float z = 1f; z < 10f; z += 1.5f)
-            {
-                b.Box(At(3.0f, 2.2f, z, 0, 0, -6), new Vector3(0.18f, 2.0f, 0.18f), "WoodDark");
-                b.Box(At(0f, 3.25f, z), new Vector3(6.2f, 0.14f, 0.16f), "WoodDark");
-            }
-            // Aft deck with the captain's cabin (open towards the bow), as in the gameplay layout.
-            b.Box(At(0, 3.35f, -6f), new Vector3(6.2f, 0.3f, 8f), "Wood");
-            b.Box(At(0, 4.6f, -9.4f), new Vector3(4f, 2.2f, 0.25f), "WoodWreck");
-            foreach (float x in new[] { -2f, 2f })
-                b.Box(At(x, 4.6f, -7.6f), new Vector3(0.25f, 2.2f, 3.6f), "WoodWreck");
-            b.Box(At(0, 5.85f, -7.6f, 0, 0, 4), new Vector3(4.3f, 0.25f, 3.9f), "WoodDark");
-            b.Box(At(1.2f, 4.9f, -9.25f), new Vector3(0.6f, 0.5f, 0.06f), "Glass");
-            // Lower half of the mast; the top lies on the sand as its own model.
-            b.Cylinder(TRS(new Vector3(0.6f, 3.3f, 2f), new Vector3(0, 0, -24), Vector3.one), 0.2f, 0.17f, 4.6f, 10, "WoodWreck");
-            b.Box(TRS(new Vector3(-0.4f, 5.3f, 2f), new Vector3(0, 0, -24), Vector3.one), new Vector3(2.6f, 0.12f, 0.12f), "WoodDark");
-            Moss(b, 3.1f, 3.3f, -6f, 0.9f);
-            Moss(b, -3.1f, 3.3f, 4f, 1.2f);
-            Moss(b, -1f, 5.98f, -7.4f, 1.1f);
-            Moss(b, 1.4f, 3.52f, -3.4f, 0.8f);
-        }
-
-        private static void ResearchWreck(MeshBuilder b)
-        {
-            // Modern steel research ship (built at 0.6 scale in the scene): blue/red paint, boxy lab, radar, A-frame.
-            float[] heights = { 0f, 0.8f, 1.6f, 2.6f, 3.2f };
-            var sections = new List<(float, float[])>
-            {
-                (-10f, new[] { 2.6f, 2.9f, 3.0f, 3.05f, 3.05f }), (-4f, new[] { 2.8f, 3.1f, 3.2f, 3.2f, 3.2f }),
-                (3f, new[] { 2.7f, 3.05f, 3.15f, 3.2f, 3.2f }), (8f, new[] { 1.8f, 2.4f, 2.7f, 2.9f, 3.0f }),
-                (11.5f, new[] { 0.4f, 0.9f, 1.5f, 2.0f, 2.3f }), (13f, new[] { 0.03f, 0.1f, 0.5f, 1.0f, 1.3f })
-            };
-            b.Hull(At(0, 0, 0), sections, heights, "HullRed", "HullBlue", 1.2f, true);
-            b.Box(At(0, 1.6f, -10f), new Vector3(6.1f, 3.2f, 0.2f), "HullBlue");
-            b.Box(At(0, 0.05f, 1f), new Vector3(5.4f, 0.1f, 21f), "Iron");
-            b.Box(At(0, 3.25f, 6f), new Vector3(5.4f, 0.12f, 6f), "Steel");
-            // Lab superstructure (record inside, open towards the bow) with a window band.
-            b.Box(At(0, 3.35f, -6f), new Vector3(6f, 0.3f, 8f), "Steel");
-            b.Box(At(0, 4.6f, -9.4f), new Vector3(4f, 2.2f, 0.2f), "HullWhite");
-            foreach (float x in new[] { -2f, 2f })
-            {
-                b.Box(At(x, 4.6f, -7.6f), new Vector3(0.2f, 2.2f, 3.6f), "HullWhite");
-                b.Box(At(x * 1.02f, 5.0f, -7.6f), new Vector3(0.05f, 0.5f, 3.0f), "Glass");
-            }
-            b.Box(At(0, 5.85f, -7.6f), new Vector3(4.3f, 0.2f, 3.9f), "HullWhite");
-            b.Box(At(-1.2f, 3.95f, -8.6f), new Vector3(1.2f, 0.9f, 1.0f), "CaseYellow");
-            // Antenna mast, radar dish and a tilted A-frame over the stern.
-            b.Cylinder(At(0.8f, 5.95f, -7.4f), 0.06f, 0.04f, 2.6f, 6, "Steel");
-            b.Box(At(0.8f, 7.6f, -7.4f), new Vector3(1.6f, 0.06f, 0.06f), "Steel");
-            b.Lathe(TRS(new Vector3(-0.9f, 6.4f, -7f), new Vector3(-60, 0, 0), Vector3.one), P(0f, 0f, 0.5f, 0.18f, 0.55f, 0.22f), 14, "HullWhite", twoSided: true);
-            b.Cylinder(At(-0.9f, 5.95f, -7f), 0.05f, 0.05f, 0.5f, 6, "Steel");
-            foreach (float x in new[] { -2.2f, 2.2f })
-                b.Box(TRS(new Vector3(x, 4.9f, -10.6f), new Vector3(-20, 0, 0), Vector3.one), new Vector3(0.25f, 3.4f, 0.25f), "ShopOrange");
-            b.Box(At(0, 6.5f, -11.2f), new Vector3(4.7f, 0.25f, 0.25f), "ShopOrange");
-            b.Cylinder(TRS(new Vector3(-1.5f, 3.6f, 1f), new Vector3(0, 0, 90), Vector3.one), 0.35f, 0.35f, 1.0f, 12, "Iron");
-            Moss(b, 2.9f, 3.3f, 2f, 0.6f);
-        }
-
-        private static void BrokenMast(MeshBuilder b)
-        {
-            b.Cylinder(TRS(new Vector3(0, 0.18f, -2.5f), new Vector3(90, 0, 0), Vector3.one), 0.17f, 0.13f, 5f, 10, "WoodWreck");
-            b.Box(At(0.6f, 0.15f, 0.6f, 0, 70, 0), new Vector3(2.2f, 0.1f, 0.1f), "WoodDark");
-            Moss(b, 0, 0.32f, -1f, 0.5f);
-        }
-
-        private static readonly Func<float, float, float> Flutes = (angle, height) => 1f + 0.06f * Mathf.Cos(angle * 16f);
-
-        private static void Column(MeshBuilder b)
-        {
-            b.Box(At(0, 0.15f, 0), new Vector3(1.3f, 0.3f, 1.3f), "Stone");
-            b.Lathe(At(0, 0, 0), P(0.5f, 0.3f, 0.5f, 0.45f, 0.42f, 0.5f), 20, "Stone");
-            b.Lathe(At(0, 0, 0), P(0.42f, 0.5f, 0.36f, 3.6f), 32, "Stone", radiusScale: Flutes);
-            b.Lathe(At(0, 0, 0), P(0.36f, 3.6f, 0.48f, 3.8f, 0.48f, 3.85f), 20, "Stone");
-            b.Box(At(0, 3.95f, 0), new Vector3(1.2f, 0.2f, 1.2f), "StoneDark");
-            Moss(b, 0.3f, 4.07f, 0.2f, 0.35f);
-            Moss(b, -0.4f, 0.31f, 0.4f, 0.3f);
-        }
-
-        private static void BrokenColumn(MeshBuilder b)
-        {
-            b.Box(At(0, 0.15f, 0), new Vector3(1.3f, 0.3f, 1.3f), "StoneDark");
-            b.Lathe(At(0, 0, 0), P(0.42f, 0.3f, 0.4f, 1.5f), 32, "Stone", radiusScale: Flutes);
-            b.Lathe(At(0, 0, 0), P(0.4f, 1.5f, 0.25f, 1.75f, 0.1f, 1.62f, 0f, 1.7f), 10, "StoneDark",
-                radiusScale: (angle, h) => 1f + 0.35f * Mathf.Sin(angle * 3f));
-            Moss(b, 0.1f, 1.7f, 0, 0.25f);
-        }
-
-        private static void ColumnDrum(MeshBuilder b)
-        {
-            b.Lathe(Axes(new Vector3(-0.6f, 0.38f, 0), Vector3.up, Vector3.right, Vector3.forward), P(0.38f, 0f, 0.38f, 1.2f), 28, "Stone", radiusScale: Flutes);
-            b.Disc(Axes(new Vector3(-0.6f, 0.38f, 0), Vector3.up, Vector3.right, Vector3.forward), 0.38f, 0f, 14, "StoneDark", true);
-            b.Disc(Axes(new Vector3(-0.6f, 0.38f, 0), Vector3.up, Vector3.right, Vector3.forward), 0.38f, 1.2f, 14, "StoneDark", false);
-            Moss(b, 0.1f, 0.72f, 0.1f, 0.3f);
-        }
-
-        private static void RuinWall(MeshBuilder b)
-        {
-            // Stacked blocks with a collapsed top edge; deterministic jitter keeps rebuilds identical.
-            var random = new System.Random(7);
-            int[] counts = { 5, 5, 4, 3, 2 };
-            for (int row = 0; row < counts.Length; row++)
-                for (int i = 0; i < counts[row]; i++)
-                {
-                    float x = -2f + i * 0.95f + (row % 2) * 0.45f;
-                    float jitter = (float)random.NextDouble() * 0.06f;
-                    b.Box(At(x, 0.22f + row * 0.44f, (float)random.NextDouble() * 0.08f - 0.04f, 0, jitter * 40f, 0),
-                        new Vector3(0.9f - jitter, 0.42f, 0.55f), row % 2 == 0 ? "Stone" : "StoneDark");
-                }
-            b.Box(At(2.2f, 0.2f, 0.8f, 10, 30, 8), new Vector3(0.9f, 0.4f, 0.55f), "StoneDark");
-            b.Box(At(1.6f, 0.15f, 1.3f, -6, 70, 4), new Vector3(0.8f, 0.3f, 0.5f), "Stone");
-            for (int i = 0; i < 3; i++)
-                b.Box(At(-1.4f + i * 1.1f, 0.9f, 0.285f), new Vector3(0.22f, 0.22f, 0.01f), "Glyph");
-            Moss(b, -1.2f, 2.0f, 0f, 0.4f);
-        }
-
-        private static void GlyphSlab(MeshBuilder b)
-        {
-            b.Box(At(0, 0.12f, 0), new Vector3(1.4f, 0.24f, 0.7f), "StoneDark");
-            b.Box(At(0, 1.1f, 0), new Vector3(1.1f, 1.8f, 0.3f), "Stone");
-            float[][] glyphs = { new[] { -0.3f, 1.6f, 0f }, new[] { 0.25f, 1.6f, 45f }, new[] { 0f, 1.25f, 90f },
-                new[] { -0.3f, 0.9f, 20f }, new[] { 0.3f, 0.9f, -20f }, new[] { 0f, 0.55f, 0f } };
-            foreach (float[] g in glyphs)
-                b.Box(At(g[0], g[1], 0.155f, 0, 0, g[2]), new Vector3(0.22f, 0.05f, 0.01f), "Glyph");
-            b.Torus(TRS(new Vector3(0, 1.25f, 0.155f), new Vector3(90, 0, 0), Vector3.one), 0.14f, 0.015f, 16, 4, "Glyph");
-            Moss(b, 0.35f, 2.0f, 0f, 0.25f);
-        }
-
-        private static void Dais(MeshBuilder b)
-        {
-            // Stepped ring around the ruin centre; the middle stays at ground level for the buried tablet.
-            b.Lathe(At(0, 0, 0), P(3.0f, 0f, 3.0f, 0.22f, 3.0f, 0.22f, 2.4f, 0.22f, 2.4f, 0.22f, 2.4f, 0.42f, 2.4f, 0.42f,
-                1.6f, 0.42f, 1.6f, 0.42f, 1.6f, 0.05f), 32, "Stone");
-            for (int i = 0; i < 8; i++)
-            {
-                float a = i * 45f * Mathf.Deg2Rad;
-                b.Box(TRS(new Vector3(Mathf.Cos(a) * 2.0f, 0.425f, Mathf.Sin(a) * 2.0f), new Vector3(0, -i * 45f, 0), Vector3.one),
-                    new Vector3(0.25f, 0.01f, 0.06f), "Glyph");
-            }
-        }
 
         // ------------------------------------------------------------------------------------------- Seabed
 
