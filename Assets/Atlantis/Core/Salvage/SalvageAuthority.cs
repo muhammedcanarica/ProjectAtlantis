@@ -171,6 +171,20 @@ namespace Atlantis.Core
             return true;
         }
 
+        // Restores a floating load from a save: it keeps its balloon and either keeps rising or waits at the surface.
+        public bool RestoreFloating(string id, float balloonCapacityKg, bool surfaced)
+        {
+            SalvageRecord record = Get(id);
+            if (record == null || record.Status != SalvageStatus.InWorld || float.IsInfinity(balloonCapacityKg) ||
+                !(balloonCapacityKg >= record.RequiredLiftKg) || !(balloonCapacityKg > 0f))
+                return false;
+
+            record.BalloonCapacityKg = balloonCapacityKg;
+            record.Status = surfaced ? SalvageStatus.Surfaced : SalvageStatus.Lifting;
+            Changed?.Invoke(record);
+            return true;
+        }
+
         // The delivery zone accepts only objects that are actually being moved up or towed there.
         public bool TryDeliver(string id)
         {

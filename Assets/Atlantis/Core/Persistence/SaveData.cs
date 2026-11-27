@@ -56,6 +56,9 @@ namespace Atlantis.Core
         // Optional: absent before P5. Fixed salvage that was moved and dropped but not recovered.
         [DataMember]
         public SalvagePositionSaveData[] salvagePositions;
+        // Optional: absent before P6. Operation goals already reached.
+        [DataMember]
+        public string[] goals;
         public bool MigratedFromVersionOne { get; private set; }
 
         public static SaveData ParseJson(string json)

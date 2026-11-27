@@ -50,6 +50,22 @@ namespace Atlantis.Player
                 ["return_second"] = ("Kampa dön — sefer sonucu", "Kampın konumunu haritadan kontrol et.")
             };
 
+        // Operation goals of the salvage loop (Atlantis.Core.OperationGoals.Steps): short goal + one action hint.
+        public static IReadOnlyDictionary<string, (string Goal, string Hint)> OperationGoalTexts { get; } =
+            new Dictionary<string, (string, string)>
+            {
+                ["swim"] = ("Yüzmeye başla", "Etrafındaki parlak ganimetlere yaklaş."),
+                ["collect_small"] = ("Küçük bir ganimet topla", "Sikke veya hurdaya bak ve topla."),
+                ["carry"] = ("Bir sandığı tut", "Ağır yük seni yavaşlatır."),
+                ["deliver"] = ("Yükü tekneye teslim et", "Kampın güneyindeki teknenin altına getir."),
+                ["sell"] = ("Ganimetini sat", "Teknedeki satış terminalini kullan."),
+                ["upgrade"] = ("İlk yükseltmeni al", "Ekipman mağazası teknede."),
+                ["heavy"] = ("80 kg üzeri bir yük kurtar", "Taşıma II veya bir ortak dalgıçla kaldır."),
+                ["sonar"] = ("Sonarla bilinmeyen bir sinyal bul", "Açık suya çık ve tara."),
+                ["wreck"] = ("Sinyali takip et, batığı keşfet", "Haritadaki ◆ işaretine git."),
+                ["clue"] = ("Atlantis ile ilgili ilk ipucunu bul", "Batığın kabinine bak.")
+            };
+
         public JournalEntry FindJournalEntry(string id)
         {
             if (journalEntries != null)

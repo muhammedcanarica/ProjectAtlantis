@@ -61,7 +61,7 @@ namespace Atlantis.Presentation
         {
             if (input != null && input.Menu != PlayerMenu.Inventory)
                 inventoryScroll = Vector2.zero;
-            if (input != null && exploration != null && exploration.Tutorial.ResultPending &&
+            if (input != null && exploration != null && exploration.Tutorial.ResultPending && SalvageWorld.Find() == null &&
                 input.TryOpenMenu(PlayerMenu.ExpeditionResult, 1, _ => input.CloseMenu(PlayerMenu.ExpeditionResult)))
                 exploration.MarkExpeditionResultShown();
         }
@@ -139,7 +139,9 @@ namespace Atlantis.Presentation
 
             var lines = new List<string>();
             string ready = instruments.CooldownRemaining > 0f ? $"{instruments.CooldownRemaining:0.0} sn" : "hazır";
-            lines.Add($"SONAR {instruments.SonarRange:0} m · {ready} {Hint("Sağ fare", "LT")}");
+            lines.Add(instruments.CompanionHasSonarKey
+                ? $"{Hint("Sağ fare", "LT")} köpek balığı sonarı · el sonarı için ondan uzaklaş"
+                : $"SONAR {instruments.SonarRange:0} m · {ready} {Hint("Sağ fare", "LT")}");
             foreach (PointOfInterest point in instruments.Contacts)
             {
                 if (point == null)
@@ -148,7 +150,10 @@ namespace Atlantis.Presentation
                 // Contacts never reveal contents or value; the name only after a visit or a clue.
                 string name = status >= PoiStatus.Discovered || point.Definition.requiredClue != null
                     ? point.Definition.displayName : "Bilinmeyen sinyal";
-                lines.Add($"{name}  {instruments.Bearing(point.transform.position)}  {Bars(instruments.Strength(point))}");
+                // Beyond range the contact is stale: no live bearing, only the pin left on the map.
+                lines.Add(instruments.InRange(point)
+                    ? $"{name}  {instruments.Bearing(point.transform.position)}  {Bars(instruments.Strength(point))}"
+                    : $"{name} · menzil dışında, son konum haritada");
             }
             if (Time.time - instruments.LastScanTime < 12f && instruments.Contacts.Count == 0)
                 lines.Add("Menzilde sinyal yok");
@@ -168,7 +173,8 @@ namespace Atlantis.Presentation
         private static string Bars(float strength)
         {
             int filled = Mathf.Clamp(Mathf.CeilToInt(strength * 5f), 0, 5);
-            return new string('▮', filled) + new string('▯', 5 - filled);
+            // ■/□ exist in the default HUD font; ▯ did not render.
+            return new string('■', filled) + new string('□', 5 - filled);
         }
 
         // A found Atlantis clue is shown in full for a few seconds; the map journal keeps it afterwards.
@@ -223,6 +229,12 @@ namespace Atlantis.Presentation
         {
             if (exploration == null)
                 return;
+            // The salvage prototype guides with operation goals; the creature tutorial stays for Test_Traversal.
+            if (SalvageWorld.Find() is { } world)
+            {
+                DrawOperationGoal(world, margin);
+                return;
+            }
 
             TutorialState tutorial = exploration.Tutorial;
             string step = tutorial.CurrentStep;
@@ -247,6 +259,26 @@ namespace Atlantis.Presentation
 
             float width = Mathf.Min(620f * HudStyle.Scale, Screen.width * 0.4f);
             GUI.Box(new Rect((Screen.width - width) * 0.5f, margin, width, 82f * HudStyle.Scale), goalText, prompt);
+        }
+
+        // One short, action-based line; hidden once everything is done or when the player turns guidance off.
+        private void DrawOperationGoal(SalvageWorld world, float margin)
+        {
+            string step = world.Goals.Current;
+            if (step == null || exploration.Tutorial.Skipped ||
+                !GameContent.OperationGoalTexts.TryGetValue(step, out var copy))
+                return;
+            string controls = step switch
+            {
+                "swim" => Hint("WASD", "Sol analog"),
+                "collect_small" or "carry" => Hint("E", "A"),
+                "sonar" => Hint("Sağ fare", "LT"),
+                _ => ""
+            };
+            // Goals can be done out of order, so show how many are done rather than a step number.
+            string text = $"Hedef: {copy.Goal} · {world.Goals.CompletedCount}/{OperationGoals.Steps.Count} tamam\n{copy.Hint} {controls}";
+            float width = Mathf.Min(620f * HudStyle.Scale, Screen.width * 0.4f);
+            GUI.Box(new Rect((Screen.width - width) * 0.5f, margin, width, 82f * HudStyle.Scale), text, prompt);
         }
 
         private string StepControls(string step) => step switch

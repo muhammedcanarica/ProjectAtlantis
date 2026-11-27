@@ -48,6 +48,7 @@ namespace Atlantis.Player
             }
             expedition = world.Expedition;
             expedition.RegisterDig(buriedId, requiredWork);
+            world.Register(this);
             expedition.Changed += Refresh;
             Refresh();
         }

@@ -508,6 +508,7 @@ namespace Atlantis.Persistence
                 economy = SalvageWorld.Find()?.CaptureEconomy(),
                 expedition = SalvageWorld.Find()?.Expedition.ToSaveData(),
                 salvagePositions = SalvageWorld.Find()?.CapturePositions() ?? Array.Empty<SalvagePositionSaveData>(),
+                goals = SalvageWorld.Find()?.Goals.ToSaveData() ?? Array.Empty<string>(),
                 campBank = Amounts(state.Bank.Items),
                 nodeStates = nodes.Select(node => new NodeSaveData { nodeId = node.NodeId, stock = node.Stock }).ToArray(),
                 playerStates = new[]
@@ -562,7 +563,8 @@ namespace Atlantis.Persistence
             exploration.LoadSaveData(save.exploration);
             // Unknown ids are ignored, so an older or edited save can never duplicate or resurrect salvage.
             // A save without an economy block predates P3 and is migrated without paying anything out.
-            SalvageWorld.Find()?.RestoreSave(save.recoveredSalvage, save.economy, save.expedition, save.salvagePositions);
+            SalvageWorld.Find()?.RestoreSave(save.recoveredSalvage, save.economy, save.expedition, save.salvagePositions,
+                save.goals);
             Vector3 checkpoint = ResolveCheckpoint(player.checkpoint);
             vitals.RestoreCheckpoint(checkpoint, player.oxygenCapacity, player.safeDepth);
             if (!checkpoint.Equals(ToVector(player.checkpoint)))

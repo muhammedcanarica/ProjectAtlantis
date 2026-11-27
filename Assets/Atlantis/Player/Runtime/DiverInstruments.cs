@@ -34,7 +34,14 @@ namespace Atlantis.Player
         public BuriedSalvage DetectorTarget { get; private set; }
         public float DetectorStrength { get; private set; }
 
+        // Set by a bonded companion whose own sonar takes the shared sonar key while it is close.
+        public System.Func<bool> CompanionSonar { get; set; }
+        public bool CompanionHasSonarKey => CompanionSonar?.Invoke() == true;
+
         public void Configure(Material pulse) => pulseMaterial = pulse;
+
+        // Contacts give live direction only while inside the sonar's range; beyond it only the map pin remains.
+        public bool InRange(PointOfInterest point) => Distance(point) <= SonarRange;
 
         private void Awake()
         {
@@ -61,7 +68,11 @@ namespace Atlantis.Player
                 reader.SonarPressed -= ScanFromInput;
         }
 
-        private void ScanFromInput() => Scan();
+        private void ScanFromInput()
+        {
+            if (!CompanionHasSonarKey)
+                Scan();
+        }
 
         public SonarScanResult Scan()
         {
@@ -97,7 +108,10 @@ namespace Atlantis.Player
                 ? $"Sonar ({range:0} m): {contacts.Count} sinyal{(located ? " — haritaya işlendi" : "")}"
                 : $"Sonar ({range:0} m): sinyal yok", changed: located);
             if (located)
+            {
+                world.Goals.Mark("sonar");
                 inventory?.RequestSave();
+            }
             return SonarScanResult.Success;
         }
 
@@ -148,7 +162,7 @@ namespace Atlantis.Player
 
             float range = DetectorRange;
             float best = range;
-            foreach (BuriedSalvage buried in FindObjectsByType<BuriedSalvage>(FindObjectsSortMode.None))
+            foreach (BuriedSalvage buried in world.BuriedSites)
             {
                 if (!buried.isActiveAndEnabled || buried.Excavated)
                     continue;

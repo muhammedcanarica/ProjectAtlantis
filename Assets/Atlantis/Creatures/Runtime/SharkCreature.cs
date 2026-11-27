@@ -277,6 +277,8 @@ namespace Atlantis.Creatures
                 ownerReader.CommandPressed += OpenCommandMenu;
                 ownerReader.SonarPressed += ScanFromInput;
             }
+            if (owner != null && owner.TryGetComponent(out DiverInstruments instruments))
+                instruments.CompanionSonar = HandlesSonarKey;
             if (ownerVitals != null)
                 ownerVitals.Died += OnOwnerDied;
         }
@@ -288,6 +290,9 @@ namespace Atlantis.Creatures
                 ownerReader.CommandPressed -= OpenCommandMenu;
                 ownerReader.SonarPressed -= ScanFromInput;
             }
+            if (owner != null && owner.TryGetComponent(out DiverInstruments instruments) &&
+                instruments.CompanionSonar == (System.Func<bool>)HandlesSonarKey)
+                instruments.CompanionSonar = null;
             if (ownerVitals != null)
                 ownerVitals.Died -= OnOwnerDied;
         }
@@ -298,7 +303,18 @@ namespace Atlantis.Creatures
                 TryOpenMenu(owner);
         }
 
-        private void ScanFromInput() => TryCommand(owner, CreatureCommand.Scan);
+        // One sonar key, one sonar: a sonar-equipped shark close to its owner takes the key, otherwise the diver's
+        // hand sonar does (DiverInstruments asks this same rule).
+        private const float CompanionSonarDistance = 30f;
+
+        private bool HandlesSonarKey() => HasSonar && IsOwner(owner) && isActiveAndEnabled &&
+            (owner.transform.position - transform.position).sqrMagnitude <= CompanionSonarDistance * CompanionSonarDistance;
+
+        private void ScanFromInput()
+        {
+            if (HandlesSonarKey())
+                TryCommand(owner, CreatureCommand.Scan);
+        }
 
         private void OnOwnerDied()
         {

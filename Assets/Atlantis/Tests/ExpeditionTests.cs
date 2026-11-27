@@ -136,11 +136,18 @@ namespace Atlantis.Tests.EditMode
             Assert.That(Validator().Validate(old), Has.No.Member("Invalid expedition"));
             old.salvagePositions = new[] { new SalvagePositionSaveData { id = "salvage.x", x = float.NaN } };
             Assert.That(Validator().Validate(old), Has.Member("Invalid expedition"));
+            old.salvagePositions = new[] { new SalvagePositionSaveData { id = "salvage.x", floating = 3 } };
+            Assert.That(Validator().Validate(old), Has.Member("Invalid expedition"));
+            old.salvagePositions = null;
+            old.goals = new[] { "sell", "level.up" };
+            Assert.That(Validator().Validate(old), Has.Member("Invalid expedition"), "Unknown goals are rejected.");
+            old.goals = new[] { "sell", "clue" };
+            Assert.That(Validator().Validate(old), Has.No.Member("Invalid expedition"));
         }
 
-        [TestCase("Sonar", "upgrade.sonar", UpgradeStat.SonarRange, new[] { 0, 400, 1200 }, new[] { 40f, 100f, 200f })]
-        [TestCase("Detector", "upgrade.detector", UpgradeStat.DetectorRange, new[] { 0, 300 }, new[] { 8f, 16f })]
-        [TestCase("Dig", "upgrade.dig", UpgradeStat.DigPower, new[] { 0, 250 }, new[] { 1f, 3f })]
+        [TestCase("Sonar", "upgrade.sonar", UpgradeStat.SonarRange, new[] { 0, 300, 900 }, new[] { 40f, 100f, 200f })]
+        [TestCase("Detector", "upgrade.detector", UpgradeStat.DetectorRange, new[] { 0, 200 }, new[] { 8f, 16f })]
+        [TestCase("Dig", "upgrade.dig", UpgradeStat.DigPower, new[] { 0, 200 }, new[] { 1f, 3f })]
         public void ExplorationUpgradesAreInTheShop(string file, string id, UpgradeStat stat, int[] prices, float[] values)
         {
             var upgrade = AssetDatabase.LoadAssetAtPath<EquipmentUpgradeDefinition>(

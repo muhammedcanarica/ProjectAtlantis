@@ -136,6 +136,41 @@ namespace Atlantis.Tests.EditMode
         }
 
         [Test]
+        public void FloatingLoadsRestoreOnlyWithEnoughBalloon()
+        {
+            Assert.That(authority.RestoreFloating("statue", 150f, surfaced: true), Is.False);
+            Assert.That(authority.RestoreFloating("statue", float.PositiveInfinity, surfaced: true), Is.False);
+            Assert.That(authority.RestoreFloating("missing", 500f, surfaced: true), Is.False);
+            Assert.That(authority.RestoreFloating("statue", 500f, surfaced: false), Is.True);
+            Assert.That(authority.Get("statue").Status, Is.EqualTo(SalvageStatus.Lifting));
+            Assert.That(authority.RestoreFloating("statue", 500f, surfaced: true), Is.False, "Only a resting load is restored.");
+            Assert.That(authority.RestoreFloating("chest", 40f, surfaced: true), Is.True);
+            Assert.That(authority.TryGrab(Client, "chest", 1f), Is.EqualTo(SalvageResult.Success), "A floating load is towed by anyone.");
+        }
+
+        [Test]
+        public void OperationGoalsAreOrderFreeMilestones()
+        {
+            var goals = new OperationGoals();
+            Assert.That(goals.Current, Is.EqualTo("swim"));
+            Assert.That(goals.Mark("sell"), Is.True, "Goals can be reached out of order.");
+            Assert.That(goals.Mark("sell"), Is.False);
+            Assert.That(goals.Mark("not.a.goal"), Is.False);
+            Assert.That(goals.Current, Is.EqualTo("swim"));
+            Assert.That(goals.CompletedCount, Is.EqualTo(1));
+            foreach (string step in OperationGoals.Steps)
+                goals.Mark(step);
+            Assert.That(goals.AllDone, Is.True);
+            Assert.That(goals.Current, Is.Null);
+
+            var restored = new OperationGoals();
+            restored.Restore(new[] { "carry", "unknown", "carry" });
+            Assert.That(restored.ToSaveData(), Is.EqualTo(new[] { "carry" }));
+            restored.Restore(null);
+            Assert.That(restored.CompletedCount, Is.Zero);
+        }
+
+        [Test]
         public void HeavierShareSlowsTheDiverWithinBounds()
         {
             Assert.That(SalvageCarrier.SpeedFactor(0f, 40f, 0.45f), Is.EqualTo(1f));
@@ -143,11 +178,11 @@ namespace Atlantis.Tests.EditMode
             Assert.That(SalvageCarrier.SpeedFactor(400f, 40f, 0.45f), Is.EqualTo(0.45f));
         }
 
-        [TestCase("GoldCoin", 0.1f, 150, SalvageTransport.Inventory, SalvageWeightClass.Small)]
-        [TestCase("ScrapMetal", 5f, 8, SalvageTransport.Inventory, SalvageWeightClass.Small)]
-        [TestCase("TreasureChest", 30f, 100, SalvageTransport.Carry, SalvageWeightClass.Medium)]
-        [TestCase("HeavyMetal", 80f, 200, SalvageTransport.CoopCarry, SalvageWeightClass.Heavy)]
-        [TestCase("AncientStatue", 400f, 500, SalvageTransport.Balloon, SalvageWeightClass.Massive)]
+        [TestCase("GoldCoin", 0.1f, 25, SalvageTransport.Inventory, SalvageWeightClass.Small)]
+        [TestCase("ScrapMetal", 5f, 10, SalvageTransport.Inventory, SalvageWeightClass.Small)]
+        [TestCase("TreasureChest", 30f, 120, SalvageTransport.Carry, SalvageWeightClass.Medium)]
+        [TestCase("HeavyMetal", 80f, 220, SalvageTransport.CoopCarry, SalvageWeightClass.Heavy)]
+        [TestCase("AncientStatue", 400f, 700, SalvageTransport.Balloon, SalvageWeightClass.Massive)]
         public void TestDefinitionsMatchTheBrief(string file, float weight, int value, SalvageTransport method,
             SalvageWeightClass weightClass)
         {

@@ -71,6 +71,7 @@ namespace Atlantis.Player
 
             CargoEntry entry = Find(economy.Cargo, cargoId);
             EconomyResult result = economy.TrySell(cargoId, out int earned);
+            MarkGoal(result, "sell");
             Report(actor, result == EconomyResult.Success
                 ? $"Satıldı: {Name(content, entry)} (+{earned})"
                 : result == EconomyResult.NotSellable ? "Hikâye eşyaları satılamaz" : "Bu yük artık kargoda değil", result);
@@ -86,6 +87,9 @@ namespace Atlantis.Player
             var bagItems = new List<string>(SellableBagItems(actor, content).Keys);
             foreach (string itemId in bagItems)
             {
+                // Scrap and other recipe materials are kept for the workbench; they sell one row at a time.
+                if (IsCraftingMaterial(content, itemId))
+                    continue;
                 SalvageDefinition definition = content.FindSalvageForItem(itemId);
                 int amount = actor.State.Bag.Count(itemId) + actor.State.Bank.Count(itemId);
                 if (economy.TrySellResource(actor.State, itemId, amount, definition.baseValue, out long value) ==
@@ -93,6 +97,7 @@ namespace Atlantis.Player
                     earned += value;
             }
 
+            MarkGoal(earned > 0 ? EconomyResult.Success : EconomyResult.UnknownItem, "sell");
             Report(actor, earned > 0 ? $"Tüm ganimet satıldı (+{earned})" : "Satılacak ganimet yok",
                 earned > 0 ? EconomyResult.Success : EconomyResult.UnknownItem);
             return earned;
@@ -114,6 +119,7 @@ namespace Atlantis.Player
             EconomyResult result = amount > 0
                 ? economy.TrySellResource(actor.State, itemId, amount, definition.baseValue, out long earned)
                 : EconomyResult.InvalidAmount;
+            MarkGoal(result, "sell");
             Report(actor, result == EconomyResult.Success
                 ? $"Satıldı: {amount} × {definition.displayName} (+{(long)amount * definition.baseValue})"
                 : "Satılacak eşya kalmadı", result);
@@ -131,6 +137,7 @@ namespace Atlantis.Player
                 ? EconomyResult.MaxLevel
                 : economy.TryPurchase(upgrade.id, next, upgrade.MaxLevel, level.price, upgrade.requiredUpgradeId,
                     upgrade.requiredLevel);
+            MarkGoal(result, "upgrade");
             Report(actor, result switch
             {
                 EconomyResult.Success => $"Satın alındı: {LevelName(upgrade, next)} ({upgrade.Format(level.value)})",
@@ -140,6 +147,21 @@ namespace Atlantis.Player
                 _ => "Satın alma reddedildi"
             }, result);
             return result;
+        }
+
+        private static void MarkGoal(EconomyResult result, string goal)
+        {
+            if (result == EconomyResult.Success)
+                SalvageWorld.Find()?.Goals.Mark(goal);
+        }
+
+        public static bool IsCraftingMaterial(GameContent content, string itemId)
+        {
+            if (content.recipes != null)
+                foreach (RecipeDefinition recipe in content.recipes)
+                    if (recipe != null && recipe.costs != null && System.Array.Exists(recipe.costs, cost => cost.itemId == itemId))
+                        return true;
+            return false;
         }
 
         // --- Menu ------------------------------------------------------------------------------------------
@@ -237,7 +259,7 @@ namespace Atlantis.Player
             }
 
             if (rows.Count > 0)
-                rows.Add(new Row("Tümünü sat", $"Kargo {economy.SellableValue} + çanta ganimeti", "Tümünü sat",
+                rows.Add(new Row("Tümünü sat", $"Kargo {economy.SellableValue} + çanta ganimeti (üretim malzemeleri hariç)", "Tümünü sat",
                     () => { SellAll(actor); return null; }));
         }
 

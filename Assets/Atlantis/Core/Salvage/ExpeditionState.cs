@@ -287,5 +287,10 @@ namespace Atlantis.Core
         public float y;
         [DataMember(IsRequired = true)]
         public float z;
+        // Optional (absent before P6): 0 resting/dropped, 1 rising on a balloon, 2 floating at the surface.
+        [DataMember]
+        public int floating;
+        [DataMember]
+        public float balloonKg;
     }
 }

@@ -153,11 +153,11 @@ namespace Atlantis.Tests.EditMode
                 Has.No.Member("Invalid economy"));
         }
 
-        [TestCase("Carry", "upgrade.carry", UpgradeStat.CarryCapacity, new[] { 0, 200, 750 }, new[] { 50f, 100f, 200f })]
-        [TestCase("Balloon", "upgrade.balloon", UpgradeStat.BalloonCapacity, new[] { 0, 350, 1250 }, new[] { 150f, 500f, 1000f })]
-        [TestCase("Fins", "upgrade.fins", UpgradeStat.SwimSpeed, new[] { 0, 250 }, new[] { 1f, 1.25f })]
-        [TestCase("Oxygen", "upgrade.oxygen", UpgradeStat.OxygenCapacity, new[] { 0, 300 }, new[] { 120f, 160f })]
-        [TestCase("Bag", "upgrade.bag", UpgradeStat.BagCapacity, new[] { 0, 200 }, new[] { 12f, 24f })]
+        [TestCase("Carry", "upgrade.carry", UpgradeStat.CarryCapacity, new[] { 0, 200, 600 }, new[] { 50f, 100f, 200f })]
+        [TestCase("Balloon", "upgrade.balloon", UpgradeStat.BalloonCapacity, new[] { 0, 350, 1000 }, new[] { 150f, 500f, 1000f })]
+        [TestCase("Fins", "upgrade.fins", UpgradeStat.SwimSpeed, new[] { 0, 200 }, new[] { 1f, 1.25f })]
+        [TestCase("Oxygen", "upgrade.oxygen", UpgradeStat.OxygenCapacity, new[] { 0, 250 }, new[] { 120f, 160f })]
+        [TestCase("Bag", "upgrade.bag", UpgradeStat.BagCapacity, new[] { 0, 150 }, new[] { 12f, 24f })]
         public void UpgradeDefinitionsMatchTheBrief(string file, string id, UpgradeStat stat, int[] prices, float[] values)
         {
             var upgrade = AssetDatabase.LoadAssetAtPath<EquipmentUpgradeDefinition>(
@@ -171,6 +171,37 @@ namespace Atlantis.Tests.EditMode
             var content = AssetDatabase.LoadAssetAtPath<GameContent>("Assets/Atlantis/Content/Data/GameContent.asset");
             Assert.That(content.upgrades, Does.Contain(upgrade));
             Assert.That(content.salvage.Length, Is.GreaterThanOrEqualTo(5));
+        }
+
+        // Balance guard rails (P6): every method of recovery must earn something, no single small find may
+        // out-earn carrying, and every paid upgrade must unlock a recovery the previous level could not do.
+        [Test]
+        public void EconomyBalanceKeepsEveryRecoveryMethodWorthwhile()
+        {
+            var content = AssetDatabase.LoadAssetAtPath<GameContent>("Assets/Atlantis/Content/Data/GameContent.asset");
+            SalvageDefinition Find(string id) => content.FindSalvage(id);
+            int coin = Find("salvage.def.gold_coin").baseValue, chest = Find("salvage.def.treasure_chest").baseValue;
+            Assert.That(coin * 4, Is.LessThan(chest), "Carrying a chest pays more than picking up a handful of coins.");
+            Assert.That(Find("salvage.def.heavy_metal").baseValue, Is.GreaterThan(chest));
+            Assert.That(Find("salvage.def.ancient_statue").baseValue,
+                Is.GreaterThan(content.FindUpgrade(UpgradeStat.BalloonCapacity).At(2).price), "Balloon II pays back on one statue.");
+            Assert.That(Find("salvage.def.ancient_ring").baseValue, Is.GreaterThan(chest), "Rare buried finds are exciting.");
+
+            foreach (EquipmentUpgradeDefinition upgrade in content.upgrades)
+                for (int level = 2; level <= upgrade.MaxLevel; level++)
+                    Assert.That(upgrade.At(level).value, Is.GreaterThan(upgrade.At(level - 1).value), upgrade.id);
+
+            float[] carry = content.FindUpgrade(UpgradeStat.CarryCapacity).levels.Select(level => level.value).ToArray();
+            float[] balloon = content.FindUpgrade(UpgradeStat.BalloonCapacity).levels.Select(level => level.value).ToArray();
+            foreach (float[] track in new[] { carry, balloon })
+                for (int level = 1; level < track.Length; level++)
+                    Assert.That(content.salvage.Any(item => item.requiredLiftKg > track[level - 1] && item.requiredLiftKg <= track[level] &&
+                        (item.methods & (track == carry ? SalvageTransport.Carry | SalvageTransport.CoopCarry : SalvageTransport.Balloon)) != 0),
+                        Is.True, $"Level {level + 1} must open a new recovery.");
+
+            int starting = 4 * coin + 3 * chest;
+            Assert.That(starting, Is.GreaterThanOrEqualTo(content.upgrades.Where(upgrade => upgrade.MaxLevel > 1)
+                .Min(upgrade => upgrade.At(2).price)), "The camp field alone pays for a first upgrade.");
         }
 
         private static SaveValidator Validator() => new()

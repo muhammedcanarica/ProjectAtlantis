@@ -86,7 +86,8 @@ namespace Atlantis.Core
             if (!ValidEconomy(save.economy))
                 errors.Add("Invalid economy");
 
-            if (!ValidExpedition(save.expedition) || !ValidPositions(save.salvagePositions))
+            if (!ValidExpedition(save.expedition) || !ValidPositions(save.salvagePositions) ||
+                (save.goals != null && !ValidIds(save.goals, new HashSet<string>(OperationGoals.Steps))))
                 errors.Add("Invalid expedition");
 
             if (!ValidExploration(save.exploration))
@@ -156,6 +157,7 @@ namespace Atlantis.Core
         private static bool ValidPositions(SalvagePositionSaveData[] positions) =>
             positions == null || (Unique(positions.Select(point => point?.id)) &&
                 positions.All(point => float.IsFinite(point.x) && float.IsFinite(point.y) && float.IsFinite(point.z) &&
+                    point.floating >= 0 && point.floating <= 2 && float.IsFinite(point.balloonKg) && point.balloonKg >= 0f &&
                     Math.Abs(point.x) < 5000f && Math.Abs(point.y) < 5000f && Math.Abs(point.z) < 5000f));
 
         private bool ValidAmounts(ItemAmount[] items, int capacity) =>

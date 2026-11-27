@@ -102,7 +102,7 @@ namespace Atlantis.Player
         private bool DiverNearby()
         {
             float limit = hiddenDistance * hiddenDistance;
-            foreach (SalvageCarrier carrier in FindObjectsByType<SalvageCarrier>(FindObjectsSortMode.None))
+            foreach (SalvageCarrier carrier in SalvageWorld.Find().Carriers)
                 if (carrier.isActiveAndEnabled && (carrier.transform.position - transform.position).sqrMagnitude < limit)
                     return true;
             return false;

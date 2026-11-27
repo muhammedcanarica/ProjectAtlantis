@@ -59,7 +59,11 @@ namespace Atlantis.Player
             PoiStatus status = expedition.Status(Id);
             if (status < PoiStatus.Discovered && expedition.IsUnlocked(Id) && NearestDiver() is { } diver &&
                 expedition.TryDiscover(Id) == ExpeditionResult.Success)
+            {
+                if (definition.kind == PoiKind.Shipwreck)
+                    world.Goals.Mark("wreck");
                 Announce(diver, $"Keşfedildi: {definition.displayName} ({definition.KindLabel})");
+            }
             else if (status == PoiStatus.Discovered && IsCleared(world) &&
                      expedition.TryComplete(Id) == ExpeditionResult.Success)
                 Announce(NearestDiver(), $"Keşif tamamlandı: {definition.displayName}");
@@ -90,8 +94,9 @@ namespace Atlantis.Player
         private PlayerInventory NearestDiver()
         {
             float limit = discoveryRadius * discoveryRadius;
-            foreach (PlayerInventory diver in FindObjectsByType<PlayerInventory>(FindObjectsSortMode.None))
-                if (diver.isActiveAndEnabled && (diver.transform.position - transform.position).sqrMagnitude <= limit)
+            foreach (SalvageCarrier carrier in SalvageWorld.Find().Carriers)
+                if (carrier.isActiveAndEnabled && carrier.TryGetComponent(out PlayerInventory diver) &&
+                    (diver.transform.position - transform.position).sqrMagnitude <= limit)
                     return diver;
             return null;
         }

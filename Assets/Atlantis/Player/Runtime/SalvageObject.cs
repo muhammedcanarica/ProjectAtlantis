@@ -169,6 +169,7 @@ namespace Atlantis.Player
 
             int stock = 1;
             state.Harvest(definition.inventoryItemId, ref stock, 0);
+            world.Goals.Mark("collect_small");
             inventory.Report($"Toplandı: {definition.displayName}", changed: true);
             inventory.RequestSave();
             return result;
@@ -263,7 +264,7 @@ namespace Atlantis.Player
         {
             Vector3 sum = Vector3.zero;
             int count = 0;
-            foreach (SalvageCarrier carrier in FindObjectsByType<SalvageCarrier>(FindObjectsSortMode.None))
+            foreach (SalvageCarrier carrier in SalvageWorld.Find().Carriers)
             {
                 if (carrier.Held == this)
                 {

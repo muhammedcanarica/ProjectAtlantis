@@ -41,6 +41,8 @@ namespace Atlantis.Presentation
         private string progressLabel;
         private Vector2 journalScroll;
         private GUIStyle wrapped;
+        private readonly List<Rect> usedLabels = new();
+        private Vector2 mapSize;
 
         public bool IsOpen => input != null && input.IsMapOpen;
         public int DisplayedDepthLayer => selectedLayer ?? exploration.CurrentCell?.depthLayer ?? 0;
@@ -206,6 +208,8 @@ namespace Atlantis.Presentation
 
             Rect mapRect = new(area.x, area.y + 28f, tile * Columns, tile * Rows);
             GUI.BeginGroup(mapRect);
+            mapSize = mapRect.size;
+            usedLabels.Clear();
             GUI.DrawTexture(new Rect(0f, 0f, mapRect.width, mapRect.height), grid);
             DrawPoints(origin, tile, shark, now);
 
@@ -328,7 +332,7 @@ namespace Atlantis.Presentation
         }
 
         // Expedition pins ignore the depth layer: a located wreck is shown whatever layer the map displays.
-        private static void DrawFlatPin(Vector3 world, string label, Color color, VisitedCell origin, float tile) =>
+        private void DrawFlatPin(Vector3 world, string label, Color color, VisitedCell origin, float tile) =>
             DrawPin(Project(world.x, world.z, origin, tile), label, color);
 
         private static string PoiName(SalvageWorld world, PointOfInterest point) =>
@@ -396,11 +400,21 @@ namespace Atlantis.Presentation
         private static Vector2 Project(float x, float z, VisitedCell origin, float tile) =>
             new((x / MapState.CellSize - origin.x) * tile, (Rows - (z / MapState.CellSize - origin.z)) * tile);
 
-        private static void DrawPin(Vector2 point, string label, Color color)
+        // Off-map pins sit on the map edge; labels stay inside the map and step down instead of overlapping.
+        private void DrawPin(Vector2 point, string label, Color color)
         {
+            float width = Mathf.Min(220f, GUI.skin.label.CalcSize(new GUIContent(label)).x + 4f, mapSize.x);
+            point.x = Mathf.Clamp(point.x, 5f, Mathf.Max(5f, mapSize.x - 5f));
+            point.y = Mathf.Clamp(point.y, 10f, Mathf.Max(10f, mapSize.y - 10f));
+            var rect = new Rect(Mathf.Clamp(point.x - 5f, 0f, Mathf.Max(0f, mapSize.x - width)), point.y - 10f, width, 20f);
+            for (int step = 0; step < 4 && usedLabels.Exists(used => used.Overlaps(rect)); step++)
+                rect.y += 17f;
+            rect.y = Mathf.Clamp(rect.y, 0f, Mathf.Max(0f, mapSize.y - 20f));
+            usedLabels.Add(rect);
+
             Color previousColor = GUI.contentColor;
             GUI.contentColor = color;
-            GUI.Label(new Rect(point.x - 5f, point.y - 10f, 190f, 20f), label);
+            GUI.Label(rect, label);
             GUI.contentColor = previousColor;
         }
 
@@ -412,7 +426,7 @@ namespace Atlantis.Presentation
             {
                 labeledCaves = caves;
                 labeledTablets = collected;
-                progressLabel = $"Mağaralar {caves}/{sites.Length}   Tabletler {collected}/{tablets.Length}";
+                progressLabel = $"Yan keşifler (köpek balığı sonarı): mağaralar {caves}/{sites.Length} · tabletler {collected}/{tablets.Length}";
             }
 
             GUILayout.BeginArea(area, GUI.skin.box);

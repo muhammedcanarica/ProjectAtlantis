@@ -18,6 +18,7 @@ namespace Atlantis.Player
         private PlayerInventory inventory;
         private Transform view;
         private OperationEconomy economy;
+        private Vector3? swimStart;
 
         public string PlayerId { get; private set; }
         public float LiftCapacityKg => liftCapacityKg;
@@ -50,6 +51,7 @@ namespace Atlantis.Player
         {
             if (vitals != null)
                 vitals.Died += LeaveSalvage;
+            SalvageWorld.Find()?.Join(this);
             economy = SalvageWorld.Find()?.Economy;
             if (economy != null)
                 economy.Changed += ApplyUpgrades;
@@ -86,12 +88,26 @@ namespace Atlantis.Player
                 vitals.Died -= LeaveSalvage;
             if (economy != null)
                 economy.Changed -= ApplyUpgrades;
+            SalvageWorld.Find()?.Leave(this);
             LeaveSalvage();
         }
 
         private void Update()
         {
             SalvageWorld world = SalvageWorld.Find();
+            // First goal: swim a few metres. Only movement made with swim input counts, so a save-load
+            // reposition or a respawn never completes it.
+            if (world != null && inventory != null && swim != null && !world.Goals.IsDone("swim"))
+            {
+                if (swim.MoveInput.sqrMagnitude <= 0f && Mathf.Approximately(swim.VerticalInput, 0f))
+                    swimStart = null;
+                else
+                {
+                    swimStart ??= transform.position;
+                    if ((transform.position - swimStart.Value).sqrMagnitude > 9f)
+                        world.Goals.Mark("swim");
+                }
+            }
             SalvageRecord record = Held != null && world != null ? world.Authority.Get(Held.SalvageId) : null;
             if (Held != null && (record == null || world.Authority.HeldObject(PlayerId) != Held.SalvageId))
             {
@@ -135,6 +151,7 @@ namespace Atlantis.Player
             if (result == SalvageResult.Success)
             {
                 Held = item;
+                world.Goals.Mark("carry");
                 if (interactor != null)
                     interactor.Override = item;
             }

@@ -114,7 +114,7 @@ namespace Atlantis.Tests.PlayMode
             SalvageObject coin = Item("salvage.gold_coin.01");
             yield return Face(coin);
             Assert.That(interactor.CurrentPrompt, Does.StartWith("Topla"));
-            Assert.That(((SalvageObject)interactor.Current).InfoText, Does.Contain("Tahmini değer: 150"));
+            Assert.That(((SalvageObject)interactor.Current).InfoText, Does.Contain("Tahmini değer: 25"));
 
             interactor.Interact();
             yield return null;
@@ -298,7 +298,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(record.Status, Is.EqualTo(SalvageStatus.Delivered));
             Assert.That(statue.gameObject.activeSelf, Is.False);
             Assert.That(World.Economy.Cargo.Select(entry => entry.Id), Is.EqualTo(new[] { statue.SalvageId }));
-            Assert.That(World.Economy.SellableValue, Is.EqualTo(500));
+            Assert.That(World.Economy.SellableValue, Is.EqualTo(700));
             Assert.That(World.Economy.Balance, Is.Zero, "Delivery alone pays nothing.");
             Assert.That(carrier.Held, Is.Null);
         }
@@ -324,15 +324,15 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(player.GetComponent<PlayerInputReader>().Menu, Is.EqualTo(PlayerMenu.Terminal));
 
             Assert.That(sales.Sell(inventory, chest.SalvageId), Is.EqualTo(EconomyResult.Success));
-            Assert.That(World.Economy.Balance, Is.EqualTo(100));
+            Assert.That(World.Economy.Balance, Is.EqualTo(120));
             Assert.That(sales.Sell(inventory, chest.SalvageId), Is.EqualTo(EconomyResult.UnknownItem), "Sold once only.");
             Assert.That(sales.SellAll(inventory), Is.Zero);
-            Assert.That(World.Economy.Balance, Is.EqualTo(100));
+            Assert.That(World.Economy.Balance, Is.EqualTo(120));
             Assert.That(World.Authority.TryDeliver(chest.SalvageId), Is.False, "A sold load cannot come back as cargo.");
         }
 
         [UnityTest]
-        public IEnumerator BagCoinsAndScrapSellAndTheShopAppliesTheUpgrade()
+        public IEnumerator SellAllKeepsCraftingScrapAndUpgradesAreBoughtOnce()
         {
             yield return Load();
             yield return Collect("salvage.gold_coin.01");
@@ -345,30 +345,25 @@ namespace Atlantis.Tests.PlayMode
 
             BoatTerminal sales = Terminal(BoatTerminalKind.Sales);
             yield return AtTerminal(sales);
-            Assert.That(sales.SellAll(inventory), Is.EqualTo(158));
-            Assert.That(inventory.State.Bag.Count("item.gold_coin") + inventory.State.Bag.Count("item.scrap"), Is.Zero);
+            Assert.That(sales.SellAll(inventory), Is.EqualTo(25), "Sell all keeps workbench materials.");
+            Assert.That(inventory.State.Bag.Count("item.gold_coin"), Is.Zero);
+            Assert.That(inventory.State.Bag.Count("item.scrap"), Is.EqualTo(1));
+            Assert.That(sales.SellItem(inventory, "item.scrap"), Is.EqualTo(EconomyResult.Success), "Scrap sells on its own row.");
             Assert.That(sales.SellItem(inventory, "item.gold_coin"), Is.EqualTo(EconomyResult.InvalidAmount));
+            Assert.That(World.Economy.Balance, Is.EqualTo(35));
 
-            yield return AtTerminal(shop);
-            Assert.That(shop.Buy(inventory, carry), Is.EqualTo(EconomyResult.InsufficientFunds), "158 < 200");
-            yield return Collect("salvage.gold_coin.03");
-            yield return AtTerminal(sales);
-            sales.SellAll(inventory);
+            World.Economy.Restore(new EconomySaveData
+            {
+                balance = 200, cargo = Array.Empty<CargoSaveData>(), upgrades = Array.Empty<UpgradeLevelSaveData>(),
+                spawnPoints = Array.Empty<SpawnPointSaveData>()
+            });
             yield return AtTerminal(shop);
             Assert.That(shop.Buy(inventory, carry), Is.EqualTo(EconomyResult.Success));
-            Assert.That(World.Economy.Balance, Is.EqualTo(108));
             Assert.That(World.Economy.TryPurchase(carry.id, 2, carry.MaxLevel, 200), Is.EqualTo(EconomyResult.AlreadyOwned),
                 "A repeated purchase request is rejected.");
             Assert.That(World.Economy.TryPurchase(carry.id, 4, carry.MaxLevel, 0), Is.EqualTo(EconomyResult.MaxLevel));
-            Assert.That(World.Economy.Balance, Is.EqualTo(108));
+            Assert.That(World.Economy.Balance, Is.Zero);
             Assert.That(carrier.LiftCapacityKg, Is.EqualTo(100f));
-
-            SalvageObject heavy = Item("salvage.heavy_metal.02");
-            yield return Face(heavy);
-            Assert.That(interactor.CurrentPrompt, Does.StartWith("Tut"), "The upgrade lifts 80 kg alone.");
-            interactor.Interact();
-            yield return null;
-            Assert.That(World.Authority.Get(heavy.SalvageId).Status, Is.EqualTo(SalvageStatus.Carried));
         }
 
         [UnityTest]
@@ -381,11 +376,11 @@ namespace Atlantis.Tests.PlayMode
             yield return null;
             Assert.That(carrier.BalloonCapacityKg, Is.EqualTo(150f));
 
-            yield return Collect("salvage.gold_coin.01");
-            yield return Collect("salvage.gold_coin.02");
-            yield return Collect("salvage.gold_coin.03");
-            yield return AtTerminal(Terminal(BoatTerminalKind.Sales));
-            Terminal(BoatTerminalKind.Sales).SellAll(inventory);
+            World.Economy.Restore(new EconomySaveData
+            {
+                balance = 350, cargo = Array.Empty<CargoSaveData>(), upgrades = Array.Empty<UpgradeLevelSaveData>(),
+                spawnPoints = Array.Empty<SpawnPointSaveData>()
+            });
             yield return AtTerminal(Terminal(BoatTerminalKind.Shop));
             Assert.That(Terminal(BoatTerminalKind.Shop).Buy(inventory,
                 inventory.Content.FindUpgrade(UpgradeStat.BalloonCapacity)), Is.EqualTo(EconomyResult.Success));
@@ -404,7 +399,7 @@ namespace Atlantis.Tests.PlayMode
             PlayerVitals vitals = player.GetComponent<PlayerVitals>();
             World.Economy.Restore(new EconomySaveData
             {
-                balance = 750, cargo = Array.Empty<CargoSaveData>(), upgrades = Array.Empty<UpgradeLevelSaveData>(),
+                balance = 600, cargo = Array.Empty<CargoSaveData>(), upgrades = Array.Empty<UpgradeLevelSaveData>(),
                 spawnPoints = Array.Empty<SpawnPointSaveData>()
             });
             yield return AtTerminal(Terminal(BoatTerminalKind.Shop));
@@ -423,18 +418,21 @@ namespace Atlantis.Tests.PlayMode
             yield return Load();
             yield return Collect("salvage.gold_coin.01");
             yield return Collect("salvage.gold_coin.02");
+            SalvageObject sold = Item("salvage.treasure_chest.02");
+            yield return DeliverByHand(sold);
             yield return AtTerminal(Terminal(BoatTerminalKind.Sales));
-            Terminal(BoatTerminalKind.Sales).SellAll(inventory);
+            Assert.That(Terminal(BoatTerminalKind.Sales).SellAll(inventory), Is.EqualTo(170));
             yield return AtTerminal(Terminal(BoatTerminalKind.Shop));
-            Terminal(BoatTerminalKind.Shop).Buy(inventory, inventory.Content.FindUpgrade(UpgradeStat.BagCapacity));
+            Assert.That(Terminal(BoatTerminalKind.Shop).Buy(inventory, inventory.Content.FindUpgrade(UpgradeStat.BagCapacity)),
+                Is.EqualTo(EconomyResult.Success));
             SalvageObject chest = Item("salvage.treasure_chest.01");
             yield return DeliverByHand(chest);
-            Assert.That(World.Economy.Balance, Is.EqualTo(100));
+            Assert.That(World.Economy.Balance, Is.EqualTo(20));
             InScene<SaveManager>().Single().SaveOnExit();
 
             yield return Load();
             Assert.That(InScene<SaveManager>().Single().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
-            Assert.That(World.Economy.Balance, Is.EqualTo(100));
+            Assert.That(World.Economy.Balance, Is.EqualTo(20));
             Assert.That(World.Economy.Cargo.Single().Id, Is.EqualTo(chest.SalvageId), "Unsold cargo is kept.");
             Assert.That(World.Economy.Level("upgrade.bag"), Is.EqualTo(2));
             Assert.That(inventory.State.Bag.Capacity, Is.EqualTo(24));
@@ -710,6 +708,172 @@ namespace Atlantis.Tests.PlayMode
         }
 
         private Transform Hull(string id) => Point(id).transform.Find("Hull");
+
+        // --- P6: sonar key rule, stale contacts, balloon saves and the full new-player loop -------------------
+
+        [UnityTest]
+        public IEnumerator SonarKeyGoesToANearbyCompanionOtherwiseTheHandSonar()
+        {
+            yield return Load();
+            var sonar = player.GetComponent<DiverInstruments>();
+            var reader = player.GetComponent<PlayerInputReader>();
+            var pressed = (Action)typeof(PlayerInputReader).GetField("SonarPressed", BindingFlags.NonPublic | BindingFlags.Instance)
+                .GetValue(reader);
+            sonar.CompanionSonar = () => true;
+            pressed.Invoke();
+            Assert.That(sonar.LastScanTime, Is.EqualTo(float.NegativeInfinity), "The companion's sonar takes the key.");
+            sonar.CompanionSonar = () => false;
+            pressed.Invoke();
+            Assert.That(sonar.LastScanTime, Is.GreaterThan(float.NegativeInfinity), "Without it the hand sonar scans.");
+            sonar.CompanionSonar = null;
+        }
+
+        [UnityTest]
+        public IEnumerator ContactsGiveLiveBearingOnlyInsideSonarRange()
+        {
+            yield return Load();
+            var sonar = player.GetComponent<DiverInstruments>();
+            PointOfInterest wreck = Point("poi.merchant_wreck");
+            Teleport(wreck.transform.position + new Vector3(-30f, 6f, 0f));
+            yield return null;
+            Assert.That(sonar.Scan(), Is.EqualTo(SonarScanResult.Success));
+            Assert.That(sonar.Contacts, Does.Contain(wreck));
+            Assert.That(sonar.InRange(wreck), Is.True);
+            Teleport(wreck.transform.position + new Vector3(-70f, 6f, 0f));
+            yield return null;
+            Assert.That(sonar.InRange(wreck), Is.False, "Out of range the contact only keeps its map pin.");
+        }
+
+        [UnityTest]
+        public IEnumerator BalloonLoadsKeepRisingOrFloatingAcrossReloadAndHeldLoadsAreDropped()
+        {
+            yield return Load();
+            SalvageObject statue = Item("salvage.ancient_statue.01");
+            yield return Face(statue);
+            carrier.GiveBalloon(500f);
+            interactor.Interact();
+            yield return null;
+            Assert.That(World.Authority.Get(statue.SalvageId).Status, Is.EqualTo(SalvageStatus.Lifting));
+            SalvageObject chest = Item("salvage.treasure_chest.01");
+            yield return Face(chest);
+            interactor.Interact();
+            yield return null;
+            Assert.That(World.Authority.Get(chest.SalvageId).Status, Is.EqualTo(SalvageStatus.Carried));
+            Vector3 heldAt = chest.transform.position;
+            InScene<SaveManager>().Single().SaveOnExit();
+
+            yield return Load();
+            SalvageRecord lifting = World.Authority.Get("salvage.ancient_statue.01");
+            Assert.That(lifting.Status, Is.EqualTo(SalvageStatus.Lifting), "A rising load keeps its balloon.");
+            Assert.That(lifting.BalloonCapacityKg, Is.EqualTo(500f));
+            Assert.That(World.Authority.Get(chest.SalvageId).Status, Is.EqualTo(SalvageStatus.InWorld),
+                "A load in a diver's hands is dropped on reload.");
+            Assert.That(Vector3.Distance(Item(chest.SalvageId).transform.position, heldAt), Is.LessThan(1f));
+            for (int frame = 0; frame < 30 * 30 && lifting.Status == SalvageStatus.Lifting; frame++)
+                yield return null;
+            Assert.That(lifting.Status, Is.EqualTo(SalvageStatus.Surfaced));
+            InScene<SaveManager>().Single().SaveOnExit();
+
+            yield return Load();
+            SalvageObject floating = Item("salvage.ancient_statue.01");
+            Assert.That(World.Authority.Get(floating.SalvageId).Status, Is.EqualTo(SalvageStatus.Surfaced),
+                "A surfaced load stays at the surface instead of sinking.");
+            yield return Seconds(1f);
+            Assert.That(floating.transform.position.y, Is.EqualTo(floating.SurfaceRestY).Within(0.1f));
+        }
+
+        // The whole prototype loop from a fresh save, through normal play only: no money, gear or progress is granted.
+        [UnityTest]
+        public IEnumerator NewPlayerCompletesTheWholeLoopAndEverythingSurvivesReload()
+        {
+            yield return Load();
+            Assert.That(World.Economy.Balance, Is.Zero);
+            Assert.That(World.Goals.Current, Is.EqualTo("swim"));
+            Teleport(player.transform.position + Vector3.up * 0.5f);
+            yield return null;
+            Assert.That(World.Goals.IsDone("swim"), Is.False, "Being moved is not swimming.");
+            InputSystem.QueueStateEvent(keyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState(Key.W));
+            yield return Seconds(2f);
+            InputSystem.QueueStateEvent(keyboard, new UnityEngine.InputSystem.LowLevel.KeyboardState());
+            yield return Seconds(1f); // let the swim glide stop before aiming at loot
+            Assert.That(World.Goals.IsDone("swim"), Is.True, "Swimming a few metres completes the first goal.");
+
+            for (int i = 1; i <= 3; i++)
+                yield return Collect($"salvage.gold_coin.0{i}");
+            // Coin 04 is tucked under an outcrop; it is reached from the south.
+            yield return FaceCollider(Item("salvage.gold_coin.04").GetComponent<Collider>(), Vector3.back);
+            interactor.Interact();
+            yield return null;
+            Assert.That(World.Authority.Get("salvage.gold_coin.04").Status, Is.EqualTo(SalvageStatus.Collected));
+            yield return DeliverByHand(Item("salvage.treasure_chest.01"));
+            yield return AtTerminal(Terminal(BoatTerminalKind.Sales));
+            Assert.That(Terminal(BoatTerminalKind.Sales).SellAll(inventory), Is.EqualTo(220));
+
+            SalvageObject heavy = Item("salvage.heavy_metal.01");
+            yield return Face(heavy);
+            Assert.That(interactor.CurrentPrompt, Does.Contain("Birlikte taşı"), "Too heavy alone before the upgrade.");
+            yield return AtTerminal(Terminal(BoatTerminalKind.Shop));
+            Assert.That(Terminal(BoatTerminalKind.Shop).Buy(inventory, inventory.Content.FindUpgrade(UpgradeStat.CarryCapacity)),
+                Is.EqualTo(EconomyResult.Success));
+            yield return DeliverByHand(heavy);
+            yield return AtTerminal(Terminal(BoatTerminalKind.Sales));
+            Terminal(BoatTerminalKind.Sales).SellAll(inventory);
+            Assert.That(World.Economy.Balance, Is.EqualTo(240));
+
+            PointOfInterest wreck = Point("poi.merchant_wreck");
+            Teleport(wreck.transform.position + new Vector3(-32f, 6f, 0f));
+            yield return Seconds(3.2f);
+            Assert.That(player.GetComponent<DiverInstruments>().Scan(), Is.EqualTo(SonarScanResult.Success));
+            Assert.That(World.Expedition.Status(wreck.Id), Is.EqualTo(PoiStatus.Located));
+            Teleport(wreck.transform.position + Vector3.up * 4f);
+            yield return Seconds(0.5f);
+            Assert.That(World.Expedition.Status(wreck.Id), Is.EqualTo(PoiStatus.Discovered));
+            yield return Collect("salvage.wreck.gold_coin.01");
+            yield return FaceCollider(Clue("clue.captains_log").GetComponent<Collider>(), Hull("poi.merchant_wreck").forward);
+            interactor.Interact();
+            yield return null;
+            yield return FaceCollider(Clue("clue.research_record").GetComponent<Collider>(), Hull("poi.research_vessel").forward);
+            interactor.Interact();
+            yield return null;
+            BuriedSalvage tabletDig = Buried("buried.ruin.tablet");
+            yield return FaceCollider(tabletDig.GetComponent<Collider>());
+            for (int i = 0; i < tabletDig.RequiredWork; i++)
+            {
+                interactor.Interact();
+                yield return null;
+            }
+            yield return null;
+            yield return FaceCollider(Clue("clue.ancient_tablet").GetComponent<Collider>());
+            interactor.Interact();
+            yield return null;
+            Assert.That(World.Expedition.FoundClues.Count, Is.EqualTo(3));
+
+            BuriedSalvage coinDig = Buried("buried.cache.old_coin");
+            yield return FaceCollider(coinDig.GetComponent<Collider>());
+            interactor.Interact();
+            yield return null;
+            yield return DeliverByHand(Item("salvage.treasure_chest.02"));
+            Assert.That(World.Goals.AllDone, Is.True, "Every operation goal was reached through play.");
+            long balance = World.Economy.Balance;
+            InScene<SaveManager>().Single().SaveOnExit();
+
+            yield return Load();
+            Assert.That(InScene<SaveManager>().Single().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(World.Economy.Balance, Is.EqualTo(balance));
+            Assert.That(World.Economy.Cargo.Single().Id, Is.EqualTo("salvage.treasure_chest.02"));
+            Assert.That(World.Economy.Level("upgrade.carry"), Is.EqualTo(2));
+            Assert.That(carrier.LiftCapacityKg, Is.EqualTo(100f));
+            Assert.That(World.Expedition.FoundClues.Count, Is.EqualTo(3));
+            Assert.That(World.Expedition.Status("poi.merchant_wreck"), Is.GreaterThanOrEqualTo(PoiStatus.Discovered));
+            Assert.That(World.Expedition.DigProgress("buried.cache.old_coin"), Is.EqualTo(1));
+            Assert.That(World.Authority.Get("salvage.wreck.gold_coin.01").IsGone, Is.True);
+            Assert.That(World.Authority.Get("salvage.heavy_metal.01").IsGone, Is.True);
+            Assert.That(World.Goals.AllDone, Is.True);
+
+            yield return AtTerminal(Terminal(BoatTerminalKind.Sales));
+            Assert.That(Terminal(BoatTerminalKind.Sales).SellAll(inventory), Is.GreaterThan(0), "The loop keeps going after reload.");
+            Assert.That(World.Economy.Balance, Is.GreaterThan(balance));
+        }
 
         private PointOfInterest Point(string id) => InScene<PointOfInterest>().Single(point => point.Id == id);
 

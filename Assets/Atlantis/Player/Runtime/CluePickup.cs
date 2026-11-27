@@ -56,6 +56,7 @@ namespace Atlantis.Player
                 return;
 
             SalvageWorld.Find().NoteClueFound(clue);
+            SalvageWorld.Find().Goals.Mark("clue");
             inventory.Report($"Atlantis ipucu bulundu: {clue.title}", changed: true);
             inventory.RequestSave();
         }

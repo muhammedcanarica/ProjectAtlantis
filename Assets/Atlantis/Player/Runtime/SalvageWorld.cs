@@ -15,11 +15,17 @@ namespace Atlantis.Player
         private readonly Dictionary<string, SalvageObject> objects = new();
         private readonly List<SalvageSpawnPoint> spawnPoints = new();
         private readonly List<PointOfInterest> pointsOfInterest = new();
+        private readonly List<BuriedSalvage> buriedSites = new();
+        private readonly List<SalvageCarrier> carriers = new();
 
         public SalvageAuthority Authority { get; } = new();
         public OperationEconomy Economy { get; } = new();
         public ExpeditionState Expedition { get; } = new();
+        public OperationGoals Goals { get; } = new();
+        public const float HeavyGoalKg = 80f;
         public IReadOnlyList<PointOfInterest> PointsOfInterest => pointsOfInterest;
+        public IReadOnlyList<BuriedSalvage> BuriedSites => buriedSites;
+        public IReadOnlyList<SalvageCarrier> Carriers => carriers;
         public ClueDefinition LastClue { get; private set; }
         public float LastClueTime { get; private set; } = float.NegativeInfinity;
         public IEnumerable<SalvageObject> Objects => objects.Values;
@@ -61,6 +67,21 @@ namespace Atlantis.Player
                 spawnPoints.Add(point);
         }
 
+        // Registries replace per-frame FindObjectsByType scans (detector, carried loads).
+        internal void Register(BuriedSalvage buried)
+        {
+            if (!buriedSites.Contains(buried))
+                buriedSites.Add(buried);
+        }
+
+        internal void Join(SalvageCarrier carrier)
+        {
+            if (!carriers.Contains(carrier))
+                carriers.Add(carrier);
+        }
+
+        internal void Leave(SalvageCarrier carrier) => carriers.Remove(carrier);
+
         internal void Register(PointOfInterest point)
         {
             if (pointsOfInterest.Contains(point))
@@ -82,9 +103,18 @@ namespace Atlantis.Player
         public SalvageObject FindObject(string id) => id != null && objects.TryGetValue(id, out SalvageObject item) ? item : null;
 
         // Delivery puts the load in the boat's cargo; it earns nothing until it is sold.
-        internal bool RecordDelivery(SalvageObject item) =>
-            Economy.TryAddCargo(new CargoEntry(item.SalvageId, item.Definition.id, item.Definition.baseValue,
+        internal bool RecordDelivery(SalvageObject item)
+        {
+            bool added = Economy.TryAddCargo(new CargoEntry(item.SalvageId, item.Definition.id, item.Definition.baseValue,
                 item.Definition.isStoryItem));
+            if (added)
+            {
+                Goals.Mark("deliver");
+                if (item.Definition.requiredLiftKg >= HeavyGoalKg)
+                    Goals.Mark("heavy");
+            }
+            return added;
+        }
 
         // Fixed objects that left the world for good; spawned loot is tracked by its spawn point instead.
         public string[] RecoveredIds()
@@ -99,19 +129,27 @@ namespace Atlantis.Player
         public EconomySaveData CaptureEconomy() =>
             Economy.ToSaveData(spawnPoints.Select(point => point.ToSaveData()).ToArray());
 
-        // Fixed salvage that was moved but not recovered keeps its spot across a reload.
+        // Fixed salvage that was moved but not recovered keeps its spot across a reload. Ballooned loads keep
+        // floating (rising or at the surface); a load in a diver's hands is dropped where it is and settles.
         public SalvagePositionSaveData[] CapturePositions() => objects.Values
-            .Where(item => item != null && !item.Spawned && Authority.Get(item.SalvageId) is { IsGone: false } &&
-                (item.transform.position - item.HomePosition).sqrMagnitude > 0.25f)
-            .Select(item => new SalvagePositionSaveData
+            .Where(item => item != null && !item.Spawned && Authority.Get(item.SalvageId) is { IsGone: false } record &&
+                (record.BalloonCapacityKg > 0f || (item.transform.position - item.HomePosition).sqrMagnitude > 0.25f))
+            .Select(item =>
             {
-                id = item.SalvageId, x = item.transform.position.x, y = item.transform.position.y, z = item.transform.position.z
+                SalvageRecord record = Authority.Get(item.SalvageId);
+                int floating = record.BalloonCapacityKg <= 0f ? 0 : record.Status == SalvageStatus.Lifting ? 1 : 2;
+                return new SalvagePositionSaveData
+                {
+                    id = item.SalvageId, x = item.transform.position.x, y = item.transform.position.y,
+                    z = item.transform.position.z, floating = floating, balloonKg = record.BalloonCapacityKg
+                };
             }).ToArray();
 
         // Older saves have no economy block: their delivered loads become unsold cargo, nothing is paid out.
         public void RestoreSave(IEnumerable<string> recovered, EconomySaveData economy,
-            ExpeditionSaveData expedition = null, SalvagePositionSaveData[] positions = null)
+            ExpeditionSaveData expedition = null, SalvagePositionSaveData[] positions = null, string[] goals = null)
         {
+            Goals.Restore(goals);
             Economy.Restore(economy);
             // First: digs that were done reveal their hidden salvage, which the recovered list may then remove.
             Expedition.Restore(expedition);
@@ -132,12 +170,58 @@ namespace Atlantis.Player
 
             foreach (SalvagePositionSaveData saved in positions ?? Array.Empty<SalvagePositionSaveData>())
                 if (FindObject(saved.id) is { Spawned: false } item && !Authority.Get(saved.id).IsGone)
+                {
                     item.RestorePosition(new Vector3(saved.x, saved.y, saved.z));
+                    if (saved.floating > 0)
+                        Authority.RestoreFloating(saved.id, saved.balloonKg, surfaced: saved.floating == 2);
+                }
 
-            if (economy?.spawnPoints == null)
-                return;
-            foreach (SpawnPointSaveData saved in economy.spawnPoints)
-                spawnPoints.FirstOrDefault(point => point.PointId == saved.pointId)?.Restore(saved);
+            if (economy?.spawnPoints != null)
+                foreach (SpawnPointSaveData saved in economy.spawnPoints)
+                    spawnPoints.FirstOrDefault(point => point.PointId == saved.pointId)?.Restore(saved);
+            InferGoals();
+        }
+
+        // Saves from before the goal list (or with progress made another way) never show outdated first steps.
+        private void InferGoals()
+        {
+            bool delivered = Economy.Cargo.Count > 0;
+            foreach (SalvageRecord record in Authority.Records)
+            {
+                if (record.Status == SalvageStatus.Collected)
+                    Goals.Mark("collect_small");
+                if (record.Status == SalvageStatus.Delivered)
+                {
+                    delivered = true;
+                    if (record.RequiredLiftKg >= HeavyGoalKg)
+                        Goals.Mark("heavy");
+                }
+            }
+            if (delivered)
+            {
+                Goals.Mark("carry");
+                Goals.Mark("deliver");
+            }
+            foreach (int level in Economy.Levels.Values)
+                if (level > 1)
+                {
+                    Goals.Mark("sell");
+                    Goals.Mark("upgrade");
+                }
+            if (Economy.Balance > 0)
+                Goals.Mark("sell");
+            foreach (PointOfInterest point in pointsOfInterest)
+            {
+                PoiStatus status = Expedition.Status(point.Id);
+                if (status != PoiStatus.Unknown && !point.Definition.startsLocated && point.Definition.requiredClue == null)
+                    Goals.Mark("sonar");
+                if (status >= PoiStatus.Discovered && point.Definition.kind == PoiKind.Shipwreck)
+                    Goals.Mark("wreck");
+            }
+            if (Expedition.FoundClues.Count > 0)
+                Goals.Mark("clue");
+            if (Goals.CompletedCount > 0)
+                Goals.Mark("swim");
         }
     }
 }
