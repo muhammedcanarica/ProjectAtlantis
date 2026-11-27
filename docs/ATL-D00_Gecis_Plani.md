@@ -9,7 +9,7 @@ Bu belge yalnız analiz ve plandır. D00'da oynanış kodu, sahne, prefab ve ass
 | Konu | Sonuç |
 |---|---|
 | V02 kapanışı | Kullanıcı manuel testi 8/8 PASS. V02 commit'leri (`d86de42`, `dbf64bb`, `74ada02`, `41a796d`, `84007d9`) push edildi. `origin/main` = `84007d9`. Ayrışma yoktu; force kullanılmadı. Çalışma ağacındaki ilgisiz değişiklikler commit'e girmedi. |
-| Başlangıç testleri (D00, `84007d9`) | EditMode **228/228 PASS**, PlayMode **150/150 PASS** (443 sn). Build ve smoke NOT_RUN: D00'da kod değişmedi, son build kanıtı V02'den (`Builds/ATL-V02`). Ağ NOT_RUN. |
+| Başlangıç testleri (D00, `84007d9` kodu) | EditMode **228/228 PASS**, PlayMode **150/150 PASS** (443 sn). Windows build `Builds/ATL-D00` **PASS** (0 hata, 0 uyarı, 105,5 MB). İzole smoke **PASS**: `-atlantisSaveRoot` ile iki açılış, 0 hata, ikinci açılış kaydı sürdürdü (dünya saati 56,1 sn), gerçek kayıt hash'i değişmedi. Smoke probu (1280×720, kamp): ort. 710/760 FPS, %1 low 198/190, 50 ms üstü kare 0, açılış takılması 4,2/3,6 sn. Ağ ve manuel NOT_RUN. |
 | Kod analizi | 124 C# dosyası, 8 asmdef, 44 ScriptableObject asset'i, 5 sahne incelendi. Sınıflandırma §04'te. |
 | D01 kararı | Önerilen zemin: **chunk tabanlı özel mesh heightfield**. D01'in ilk adımı, bunu küçük bir Unity Terrain ile aynı girdilerle ölçer ve seçimi bu veriye bağlar (§06). |
 | Büyük içerik | D01–D03 kullanıcı eğlence testi geçene kadar yeni bölge, araç ve gemi içeriği üretilmez. |
