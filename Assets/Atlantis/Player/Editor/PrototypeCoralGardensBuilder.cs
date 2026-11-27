@@ -164,6 +164,8 @@ namespace Atlantis.Player.Editor
         private static void AddPlayerVisuals(GameObject player, Transform salvageArea)
         {
             player.AddComponent<Atlantis.Presentation.InteractionHighlight>();
+            player.AddComponent<Atlantis.Presentation.AmbientAudio>();
+            player.AddComponent<Atlantis.Presentation.CarrySway>();
             Transform cradle = salvageArea.Find("Salvage Delivery Zone/Delivery Cradle");
             player.AddComponent<Atlantis.Presentation.SalvageEffects>().Configure(ModelKit.FxMaterial("Sand", new Color(0.75f, 0.68f, 0.52f)),
                 ModelKit.FxMaterial("Glow", new Color(1f, 0.85f, 0.45f)), cradle != null ? new[] { cradle.GetComponent<Renderer>() } : null);
@@ -217,6 +219,7 @@ namespace Atlantis.Player.Editor
                 new(36f, -19f, 30f), new(42f, -17f, 35f), new(56f, -20f, 36f),
                 new(52f, -19f, 28f), new(41f, -21f, 25f)
             }, boundary);
+            CreatureVisuals.Dress(reef);
 
             TraversalBuilder.CreateSonarSignal(reef, "Batık enkaz", "signal.lagoon_wreck",
                 new Vector3(-28f, -17f, -12f), hidden: false);

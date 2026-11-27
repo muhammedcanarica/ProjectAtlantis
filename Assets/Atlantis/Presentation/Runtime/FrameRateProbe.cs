@@ -32,6 +32,9 @@ namespace Atlantis.Presentation
         private bool inputWasEnabled;
         private bool swimWasEnabled;
         private Vector3 initialCameraPosition;
+        private int gcAtStart = -1;
+        private int slowFrames;
+        private float startupStall;
         private Quaternion initialCameraRotation;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -125,6 +128,16 @@ namespace Atlantis.Presentation
                     swimWasEnabled = playerSwim.enabled;
                     playerSwim.enabled = false;
                 }
+            }
+
+            // Diagnostics only: -atlantisProbeDisable TypeA,TypeB switches those components off to bisect a cost.
+            int disable = Array.IndexOf(arguments, "-atlantisProbeDisable");
+            if (disable >= 0 && disable + 1 < arguments.Length)
+            {
+                string[] types = arguments[disable + 1].Split(',');
+                foreach (MonoBehaviour behaviour in FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None))
+                    if (Array.IndexOf(types, behaviour.GetType().Name) >= 0)
+                        behaviour.enabled = false;
             }
 
             drawCalls = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count");
@@ -223,12 +236,26 @@ namespace Atlantis.Presentation
                 return;
             }
 
+            // Scene-load frames (shader/pipeline creation, collider cooking) are reported, not measured, and do
+            // not count towards the warm-up; otherwise a long load could push a second stall into the samples.
+            if (elapsed < WarmUpSeconds && Time.unscaledDeltaTime > 0.25f)
+            {
+                startupStall += Time.unscaledDeltaTime;
+                return;
+            }
             elapsed += Time.unscaledDeltaTime;
             if (elapsed < WarmUpSeconds)
                 return;
 
+            if (gcAtStart < 0)
+                gcAtStart = GC.CollectionCount(0);
             if (count < frameTimes.Length)
             {
+                if (Time.unscaledDeltaTime > 0.05f)
+                {
+                    slowFrames++;
+                    Debug.Log($"[FrameRateProbe] slow frame {Time.unscaledDeltaTime * 1000f:0} ms at {elapsed - WarmUpSeconds:0.00} s");
+                }
                 frameTimes[count++] = Time.unscaledDeltaTime;
                 drawCallTotal += drawCalls.Valid ? drawCalls.LastValue : 0;
                 batchTotal += batches.Valid ? batches.LastValue : 0;
@@ -241,7 +268,7 @@ namespace Atlantis.Presentation
             string render = drawCalls.Valid && drawCallTotal > 0
                 ? $" drawCalls={drawCallTotal / count:0} batches={batchTotal / count:0}"
                 : " drawCalls=n/a";
-            Debug.Log($"[FrameRateProbe] {Screen.width}x{Screen.height} frames={count} avgFps={average:0.0} onePercentLowFps={low:0.0}{render}");
+            Debug.Log($"[FrameRateProbe] {Screen.width}x{Screen.height} frames={count} avgFps={average:0.0} onePercentLowFps={low:0.0}{render} slowFrames50ms={slowFrames} startupStallMs={startupStall * 1000f:0} gcCollections={GC.CollectionCount(0) - gcAtStart}");
             enabled = false;
             Application.Quit();
         }

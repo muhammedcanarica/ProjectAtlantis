@@ -1,13 +1,20 @@
+using Atlantis.Core;
 using Atlantis.Player;
 using UnityEngine;
 
 namespace Atlantis.Presentation
 {
-    // First-person gear: shows only the tool being used, low on the screen, with a little sway. Priority:
-    // digging tool > sonar (just after a scan) > metal detector (near buried metal); a folded balloon shows on
-    // the other hand while the diver carries one. Purely visual; it reads state from the gameplay components.
+    // First-person gear shows the latest dig or scan, or the detector near buried metal.
+    // The folded balloon stays on the other hand while the diver carries one.
     public sealed class DiverViewModel : MonoBehaviour
     {
+        private const float ScanVisibleSeconds = 2f;
+        private static readonly int BaseColor = Shader.PropertyToID("_BaseColor");
+        private static readonly int EmissionColor = Shader.PropertyToID("_EmissionColor");
+        private static readonly Vector3 SonarScreen = new(0f, 0.112f, -0.02f);
+        private static readonly Vector3 DetectorPivot = new(0f, 0.071f, 0.087f);
+        private static readonly Vector3 PumpIntake = new(0f, 0.102f, 0.449f);
+
         [SerializeField] private GameObject sonar;
         [SerializeField] private GameObject detector;
         [SerializeField] private GameObject shovel;
@@ -20,8 +27,18 @@ namespace Atlantis.Presentation
         private SalvageCarrier carrier;
         private PlayerInventory inventory;
         private PlayerInputReader reader;
-        private float digUntil;
+        private PlayerVitals vitals;
+        private float digStarted = float.NegativeInfinity;
+        private float ignoreScansThrough = float.NegativeInfinity;
+        private int hiddenFrame = -1;
+        private bool diggingWithPump;
         private GameObject shown;
+        private Quaternion sonarRest, detectorRest, shovelRest, pumpRest;
+        private Renderer sonarScreen, detectorScreen;
+        private int sonarSlot, detectorSlot;
+        private MaterialPropertyBlock block;
+        private Mesh displayQuad;
+        private Transform sweep, contact, needle;
 
         public void Configure(GameObject sonarModel, GameObject detectorModel, GameObject shovelModel, GameObject pumpModel,
             GameObject balloonModel)
@@ -39,32 +56,75 @@ namespace Atlantis.Presentation
             carrier = GetComponentInParent<SalvageCarrier>();
             inventory = GetComponentInParent<PlayerInventory>();
             reader = GetComponentInParent<PlayerInputReader>();
+            vitals = GetComponentInParent<PlayerVitals>();
+            sonarRest = RestRotation(sonar);
+            detectorRest = RestRotation(detector);
+            shovelRest = RestRotation(shovel);
+            pumpRest = RestRotation(pump);
+            block = new MaterialPropertyBlock();
+            SetUpDisplays();
             foreach (GameObject model in new[] { sonar, detector, shovel, pump, balloon })
                 if (model != null)
                     model.SetActive(false);
         }
 
-        private void OnEnable() => BuriedSalvage.Dug += OnDug;
+        private void OnEnable()
+        {
+            BuriedSalvage.Dug += OnDug;
+            if (instruments != null)
+                instruments.Scanned += OnScanned;
+            if (vitals != null)
+                vitals.Died += OnDied;
+        }
 
-        private void OnDisable() => BuriedSalvage.Dug -= OnDug;
+        private void OnDisable()
+        {
+            BuriedSalvage.Dug -= OnDug;
+            if (instruments != null)
+                instruments.Scanned -= OnScanned;
+            if (vitals != null)
+                vitals.Died -= OnDied;
+            OnDied();
+        }
 
         private void OnDug(BuriedSalvage buried, PlayerInventory digger, bool done)
         {
             if (digger == inventory)
-                digUntil = Time.time + 1.1f;
+            {
+                digStarted = Time.time;
+                diggingWithPump = UsesPump(digger, SalvageWorld.Find()?.Economy);
+            }
         }
 
-        private void LateUpdate()
+        private void OnScanned()
         {
-            bool menu = reader != null && reader.HasMenu;
-            GameObject tool = null;
-            if (!menu && Time.time < digUntil)
-                tool = UsesPump() ? pump : shovel;
-            else if (!menu && instruments != null && Time.time - instruments.LastScanTime < 2f)
-                tool = sonar;
-            else if (!menu && instruments != null && instruments.DetectorTarget != null)
-                tool = detector;
+            if (contact == null)
+                return;
+            PointOfInterest point = instruments.Contacts.Count > 0 ? instruments.Contacts[0] : null;
+            if (point == null)
+            {
+                contact.gameObject.SetActive(false);
+                return;
+            }
+            Vector3 bearing = instruments.transform.InverseTransformDirection(point.transform.position - instruments.transform.position);
+            bearing.y = 0f;
+            float radius = 0.045f * (1f - instruments.Strength(point));
+            contact.localPosition = SonarScreen + Vector3.up * 0.001f + bearing.normalized * radius;
+            contact.gameObject.SetActive(true);
+        }
 
+        private void OnDied()
+        {
+            digStarted = float.NegativeInfinity;
+            ignoreScansThrough = Time.time;
+            hiddenFrame = Time.frameCount;
+            ShowTool(null);
+            if (balloon != null)
+                balloon.SetActive(false);
+        }
+
+        private void ShowTool(GameObject tool)
+        {
             if (tool != shown)
             {
                 if (shown != null)
@@ -73,31 +133,193 @@ namespace Atlantis.Presentation
                 if (shown != null)
                     shown.SetActive(true);
             }
+        }
 
-            float t = Time.time;
+        private void LateUpdate()
+        {
+            float now = Time.time;
+            float digAge = now - digStarted;
+            float scanAge = instruments != null ? now - instruments.LastScanTime : float.PositiveInfinity;
+            bool hidden = (reader != null && reader.HasMenu) || (vitals != null && vitals.Vitals?.IsDead == true) ||
+                Time.frameCount == hiddenFrame;
+            bool scanning = instruments != null && instruments.LastScanTime > ignoreScansThrough && scanAge < ScanVisibleSeconds;
+            GameObject tool = null;
+            if (!hidden && digAge < 1.1f && (!scanning || digAge <= scanAge))
+                tool = diggingWithPump ? pump : shovel;
+            else if (!hidden && scanning)
+                tool = sonar;
+            else if (!hidden && instruments != null && instruments.DetectorTarget != null)
+                tool = detector;
+            ShowTool(tool);
+
             if (shown != null)
-            {
-                Vector3 sway = new(Mathf.Sin(t * 1.3f) * 0.01f, Mathf.Sin(t * 2.1f) * 0.008f, 0f);
-                // A short forward jab while digging; a gentle sweep for the detector.
-                if (shown == shovel || shown == pump)
-                    sway.z += Mathf.Max(0f, Mathf.Sin((digUntil - t) * 9f)) * 0.12f;
-                if (shown == detector)
-                    sway.x += Mathf.Sin(t * 2.4f) * 0.05f;
-                shown.transform.localPosition = toolAnchor + sway;
-            }
+                PoseTool(now, digAge, scanAge);
 
             if (balloon != null)
             {
-                bool holding = !menu && carrier != null && carrier.BalloonCapacityKg > 0f;
+                bool holding = !hidden && carrier != null && carrier.BalloonCapacityKg > 0f;
                 if (balloon.activeSelf != holding)
                     balloon.SetActive(holding);
                 if (holding)
-                    balloon.transform.localPosition = balloonAnchor + new Vector3(0f, Mathf.Sin(t * 1.7f) * 0.01f, 0f);
+                    balloon.transform.localPosition = balloonAnchor + new Vector3(0f, Mathf.Sin(now * 1.7f) * 0.01f, 0f);
             }
         }
 
-        private bool UsesPump() =>
-            inventory != null && inventory.Content != null &&
-            inventory.Content.UpgradeValue(SalvageWorld.Find()?.Economy, UpgradeStat.DigPower, 1f) > 1f;
+        private void PoseTool(float now, float digAge, float scanAge)
+        {
+            Vector3 offset = IdleSway(now);
+            Quaternion rotation;
+            if (shown == shovel)
+            {
+                float plunge = Bump(digAge, 0.18f);
+                float scoop = Bump(digAge - 0.12f, 0.4f);
+                offset += new Vector3(0f, -0.09f * plunge + 0.065f * scoop, 0.12f * plunge - 0.055f * scoop);
+                rotation = shovelRest * Quaternion.Euler(24f * plunge - 24f * scoop, 0f, 6f * scoop);
+            }
+            else if (shown == pump)
+            {
+                PumpKick(digAge, out Vector3 kick, out Quaternion recoil);
+                offset += kick;
+                rotation = pumpRest * recoil;
+            }
+            else if (shown == sonar)
+            {
+                float kick = Bump(scanAge, 0.26f);
+                offset += new Vector3(0f, 0.055f * kick, -0.075f * kick);
+                rotation = sonarRest * Quaternion.Euler(-12f * kick, 0f, 0f);
+                AnimateSonar(scanAge);
+            }
+            else
+            {
+                offset.x += Mathf.Sin(now * 2.4f) * 0.027f;
+                rotation = detectorRest * Quaternion.Euler(1.5f * Mathf.Sin(now * 2f), 4f * Mathf.Sin(now * 2.4f), 0f);
+                AnimateDetector(instruments.DetectorStrength);
+            }
+            shown.transform.SetLocalPositionAndRotation(toolAnchor + offset, rotation);
+        }
+
+        // Aim the particles at the nozzle's approximate pose when they arrive.
+        internal bool TryGetPumpIntake(out Vector3 position)
+        {
+            const float travelTime = 0.26f;
+            PumpKick(travelTime, out Vector3 offset, out Quaternion rotation);
+            position = transform.TransformPoint(toolAnchor + IdleSway(Time.time + travelTime) + offset + pumpRest * rotation * PumpIntake);
+            return pump != null;
+        }
+
+        private static void PumpKick(float age, out Vector3 offset, out Quaternion rotation)
+        {
+            float kick = Mathf.Exp(-age * 18f);
+            float vibration = Mathf.Sin(age * 95f) * Mathf.Clamp01(1f - age / 0.29f);
+            offset = new Vector3(vibration * 0.007f, kick * 0.018f, -kick * 0.09f + vibration * 0.01f);
+            rotation = Quaternion.Euler(-9f * kick, vibration * 2f, vibration * 2.5f);
+        }
+
+        private static Vector3 IdleSway(float t) => new(Mathf.Sin(t * 1.3f) * 0.01f, Mathf.Sin(t * 2.1f) * 0.008f, 0f);
+        private static float Bump(float age, float duration) => Mathf.Sin(Mathf.PI * Mathf.Clamp01(age / duration));
+        private static Quaternion RestRotation(GameObject model) => model != null ? model.transform.localRotation : Quaternion.identity;
+
+        internal static bool UsesPump(PlayerInventory digger, OperationEconomy economy) =>
+            digger != null && digger.Content != null && digger.Content.UpgradeValue(economy, UpgradeStat.DigPower, 1f) > 1f;
+
+        private void SetUpDisplays()
+        {
+            Material sonarMaterial = FindScreen(sonar, "Visual_ScreenBlue", out sonarScreen, out sonarSlot);
+            Material detectorMaterial = FindScreen(detector, "Visual_ScreenOrange", out detectorScreen, out detectorSlot);
+            if (sonarMaterial == null && detectorMaterial == null)
+                return;
+
+            displayQuad = new Mesh { name = "Instrument Display Quad" };
+            displayQuad.vertices = new[] { new Vector3(-0.5f, 0f, -0.5f), new Vector3(-0.5f, 0f, 0.5f),
+                new Vector3(0.5f, 0f, 0.5f), new Vector3(0.5f, 0f, -0.5f) };
+            displayQuad.triangles = new[] { 0, 1, 2, 0, 2, 3 };
+            displayQuad.RecalculateNormals();
+            if (sonarMaterial != null)
+            {
+                sweep = DisplayPart("Sweep", sonar.transform, sonarMaterial, new Vector3(0.003f, 1f, 0.044f),
+                    new Color(0.22f, 1.3f, 1.6f));
+                contact = DisplayPart("Contact", sonar.transform, sonarMaterial, new Vector3(0.009f, 1f, 0.009f),
+                    new Color(1.8f, 1.3f, 0.42f));
+                contact.gameObject.SetActive(false);
+            }
+            if (detectorMaterial != null)
+                needle = DisplayPart("Needle", detector.transform, detectorMaterial, new Vector3(0.0035f, 1f, 0.023f),
+                    new Color(1.65f, 0.95f, 0.26f));
+        }
+
+        private static Material FindScreen(GameObject model, string materialName, out Renderer screen, out int slot)
+        {
+            screen = model != null ? model.GetComponent<Renderer>() : null;
+            slot = -1;
+            if (screen == null)
+                return null;
+            Material[] materials = screen.sharedMaterials;
+            for (int i = 0; i < materials.Length; i++)
+            {
+                if (materials[i] == null || materials[i].name != materialName)
+                    continue;
+                slot = i;
+                return materials[i];
+            }
+            return null;
+        }
+
+        private Transform DisplayPart(string name, Transform parent, Material material, Vector3 scale, Color color)
+        {
+            var part = new GameObject(name);
+            part.transform.SetParent(parent, false);
+            part.transform.localScale = scale;
+            part.AddComponent<MeshFilter>().sharedMesh = displayQuad;
+            var renderer = part.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = material;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            SetDisplayColor(renderer, -1, color, color);
+            return part.transform;
+        }
+
+        private void AnimateSonar(float age)
+        {
+            if (sweep == null)
+                return;
+            float flash = Mathf.Exp(-age * 7f);
+            SetDisplayColor(sonarScreen, sonarSlot, new Color(0.035f, 0.14f, 0.2f),
+                new Color(0.08f, 0.32f, 0.57f) * (1f + 2.4f * flash));
+            Quaternion heading = Quaternion.Euler(0f, age * 390f, 0f);
+            sweep.SetLocalPositionAndRotation(SonarScreen + heading * (Vector3.forward * 0.022f), heading);
+            float blink = Mathf.Repeat(age * 3.8f, 1f);
+            float size = Mathf.Lerp(0.0035f, 0.01f, 1f - blink * blink);
+            contact.localScale = new Vector3(size, 1f, size);
+        }
+
+        private void AnimateDetector(float strength)
+        {
+            if (needle == null)
+                return;
+            Color dim = new(0.25f, 0.09f, 0.025f);
+            Color bright = new(1.15f, 0.54f, 0.08f);
+            SetDisplayColor(detectorScreen, detectorSlot, dim, Color.Lerp(dim, bright, strength));
+            Quaternion angle = Quaternion.Euler(0f, Mathf.Lerp(-53f, 53f, strength), 0f);
+            needle.SetLocalPositionAndRotation(DetectorPivot + angle * (Vector3.forward * 0.0115f), angle);
+        }
+
+        private void SetDisplayColor(Renderer renderer, int slot, Color surface, Color emission)
+        {
+            if (slot >= 0)
+                renderer.GetPropertyBlock(block, slot);
+            else
+                renderer.GetPropertyBlock(block);
+            block.SetColor(BaseColor, surface);
+            block.SetColor(EmissionColor, emission);
+            if (slot >= 0)
+                renderer.SetPropertyBlock(block, slot);
+            else
+                renderer.SetPropertyBlock(block);
+        }
+
+        private void OnDestroy()
+        {
+            if (displayQuad != null)
+                Destroy(displayQuad);
+        }
     }
 }

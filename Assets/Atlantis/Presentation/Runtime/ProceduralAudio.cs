@@ -2,11 +2,12 @@ using UnityEngine;
 
 namespace Atlantis.Presentation
 {
-    // Tiny generated sound effects (no audio assets in the project): soft and short so repeats never grate.
+    // Generated salvage transients and ambient loops, shared between all emitters.
     public static class ProceduralAudio
     {
         private const int Rate = 22050;
-        private static AudioClip chime, coin, thud, scrape, whoosh, pop;
+        private static AudioClip chime, coin, thud, scrape, whoosh, pop, suction, reveal, surface;
+        private static AudioClip water, ruins, woodCreak, metalCreak;
 
         // Unity's null check, not ??=: clips are destroyed when play mode ends but the static fields survive.
         public static AudioClip Chime => chime != null ? chime : chime = Tones("Fx Chime", 0.5f, 660f, 990f);
@@ -15,6 +16,13 @@ namespace Atlantis.Presentation
         public static AudioClip Scrape => scrape != null ? scrape : scrape = Noise("Fx Scrape", 0.22f, 900f, 0.5f);
         public static AudioClip Whoosh => whoosh != null ? whoosh : whoosh = Noise("Fx Whoosh", 0.8f, 500f, 0.35f);
         public static AudioClip Pop => pop != null ? pop : pop = Tones("Fx Pop", 0.12f, 440f, 880f);
+        public static AudioClip Suction => suction != null ? suction : suction = Noise("Fx Sand Pump", 0.36f, 420f, 0.85f);
+        public static AudioClip Reveal => reveal != null ? reveal : reveal = Glide("Fx Excavation Reveal", 0.43f, 310f, 810f, 1.5f);
+        public static AudioClip Surface => surface != null ? surface : surface = Glide("Fx Surface Bubbles", 0.28f, 460f, 275f, 1.95f);
+        public static AudioClip Water => water != null ? water : water = WaterLoop();
+        public static AudioClip Ruins => ruins != null ? ruins : ruins = RuinsLoop();
+        public static AudioClip WoodCreak => woodCreak != null ? woodCreak : woodCreak = Glide("Fx Wreck Wood", 1.15f, 149f, 91f, 2.47f);
+        public static AudioClip MetalCreak => metalCreak != null ? metalCreak : metalCreak = Glide("Fx Wreck Metal", 1.4f, 274f, 180f, 2.83f);
 
         // Two stacked sine tones with a fast decay.
         private static AudioClip Tones(string name, float seconds, float a, float b)
@@ -44,6 +52,62 @@ namespace Atlantis.Presentation
                 data[i] = smooth * gain * Mathf.Sin(Mathf.PI * Mathf.Min(1f, t * 1.2f)) * (1f - t);
             }
             return Clip(name, data);
+        }
+
+        private static AudioClip Glide(string name, float seconds, float fromHz, float toHz, float overtone)
+        {
+            var data = new float[Mathf.RoundToInt(seconds * Rate)];
+            float phase = 0f;
+            for (int i = 0; i < data.Length; i++)
+            {
+                float t = i / (float)(data.Length - 1);
+                phase += 2f * Mathf.PI * Mathf.Lerp(fromHz, toHz, t * t) / Rate;
+                float envelope = Mathf.Sin(Mathf.PI * t) * (1f - t);
+                float tremor = 0.72f + 0.28f * Mathf.Sin(t * 37f);
+                data[i] = (Mathf.Sin(phase) + 0.35f * Mathf.Sin(phase * overtone)) * envelope * tremor * 0.48f;
+            }
+            return Clip(name, data);
+        }
+
+        private static AudioClip WaterLoop()
+        {
+            const int duration = 37;
+            const int overlap = Rate;
+            var data = new float[duration * Rate];
+            var noise = new float[data.Length + overlap];
+            var random = new System.Random(263);
+            float slow = 0f, flow = 0f;
+            for (int i = 0; i < noise.Length; i++)
+            {
+                float sample = (float)random.NextDouble() * 2f - 1f;
+                slow += (sample - slow) * 0.013f;
+                flow += (sample - flow) * 0.055f;
+                noise[i] = slow * 1.35f + flow * 0.38f;
+            }
+            int tail = data.Length - overlap;
+            for (int i = 0; i < data.Length; i++)
+            {
+                float phase = 2f * Mathf.PI * i / data.Length;
+                float tide = 0.74f + 0.16f * Mathf.Sin(5f * phase) + 0.1f * Mathf.Sin(9f * phase);
+                float sample = noise[i + overlap];
+                if (i >= tail)
+                    sample = Mathf.Lerp(sample, noise[i - tail], (i - tail) / (float)(overlap - 1));
+                data[i] = sample * tide;
+            }
+            return Clip("Ambient Underwater", data);
+        }
+
+        private static AudioClip RuinsLoop()
+        {
+            var data = new float[41 * Rate];
+            for (int i = 0; i < data.Length; i++)
+            {
+                float phase = 2f * Mathf.PI * i / data.Length;
+                float swell = 0.65f + 0.22f * Mathf.Sin(7f * phase) + 0.13f * Mathf.Sin(11f * phase);
+                data[i] = (0.14f * Mathf.Sin(41f * 48f * phase) + 0.1f * Mathf.Sin(41f * 71f * phase) +
+                    0.04f * Mathf.Sin(41f * 108f * phase + Mathf.Sin(3f * phase))) * swell;
+            }
+            return Clip("Ambient Ruins", data);
         }
 
         private static AudioClip Clip(string name, float[] data)
