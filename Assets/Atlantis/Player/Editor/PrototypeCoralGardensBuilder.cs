@@ -53,6 +53,8 @@ namespace Atlantis.Player.Editor
                     "This will replace the contents of Prototype_CoralGardens.", "Rebuild", "Cancel"))
                 return;
 
+            // Models are regenerated from code first, so a rebuild can never bring back old placeholders.
+            VisualModels.BuildAll();
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             GameObject prefab = Load<GameObject>(PlayerPath);
             if (!prefab.TryGetComponent(out PlayerVitals playerVitals) ||
@@ -92,8 +94,10 @@ namespace Atlantis.Player.Editor
             BuildContents(reef, terrain, content, manta, shark, boundary, campMarker, lit);
             player.AddComponent<SalvageCarrier>();
             player.AddComponent<DiverInstruments>().Configure(Placeholder("SonarPulse"));
-            var salvage = SalvageTestAreaBuilder.Build(reef, terrain, content, lit, refillMarker);
-            ExpeditionAreaBuilder.Build(reef, salvage.Area, terrain, content, lit, salvage.Definitions, salvage.Materials);
+            var salvage = SalvageTestAreaBuilder.Build(reef, terrain, content, refillMarker);
+            ExpeditionAreaBuilder.Build(reef, salvage.Area, terrain, content, lit, salvage.Definitions);
+            DressCamp(reef, terrain);
+            AddPlayerVisuals(player, salvage.Area);
 
             var saveManager = new GameObject("Save Manager").AddComponent<SaveManager>();
             using var serializedSave = new SerializedObject(saveManager);
@@ -110,6 +114,74 @@ namespace Atlantis.Player.Editor
 
             SetFirstBuildScene();
             Debug.Log($"Built {ScenePath} using {PlayerPath}.");
+        }
+
+        // Camp: the workbench and the bank get their own models; every refill point shows the oxygen station.
+        private static void DressCamp(Transform reef, Terrain terrain)
+        {
+            CampWorkbench bench = reef.GetComponentInChildren<CampWorkbench>();
+            Renderer block = bench.GetComponent<Renderer>();
+            Bounds bounds = block.bounds;
+            block.enabled = false;
+            GameObject table = ModelKit.Place("Station_Workbench", reef, Vector3.zero, Vector3.zero);
+            table.name = "Workbench Model";
+            table.transform.position = new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
+            ModelKit.Label(table.transform, "TEZGÂH", new Vector3(0f, 2.1f, 0f), 180f, new Color(0.95f, 0.85f, 0.6f), 0.4f);
+            GameObject bank = ModelKit.Place("Station_Bank", reef, Vector3.zero, Vector3.zero);
+            bank.name = "Bank Model";
+            bank.transform.position = new Vector3(bounds.center.x + 1.6f, bounds.min.y, bounds.center.z);
+            ModelKit.Label(bank.transform, "BANKA", new Vector3(0f, 1.25f, 0f), 180f, new Color(0.8f, 0.85f, 0.9f), 0.35f);
+
+            // Harvest nodes keep their gameplay object (and its Hide on depletion); the model is a child.
+            foreach (ResourceNode node in reef.GetComponentsInChildren<ResourceNode>(true))
+            {
+                string model = node.ItemId switch
+                {
+                    "item.scrap" => "Node_ScrapPile",
+                    "item.fiber" => "Node_FiberKelp",
+                    "item.crystal" => "Node_Crystal",
+                    _ => null
+                };
+                if (model == null)
+                    continue;
+                node.GetComponent<Renderer>().enabled = false;
+                GameObject visual = ModelKit.Place(model, node.transform, new Vector3(0f, -0.5f, 0f), Vector3.zero,
+                    1f / node.transform.lossyScale.x);
+                visual.name = "Model";
+            }
+
+            foreach (RefillZone zone in UnityEngine.Object.FindObjectsByType<RefillZone>(FindObjectsSortMode.None))
+            {
+                if (zone.name == "Boat Refill")
+                    continue;
+                Vector3 p = zone.transform.position;
+                float ground = SalvageTestAreaBuilder.Ground(terrain, new Vector2(p.x, p.z));
+                SalvageTestAreaBuilder.DressRefill(zone, zone.IsCamp ? "KAMP · OKSİJEN" : "İKMAL", Mathf.Max(ground, p.y - 2.2f));
+            }
+        }
+
+        // Purely visual player parts: target highlight, event effects and the first-person gear.
+        private static void AddPlayerVisuals(GameObject player, Transform salvageArea)
+        {
+            player.AddComponent<Atlantis.Presentation.InteractionHighlight>();
+            Transform cradle = salvageArea.Find("Salvage Delivery Zone/Delivery Cradle");
+            player.AddComponent<Atlantis.Presentation.SalvageEffects>().Configure(ModelKit.FxMaterial("Sand", new Color(0.75f, 0.68f, 0.52f)),
+                ModelKit.FxMaterial("Glow", new Color(1f, 0.85f, 0.45f)), cradle != null ? new[] { cradle.GetComponent<Renderer>() } : null);
+
+            Transform view = player.GetComponentInChildren<Camera>().transform;
+            var gear = new GameObject("First Person Gear").transform;
+            gear.SetParent(view, false);
+            GameObject Tool(string model, Vector3 euler)
+            {
+                GameObject tool = ModelKit.Place(model, gear, Vector3.zero, euler);
+                foreach (Renderer renderer in tool.GetComponentsInChildren<Renderer>())
+                    renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                return tool;
+            }
+            gear.gameObject.AddComponent<Atlantis.Presentation.DiverViewModel>().Configure(
+                Tool("Gear_Sonar", new Vector3(-20f, -10f, 0f)), Tool("Gear_Detector", new Vector3(-15f, -5f, 0f)),
+                Tool("Gear_Shovel", new Vector3(10f, -15f, 0f)), Tool("Gear_SandPump", new Vector3(5f, -10f, 0f)),
+                Tool("Gear_FoldedBalloon", new Vector3(0f, 20f, 10f)));
         }
 
         private static void BuildContents(Transform reef, Terrain terrain, GameContent content, CreatureDefinition manta,

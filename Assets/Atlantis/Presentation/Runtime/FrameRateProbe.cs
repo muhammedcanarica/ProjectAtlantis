@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using Atlantis.Player;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace Atlantis.Presentation
@@ -19,6 +20,9 @@ namespace Atlantis.Presentation
         private float elapsed;
         private float[] frameTimes;
         private int count;
+        // Render counters; a player build that does not expose them reports n/a.
+        private ProfilerRecorder drawCalls, batches;
+        private double drawCallTotal, batchTotal;
         private string[] arguments;
         private Camera view;
         private PlayerVitals monitoredPlayer;
@@ -123,6 +127,8 @@ namespace Atlantis.Presentation
                 }
             }
 
+            drawCalls = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count");
+            batches = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Batches Count");
             initialCameraPosition = view.transform.position;
             initialCameraRotation = view.transform.rotation;
             Vector3 euler = initialCameraRotation.eulerAngles;
@@ -222,13 +228,20 @@ namespace Atlantis.Presentation
                 return;
 
             if (count < frameTimes.Length)
+            {
                 frameTimes[count++] = Time.unscaledDeltaTime;
+                drawCallTotal += drawCalls.Valid ? drawCalls.LastValue : 0;
+                batchTotal += batches.Valid ? batches.LastValue : 0;
+            }
 
             if (elapsed < WarmUpSeconds + duration && count < frameTimes.Length)
                 return;
 
             var (average, low) = Summarize(frameTimes, count);
-            Debug.Log($"[FrameRateProbe] {Screen.width}x{Screen.height} frames={count} avgFps={average:0.0} onePercentLowFps={low:0.0}");
+            string render = drawCalls.Valid && drawCallTotal > 0
+                ? $" drawCalls={drawCallTotal / count:0} batches={batchTotal / count:0}"
+                : " drawCalls=n/a";
+            Debug.Log($"[FrameRateProbe] {Screen.width}x{Screen.height} frames={count} avgFps={average:0.0} onePercentLowFps={low:0.0}{render}");
             enabled = false;
             Application.Quit();
         }
@@ -244,6 +257,8 @@ namespace Atlantis.Presentation
 
         private void OnDisable()
         {
+            drawCalls.Dispose();
+            batches.Dispose();
             if (monitoredPlayer == null)
                 return;
             monitoredPlayer.Respawned -= PlayerRelocated;

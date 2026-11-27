@@ -23,7 +23,7 @@ namespace Atlantis.Player.Editor
         internal static readonly Vector2 RuinCenter = new(-80f, 60f);
 
         internal static void Build(Transform reef, Transform lootArea, Terrain terrain, GameContent content, Shader lit,
-            Dictionary<string, SalvageDefinition> salvage, Dictionary<string, Material> materials)
+            Dictionary<string, SalvageDefinition> salvage)
         {
             if (!AssetDatabase.IsValidFolder(ExpeditionFolder))
                 AssetDatabase.CreateFolder(DataFolder, "Expedition");
@@ -44,11 +44,6 @@ namespace Atlantis.Player.Editor
             salvage["BronzeCannon"] = SalvageTestAreaBuilder.Definition("BronzeCannon", "salvage.def.bronze_cannon",
                 "Bronz gemi topu", "Ticaret gemisinin bronz topu. Ancak büyük bir balonla kalkar.", 650f,
                 SalvageWeightClass.Massive, 1100, 650f, SalvageTransport.Balloon, null);
-            materials["BronzeCannon"] = CoralGardensGeometry.RockMaterial("SalvageBronze", lit, new Color(0.55f, 0.42f, 0.2f), 0.4f);
-            materials["ShipPart"] = materials["HeavyMetal"];
-            materials["AncientRing"] = materials["GoldCoin"];
-            materials["SmallChest"] = materials["TreasureChest"];
-            materials["AncientCeramic"] = CoralGardensGeometry.RockMaterial("SalvageCeramic", lit, new Color(0.72f, 0.42f, 0.26f));
 
             SalvageTestAreaBuilder.EnsureContentLists(content, salvage.Values, new[]
             {
@@ -89,22 +84,21 @@ namespace Atlantis.Player.Editor
 
             lootArea.gameObject.AddComponent<PointOfInterest>().Configure(field, null, 30f);
 
-            Material hull = CoralGardensGeometry.RockMaterial("WreckHull", lit, new Color(0.28f, 0.22f, 0.17f));
-            Material stone = CoralGardensGeometry.RockMaterial("RuinStone", lit, new Color(0.66f, 0.64f, 0.56f));
-            Material sand = CoralGardensGeometry.RockMaterial("BuriedSand", lit, new Color(0.62f, 0.56f, 0.42f));
-            Material paper = CoralGardensGeometry.RockMaterial("ClueItem", lit, new Color(0.86f, 0.8f, 0.6f));
 
-            Transform merchant = Ship(reef, terrain, "Eski ticaret gemisi", WreckCenter, 35f, 1f, hull, out Transform merchantHull);
+            Transform merchant = Ship(reef, terrain, "Eski ticaret gemisi", "Wreck_Merchant", WreckCenter, 35f, 1f, out Transform merchantHull);
+            // The upper mast broke off and lies on the sand beside the port side.
+            ModelKit.Place("Wreck_BrokenMast", merchant, merchant.InverseTransformPoint(merchantHull.TransformPoint(new Vector3(-6.5f, 0.3f, 4f))),
+                new Vector3(0f, 50f, 0f)).name = "Broken Mast";
             Func<Vector2, Vector2> local = Frame(merchantHull);
             Point(merchant, wreck, log, 16f);
-            Loot(merchant, terrain, salvage, materials, "wreck", local, new (string, Vector2)[]
+            Loot(merchant, terrain, salvage, "wreck", local, new (string, Vector2)[]
             {
                 ("GoldCoin", new(-1.5f, 6f)), ("GoldCoin", new(1.2f, 4f)), ("GoldCoin", new(0.5f, -2f)),
                 ("ScrapMetal", new(-1.8f, 1f)), ("ScrapMetal", new(1.8f, 8f)),
                 ("TreasureChest", new(0f, 2.5f)), ("TreasureChest", new(-1.5f, -6f)),
                 ("ShipPart", new(5.5f, 3f)), ("AncientStatue", new(0f, 7.5f)), ("BronzeCannon", new(-6f, -2f)),
             });
-            ClueItem(merchant, log, merchantHull.TransformPoint(new Vector3(0f, 3.75f, -7.6f)), paper);
+            ClueItem(merchant, log, merchantHull.TransformPoint(new Vector3(0f, 3.52f, -7.6f)));
 
             Transform buried = new GameObject("Kumlu gömü alanı").transform;
             buried.SetParent(reef, false);
@@ -121,28 +115,30 @@ namespace Atlantis.Player.Editor
             foreach (var find in finds)
             {
                 Vector2 xz = CacheCenter + find.offset;
-                GameObject item = Salvage(buried, terrain, salvage[find.kind], materials[find.kind], find.kind,
+                GameObject item = Salvage(buried, terrain, salvage[find.kind], find.kind,
                     find.id.Replace("buried.", "salvage."), xz);
-                Buried(buried, terrain, find.id, salvage[find.kind].displayName, find.work, xz, item, sand);
+                Buried(buried, terrain, find.id, salvage[find.kind].displayName, find.work, xz, item);
             }
 
-            Transform research = Ship(reef, terrain, "Kayıp araştırma gemisi", VesselCenter, -60f, 0.6f, hull,
+            Transform research = Ship(reef, terrain, "Kayıp araştırma gemisi", "Wreck_Research", VesselCenter, -60f, 0.6f,
                 out Transform researchHull);
             Func<Vector2, Vector2> vesselLocal = Frame(researchHull);
             Point(research, vessel, record, 12f);
-            Loot(research, terrain, salvage, materials, "vessel", vesselLocal, new (string, Vector2)[]
+            Loot(research, terrain, salvage, "vessel", vesselLocal, new (string, Vector2)[]
             {
                 ("ScrapMetal", new(0f, 2f)), ("SmallChest", new(0f, -1f)),
             });
-            ClueItem(research, record, researchHull.TransformPoint(new Vector3(0f, 3.75f, -7.6f)), paper);
+            ClueItem(research, record, researchHull.TransformPoint(new Vector3(0f, 3.52f, -7.6f)));
 
-            Transform ruins = Ruin(reef, terrain, RuinCenter, stone);
+            Transform ruins = Ruin(reef, terrain, RuinCenter);
             Point(ruins, ruin, tablet, 14f);
-            GameObject tabletItem = ClueItem(ruins, tablet, Ground3(terrain, RuinCenter) + Vector3.up * 0.3f, stone);
-            Buried(ruins, terrain, "buried.ruin.tablet", "Antik tablet", 5, RuinCenter, tabletItem, sand);
-            GameObject ceramic = Salvage(ruins, terrain, salvage["AncientCeramic"], materials["AncientCeramic"],
+            GameObject tabletItem = ClueItem(ruins, tablet, Ground3(terrain, RuinCenter) + Vector3.up * 0.05f);
+            Buried(ruins, terrain, "buried.ruin.tablet", "Antik tablet", 5, RuinCenter, tabletItem);
+            GameObject ceramic = Salvage(ruins, terrain, salvage["AncientCeramic"],
                 "AncientCeramic", "salvage.ruin.ceramic", RuinCenter + new Vector2(4f, -3f));
-            Buried(ruins, terrain, "buried.ruin.ceramic", "Antik seramik", 4, RuinCenter + new Vector2(4f, -3f), ceramic, sand);
+            Buried(ruins, terrain, "buried.ruin.ceramic", "Antik seramik", 4, RuinCenter + new Vector2(4f, -3f), ceramic);
+
+            SeabedDetails.Build(reef, terrain);
         }
 
         private static void EnsureRingItem(GameContent content)
@@ -209,12 +205,12 @@ namespace Atlantis.Player.Editor
         private static void Point(Transform anchor, PointOfInterestDefinition definition, ClueDefinition clue, float radius) =>
             anchor.gameObject.AddComponent<PointOfInterest>().Configure(definition, clue, radius);
 
-        // Placeholder wreck: open-topped hull with a pointed bow, a broken starboard side to swim through, a rear
-        // deck with an open cabin, ribs and a leaning mast. Rolled a little so it reads as wrecked from afar.
-        private static Transform Ship(Transform reef, Terrain terrain, string name, Vector2 center, float yaw, float scale,
-            Material material, out Transform ship)
+        // Wreck model on an unscaled anchor (the point of interest); loot hangs under the anchor, the tilted and
+        // scaled hull is a sibling of the loot. The hull mesh doubles as its collider, so the breach and the open
+        // deck are real ways in.
+        private static Transform Ship(Transform reef, Terrain terrain, string name, string model, Vector2 center, float yaw,
+            float scale, out Transform ship)
         {
-            // Unscaled anchor (the point of interest); loot hangs under it, the rolled hull is a sibling of the loot.
             var anchor = new GameObject(name).transform;
             anchor.SetParent(reef, false);
             anchor.position = Ground3(terrain, center);
@@ -223,29 +219,9 @@ namespace Atlantis.Player.Editor
             ship.position = anchor.position + Vector3.down * 0.3f;
             ship.rotation = Quaternion.Euler(0f, yaw, 8f);
             ship.localScale = Vector3.one * scale;
-
-            Part(ship, "Port Side", new Vector3(-3.2f, 1.6f, 0f), new Vector3(0.4f, 3.2f, 20f), 0f, material);
-            Part(ship, "Starboard Aft", new Vector3(3.2f, 1.6f, -6f), new Vector3(0.4f, 3.2f, 8f), 0f, material);
-            Part(ship, "Starboard Broken", new Vector3(3.2f, 0.6f, 5f), new Vector3(0.4f, 1.2f, 10f), 0f, material);
-            Part(ship, "Bow Port", new Vector3(-1.6f, 1.6f, 11.6f), new Vector3(0.4f, 3.2f, 4.6f), 36f, material);
-            Part(ship, "Bow Starboard", new Vector3(1.6f, 1.6f, 11.6f), new Vector3(0.4f, 3.2f, 4.6f), -36f, material);
-            Part(ship, "Stern", new Vector3(0f, 1.6f, -10f), new Vector3(6.8f, 3.2f, 0.4f), 0f, material);
-            Part(ship, "Aft Deck", new Vector3(0f, 3.35f, -6f), new Vector3(6.8f, 0.3f, 8f), 0f, material);
-            Part(ship, "Cabin Back", new Vector3(0f, 4.6f, -9.4f), new Vector3(4f, 2.2f, 0.3f), 0f, material);
-            Part(ship, "Cabin Port", new Vector3(-2f, 4.6f, -7.6f), new Vector3(0.3f, 2.2f, 3.6f), 0f, material);
-            Part(ship, "Cabin Starboard", new Vector3(2f, 4.6f, -7.6f), new Vector3(0.3f, 2.2f, 3.6f), 0f, material);
-            Part(ship, "Cabin Roof", new Vector3(0f, 5.85f, -7.6f), new Vector3(4.3f, 0.3f, 3.9f), 0f, material);
-            for (int rib = 0; rib < 3; rib++)
-                Part(ship, $"Rib {rib}", new Vector3(0f, 3.25f, 1f + rib * 3f), new Vector3(6.8f, 0.25f, 0.25f), 0f, material);
-
-            GameObject mast = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            mast.name = "Mast";
-            mast.transform.SetParent(ship, false);
-            mast.transform.localPosition = new Vector3(0.6f, 5.5f, 2f);
-            mast.transform.localRotation = Quaternion.Euler(0f, 0f, -28f);
-            mast.transform.localScale = new Vector3(0.35f, 4.5f, 0.35f);
-            mast.GetComponent<Renderer>().sharedMaterial = material;
-
+            GameObject body = ModelKit.Place(model, ship, Vector3.zero, Vector3.zero);
+            body.name = "Model";
+            body.AddComponent<MeshCollider>().sharedMesh = body.GetComponent<MeshFilter>().sharedMesh;
             return anchor;
         }
 
@@ -255,77 +231,93 @@ namespace Atlantis.Player.Editor
             return new Vector2(world.x, world.z);
         };
 
-        private static void Part(Transform parent, string name, Vector3 position, Vector3 size, float yaw, Material material)
-        {
-            GameObject part = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            part.name = name;
-            part.transform.SetParent(parent, false);
-            part.transform.localPosition = position;
-            part.transform.localRotation = Quaternion.Euler(0f, yaw, 0f);
-            part.transform.localScale = size;
-            part.GetComponent<Renderer>().sharedMaterial = material;
-        }
-
-        private static Transform Ruin(Transform reef, Terrain terrain, Vector2 center, Material stone)
+        // Collapsed colonnade: fluted columns (some broken), fallen drums, two wall runs, carved slabs and a stepped
+        // dais whose open centre holds the buried tablet.
+        private static Transform Ruin(Transform reef, Terrain terrain, Vector2 center)
         {
             var ruin = new GameObject("Çökmüş sütunlar").transform;
             ruin.SetParent(reef, false);
             ruin.position = Ground3(terrain, center);
-            float[] heights = { 5f, 3.2f, 5.5f, 1.6f, 4.4f, 2.4f };
-            for (int i = 0; i < heights.Length; i++)
+            bool[] standing = { true, false, true, false, true, false };
+            for (int i = 0; i < standing.Length; i++)
             {
-                float angle = i * Mathf.PI * 2f / heights.Length;
+                float angle = i * Mathf.PI * 2f / standing.Length;
                 Vector2 xz = center + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * 6f;
-                GameObject pillar = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                pillar.name = $"Pillar {i}";
-                pillar.transform.SetParent(ruin, false);
-                pillar.transform.localScale = new Vector3(1.1f, heights[i] * 0.5f, 1.1f);
-                pillar.transform.position = Ground3(terrain, xz) + Vector3.up * (heights[i] * 0.5f - 0.3f);
-                pillar.GetComponent<Renderer>().sharedMaterial = stone;
+                GameObject column = ModelKit.Place(standing[i] ? "Ruin_Column" : "Ruin_ColumnBroken", ruin, Vector3.zero,
+                    new Vector3(0f, i * 37f, 0f));
+                column.name = $"Column {i}";
+                column.transform.position = Ground3(terrain, xz) + Vector3.down * 0.25f;
+                var capsule = column.AddComponent<CapsuleCollider>();
+                capsule.radius = 0.5f;
+                capsule.height = standing[i] ? 4f : 1.8f;
+                capsule.center = new Vector3(0f, capsule.height * 0.5f, 0f);
             }
-            Part(ruin, "Fallen Lintel", new Vector3(-2f, 0.4f, 3f), new Vector3(6f, 0.8f, 1.2f), 25f, stone);
+            Piece(ruin, terrain, "Ruin_Dais", center, 0f, false);
+            Piece(ruin, terrain, "Ruin_ColumnDrum", center + new Vector2(-3.5f, 2.6f), 25f, true);
+            Piece(ruin, terrain, "Ruin_ColumnDrum", center + new Vector2(3.8f, 3.1f), 110f, true);
+            Piece(ruin, terrain, "Ruin_Wall", center + new Vector2(-7.5f, -6f), 40f, true);
+            Piece(ruin, terrain, "Ruin_Wall", center + new Vector2(8.5f, -4.5f), -35f, true);
+            Piece(ruin, terrain, "Ruin_GlyphSlab", center + new Vector2(0f, 8.5f), 180f, true);
+            Piece(ruin, terrain, "Ruin_GlyphSlab", center + new Vector2(-8.5f, 3f), 100f, true);
             return ruin;
         }
 
+        private static void Piece(Transform parent, Terrain terrain, string model, Vector2 xz, float yaw, bool solid)
+        {
+            GameObject piece = ModelKit.Place(model, parent, Vector3.zero, new Vector3(0f, yaw, 0f));
+            piece.name = model;
+            piece.transform.position = Ground3(terrain, xz) + Vector3.down * 0.15f;
+            if (solid)
+                piece.AddComponent<MeshCollider>().sharedMesh = piece.GetComponent<MeshFilter>().sharedMesh;
+        }
+
         private static void Loot(Transform parent, Terrain terrain, Dictionary<string, SalvageDefinition> salvage,
-            Dictionary<string, Material> materials, string prefix, Func<Vector2, Vector2> toWorld, (string kind, Vector2 local)[] items)
+            string prefix, Func<Vector2, Vector2> toWorld, (string kind, Vector2 local)[] items)
         {
             var counts = new Dictionary<string, int>();
             foreach ((string kind, Vector2 local) in items)
             {
                 counts[kind] = counts.TryGetValue(kind, out int count) ? count + 1 : 1;
                 string id = $"salvage.{prefix}.{salvage[kind].id.Replace("salvage.def.", "")}.{counts[kind]:00}";
-                GameObject item = Salvage(parent, terrain, salvage[kind], materials[kind], kind, id, toWorld(local));
+                GameObject item = Salvage(parent, terrain, salvage[kind], kind, id, toWorld(local));
                 item.SetActive(true);
             }
         }
 
         // Builds the salvage object inactive so it can also be hidden inside a dig until excavated.
-        private static GameObject Salvage(Transform parent, Terrain terrain, SalvageDefinition definition, Material material,
-            string kind, string id, Vector2 xz)
+        private static GameObject Salvage(Transform parent, Terrain terrain, SalvageDefinition definition, string kind, string id,
+            Vector2 xz)
         {
-            GameObject item = SalvageTestAreaBuilder.Visual(parent, terrain, material, kind, xz);
+            GameObject item = SalvageTestAreaBuilder.Visual(parent, terrain, kind, xz);
             item.name = $"{definition.displayName} ({id})";
             item.SetActive(false);
-            item.AddComponent<SalvageObject>().Configure(definition, id, 0f);
+            SalvageTestAreaBuilder.SetupLoot(item.AddComponent<SalvageObject>(), definition, id);
             return item;
         }
 
-        private static GameObject ClueItem(Transform parent, ClueDefinition clue, Vector3 position, Material material)
+        // Story items have their own models (book, document case, carved tablet), clearly not sellable loot.
+        private static GameObject ClueItem(Transform parent, ClueDefinition clue, Vector3 position)
         {
-            GameObject item = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            item.name = $"{clue.title} (ipucu)";
+            string model = clue.id switch
+            {
+                "clue.captains_log" => "Story_CaptainsLog",
+                "clue.research_record" => "Story_ResearchRecord",
+                _ => "Story_AncientTablet"
+            };
+            var item = new GameObject($"{clue.title} (ipucu)");
             item.transform.SetParent(parent, true);
             item.transform.position = position;
             item.transform.rotation = Quaternion.Euler(0f, 20f, 0f);
-            item.transform.localScale = new Vector3(0.5f, 0.12f, 0.36f);
-            item.GetComponent<Renderer>().sharedMaterial = material;
+            ModelKit.Place(model, item.transform, Vector3.zero, Vector3.zero).name = "Model";
+            var box = item.AddComponent<BoxCollider>();
+            box.size = new Vector3(0.6f, 0.3f, 0.6f);
+            box.center = new Vector3(0f, 0.15f, 0f);
             item.AddComponent<CluePickup>().Configure(clue);
             return item;
         }
 
         private static void Buried(Transform parent, Terrain terrain, string id, string label, int work, Vector2 xz,
-            GameObject hidden, Material sand)
+            GameObject hidden)
         {
             var dig = new GameObject($"Gömülü: {label} ({id})");
             dig.transform.SetParent(parent, true);
@@ -333,12 +325,8 @@ namespace Atlantis.Player.Editor
             BoxCollider box = dig.AddComponent<BoxCollider>();
             box.size = new Vector3(1.6f, 0.8f, 1.6f);
 
-            GameObject mound = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            GameObject mound = ModelKit.Place("Dig_SandMound", dig.transform, Vector3.zero, new Vector3(0f, xz.x * 13f % 360f, 0f));
             mound.name = "Mound";
-            Object.DestroyImmediate(mound.GetComponent<Collider>());
-            mound.transform.SetParent(dig.transform, false);
-            mound.transform.localScale = new Vector3(1.6f, 0.45f, 1.6f);
-            mound.GetComponent<Renderer>().sharedMaterial = sand;
 
             hidden.transform.SetParent(dig.transform, true);
             hidden.SetActive(false);

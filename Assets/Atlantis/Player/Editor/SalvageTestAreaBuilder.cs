@@ -47,8 +47,8 @@ namespace Atlantis.Player.Editor
             ("spawn.heavy_metal.01", "HeavyMetal", new Vector2(-52f, -88f)),
         };
 
-        internal static (Transform Area, Dictionary<string, SalvageDefinition> Definitions, Dictionary<string, Material> Materials)
-            Build(Transform parent, Terrain terrain, GameContent content, Shader lit, Material refillMarker)
+        internal static (Transform Area, Dictionary<string, SalvageDefinition> Definitions)
+            Build(Transform parent, Terrain terrain, GameContent content, Material refillMarker)
         {
             EnsureFolder();
             EnsureCoinItem(content);
@@ -77,25 +77,14 @@ namespace Atlantis.Player.Editor
             area.position = new Vector3(-32f, -14f, -72f);
             area.gameObject.AddComponent<SalvageWorld>();
 
-            var materials = new Dictionary<string, Material>
-            {
-                ["GoldCoin"] = CoralGardensGeometry.RockMaterial("SalvageGold", lit, new Color(0.95f, 0.76f, 0.2f), 0.6f),
-                ["ScrapMetal"] = CoralGardensGeometry.RockMaterial("SalvageRust", lit, new Color(0.55f, 0.32f, 0.2f)),
-                ["TreasureChest"] = CoralGardensGeometry.RockMaterial("SalvageWood", lit, new Color(0.45f, 0.29f, 0.14f)),
-                ["HeavyMetal"] = CoralGardensGeometry.RockMaterial("SalvageSteel", lit, new Color(0.42f, 0.45f, 0.48f), 0.3f),
-                ["AncientStatue"] = CoralGardensGeometry.RockMaterial("SalvageStatue", lit, new Color(0.78f, 0.74f, 0.62f)),
-            };
-
             foreach ((string id, string file, Vector2 xz) in Placements)
-                Place(area, terrain, definitions[file], materials[file], file, id, xz);
+                Place(area, terrain, definitions[file], file, id, xz);
             foreach ((string id, string file, Vector2 xz) in SpawnPoints)
-                SpawnPoint(area, terrain, definitions[file], materials[file], file, id, xz);
+                SpawnPoint(area, terrain, definitions[file], file, id, xz);
 
             EnsureContentLists(content, definitions.Values, Upgrades());
-            Boat(area, CoralGardensGeometry.RockMaterial("SalvageBoat", lit, new Color(0.82f, 0.84f, 0.86f)),
-                CoralGardensGeometry.RockMaterial("SalvageBalloon", lit, new Color(0.95f, 0.62f, 0.12f)),
-                CoralGardensGeometry.RockMaterial("SalvageTerminal", lit, new Color(0.2f, 0.55f, 0.75f)), refillMarker);
-            return (area, definitions, materials);
+            Boat(area, refillMarker);
+            return (area, definitions);
         }
 
         private static EquipmentUpgradeDefinition[] Upgrades()
@@ -214,53 +203,51 @@ namespace Atlantis.Player.Editor
             return definition;
         }
 
-        private static void Place(Transform area, Terrain terrain, SalvageDefinition definition, Material material,
-            string kind, string id, Vector2 xz)
+        private static void Place(Transform area, Terrain terrain, SalvageDefinition definition, string kind, string id, Vector2 xz)
         {
-            GameObject item = Visual(area, terrain, material, kind, xz);
+            GameObject item = Visual(area, terrain, kind, xz);
             item.name = $"{definition.displayName} ({id})";
-            item.AddComponent<SalvageObject>().Configure(definition, id, 0f);
+            SetupLoot(item.AddComponent<SalvageObject>(), definition, id);
         }
 
-        internal static GameObject Visual(Transform parent, Terrain terrain, Material material, string kind, Vector2 xz)
+        // Balloon loads hang under the surface with their bag on top instead of poking out of the water.
+        internal static void SetupLoot(SalvageObject salvage, SalvageDefinition definition, string id)
         {
-            (PrimitiveType shape, Vector3 scale) = kind switch
-            {
-                "GoldCoin" => (PrimitiveType.Cylinder, new Vector3(0.35f, 0.04f, 0.35f)),
-                "ScrapMetal" => (PrimitiveType.Cube, new Vector3(0.8f, 0.25f, 0.5f)),
-                "TreasureChest" => (PrimitiveType.Cube, new Vector3(1f, 0.65f, 0.7f)),
-                "HeavyMetal" => (PrimitiveType.Cube, new Vector3(1.8f, 0.7f, 1.1f)),
-                "ShipPart" => (PrimitiveType.Cube, new Vector3(2.6f, 0.9f, 1.2f)),
-                "AncientRing" => (PrimitiveType.Cylinder, new Vector3(0.22f, 0.03f, 0.22f)),
-                "SmallChest" => (PrimitiveType.Cube, new Vector3(0.7f, 0.45f, 0.5f)),
-                "AncientCeramic" => (PrimitiveType.Capsule, new Vector3(0.45f, 0.4f, 0.45f)),
-                "BronzeCannon" => (PrimitiveType.Cube, new Vector3(0.9f, 0.9f, 3.2f)),
-                _ => (PrimitiveType.Capsule, new Vector3(1.1f, 1.3f, 1.1f)),
-            };
-
-            GameObject item = GameObject.CreatePrimitive(shape);
-            item.transform.SetParent(parent, false);
-            item.transform.localScale = scale;
-            float ground = Ground(terrain, xz);
-            float halfHeight = shape == PrimitiveType.Capsule || shape == PrimitiveType.Cylinder ? scale.y : scale.y * 0.5f;
-            item.transform.position = new Vector3(xz.x, ground + halfHeight + 0.02f, xz.y);
-            if (shape == PrimitiveType.Capsule || shape == PrimitiveType.Cylinder)
-            {
-                // Mesh colliders are not needed; the primitive's own collider is the interaction target.
-                Object.DestroyImmediate(item.GetComponent<Collider>());
-                BoxCollider box = item.AddComponent<BoxCollider>();
-                box.size = new Vector3(1f, 2f, 1f);
-            }
-            item.GetComponent<Renderer>().sharedMaterial = material;
-            return item;
+            salvage.Configure(definition, id, 0f);
+            if ((definition.methods & SalvageTransport.Balloon) == 0)
+                return;
+            float height = salvage.GetComponent<BoxCollider>().size.y;
+            using var serialized = new SerializedObject(salvage);
+            serialized.FindProperty("balloonPrefab").objectReferenceValue = ModelKit.Prefab("Gear_LiftBalloon");
+            serialized.FindProperty("floatDepth").floatValue = height + 1.6f;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
         }
 
-        private static void SpawnPoint(Transform area, Terrain terrain, SalvageDefinition definition, Material material,
-            string kind, string id, Vector2 xz)
+        // Gameplay root (collider + components) with the model as a child, so art can change without touching
+        // ids, weights or interaction. Small finds get a generous collider so they are easy to aim at.
+        internal static GameObject Visual(Transform parent, Terrain terrain, string kind, Vector2 xz)
+        {
+            var root = new GameObject(kind);
+            root.transform.SetParent(parent, false);
+            root.transform.position = new Vector3(xz.x, Ground(terrain, xz) + 0.02f, xz.y);
+            float yaw = Mathf.Abs(xz.x * 37.1f + xz.y * 11.3f) % 360f;
+            GameObject model = ModelKit.Place("Loot_" + kind, root.transform, Vector3.zero, new Vector3(0f, yaw, 0f));
+            model.name = "Model";
+            // World bounds of the rotated model, expressed in the (unrotated) root's space for the collider.
+            Bounds bounds = model.GetComponent<Renderer>().bounds;
+            Vector3 center = root.transform.InverseTransformPoint(bounds.center);
+            var box = root.AddComponent<BoxCollider>();
+            Vector3 size = new(Mathf.Max(bounds.size.x, 0.5f), Mathf.Max(bounds.size.y, 0.3f), Mathf.Max(bounds.size.z, 0.5f));
+            box.size = size;
+            box.center = new Vector3(center.x, size.y * 0.5f, center.z);
+            return root;
+        }
+
+        private static void SpawnPoint(Transform area, Terrain terrain, SalvageDefinition definition, string kind, string id, Vector2 xz)
         {
             var point = new GameObject($"Salvage Spawn ({id})");
             point.transform.SetParent(area, false);
-            GameObject template = Visual(point.transform, terrain, material, kind, xz);
+            GameObject template = Visual(point.transform, terrain, kind, xz);
             template.name = "Template";
             Vector3 position = template.transform.position;
             point.transform.position = position;
@@ -269,16 +256,12 @@ namespace Atlantis.Player.Editor
             point.AddComponent<SalvageSpawnPoint>().Configure(id, definition, template, RespawnSeconds, 0f);
         }
 
-        private static void Boat(Transform area, Material material, Material balloon, Material terminal, Material refillMarker)
+        private static void Boat(Transform area, Material refillMarker)
         {
-            GameObject hull = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            hull.name = "Salvage Boat (teslimat)";
-            hull.transform.SetParent(area, false);
-            hull.transform.position = BoatPosition;
-            hull.transform.localScale = new Vector3(3f, 0.8f, 7f);
-            hull.GetComponent<Renderer>().sharedMaterial = material;
-            // The hull is scenery; divers surface next to it, so it must not trap them under the waterline.
-            Object.DestroyImmediate(hull.GetComponent<Collider>());
+            // The boat is scenery: divers surface next to it, so it must not trap them under the waterline.
+            GameObject boat = ModelKit.Place("Boat_Salvage", area, Vector3.zero, Vector3.zero);
+            boat.name = "Salvage Boat";
+            boat.transform.position = new Vector3(BoatPosition.x, 0f, BoatPosition.z);
 
             var zone = new GameObject("Salvage Delivery Zone");
             zone.transform.SetParent(area, false);
@@ -287,26 +270,66 @@ namespace Atlantis.Player.Editor
             box.size = new Vector3(10f, 6f, 12f);
             box.isTrigger = true;
             zone.AddComponent<SalvageDeliveryZone>();
+            // Hanging cargo cradle marks the drop zone; its beacons flash on delivery.
+            GameObject cradle = ModelKit.Place("Station_DeliveryCradle", zone.transform, Vector3.zero, Vector3.zero);
+            cradle.name = "Delivery Cradle";
+            cradle.transform.position = new Vector3(BoatPosition.x, -4.9f, BoatPosition.z);
+            ModelKit.Label(cradle.transform, "TESLİMAT ↓", new Vector3(0f, 0.9f, 5.5f), 180f, new Color(1f, 0.85f, 0.2f), 0.5f);
 
-            // Operation centre just under the hull: oxygen refill and safe checkpoint, cargo sales, shop, balloons.
-            TestTraversalSceneBuilder.BuildRefillStation("Boat Refill", BoatPosition + new Vector3(0f, -2.6f, 0f),
+            // Operation platform under the hull: oxygen refill and safe checkpoint, cargo sales, shop, balloons.
+            const float deck = -2.21f;
+            GameObject platform = ModelKit.Place("Station_Platform", area, Vector3.zero, Vector3.zero);
+            platform.name = "Operation Platform";
+            platform.transform.position = new Vector3(BoatPosition.x, deck - 0.04f, BoatPosition.z);
+
+            RefillZone refill = TestTraversalSceneBuilder.BuildRefillStation("Boat Refill", BoatPosition + new Vector3(0f, -2.6f, 0f),
                 refillMarker, area);
-            Station(area, "Satış terminali", PrimitiveType.Cube, BoatPosition + new Vector3(2.1f, -1.8f, 1.6f), terminal)
-                .AddComponent<BoatTerminal>().Configure(BoatTerminalKind.Sales);
-            Station(area, "Ekipman mağazası", PrimitiveType.Cube, BoatPosition + new Vector3(2.1f, -1.8f, -1.6f), terminal)
-                .AddComponent<BoatTerminal>().Configure(BoatTerminalKind.Shop);
-            Station(area, "Kaldırma balonu rafı", PrimitiveType.Sphere, BoatPosition + new Vector3(-2.1f, -1.8f, 0f), balloon)
-                .AddComponent<LiftBalloonRack>().Configure("Kaldırma balonu", 0f);
+            // The keel is ~1.1 m above the platform here: keep the plate low and toward the open side.
+            DressRefill(refill, "OKSİJEN", deck, new Vector3(0.9f, 0.8f, 0f));
+
+            Vector3 Base(float x, float z) => new(BoatPosition.x + x, deck, BoatPosition.z + z);
+            Station(area, "Satış terminali", "Station_Sales", Base(2.1f, 1.6f), 90f, new Vector3(0.8f, 1.45f, 0.7f),
+                "SATIŞ", new Color(0.35f, 1f, 0.5f)).AddComponent<BoatTerminal>().Configure(BoatTerminalKind.Sales);
+            Station(area, "Ekipman mağazası", "Station_Shop", Base(2.1f, -1.6f), 90f, new Vector3(1.4f, 1.6f, 0.5f),
+                "MAĞAZA", new Color(1f, 0.6f, 0.2f)).AddComponent<BoatTerminal>().Configure(BoatTerminalKind.Shop);
+            GameObject rack = Station(area, "Kaldırma balonu rafı", "Station_BalloonRack", Base(-2.1f, 0f), -90f,
+                new Vector3(1.2f, 1.45f, 0.5f), "BALON", new Color(1f, 0.65f, 0.25f));
+            rack.AddComponent<LiftBalloonRack>().Configure("Kaldırma balonu", 0f);
+            var tiers = new GameObject[3];
+            for (int i = 0; i < tiers.Length; i++)
+            {
+                tiers[i] = ModelKit.Place("Gear_FoldedBalloon", rack.transform.GetChild(0), new Vector3(-0.36f + i * 0.36f, 0.88f, 0.05f),
+                    Vector3.zero, 0.7f + i * 0.2f);
+                tiers[i].name = $"Balloon Tier {i + 1}";
+            }
+            rack.AddComponent<Atlantis.Presentation.BalloonRackVisual>().Configure(tiers);
         }
 
-        private static GameObject Station(Transform area, string name, PrimitiveType shape, Vector3 position, Material material)
+        // Replaces the generic refill marker with the oxygen station model and a label.
+        internal static void DressRefill(RefillZone refill, string label, float floorY, Vector3? labelOffset = null)
         {
-            GameObject station = GameObject.CreatePrimitive(shape);
-            station.name = name;
+            Transform marker = refill.transform.Find("Refill Station Marker");
+            if (marker != null)
+                Object.DestroyImmediate(marker.gameObject);
+            GameObject station = ModelKit.Place("Station_Oxygen", refill.transform, Vector3.zero, Vector3.zero);
+            station.name = "Oxygen Station";
+            station.transform.position = new Vector3(refill.transform.position.x, floorY, refill.transform.position.z);
+            ModelKit.Label(station.transform, label, labelOffset ?? new Vector3(0f, 1.5f, 0f), 0f, new Color(0.45f, 0.8f, 1f), 0.4f);
+        }
+
+        // Station root: gameplay collider and component, the model as a child, a short name above it.
+        private static GameObject Station(Transform area, string name, string model, Vector3 basePosition, float yaw,
+            Vector3 colliderSize, string label, Color labelColor)
+        {
+            var station = new GameObject(name);
             station.transform.SetParent(area, false);
-            station.transform.position = position;
-            station.transform.localScale = Vector3.one * 0.8f;
-            station.GetComponent<Renderer>().sharedMaterial = material;
+            station.transform.position = basePosition;
+            station.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            ModelKit.Place(model, station.transform, Vector3.zero, Vector3.zero).name = "Model";
+            var box = station.AddComponent<BoxCollider>();
+            box.size = colliderSize;
+            box.center = new Vector3(0f, colliderSize.y * 0.5f, 0f);
+            ModelKit.Label(station.transform, label, new Vector3(0f, colliderSize.y + 0.35f, 0f), 180f, labelColor, 0.4f);
             return station;
         }
 

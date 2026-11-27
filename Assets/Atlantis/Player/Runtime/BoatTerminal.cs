@@ -333,7 +333,11 @@ namespace Atlantis.Player
             float height = Mathf.Min(560f, Screen.height - 20f);
             GUILayout.BeginArea(new Rect((Screen.width - width) * 0.5f, (Screen.height - height) * 0.5f, width, height),
                 GUI.skin.box);
-            GUILayout.Label(kind == BoatTerminalKind.Sales ? "Satış terminali" : "Ekipman mağazası");
+            // Coloured title strip matches the station on the boat: green sells, orange equips.
+            Color previousBackground = GUI.backgroundColor;
+            GUI.backgroundColor = kind == BoatTerminalKind.Sales ? new Color(0.3f, 0.9f, 0.45f) : new Color(1f, 0.55f, 0.15f);
+            GUILayout.Box(kind == BoatTerminalKind.Sales ? "SATIŞ TERMİNALİ" : "EKİPMAN MAĞAZASI", GUILayout.ExpandWidth(true));
+            GUI.backgroundColor = previousBackground;
             GUILayout.Label(economy == null ? "" : kind == BoatTerminalKind.Sales
                 ? $"Bakiye: {economy.Balance} · Kargo: {economy.SellableCount} satılabilir (tahmini {economy.SellableValue})"
                 : $"Bakiye: {economy.Balance}");

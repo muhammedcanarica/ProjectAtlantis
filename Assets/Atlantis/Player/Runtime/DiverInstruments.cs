@@ -25,6 +25,8 @@ namespace Atlantis.Player
         private float nextBeep;
 
         public IReadOnlyList<PointOfInterest> Contacts => contacts;
+        // Visual hook: a sonar scan just went out (contacts are already updated).
+        public event System.Action Scanned;
         public float ContactsUntil { get; private set; } = float.NegativeInfinity;
         public float LastScanTime { get; private set; } = float.NegativeInfinity;
         public float CooldownRemaining => Mathf.Max(0f, nextScan - Time.time);
@@ -101,6 +103,7 @@ namespace Atlantis.Player
             contacts.Sort((a, b) => Distance(a).CompareTo(Distance(b)));
 
             Pulse(range);
+            Scanned?.Invoke();
             float strongest = contacts.Count > 0 ? Strength(contacts[0]) : 0f;
             speaker.pitch = 0.8f + strongest * 0.6f;
             speaker.PlayOneShot(ping, 0.35f + strongest * 0.65f);

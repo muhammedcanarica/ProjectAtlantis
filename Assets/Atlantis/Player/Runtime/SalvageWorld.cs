@@ -22,6 +22,8 @@ namespace Atlantis.Player
         public OperationEconomy Economy { get; } = new();
         public ExpeditionState Expedition { get; } = new();
         public OperationGoals Goals { get; } = new();
+        // Visual hook: a load entered the boat's cargo.
+        public event Action<SalvageObject> Delivered;
         public const float HeavyGoalKg = 80f;
         public IReadOnlyList<PointOfInterest> PointsOfInterest => pointsOfInterest;
         public IReadOnlyList<BuriedSalvage> BuriedSites => buriedSites;
@@ -109,6 +111,7 @@ namespace Atlantis.Player
                 item.Definition.isStoryItem));
             if (added)
             {
+                Delivered?.Invoke(item);
                 Goals.Mark("deliver");
                 if (item.Definition.requiredLiftKg >= HeavyGoalKg)
                     Goals.Mark("heavy");

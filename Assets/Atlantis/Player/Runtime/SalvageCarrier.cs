@@ -32,7 +32,8 @@ namespace Atlantis.Player
             get
             {
                 Transform origin = view != null ? view : transform;
-                return origin.position + origin.forward * holdDistance - Vector3.up * 0.3f;
+                // Held below eye level so a chest or girder never blocks the middle of the view.
+                return origin.position + origin.forward * holdDistance - Vector3.up * 0.85f;
             }
         }
 

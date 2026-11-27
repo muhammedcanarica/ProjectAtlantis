@@ -495,6 +495,30 @@ namespace Atlantis.Tests.PlayMode
                 item.gameObject.activeSelf), Is.EqualTo(1), "One item per point.");
         }
 
+        // --- V01: models must not change what players interact with -----------------------------------------
+
+        [UnityTest]
+        public IEnumerator EveryInteractableModelSitsInsideItsGameplayCollider()
+        {
+            yield return Load();
+            // Buried finds are inactive until dug out (their bounds are empty); they share the same Visual() path.
+            foreach (Behaviour target in InScene<Behaviour>().Where(item => item.gameObject.activeInHierarchy &&
+                         (item is SalvageObject || item is CluePickup || item is BoatTerminal || item is LiftBalloonRack)))
+            {
+                Collider body = target.GetComponent<Collider>();
+                Renderer model = target.GetComponentsInChildren<Renderer>(true).FirstOrDefault(r => r.GetComponent<TextMesh>() == null);
+                Assert.That(model, Is.Not.Null, $"{target.name} has a visible model.");
+                Assert.That(new[] { "Cube", "Sphere", "Cylinder", "Capsule" }, Does.Not.Contain(model.GetComponent<MeshFilter>().sharedMesh.name),
+                    $"{target.name} still uses a placeholder primitive.");
+                if (!body.enabled) continue; // already collected/hidden: a disabled collider has empty bounds
+                Bounds expanded = body.bounds;
+                expanded.Expand(0.1f);
+                Assert.That(expanded.Contains(model.bounds.center), Is.True, $"{target.name}: collider and model drifted apart.");
+            }
+            Assert.That(player.GetComponent<Atlantis.Presentation.InteractionHighlight>(), Is.Not.Null);
+            Assert.That(player.GetComponentInChildren<Atlantis.Presentation.DiverViewModel>(true), Is.Not.Null);
+        }
+
         // --- P5: sonar, metal detector, wreck and the Atlantis clue chain ----------------------------------
 
         [UnityTest]

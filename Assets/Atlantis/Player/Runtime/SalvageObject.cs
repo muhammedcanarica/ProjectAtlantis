@@ -1,3 +1,4 @@
+using System;
 using Atlantis.Core;
 using UnityEngine;
 
@@ -13,6 +14,12 @@ namespace Atlantis.Player
         [SerializeField, Min(0f)] private float floatDepth = 0.6f;
         [SerializeField, Min(0.1f)] private float sinkSpeed = 1.5f;
         [SerializeField, Min(0.01f)] private float followSmoothTime = 0.2f;
+        [Tooltip("Visual lift bag shown while the load hangs on a balloon; a plain sphere is used when empty.")]
+        [SerializeField] private GameObject balloonPrefab;
+
+        // Visual hook: a load let go by its carriers has settled on the seabed.
+        public static event Action<SalvageObject> Landed;
+        private bool droppedFromHands;
 
         private Collider body;
         private Vector3 followVelocity;
@@ -247,6 +254,8 @@ namespace Atlantis.Player
 
         private void OnStatusChanged(SalvageStatus status)
         {
+            droppedFromHands = status == SalvageStatus.InWorld &&
+                (lastStatus == SalvageStatus.Carried || lastStatus == SalvageStatus.Held);
             lastStatus = status;
             followVelocity = Vector3.zero;
             settleY = null;
@@ -284,6 +293,11 @@ namespace Atlantis.Player
             settleY ??= GroundRestY();
             float y = Mathf.MoveTowards(transform.position.y, settleY.Value, sinkSpeed * dt);
             transform.position = new Vector3(transform.position.x, y, transform.position.z);
+            if (droppedFromHands && Mathf.Approximately(y, settleY.Value))
+            {
+                droppedFromHands = false;
+                Landed?.Invoke(this);
+            }
         }
 
         private float GroundRestY()
@@ -312,6 +326,13 @@ namespace Atlantis.Player
 
         private GameObject CreateBalloon()
         {
+            if (balloonPrefab != null)
+            {
+                GameObject bag = Instantiate(balloonPrefab, transform);
+                bag.name = "Lift Balloon";
+                bag.transform.localPosition = Vector3.up * (body.bounds.max.y - transform.position.y + 0.35f);
+                return bag;
+            }
             GameObject sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             sphere.name = "Lift Balloon";
             Destroy(sphere.GetComponent<Collider>());

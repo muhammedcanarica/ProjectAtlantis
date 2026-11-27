@@ -119,6 +119,10 @@ namespace Atlantis.Presentation
                 GUI.Box(new Rect(x, y, width, 40f * scale),
                     $"{binding} {currentPrompt}", prompt);
             }
+            // Dig progress sits right above the prompt while aiming at a pinpointed mound.
+            if (interactor != null && interactor.Current is BuriedSalvage buried && buried.Pinpointed && SalvageWorld.Find() is { } digWorld)
+                DrawBar(new Rect(x, y - 14f * scale, width, 8f * scale),
+                    (float)digWorld.Expedition.DigProgress(buried.BuriedId) / buried.RequiredWork, DetectorColor);
             if (interactor != null && interactor.Current is SalvageObject salvage)
             {
                 float infoHeight = (InfoLines(salvage) * 22f + 14f) * scale;
@@ -131,50 +135,81 @@ namespace Atlantis.Presentation
                 GUI.Box(new Rect(x, y + 44f * scale, width, 42f * scale), message, prompt);
         }
 
-        // Hand sonar contacts and the metal detector meter, bottom left above the vitals.
+        // Hand sonar and metal detector, mid-left. Shown only while they have something to say: right after a
+        // scan, while contacts are live, or while the detector hears metal.
         private void DrawInstruments(float scale, float margin)
         {
             if (!inventory.TryGetComponent(out DiverInstruments instruments) || SalvageWorld.Find() is not { } world)
                 return;
-
-            var lines = new List<string>();
-            string ready = instruments.CooldownRemaining > 0f ? $"{instruments.CooldownRemaining:0.0} sn" : "hazır";
-            lines.Add(instruments.CompanionHasSonarKey
-                ? $"{Hint("Sağ fare", "LT")} köpek balığı sonarı · el sonarı için ondan uzaklaş"
-                : $"SONAR {instruments.SonarRange:0} m · {ready} {Hint("Sağ fare", "LT")}");
-            foreach (PointOfInterest point in instruments.Contacts)
-            {
-                if (point == null)
-                    continue;
-                PoiStatus status = world.Expedition.Status(point.Id);
-                // Contacts never reveal contents or value; the name only after a visit or a clue.
-                string name = status >= PoiStatus.Discovered || point.Definition.requiredClue != null
-                    ? point.Definition.displayName : "Bilinmeyen sinyal";
-                // Beyond range the contact is stale: no live bearing, only the pin left on the map.
-                lines.Add(instruments.InRange(point)
-                    ? $"{name}  {instruments.Bearing(point.transform.position)}  {Bars(instruments.Strength(point))}"
-                    : $"{name} · menzil dışında, son konum haritada");
-            }
-            if (Time.time - instruments.LastScanTime < 12f && instruments.Contacts.Count == 0)
-                lines.Add("Menzilde sinyal yok");
-            if (instruments.DetectorTarget != null)
-                lines.Add($"METAL DEDEKTÖRÜ {Bars(instruments.DetectorStrength)}" +
-                    (instruments.DetectorTarget.Pinpointed ? " · yer bulundu, kaz" : ""));
+            bool recentScan = Time.time - instruments.LastScanTime < 12f;
+            bool sonarActive = recentScan || instruments.CooldownRemaining > 0f || instruments.Contacts.Count > 0;
+            if (!sonarActive && instruments.DetectorTarget == null && !instruments.CompanionHasSonarKey)
+                return;
 
             float width = Mathf.Min(460f * scale, Screen.width * 0.36f);
             GUILayout.BeginArea(new Rect(margin, Screen.height * 0.32f, width, Screen.height * 0.5f));
             GUILayout.BeginVertical(HudStyle.Panel);
-            foreach (string line in lines)
-                GUILayout.Label(line, label);
+            if (instruments.CompanionHasSonarKey)
+                GUILayout.Label($"{Hint("Sağ fare", "LT")} köpek balığı sonarı · el sonarı için ondan uzaklaş", label);
+            else if (sonarActive)
+            {
+                string ready = instruments.CooldownRemaining > 0f ? $"{instruments.CooldownRemaining:0.0} sn" : $"hazır {Hint("Sağ fare", "LT")}";
+                GUILayout.Label($"SONAR {instruments.SonarRange:0} m · {ready}", label);
+                Bar(1f - instruments.CooldownRemaining / 3f, SonarColor, scale);
+                foreach (PointOfInterest point in instruments.Contacts)
+                {
+                    if (point == null)
+                        continue;
+                    PoiStatus status = world.Expedition.Status(point.Id);
+                    // Contacts never reveal contents or value; the name only after a visit or a clue.
+                    string name = status >= PoiStatus.Discovered || point.Definition.requiredClue != null
+                        ? point.Definition.displayName : "Bilinmeyen sinyal";
+                    if (instruments.InRange(point))
+                    {
+                        // Beyond range the contact is stale: no live bearing, only the pin left on the map.
+                        GUILayout.Label($"{name}  {instruments.Bearing(point.transform.position)}", label);
+                        Bar(instruments.Strength(point), SonarColor, scale);
+                    }
+                    else
+                        GUILayout.Label($"{name} · menzil dışında, son konum haritada", label);
+                }
+                if (recentScan && instruments.Contacts.Count == 0)
+                    GUILayout.Label("Menzilde sinyal yok", label);
+            }
+            if (instruments.DetectorTarget != null)
+            {
+                GUILayout.Label(instruments.DetectorTarget.Pinpointed ? "METAL DEDEKTÖRÜ · yer bulundu, kaz" : "METAL DEDEKTÖRÜ",
+                    label);
+                Bar(instruments.DetectorStrength, DetectorColor, scale);
+            }
             GUILayout.EndVertical();
             GUILayout.EndArea();
         }
 
-        private static string Bars(float strength)
+        private static readonly Color SonarColor = new(0.35f, 0.8f, 1f);
+        private static readonly Color DetectorColor = new(1f, 0.65f, 0.2f);
+        private static readonly Color LoadColor = new(0.95f, 0.85f, 0.4f);
+        private static Texture2D white;
+
+        // A thin progress bar laid out under the previous label.
+        private static void Bar(float fraction, Color color, float scale)
         {
-            int filled = Mathf.Clamp(Mathf.CeilToInt(strength * 5f), 0, 5);
-            // ■/□ exist in the default HUD font; ▯ did not render.
-            return new string('■', filled) + new string('□', 5 - filled);
+            Rect rect = GUILayoutUtility.GetRect(10f, 7f * scale, GUILayout.ExpandWidth(true));
+            DrawBar(rect, fraction, color);
+        }
+
+        private static void DrawBar(Rect rect, float fraction, Color color)
+        {
+            if (Event.current.type != EventType.Repaint)
+                return;
+            if (white == null)
+                white = Texture2D.whiteTexture;
+            Color previous = GUI.color;
+            GUI.color = new Color(1f, 1f, 1f, 0.18f);
+            GUI.DrawTexture(rect, white);
+            GUI.color = color;
+            GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width * Mathf.Clamp01(fraction), rect.height), white);
+            GUI.color = previous;
         }
 
         // A found Atlantis clue is shown in full for a few seconds; the map journal keeps it afterwards.
@@ -195,28 +230,63 @@ namespace Atlantis.Presentation
 
         private static int InfoLines(SalvageObject salvage) => salvage.Definition.isStoryItem ? 5 : 4;
 
+        // Top-right status: the things a salvage diver checks at a glance. Lines appear only when they matter.
         private void DrawStatus(InventoryState state, SharkCreature shark, MantaCreature manta, float margin)
         {
-            float width = Mathf.Min(380f * HudStyle.Scale, Screen.width * 0.27f);
+            float scale = HudStyle.Scale;
+            float width = Mathf.Min(380f * scale, Screen.width * 0.27f);
             GUILayout.BeginArea(new Rect(Screen.width - width - margin, margin, width, Screen.height - 2f * margin));
             GUILayout.BeginVertical(HudStyle.Panel);
-            GUILayout.Label($"Çanta {state.Bag.Total}/{state.Bag.Capacity} {Hint("Tab", "X")}", label);
-            GUILayout.Label($"Alet: Kademe {state.ToolTier}", label);
             SalvageWorld salvageWorld = SalvageWorld.Find();
             if (salvageWorld != null)
             {
                 OperationEconomy economy = salvageWorld.Economy;
-                GUILayout.Label($"Operasyon bakiyesi: {economy.Balance}", label);
+                if (!balanceSeen)
+                {
+                    // The first frame (or a loaded save) is not a change worth animating.
+                    shownBalance = economy.Balance;
+                    balanceSeen = true;
+                }
+                if (economy.Balance != shownBalance)
+                {
+                    balanceDelta = economy.Balance - shownBalance;
+                    balanceChangedAt = Time.unscaledTime;
+                    shownBalance = economy.Balance;
+                }
+                GUILayout.BeginHorizontal();
+                GUILayout.Label($"Bakiye {economy.Balance}", label);
+                float age = Time.unscaledTime - balanceChangedAt;
+                if (age < 2.5f && balanceDelta != 0 && balanceChangedAt > 0f)
+                {
+                    // The change floats beside the balance for a moment: green for income, orange for spending.
+                    Color previous = GUI.contentColor;
+                    GUI.contentColor = new Color(balanceDelta > 0 ? 0.45f : 1f, balanceDelta > 0 ? 1f : 0.6f, 0.4f, 1f - age / 2.5f);
+                    GUILayout.Label(balanceDelta > 0 ? $"+{balanceDelta}" : $"{balanceDelta}", label);
+                    GUI.contentColor = previous;
+                }
+                GUILayout.FlexibleSpace();
+                GUILayout.EndHorizontal();
                 if (economy.Cargo.Count > 0)
-                    GUILayout.Label($"Teknede: {economy.SellableCount} satılabilir (tahmini {economy.SellableValue})", label);
+                    GUILayout.Label($"Teknede {economy.SellableCount} yük · ≈ {economy.SellableValue}", label);
             }
             if (inventory.TryGetComponent(out SalvageCarrier salvageCarrier))
             {
-                GUILayout.Label($"Taşıma kapasitesi: {salvageCarrier.LiftCapacityKg:0} kg", label);
-                GUILayout.Label(salvageCarrier.BalloonCapacityKg > 0f
-                    ? $"Kaldırma balonu: {salvageCarrier.BalloonCapacityKg:0} kg (hazır)"
-                    : $"Kaldırma balonu: yok (teknede {salvageCarrier.OwnedBalloonKg:0} kg)", label);
+                SalvageRecord held = salvageCarrier.Held != null ? salvageWorld?.Authority.Get(salvageCarrier.Held.SalvageId) : null;
+                if (held != null)
+                {
+                    float share = held.EffectiveLoadKg / Mathf.Max(1, held.Carriers.Count);
+                    GUILayout.Label($"Yük {share:0}/{salvageCarrier.LiftCapacityKg:0} kg", label);
+                    Bar(share / Mathf.Max(1f, salvageCarrier.LiftCapacityKg), LoadColor, scale);
+                }
+                else
+                    GUILayout.Label($"Taşıma {salvageCarrier.LiftCapacityKg:0} kg", label);
+                if (salvageCarrier.BalloonCapacityKg > 0f)
+                    GUILayout.Label($"Balon hazır · {salvageCarrier.BalloonCapacityKg:0} kg", label);
             }
+            GUILayout.Label($"Çanta {state.Bag.Total}/{state.Bag.Capacity} {Hint("Tab", "X")}", label);
+            Bar((float)state.Bag.Total / Mathf.Max(1, state.Bag.Capacity), new Color(0.6f, 0.85f, 0.6f), scale);
+            if (salvageWorld == null)
+                GUILayout.Label($"Alet: Kademe {state.ToolTier}", label);
             if (manta != null && (manta.IsMounted || shark == null))
                 GUILayout.Label(manta.IsMounted ? "Vatoz: Binek" : "Vatoz: Bağlı", label);
             if (shark != null)
@@ -224,6 +294,11 @@ namespace Atlantis.Presentation
             GUILayout.EndVertical();
             GUILayout.EndArea();
         }
+
+        private bool balanceSeen;
+        private long shownBalance;
+        private long balanceDelta;
+        private float balanceChangedAt;
 
         private void DrawGoal(float margin)
         {

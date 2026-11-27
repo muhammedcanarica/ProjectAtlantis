@@ -1,3 +1,4 @@
+using System;
 using Atlantis.Core;
 using UnityEngine;
 
@@ -19,6 +20,9 @@ namespace Atlantis.Player
         private ExpeditionState expedition;
         private bool revealed;
         private static readonly Color Marked = new(0.95f, 0.78f, 0.35f);
+
+        // Visual hook: one dig action landed (true when it finished the excavation).
+        public static event Action<BuriedSalvage, PlayerInventory, bool> Dug;
 
         public string BuriedId => buriedId;
         public int RequiredWork => requiredWork;
@@ -93,6 +97,7 @@ namespace Atlantis.Player
                 ? inventory.Content.UpgradeValue(SalvageWorld.Find()?.Economy, UpgradeStat.DigPower, 1f) : 1f));
             if (expedition.TryDig(buriedId, work, out bool done) != ExpeditionResult.Success)
                 return;
+            Dug?.Invoke(this, inventory, done);
             inventory.Report(done ? $"Ortaya çıkarıldı: {label}" : $"Kazılıyor: {expedition.DigProgress(buriedId)}/{requiredWork}",
                 changed: done);
             if (done)
