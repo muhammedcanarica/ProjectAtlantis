@@ -1,6 +1,6 @@
 # Project Atlantis — Görsel Stil Rehberi
 
-Sürüm: 1.0 (V01, 27.11.2026) · Kapsam: Coral Gardens prototipi · Durum: GDD/TDD'deki "görsel dil serbest alan" kapsamında yaratıcı öneri; son kalite onayı kullanıcıda.
+Sürüm: 1.1 (V02, 27.11.2026; 1.0 = V01) · Kapsam: Coral Gardens prototipi · Durum: GDD/TDD'deki "görsel dil serbest alan" kapsamında yaratıcı öneri; son kalite onayı kullanıcıda.
 
 ## 1. Hedef
 
@@ -68,8 +68,33 @@ Bilgi bağlama göre görünür: sonar paneli yalnız tarama/bekleme/kişi/dedek
 
 Mercan dalı/beyin/yelpaze, deniz yosunu, kabuk, kalas, fıçı. Tohumlu (2026) yerleşim, 6 bölge, ~109 parça. Etkileşimli nesnelere, ikmal/teslim alanlarına 3 m'den yakın konmaz; collider yok; statik. Dekor ganimetten daha soluk ve daha küçük kontrastlıdır ki ganimetle karışmasın.
 
-## 9. Bilinen sınırlar / sonraki adım
+## 9. Keşif alanları (V02)
 
-- Köpek balığı, vatoz, eski ilk tablet ve Derinlik Modülü I planı (iki sahnede ortak eski içerik) hâlâ primitive.
+İlke: önemli her keşif noktası uzaktan özgün bir siluet verir, tamamı ilk bakışta görünmez, yaklaştıkça katman katman açılır. Yönlendirme HUD'dan değil çevreden gelir (siluet, görüş hattı, ışık, enkaz izi).
+
+- **Antik yapı kompleksi** (`Sites/RuinSite.cs`): güneyden yaklaşım. Teras + 12 m kapı (sağ lento yarısı kırılıp yanına düşmüş → asimetrik, uzaktan tanınır siluet), yanında 11 m cüppeli dev heykel ve kuma gömülü dev baş. Kapıdan bakınca sütunlu yol ve tavansız yuvarlak tapınak görünür; tablet ortadaki kürsüde. Batı/doğu çatılı geçitler karanlık glif odalarına açılır, kuzeydeki çökmüş duvar ikinci çıkıştır. Malzeme: yeşilimsi gri antik taş (`StoneAncient*`), yosun, çok sönük camgöbeği glifler (`GlyphDim`) — semboller kısa çizgi/yarım halka/nokta kümeleri, asla düz kare değil; az sayıda biyolüminesan anemon (`Biolume`); tek yumuşak camgöbeği nokta ışık tapınakta, iki sönük ışık odalarda; yavaş tortu partikülü. Neon yok.
+- **Ticaret batığı** (`Sites/MerchantWreckSite.cs`): pruvası kayaya bindirmiş, iskeleye yatık, ana direği sola eğik ayakta (uzak siluet). Sancak yırtığı → kargo ambarı (sandık, varil, halat) → alçak alt bölüm → bölme arkasında gizli pruva köşesi; güverte kapağı ikinci çıkış; kıçta kaptan kamarası (masa, raf, kırık pencere, günlük). Sancaktan ~20 m enkaz izi. Balonlu yükler (heykel, bronz top) dışarıda, üstü açık.
+- **Araştırma gemisi Meltem** (`Sites/ResearchVesselSite.cs`): mavi-beyaz-kırmızı boyalı çelik gövde, yüksek köprü, kırık anten, A-çerçeve ve kopmuş kablo, devrilmiş konteyner. Laboratuvarda yarım kalmış çalışma: glif çizimli kâğıtlar, incelenen taş parçası, kuzeybatıyı işaretleyen harita panosu; araştırma kaydı masada. Ticaret batığından renk, malzeme ve silüetle ayrılır.
+
+- **Bölgeler** (`SeabedDetails.cs`):
+  - Başlangıç: kamp ile tekne arasında renkli mercan başları ve yelpaze kümeleri, küçük kayalar ve tekneye uzanan doğal bir hat.
+  - Gömü alanı: ortası açık kum; kenarlarda alçak kum tepecikleri, kabuklar ve seyrek yosun.
+  - Batık izi: koyu enkaz parçaları.
+  - Yosun geçişi (batı koridoru): 16 küme, 96 sap, 4,6–7,6 m boy; aralarda ≥3 m'lik yüzme koridoru var ve sınırlı görüş hissi verir.
+  - Kalıntıların 40 m çevresi boş tutulur.
+- **Canlılar:**
+  - Balık sürüleri: 7 sürü, 159 balık. Küçük sarı-turuncu türler 0,33–0,39 m, orta boy mavi-beyazlar 0,66–0,80 m. Tabana 1,5–4 m yükseklikte, göz hizasında yüzerler. Çizim ve güncelleme 45 m'de kesilir.
+  - Köpek balığı (gövde, yüzgeçler, salınan kuyruk) ve manta (geniş kanat, kanat çırpma) tanınabilir low-poly modeller.
+- **Ekipman hissi:**
+  - Sonar: ekranda dönen tarama çizgisi ve ping parlaması; temas, ekranda nokta olarak görünür.
+  - Dedektör: ibre ve ekran parlaklığı sinyal gücünü izler.
+  - Kazı: kürekte kepçe hareketi; pompada geri tepme ve namluya akan tortu; bitişte parıltı ve kum patlaması.
+  - Balon: üç kademeli şişme; halatta gerilim ve sarkma; yüzeye çıkışta kabarcık patlaması.
+  - Taşınan yük: yalnız modeli hafifçe salınır.
+- **Ses:** su altı uğultusu, batıklarda seyrek gıcırtı, kalıntılarda alçak ve gizemli bir ton. Hepsi prosedürel ve kısık; bölge geçişleri yumuşak.
+
+## 10. Bilinen sınırlar / sonraki adım
+
+- Coral Gardens'ta köpek balığı ve manta artık modelli. Test_Traversal sahnesindeki canlılar, eski ilk tablet ve Derinlik Modülü I planı hâlâ primitive.
 - Blender ile el yapımı modeller, LOD ve doku/normal map bu sürümde yok.
 - Art Bible kararı (son palet, poligon bütçesi) kullanıcı onayına bağlı.

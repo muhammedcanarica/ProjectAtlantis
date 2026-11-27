@@ -355,3 +355,44 @@ Doğrulama: EditMode 228/228, PlayMode 147/147 (yeni model–collider testi dahi
 
 Kalan placeholder (Coral Gardens ve Test_Traversal'da ortak eski içerik): köpek balığı ve vatoz gövdeleri, eski ilk tablet (`TabletPickup`), Derinlik Modülü I planı.
 
+**V01 kapanışı (27.11.2026):** Kullanıcı manuel testi 9/9 PASS (sandık taşıma/bırakma, heykel balonla kaldırma, dedektör+kazı, satış ve ekipman alımı, balon rafı, kamp tezgâhı ve banka, ticaret gemisine giriş/çıkış, araştırma gemisi ve kalıntılar, kayıt/yükleme). EditMode 228/228, PlayMode 147/147, build ve smoke PASS, multiplayer NOT_RUN. Push: `origin/main` = `d8a907c`.
+
+| Kullanıcı görsel puanı (V01) | Puan |
+| --- | --- |
+| Ganimetlerin tanınabilirliği / nesnelerin görselliği | 4 / 4 |
+| Kurtarma teknesi / istasyonların okunabilirliği / HUD ve menüler | 5 / 5 / 5 |
+| Batık keşfetme heyecanı | 2 |
+| Antik kalıntıların gizemi | 1 |
+| Ekipman kullanma hissi / kazı ve balon efektleri | 3 / 3 |
+| Okyanusun canlılığı / oynamaya devam etme isteği | 3 / 3 |
+
+## 19 / V02 — keşif heyecanı, batıklar ve atmosferik çevre
+
+Stil ve alan tasarımı: `docs/GorselStil.md` §9. Çalışma düzeni: Claude teknik lider ve entegratör; Codex Developer ajanları ayrı dosya sahipliğiyle sırayla (köprü aynı projede tek yazıcıya izin veriyor), bağımsız Codex Reviewer salt okunur.
+
+| Konu | Karar |
+| --- | --- |
+| Site dosyaları | Her keşif alanının modelleri, ganimet yerleşimi ve süslemesi kendi dosyasında: `Player/Editor/Sites/` (`RuinSite`, `MerchantWreckSite`, `ResearchVesselSite`, `OceanLifeModels`, `CreatureVisuals`). `VisualModels.BuildAll` site tariflerini ekler, `ExpeditionAreaBuilder` yalnız seam'leri çağırır. `ModelKit.AddColor` site renklerini ortak palete çakışmadan ekler. |
+| Ganimet konumları | `Loot` tabloları hull-frame `Vector3` (y = 0 deniz tabanı, y > 0 gövde içi yükseklik). Tür, sayı ve sıra id'leri belirler; korunur. Ekonomi, id ve ipucu zinciri değişmedi. |
+| Eski kayıtlar | `SalvageObject.RestorePosition`: kayıtlı bırakma noktası artık katı geometri içindeyse (V02'de eklenen iç mekânlar) nesne başlangıç konumuna döner. Arazi, dalgıç ve diğer ganimetler engel sayılmaz. |
+| Dekor ve canlılar | Balık sürüsü tek bileşen + `Graphics.RenderMeshInstanced` (balık başına GameObject yok, 45 m mesafe sınırı); yosun salınımı tek `AmbientSway` yöneticisi (35 m); köpek balığı/manta yalnız görsel model + `CreatureSwimMotion`, primitive renderer'lar kapatıldı, AI ve collider aynı. |
+| Ekipman | Presentation'da: sonar ekran taraması/ping parlaması, dedektör ibresi ve sinyalle sıklaşan bip, kürek/pompa hamle animasyonu ve tortu akışı, üç kademeli balon şişmesi, taşınan modelin görsel salınımı (`CarrySway`), `AmbientAudio` (su, batık gıcırtısı, kalıntı tonu; 4 kalıcı kaynak). Oynanış kuralları değişmedi. |
+| Testler | Yeni PlayMode: kalıntı ve batık rotalarında dalgıç kapsülü hem noktalarda hem ardışık noktalar arasında süpürülür; balonlu yüklerin tüm ayak izi yüzeye kadar açık; eski kayıt bırakma noktası geometri içindeyse eve döner. Araştırma kaydına yaklaşım laboratuvarın açık tarafından (`hull.right`). |
+| Ölçüm | `FrameRateProbe` ayrıca yavaş kare (>50 ms) sayısını, GC toplama sayısını ve sahne yüklemesindeki ilk açılış takılmasını (`startupStallMs`, 0,25 sn'den uzun kareler) ayrı yazar. Bu kareler artık ısınma süresine sayılmaz ve ölçüme girmez. `-atlantisProbeDisable TipA,TipB` yalnız tanılama içindir. |
+
+V02 doğrulama: EditMode 228/228, PlayMode 150/150 (3 yeni test dahil), `Builds/ATL-V02` build PASS, izole smoke PASS (iki açılış; ikinci açılış kaydı sürdürdü, dünya saati 28,0 → 56,1 sn, 0 hata, gerçek kayıt değişmedi), multiplayer NOT_RUN. Bağımsız Codex inceleme: kritik bulgu yok. Önemli bulgular (eski kayıt konumu, rota taraması) ve küçük bulgulardan ikisi (yüklemede jeton sesi, teslim ışığında dizi tahsisi) düzeltildi. Ambiyans kliplerinin açılışta üretilmesi ölçüldü (~0,23 sn), bırakıldı.
+
+V02 performansı (1920×1080, aynı oturumda arka arkaya, Editor arka planda açık, RTX 3060 Laptop; minimum donanım değil):
+
+| Poz | Ort. FPS V01 → V02 | %1 low V01 → V02 | Draw call V01 → V02 |
+| --- | --- | --- | --- |
+| Kamp | 371,1 → 349,3 | 50,7 → 82,7 | 296 → 305 |
+| Batık | 335,8 → 369,6 | 33,6 → 133,1 | 411 → 625 |
+| Gömü | 369,9 → 351,5 | 51,3 → 146,7 | 307 → 500 |
+| Tekne | 421,6 → 397,1 | 60,2 → 127,1 | 168 → 168 |
+| Kalıntılar | 370,6 → 318,9 | 51,7 → 93,0 | 223 → 278 |
+
+V01 build'i eski probe ile ölçüldü. Eski probe, ısınma süresine sığmayan yükleme karelerini ölçüme katabiliyordu. Bu yüzden %1 low sütunu yöntem farkı içerir, doğrudan karşılaştırılmamalı. Ortalama FPS ve draw call karşılaştırılabilir.
+
+V02'de sahne yüklenirken ilk karelerde 4,2–4,4 sn takılma ölçüldü. Bunun ~0,23 sn'si prosedürel ambiyans üretimi. Collision mesh ön pişirmesi denendi ve etkisizdi (4,04 → 4,15 sn), geri alındı. Kalanın büyük olasılıkla ilk karede shader ve pipeline oluşturma olduğu düşünülüyor. Oynanış sırasında 50 ms'yi aşan kare yok.
+
