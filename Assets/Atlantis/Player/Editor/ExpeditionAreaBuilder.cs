@@ -30,16 +30,21 @@ namespace Atlantis.Player.Editor
             EnsureRingItem(content);
 
             salvage["ShipPart"] = SalvageTestAreaBuilder.Definition("ShipPart", "salvage.def.ship_part", "Ağır gemi parçası",
-                "Batığın kırık omurgasından kopmuş dövme demir parça.", 120f, SalvageWeightClass.Heavy, 320, 120f,
+                "Batığın kırık omurgasından kopmuş dövme demir parça.", 120f, SalvageWeightClass.Heavy, 380, 120f,
                 SalvageTransport.CoopCarry, null);
             salvage["AncientRing"] = SalvageTestAreaBuilder.Definition("AncientRing", "salvage.def.ancient_ring", "Antik yüzük",
                 "Kumun altında kalmış işlemeli bir yüzük.", 0.05f, SalvageWeightClass.Small, 250, 0f,
                 SalvageTransport.Inventory, RingItemId);
             salvage["SmallChest"] = SalvageTestAreaBuilder.Definition("SmallChest", "salvage.def.small_chest", "Küçük hazine sandığı",
-                "Gömülü, küçük ama dolu bir sandık.", 15f, SalvageWeightClass.Medium, 180, 15f, SalvageTransport.Carry, null);
+                "Gömülü, küçük ama dolu bir sandık.", 15f, SalvageWeightClass.Medium, 100, 15f, SalvageTransport.Carry, null);
             salvage["AncientCeramic"] = SalvageTestAreaBuilder.Definition("AncientCeramic", "salvage.def.ancient_ceramic",
-                "Antik seramik", "Sağlam kalmış eski bir amfora.", 8f, SalvageWeightClass.Medium, 120, 8f,
+                "Antik seramik", "Sağlam kalmış eski bir amfora.", 8f, SalvageWeightClass.Medium, 110, 8f,
                 SalvageTransport.Carry, null);
+            // Balloon III target: too heavy for Balloon II, worth the investment.
+            salvage["BronzeCannon"] = SalvageTestAreaBuilder.Definition("BronzeCannon", "salvage.def.bronze_cannon",
+                "Bronz gemi topu", "Ticaret gemisinin bronz topu. Ancak büyük bir balonla kalkar.", 650f,
+                SalvageWeightClass.Massive, 1100, 650f, SalvageTransport.Balloon, null);
+            materials["BronzeCannon"] = CoralGardensGeometry.RockMaterial("SalvageBronze", lit, new Color(0.55f, 0.42f, 0.2f), 0.4f);
             materials["ShipPart"] = materials["HeavyMetal"];
             materials["AncientRing"] = materials["GoldCoin"];
             materials["SmallChest"] = materials["TreasureChest"];
@@ -48,12 +53,12 @@ namespace Atlantis.Player.Editor
             SalvageTestAreaBuilder.EnsureContentLists(content, salvage.Values, new[]
             {
                 SalvageTestAreaBuilder.Upgrade("Sonar", "upgrade.sonar", "Sonar", "El sonarının tarama menzili.",
-                    UpgradeStat.SonarRange, ("Sonar I", 0, 40f), ("Sonar II", 400, 100f), ("Sonar III", 1200, 200f)),
+                    UpgradeStat.SonarRange, ("Sonar I", 0, 40f), ("Sonar II", 300, 100f), ("Sonar III", 900, 200f)),
                 SalvageTestAreaBuilder.Upgrade("Detector", "upgrade.detector", "Metal dedektörü",
                     "Gömülü metali algılama menzili.", UpgradeStat.DetectorRange, ("Metal dedektörü I", 0, 8f),
-                    ("Metal dedektörü II", 300, 16f)),
+                    ("Metal dedektörü II", 200, 16f)),
                 SalvageTestAreaBuilder.Upgrade("Dig", "upgrade.dig", "Kazı ekipmanı", "Her kazı hamlesinde kaldırılan kum.",
-                    UpgradeStat.DigPower, ("El küreği", 0, 1f), ("Kum pompası", 250, 3f)),
+                    UpgradeStat.DigPower, ("El küreği", 0, 1f), ("Kum pompası", 200, 3f)),
             });
 
             // Clue chain: captain's log → research record → ancient tablet.
@@ -97,7 +102,7 @@ namespace Atlantis.Player.Editor
                 ("GoldCoin", new(-1.5f, 6f)), ("GoldCoin", new(1.2f, 4f)), ("GoldCoin", new(0.5f, -2f)),
                 ("ScrapMetal", new(-1.8f, 1f)), ("ScrapMetal", new(1.8f, 8f)),
                 ("TreasureChest", new(0f, 2.5f)), ("TreasureChest", new(-1.5f, -6f)),
-                ("ShipPart", new(5.5f, 3f)), ("AncientStatue", new(0f, 7.5f)),
+                ("ShipPart", new(5.5f, 3f)), ("AncientStatue", new(0f, 7.5f)), ("BronzeCannon", new(-6f, -2f)),
             });
             ClueItem(merchant, log, merchantHull.TransformPoint(new Vector3(0f, 3.75f, -7.6f)), paper);
 

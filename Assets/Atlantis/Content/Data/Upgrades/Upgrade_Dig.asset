@@ -21,7 +21,7 @@ MonoBehaviour:
     price: 0
     value: 1
   - name: "Kum pompas\u0131"
-    price: 250
+    price: 200
     value: 3
   requiredUpgradeId: 
   requiredLevel: 0

@@ -14,7 +14,7 @@ namespace Atlantis.Player.Editor
         private const string DataFolder = "Assets/Atlantis/Content/Data";
         private const string SalvageFolder = DataFolder + "/Salvage";
         private const string UpgradeFolder = DataFolder + "/Upgrades";
-        private const float RespawnSeconds = 120f;
+        private const float RespawnSeconds = 90f;
         internal const string CoinItemId = "item.gold_coin";
         internal static readonly Vector3 BoatPosition = new(-30f, 0.25f, -76f);
 
@@ -55,19 +55,19 @@ namespace Atlantis.Player.Editor
             var definitions = new Dictionary<string, SalvageDefinition>
             {
                 ["GoldCoin"] = Definition("GoldCoin", "salvage.def.gold_coin", "Altın sikke",
-                    "Eski bir ticaret gemisinden kalmış küçük altın sikke.", 0.1f, SalvageWeightClass.Small, 150, 0f,
+                    "Eski bir ticaret gemisinden kalmış küçük altın sikke.", 0.1f, SalvageWeightClass.Small, 25, 0f,
                     SalvageTransport.Inventory, CoinItemId),
                 ["ScrapMetal"] = Definition("ScrapMetal", "salvage.def.scrap_metal", "Hurda metal",
-                    "Satılabilir paslı metal parçası.", 5f, SalvageWeightClass.Small, 8, 0f,
+                    "Satılabilir paslı metal parçası.", 5f, SalvageWeightClass.Small, 10, 0f,
                     SalvageTransport.Inventory, "item.scrap"),
                 ["TreasureChest"] = Definition("TreasureChest", "salvage.def.treasure_chest", "Hazine sandığı",
-                    "Kilitli, ağır bir sandık. Elle tekneye taşınabilir.", 30f, SalvageWeightClass.Medium, 100, 30f,
+                    "Kilitli, ağır bir sandık. Elle tekneye taşınabilir.", 30f, SalvageWeightClass.Medium, 120, 30f,
                     SalvageTransport.Carry, null),
                 ["HeavyMetal"] = Definition("HeavyMetal", "salvage.def.heavy_metal", "Ağır metal parçası",
-                    "Bir batıktan kopmuş kalın gövde parçası.", 80f, SalvageWeightClass.Heavy, 200, 80f,
+                    "Bir batıktan kopmuş kalın gövde parçası.", 80f, SalvageWeightClass.Heavy, 220, 80f,
                     SalvageTransport.CoopCarry, null),
                 ["AncientStatue"] = Definition("AncientStatue", "salvage.def.ancient_statue", "Antik heykel",
-                    "Bilinmeyen bir medeniyete ait taş heykel.", 400f, SalvageWeightClass.Massive, 500, 400f,
+                    "Bilinmeyen bir medeniyete ait taş heykel.", 400f, SalvageWeightClass.Massive, 700, 400f,
                     SalvageTransport.Balloon, null),
             };
 
@@ -108,16 +108,16 @@ namespace Atlantis.Player.Editor
             {
                 Upgrade("Carry", "upgrade.carry", "Taşıma ekipmanı", "Tek başına taşıyabileceğin yük.",
                     UpgradeStat.CarryCapacity, ("Taşıma ekipmanı I", 0, 50f), ("Taşıma ekipmanı II", 200, 100f),
-                    ("Taşıma ekipmanı III", 750, 200f)),
+                    ("Taşıma ekipmanı III", 600, 200f)),
                 Upgrade("Balloon", "upgrade.balloon", "Kaldırma balonu", "Teknedeki raftan alınan balonun kapasitesi.",
                     UpgradeStat.BalloonCapacity, ("Kaldırma balonu I", 0, 150f), ("Kaldırma balonu II", 350, 500f),
-                    ("Kaldırma balonu III", 1250, 1000f)),
+                    ("Kaldırma balonu III", 1000, 1000f)),
                 Upgrade("Fins", "upgrade.fins", "Palet", "Daha hızlı yüzme.", UpgradeStat.SwimSpeed,
-                    ("Palet I", 0, 1f), ("Palet II", 250, 1.25f)),
+                    ("Palet I", 0, 1f), ("Palet II", 200, 1.25f)),
                 Upgrade("Oxygen", "upgrade.oxygen", "Oksijen tüpü", "Daha uzun dalış.", UpgradeStat.OxygenCapacity,
-                    ("Oksijen tüpü I", 0, 120f), ("Oksijen tüpü II", 300, 160f)),
+                    ("Oksijen tüpü I", 0, 120f), ("Oksijen tüpü II", 250, 160f)),
                 Upgrade("Bag", "upgrade.bag", "Envanter", "Çantada daha fazla yuva.", UpgradeStat.BagCapacity,
-                    ("Envanter I", 0, 12f), ("Envanter II", 200, 24f)),
+                    ("Envanter I", 0, 12f), ("Envanter II", 150, 24f)),
             };
         }
 
@@ -234,6 +234,7 @@ namespace Atlantis.Player.Editor
                 "AncientRing" => (PrimitiveType.Cylinder, new Vector3(0.22f, 0.03f, 0.22f)),
                 "SmallChest" => (PrimitiveType.Cube, new Vector3(0.7f, 0.45f, 0.5f)),
                 "AncientCeramic" => (PrimitiveType.Capsule, new Vector3(0.45f, 0.4f, 0.45f)),
+                "BronzeCannon" => (PrimitiveType.Cube, new Vector3(0.9f, 0.9f, 3.2f)),
                 _ => (PrimitiveType.Capsule, new Vector3(1.1f, 1.3f, 1.1f)),
             };
 

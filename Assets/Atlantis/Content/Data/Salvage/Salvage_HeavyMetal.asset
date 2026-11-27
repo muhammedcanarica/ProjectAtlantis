@@ -17,7 +17,7 @@ MonoBehaviour:
   description: "Bir bat\u0131ktan kopmu\u015F kal\u0131n g\xF6vde par\xE7as\u0131."
   weightKg: 80
   weightClass: 2
-  baseValue: 200
+  baseValue: 220
   requiredLiftKg: 80
   methods: 4
   isStoryItem: 0

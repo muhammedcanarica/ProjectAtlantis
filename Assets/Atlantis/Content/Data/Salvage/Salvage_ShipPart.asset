@@ -18,7 +18,7 @@ MonoBehaviour:
     d\xF6vme demir par\xE7a."
   weightKg: 120
   weightClass: 2
-  baseValue: 320
+  baseValue: 380
   requiredLiftKg: 120
   methods: 4
   isStoryItem: 0

@@ -17,7 +17,7 @@ MonoBehaviour:
   description: "Sa\u011Flam kalm\u0131\u015F eski bir amfora."
   weightKg: 8
   weightClass: 1
-  baseValue: 120
+  baseValue: 110
   requiredLiftKg: 8
   methods: 2
   isStoryItem: 0

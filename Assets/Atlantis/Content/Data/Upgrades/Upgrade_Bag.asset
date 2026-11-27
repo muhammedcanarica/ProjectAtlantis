@@ -21,7 +21,7 @@ MonoBehaviour:
     price: 0
     value: 12
   - name: Envanter II
-    price: 200
+    price: 150
     value: 24
   requiredUpgradeId: 
   requiredLevel: 0

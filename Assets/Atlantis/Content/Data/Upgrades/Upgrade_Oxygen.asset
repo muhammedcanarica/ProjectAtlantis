@@ -21,7 +21,7 @@ MonoBehaviour:
     price: 0
     value: 120
   - name: "Oksijen t\xFCp\xFC II"
-    price: 300
+    price: 250
     value: 160
   requiredUpgradeId: 
   requiredLevel: 0

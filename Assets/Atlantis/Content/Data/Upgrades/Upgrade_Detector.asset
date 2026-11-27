@@ -21,7 +21,7 @@ MonoBehaviour:
     price: 0
     value: 8
   - name: "Metal dedekt\xF6r\xFC II"
-    price: 300
+    price: 200
     value: 16
   requiredUpgradeId: 
   requiredLevel: 0

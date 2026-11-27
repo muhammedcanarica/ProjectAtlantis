@@ -21,7 +21,7 @@ MonoBehaviour:
     price: 0
     value: 1
   - name: Palet II
-    price: 250
+    price: 200
     value: 1.25
   requiredUpgradeId: 
   requiredLevel: 0

@@ -17,7 +17,7 @@ MonoBehaviour:
   description: "Bilinmeyen bir medeniyete ait ta\u015F heykel."
   weightKg: 400
   weightClass: 3
-  baseValue: 500
+  baseValue: 700
   requiredLiftKg: 400
   methods: 8
   isStoryItem: 0

@@ -18,7 +18,7 @@ MonoBehaviour:
     sikke."
   weightKg: 0.1
   weightClass: 0
-  baseValue: 150
+  baseValue: 25
   requiredLiftKg: 0
   methods: 1
   isStoryItem: 0

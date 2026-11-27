@@ -17,7 +17,7 @@ MonoBehaviour:
   description: "Sat\u0131labilir pasl\u0131 metal par\xE7as\u0131."
   weightKg: 5
   weightClass: 0
-  baseValue: 8
+  baseValue: 10
   requiredLiftKg: 0
   methods: 1
   isStoryItem: 0

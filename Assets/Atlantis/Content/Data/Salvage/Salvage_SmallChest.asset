@@ -17,7 +17,7 @@ MonoBehaviour:
   description: "G\xF6m\xFCl\xFC, k\xFC\xE7\xFCk ama dolu bir sand\u0131k."
   weightKg: 15
   weightClass: 1
-  baseValue: 180
+  baseValue: 100
   requiredLiftKg: 15
   methods: 2
   isStoryItem: 0
