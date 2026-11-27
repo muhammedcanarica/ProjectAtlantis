@@ -28,6 +28,9 @@ namespace Atlantis.Presentation
         private PlayerInventory inventory;
         private PlayerInputReader reader;
         private PlayerVitals vitals;
+        private ExcavationTool excavation;
+        private float excavationShovelStarted = float.NegativeInfinity;
+        private bool excavationSuction;
         private float digStarted = float.NegativeInfinity;
         private float ignoreScansThrough = float.NegativeInfinity;
         private int hiddenFrame = -1;
@@ -50,6 +53,10 @@ namespace Atlantis.Presentation
             balloon = balloonModel;
         }
 
+        internal void PlayExcavationShovel() => excavationShovelStarted = Time.time;
+
+        internal void SetExcavationSuction(bool active) => excavationSuction = active;
+
         private void Awake()
         {
             instruments = GetComponentInParent<DiverInstruments>();
@@ -57,6 +64,7 @@ namespace Atlantis.Presentation
             inventory = GetComponentInParent<PlayerInventory>();
             reader = GetComponentInParent<PlayerInputReader>();
             vitals = GetComponentInParent<PlayerVitals>();
+            excavation = GetComponentInParent<ExcavationTool>();
             sonarRest = RestRotation(sonar);
             detectorRest = RestRotation(detector);
             shovelRest = RestRotation(shovel);
@@ -116,6 +124,8 @@ namespace Atlantis.Presentation
         private void OnDied()
         {
             digStarted = float.NegativeInfinity;
+            excavationShovelStarted = float.NegativeInfinity;
+            excavationSuction = false;
             ignoreScansThrough = Time.time;
             hiddenFrame = Time.frameCount;
             ShowTool(null);
@@ -144,7 +154,15 @@ namespace Atlantis.Presentation
                 Time.frameCount == hiddenFrame;
             bool scanning = instruments != null && instruments.LastScanTime > ignoreScansThrough && scanAge < ScanVisibleSeconds;
             GameObject tool = null;
-            if (!hidden && digAge < 1.1f && (!scanning || digAge <= scanAge))
+            bool showExcavation = excavation != null && excavation.isActiveAndEnabled && excavation.ActiveTool != null &&
+                (excavationSuction || now - excavationShovelStarted < 0.52f ||
+                 (carrier?.Held == null && excavation.Site != null && excavation.Site.Contains(excavation.transform.position)));
+            if (!hidden && showExcavation)
+            {
+                tool = excavation.ActiveTool.viewModel == ExcavationToolViewModel.Pump ? pump : shovel;
+                digAge = now - excavationShovelStarted;
+            }
+            else if (!hidden && digAge < 1.1f && (!scanning || digAge <= scanAge))
                 tool = diggingWithPump ? pump : shovel;
             else if (!hidden && scanning)
                 tool = sonar;
@@ -153,7 +171,7 @@ namespace Atlantis.Presentation
             ShowTool(tool);
 
             if (shown != null)
-                PoseTool(now, digAge, scanAge);
+                PoseTool(now, digAge, scanAge, showExcavation);
 
             if (balloon != null)
             {
@@ -165,7 +183,7 @@ namespace Atlantis.Presentation
             }
         }
 
-        private void PoseTool(float now, float digAge, float scanAge)
+        private void PoseTool(float now, float digAge, float scanAge, bool showExcavation)
         {
             Vector3 offset = IdleSway(now);
             Quaternion rotation;
@@ -178,9 +196,18 @@ namespace Atlantis.Presentation
             }
             else if (shown == pump)
             {
-                PumpKick(digAge, out Vector3 kick, out Quaternion recoil);
-                offset += kick;
-                rotation = pumpRest * recoil;
+                if (showExcavation)
+                {
+                    float vibration = excavationSuction ? Mathf.Sin(now * 90f) : 0f;
+                    offset += new Vector3(vibration * 0.009f, vibration * 0.005f, 0f);
+                    rotation = pumpRest * Quaternion.Euler(vibration * 2f, 0f, vibration);
+                }
+                else
+                {
+                    PumpKick(digAge, out Vector3 kick, out Quaternion recoil);
+                    offset += kick;
+                    rotation = pumpRest * recoil;
+                }
             }
             else if (shown == sonar)
             {

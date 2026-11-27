@@ -44,9 +44,12 @@ namespace Atlantis.Player
         public bool AppliedLook => look != null && look.AppliedLook;
         public Vector2 MoveInput => swim.MoveInput;
         public float VerticalInput => swim.VerticalInput;
+        public bool IsUseToolHeld => isActiveAndEnabled && !HasMenu && menuChangeFrame != Time.frameCount &&
+            useTool?.IsPressed() == true;
 
         public event Action CommandPressed;
         public event Action SonarPressed;
+        public event Action UseToolPressed;
         public event Action ManualSavePressed;
         public event Action ControlledExitPressed;
         public event Action<int> PauseOptionSelected;
@@ -222,6 +225,8 @@ namespace Atlantis.Player
             {
                 SetCursorLocked(true);
                 interactor?.UseTool();
+                if (!HasMenu)
+                    UseToolPressed?.Invoke();
             }
             if (!HasMenu && Pressed(command))
                 CommandPressed?.Invoke();

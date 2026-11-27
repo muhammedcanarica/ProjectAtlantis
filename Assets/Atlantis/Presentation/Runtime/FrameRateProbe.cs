@@ -3,6 +3,7 @@ using System.Globalization;
 using Atlantis.Player;
 using Unity.Profiling;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace Atlantis.Presentation
 {
@@ -36,6 +37,10 @@ namespace Atlantis.Presentation
         private int slowFrames;
         private float startupStall;
         private Quaternion initialCameraRotation;
+        // CPU/GPU frame time from FrameTimingManager; needs "Frame Timing Stats" in the build, otherwise n/a.
+        private readonly FrameTiming[] timing = new FrameTiming[1];
+        private double cpuTotal, gpuTotal;
+        private int timingCount, gpuCount;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void StartFromCommandLine()
@@ -45,6 +50,25 @@ namespace Atlantis.Presentation
             if (seconds <= 0f)
                 return;
 
+            // With -atlantisScene the measured scene is the one loaded next, not the first build scene.
+            string scene = SceneArgument.Parse(args);
+            if (scene != null && SceneManager.GetActiveScene().name != scene)
+            {
+                void Loaded(Scene loaded, LoadSceneMode mode)
+                {
+                    if (loaded.name != scene)
+                        return;
+                    SceneManager.sceneLoaded -= Loaded;
+                    Create(args, seconds);
+                }
+                SceneManager.sceneLoaded += Loaded;
+                return;
+            }
+            Create(args, seconds);
+        }
+
+        private static void Create(string[] args, float seconds)
+        {
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = -1;
             // The player pauses when unfocused; a measurement must not depend on window focus.
@@ -257,6 +281,18 @@ namespace Atlantis.Presentation
                     Debug.Log($"[FrameRateProbe] slow frame {Time.unscaledDeltaTime * 1000f:0} ms at {elapsed - WarmUpSeconds:0.00} s");
                 }
                 frameTimes[count++] = Time.unscaledDeltaTime;
+                FrameTimingManager.CaptureFrameTimings();
+                if (FrameTimingManager.GetLatestTimings(1, timing) == 1 && timing[0].cpuFrameTime > 0)
+                {
+                    cpuTotal += timing[0].cpuFrameTime;
+                    timingCount++;
+                    // Some drivers report an occasional bogus GPU sample; only plausible values are averaged.
+                    if (timing[0].gpuFrameTime > 0 && timing[0].gpuFrameTime < 1000)
+                    {
+                        gpuTotal += timing[0].gpuFrameTime;
+                        gpuCount++;
+                    }
+                }
                 drawCallTotal += drawCalls.Valid ? drawCalls.LastValue : 0;
                 batchTotal += batches.Valid ? batches.LastValue : 0;
             }
@@ -268,7 +304,10 @@ namespace Atlantis.Presentation
             string render = drawCalls.Valid && drawCallTotal > 0
                 ? $" drawCalls={drawCallTotal / count:0} batches={batchTotal / count:0}"
                 : " drawCalls=n/a";
-            Debug.Log($"[FrameRateProbe] {Screen.width}x{Screen.height} frames={count} avgFps={average:0.0} onePercentLowFps={low:0.0}{render} slowFrames50ms={slowFrames} startupStallMs={startupStall * 1000f:0} gcCollections={GC.CollectionCount(0) - gcAtStart}");
+            string times = timingCount > 0
+                ? $" cpuMs={cpuTotal / timingCount:0.00} gpuMs={(gpuCount > 0 ? (gpuTotal / gpuCount).ToString("0.00") : "n/a")}"
+                : " cpuMs=n/a gpuMs=n/a";
+            Debug.Log($"[FrameRateProbe] {Screen.width}x{Screen.height} frames={count} avgFps={average:0.0} onePercentLowFps={low:0.0}{render}{times} slowFrames50ms={slowFrames} startupStallMs={startupStall * 1000f:0} gcCollections={GC.CollectionCount(0) - gcAtStart}");
             enabled = false;
             Application.Quit();
         }
