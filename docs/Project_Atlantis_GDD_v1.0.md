@@ -47,6 +47,17 @@ Yumuşak zeminlerde serbest kazı; özel kazı alanlarında daha derin kazı. Ka
 | Sert katman | Matkapla kaya açma; kepçe ile çakıl/tortu kaldırma. |
 | Endüstriyel | Sürülebilir kepçe/buldozer veya robotla geniş alan kazma. |
 
+**Kazı ekipmanı taslağı (ATL-D01.3 prototipi; kullanıcı onayı bekliyor, kesin karar değildir).** Dört el aletinin ayrı amacı vardır:
+
+| Alet | Kullanım | Amaç |
+|---|---|---|
+| Kürek | Bas: tek darbe; basılı tut: darbeler animasyon döngüsüyle sürer | Hassas, dar ve derin kazı; tortu toplar. |
+| Vakum | Basılı tut | Geniş ve hızlı yumuşak kum kazısı; tortu toplar. |
+| Basınçlı su tabancası | Basılı tut | Geniş, sığ, yönlü yüzey temizliği; eser ve batık yüzeyini açar. Tortuyu toplamaz, dağıtır. |
+| Hidrolik matkap | Basılı tut | Sert katmanı ve kaya engellerini kırar; diğer aletler sert katmanda durur. Moloz toplanmaz. |
+
+Taslak notları: dağıtılan tortu envantere girmez ve eleme ürünü vermez; "envanter dolduğunda kazanılan tortu kaybolmamalı" kuralı toplayan aletler için geçerlidir. Hız, yarıçap ve kapasite prototip test değerleridir.
+
 Küçük tortu ve ganimet envantere alınır; büyük yük fiziksel kalır. Envanter dolduğunda kazıdan kazanılan tortu kaybolmamalı. Tortu, doğrudan satılan ana ürün değildir: değerli mineral, mücevher ve küçük eserler eleme ile ayrılır. Örnek kaynaklar bakır, gümüş, altın, kehribar, yakut, zümrüt, elmas, antik sikke. Liste ve nadirlik oranları taslaktır.
 
 Eleme başlangıçta kısa bir manuel etkileşimdir; daha sonra titreşimli elek, tamburlu ayırıcı ve otomatik sistemlerle angarya azalır. Aynı tortudan tekrar ödül çıkmaz. Büyük eserler zeminde fiziksel olarak açığa çıkar ve ayrıca kurtarılır; eleme sonucunda büyük batık oluşmaz.

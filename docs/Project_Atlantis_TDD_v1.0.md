@@ -243,3 +243,35 @@ Doğrulama: EditMode 258/258, PlayMode 168/168, `Builds/ATL-D01.2` build PASS, i
 İnceleme (Codex `reviewer-1da402`, 2 tur): tur 1 kritik 0, önemli 3 (kaydedilemeyen oturumda profil değişimi, kayıt kökü link sertleştirmesi, çapraz kenar eğimi), küçük 2. Link sertleştirmesi kapsam dışı (yerel tanı aracı); diğerleri düzeltildi. Tur 2 kritik 0, önemli 1 (aynı karede çift onay → kare kontrolüyle düzeltildi), küçük 2 açık (FPS-probu tek başına HUD tuş ipucu; render-mesh sınır testi).
 
 Açık: kullanıcı A/B karşılaştırması; video dosyası yok (yalnız PNG kare dizisi); 1440p HUD gerçek build NOT_RUN.
+
+## 15 | D01.3: kazı ekipmanları ve kullanım (28.11.2026)
+D01.2 geri bildirimi: B Arcade tercih edildi; kürekte sürekli tıklamak yorucu; vakum yavaş; farklı işlevli yeni ekipman isteniyor. Sayısal puan verilmedi. D01.3 uygulandı; kullanıcı denemeden kabul sayılmaz. Ekipman taslağı GDD 03'e "kullanıcı onayı bekliyor" olarak eklendi.
+
+| Konu | Karar / sonuç |
+|---|---|
+| Profil | B Arcade varsayılan (argümansız açılış B). A seçilebilir; `.a`/`.b` kayıt kimlikleri, yoğunluklar ve grid sürümü aynı, eski kayıtlar yüklenir. |
+| Kürek | Bas: tek animasyonlu darbe. Basılı tut: darbe animasyon döngüsüyle sürer, kazı her darbenin temas anında. Bırakınca mevcut darbe biter, yenisi başlamaz. Menü, ölüm, alet değişimi temas öncesi darbeyi iptal eder. B 20 L/darbe. |
+| Vakum | B: 60 L/sn, r 0,92 m, tick başına en çok 12 mm; A karşılaştırma için 10 L/sn kaldı. B kapasitesi 450 kg / 3.000 L (~50 sn sürekli vakum). |
+| Basınçlı su | Basılı tut. Nişan yönünde uzun (1,10 m × 0,605 m) sığ ayak izi, tick başına 5 mm, yüzeyden en çok 85 mm. Tortu envanterine eklemez; `dispersedGrams` sayacı ayrı tutulur. Kütle değişmezi: (eldeki + boşaltılan + dağıtılan)·6e6 + kalan = kazılan hacim payı; eski kayıtlarda alan 0. |
+| Hidrolik matkap | Basılı tut, r 0,34 m, 8 L/sn hedef, tick başına 16 mm. Örnek başına sert katman üstü (`hardTopMm`): kürek, vakum, su bunun altına inemez ("Sert zemin — matkap gerekir"), yalnız matkap iner; moloz dağıtılan sayılır. Kırılabilir kaya engelleri (12/10/8 HP; sert katman eserinde ayrı 8 HP kapak), kısmi hasar ve kırılan kimlikler kaydedilir. |
+| Eser koruma | Matkap ve su, yere oturmuş yükün destek üçgenlerini kesmez (önizleme ve uygulama); havadaki/taşınan yük alttaki zemini kilitlemez. |
+| Erişim | Dört alet ücretsiz; istasyon ve `R` / sağ çubuk tıklaması ile döngü. HUD: alet adı, bas/tut ipucu, toplanan/kapasite veya dağıtılan tortu, engel nedeni. |
+| Test sahnesi | İşaretli yumuşak kum (sikke/sandık), yüzey temizleme (ince kabuk altında batık kalası ve yüzük), sert zemin (sert katman eseri, kaya örtülü sikke) bölgeleri. |
+| Kayıt doğrulama | Aynı düzende bilinmeyen kaya kimliği, HP'ye ulaşan kısmi hasar ve kapağı sağlamken açık işaretli eser reddedilir; kaya alanı olmayan eski kayıtlar geçerlidir. |
+
+Build ölçümü (1080p, 10 sn sabit nokta, `-atlantisDigProbe compare`):
+
+| Alet (B) | Yumuşak kum | Sert zemin |
+|---|---|---|
+| Kürek | 260 L, 39 kg toplanan, 1,25 m × 36 cm | 3,5 cm'de durur (9 engel) |
+| Vakum | 600 L, 90 kg, 2,13 m × 31,5 cm | 3,5 cm'de durur |
+| Su | 166 L dağıtılan (24,9 kg), 2,0 m × 8,5 cm | 3,5 cm'de durur |
+| Matkap | 71 L dağıtılan, 0,5 m × 46,6 cm | aynı (sert katmanı geçer) |
+
+A: kürek 104 L, vakum 100 L, su 166 L, matkap 58 L. Yüzey eseri suyla 0,56 sn, sert katman eseri matkapla 3,24 sn yüzey açıklığı. B vakum 5/15/30 sn: 303/903/1.803 L, 18,6/41,9/60,0 cm; sikke 12–14 sn, sandık 32–41 sn, ilk keşiflere kadar 0 boşaltma.
+
+Performans (aynı makine durumu, Coral Gardens 497 FPS): boşta 757 FPS, sürekli B vakumu 660 FPS (D01.2: 645–706 / 689–713), draw call 163 → 200. Chunk yenileme ort. 0,74 ms, en kötü 1,44 ms; en kötü kare toplamı 5,5 ms (4 chunk).
+
+Doğrulama: EditMode 268/268; PlayMode tam regresyon 173/174 son koşu (kalan tek hata zamanlamaya duyarlı koruma testi; düzeltildi, kazı grubu 23/23); Coral Gardens tablet testi kararsız (arka plan Editor'de zaman aşımı, tekrarda geçer, D01.2'de de görüldü). `Builds/ATL-D01.3` build ve izole smoke PASS; gerçek kayıtlar değişmedi.
+
+İnceleme (Codex `reviewer-192669`, 2 tur): tur 1 kritik 0, önemli 3 (eski kayıtla sert katman eserinin matkapsız açılması, kaya/açıklık kayıt doğrulaması, suyun yerdeki eseri oynatması), hepsi düzeltildi. Tur 2 kritik 0, önemli 2: (a) gelecekte düzen değişip yeni kapak eklenirse daha önce açılmış ama alınmamış eser kilitli kalabilir — açık risk, şu an böyle bir kayıt yok; (b) koruma sınırı çapraz açıda fazla korumacı ve taşınan yük alttaki zemini kilitliyordu — dikey ayrım düzeltildi, çapraz fazla koruma `shortcut` olarak belgelendi (güvenli kesimi bazen reddeder, güvensize izin vermez). Küçük açık: kaya kırma yolu destek kontrolü yapmıyor; matkap probu kapak altını doğrudan kesiyor.
