@@ -210,3 +210,36 @@ Performans (1080p, aynı oturumda D01 build'i ile karşılaştırma, RTX 3060 La
 İnceleme (Codex `reviewer-1642fb`, 2 tur): tur 1 kritik 0, önemli 3 (köşe dikişi, HUD/planlayıcı yuvarlama farkı, eksik iptal/gerçek girdi testleri), küçük 2 (vakum tahsisleri, partikül hedefi) — hepsi düzeltildi. Tur 2 kritik 0, önemli 1 (sınırsız yayın grubu → kısayol olarak belgelendi), küçük 1 (titreşim cihazı → açık).
 
 Açık: kullanıcı yeniden puanlaması; HUD'un 1440p gerçek build kontrolü (ekran 1080p, NOT_RUN); oynanış videosu NOT_RUN.
+
+## 14 | D01.2: kazı hızı, iki profil ve görsel ilerleme (28.11.2026)
+D01.1 kabul edilmedi (kürek/vakum/zemin/keşif/görsellik/merak 1/5; ses, kontrol, HUD 4/5): "5–6 boşaltmaya rağmen zeminde çok az ilerleme". D01.2 uygulandı; kullanıcı iki profili oynayıp karşılaştırmadan kabul sayılmaz.
+
+| Konu | Karar / sonuç |
+|---|---|
+| Kök neden | Gerçekçi 1600 kg/m³: kürek darbesi 0,94 L (~3,8 mm), vakum 2,8 L/sn (~3 mm/sn), 60 kg çanta yalnız 37,5 L. Eski eğim sınırı tek noktada kazıyı 18,6 cm'de (kürek) durduruyordu. Ayrıca yumuşak normaller + derinlik koyulaşması çukuru bulanık bir lekeye çeviriyordu. |
+| Efektif yoğunluk | Kütle = gerçek üçgen hacmi × profilin oyun yoğunluğu. Muhasebe aynı (tamsayı gram, kalan, kütle değişmezi); kayıt profil kimliği ve yoğunlukla doğrulanır, farklı profilin kaydı uygulanmaz. |
+| Profil A Dengeli | 200 kg/m³, 200 kg = 1.000 L; kürek r 0,45 m, 8 L/darbe, 0,80 sn; vakum r 0,55 m, 10 L/sn; eğim sınırı 125 mm/kenar. |
+| Profil B Arcade | 150 kg/m³, 315 kg = 2.100 L; kürek r 0,46 m, 20 L/darbe; vakum r 0,60 m, 25 L/sn; eğim 165 mm/kenar. |
+| Seçim ve kayıt | `-atlantisDigProfile A|B` (geçersiz → exit 1, kayıt yazılmaz); kayıt kimliği `world.test_excavation.a/.b`; duraklat menüsünde profil satırı kaydedip yeniden yükler, kaydedilemeyen oturumda ayrı bir karede ikinci onay ister. `Builds/ATL-D01.2/Kazi_Profil_A_Dengeli.cmd`, `Kazi_Profil_B_Arcade.cmd`. |
+| Görsel | Render mesh üçgen başına düz normal (Low Poly faset), collider indeksli mesh olarak ayrı; aynı yükseklik örnekleri ve bölme. Parlak kenar, kademeli ıslak kum tabanı, daha küçük ve kısa ömürlü toz. Eğim sınırı mesh'in çapraz kenarını da mesafesine göre sınırlar. |
+| Keşif | Sikke ve sandık başlangıca bakan alanda, işaretli. |
+| Ölçüm araçları | `-atlantisDigProbe shovel|vacuum|discovery` (hacim, çukur genişliği/derinliği, ilk açığa çıkış, boşaltma); `-atlantisCapture <ad> <fps> <sn> -atlantisCaptureFixed` yalnız oyun görüntüsü PNG karesi (kayıt kökü altında). |
+
+Build ölçümü (1080p):
+
+| | A | B |
+|---|---|---|
+| Kürek 1/5/10 darbe | 8/40/80 L; derinlik 2,5/10,2/17,0 cm; genişlik 0,25/0,75/0,88 m | 20/100/200 L; 6,0/20,0/30,9 cm; 0,5/1,0/1,25 m |
+| Vakum 5/15/30 sn | 50/150/300 L; 9,7/22,3/35,1 cm; 1,0/1,0/1,5 m | 126/376/751 L; 16,5/35,3/54,7 cm; 1,25/1,5/2,0 m |
+| Sikke ilk açığa çıkış (kürek/vakum) | 12,3 / 17,1 sn | 12,3 / 18,2 sn |
+| Sandık ilk açığa çıkış | 44,3 / 50,3 sn | 41,1 / 48,8 sn |
+| İlk keşiflere kadar boşaltma | 0 | 0 |
+| Chunk yenileme ort./en kötü | 0,84–0,90 / 2,3 ms | 0,95–0,97 / 2,2 ms |
+
+FPS ölçüm sırasında makine yavaştı (Coral Gardens aynı oturumda 330 FPS, önceki oturumda 499–559); Test_Excavation 423–500 FPS, aynı oranda. Faset mesh chunk yenilemesini ~0,5 → ~0,9 ms artırdı (bütçe içinde). Draw call 149 → 163.
+
+Doğrulama: EditMode 258/258, PlayMode 168/168, `Builds/ATL-D01.2` build PASS, izole smoke PASS (iki profil, Coral Gardens, hatalı profil/sahne exit 1), gerçek kayıtlar değişmedi. Önce/sonra görüntüleri ve kare dizileri `Builds/Reports/D01.2`.
+
+İnceleme (Codex `reviewer-1da402`, 2 tur): tur 1 kritik 0, önemli 3 (kaydedilemeyen oturumda profil değişimi, kayıt kökü link sertleştirmesi, çapraz kenar eğimi), küçük 2. Link sertleştirmesi kapsam dışı (yerel tanı aracı); diğerleri düzeltildi. Tur 2 kritik 0, önemli 1 (aynı karede çift onay → kare kontrolüyle düzeltildi), küçük 2 açık (FPS-probu tek başına HUD tuş ipucu; render-mesh sınır testi).
+
+Açık: kullanıcı A/B karşılaştırması; video dosyası yok (yalnız PNG kare dizisi); 1440p HUD gerçek build NOT_RUN.
