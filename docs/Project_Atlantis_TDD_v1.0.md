@@ -188,3 +188,25 @@ Bağımsız inceleme (Codex `reviewer-f982c3`, Business; 3 tur, salt okunur):
 - Tüm bulgular düzeltildi ve EditMode testleriyle kapsandı; tur 3'ün iki düzeltmesi üç tur sınırı nedeniyle reviewer'a geri gönderilmedi, Claude tarafından testle doğrulandı.
 
 Açık: kullanıcı eğlence testi ve manuel kabul; kazı hissinin dengesi (yarıçap/derinlik/kapasite); Coral Gardens entegrasyonu (D03); tortunun eleme ve satışı (D02; kütle doğrulaması o zaman satılan gram sayacıyla genişletilmeli); `Dig` tahsislerinin azaltılması (ölçülen etki küçük).
+
+## 13 | D01.1: kazı hissi ve ekipman farkı (28.11.2026)
+D01 kullanıcı testinde kabul edilmedi (kürek 1/5, vakum 1/5, ses/efekt 1/5, kontrol 4/5). Şikâyet: tek darbede ~60 kg, iki alet aynı, kum garip. D01.1 uygulandı; kullanıcı yeniden değerlendirmesi bekleniyor, eğlence doğrulanmış sayılmaz.
+
+| Konu | Karar / sonuç |
+|---|---|
+| Kök neden | HUD değil fizik. 500 mm ızgarada 1 mm düşüş 400 g; eski kürek 5 örnekten 81,6 kg isteyip 60 kg kapasiteye kırpılıyordu, vakum tick başına ~72 kg. İki alet de ilk hamlede depoyu dolduruyordu. |
+| Izgara | Yalnız kazı bölgesinde **125 mm** (`ChunkCells` 32 → 4 m chunk, chunk başına aynı 33×33 maliyet). Test_Excavation 32×16 m = 8×4 chunk, `gridVersion` 2 (eski kayıt kilitli/bekleyen yoldan yüklenir). Coral Gardens ve dünya geneli değişmedi. |
+| Kürek | r 0,28 m, azami merkez düşüşü 45 mm, 0,55 sn hareket, kazı 0,22 sn'deki temas anında; hedef **1,5 kg/darbe** (build ölçümü 1500/1500/1500 g). Hazırlıkta alet değişimi/menü/ölüm darbeyi iptal eder; oyuncu kilitlenmez. |
+| Vakum | r 0,55 m, sığ (6 mm/tick), 0,05 sn tick, hedef **4,5 kg/sn** (build ölçümü 4496 g/sn). Nozüle akan partiküller (her kare güncel nozüle yönelir), motor + emiş döngüsü, titreşim; bırakma/menü/ölümde hemen durur. |
+| Zemin | Yalnız alçaltan eğim sınırı (doğal çukur kenarı, kütle tam), yumuşak düşüş, yeni kum malzemesi. Aynı kazının etkilediği chunk'lar mesh + collider olarak aynı karede yayımlanır (dört chunk köşesinde dikiş yok). |
+| Keşif | Sikke 60 mm (~40–54 kg kazı), sandık 65 mm (~121–143 kg), seramik 130 mm (~126–147 kg), yüzük 250 mm (~180–211 kg, ~3–3,5 çanta). Mevcut kurtarma sistemi; yeni ekonomi yok. 1,2 m derinlik eğim sınırıyla ~7,5 t gerektirdiği için reddedildi. |
+| HUD | Alet adı, kg/kapasite çubuğu, engel nedeni. P6 hedef satırı yalnız Test_Excavation'da gizli. |
+| Kısayollar | Birleşen yayın grubu sınırsız: oyuncu girdisi kare başına tek nişan noktası üretir (≤4 chunk); yalnız betikle tek karede çok noktaya kazı büyütür. Titreşim `Gamepad.current`'a gider (çoklu gamepad'de yanlış cihaz olabilir). |
+
+Doğrulama: EditMode 247/247, PlayMode 162/162, `Builds/ATL-D01.1` build PASS, izole smoke PASS (Test_Excavation, yeniden yükleme 19 KB, Coral Gardens, hatalı sahne exit 1, çıkışta çökme yok), gerçek kayıtlar değişmedi, Graphics Jobs kapalı kaldı. Manuel başlatıcı kendi `TestKayit` klasörünü kullanır (eski grid-1 test kaydına dokunmaz).
+
+Performans (1080p, aynı oturumda D01 build'i ile karşılaştırma, RTX 3060 Laptop): D01 boşta 682–786 FPS / 83 draw call; D01.1 boşta 724, kürek 743, vakum 721 FPS / 149 draw call, 50 ms üstü kare yok. Chunk yenileme ort. 0,56–0,59 ms, en kötü ≤1,0 ms. GC toplama 20 sn'de 122–127 (D01 142–161).
+
+İnceleme (Codex `reviewer-1642fb`, 2 tur): tur 1 kritik 0, önemli 3 (köşe dikişi, HUD/planlayıcı yuvarlama farkı, eksik iptal/gerçek girdi testleri), küçük 2 (vakum tahsisleri, partikül hedefi) — hepsi düzeltildi. Tur 2 kritik 0, önemli 1 (sınırsız yayın grubu → kısayol olarak belgelendi), küçük 1 (titreşim cihazı → açık).
+
+Açık: kullanıcı yeniden puanlaması; HUD'un 1440p gerçek build kontrolü (ekran 1080p, NOT_RUN); oynanış videosu NOT_RUN.
