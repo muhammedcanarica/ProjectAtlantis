@@ -6,6 +6,7 @@ using Atlantis.Core;
 using Atlantis.Creatures;
 using Atlantis.Player;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
 using System.Runtime.InteropServices;
 using System.Text;
@@ -51,12 +52,14 @@ namespace Atlantis.Persistence
         private double retryAt;
         private double nextAutosave;
         private bool exiting;
+        private bool switchingProfile;
         private Vector3[] checkpoints;
         private Vector3 initialCheckpoint;
 
         public double WorldClock { get; private set; }
         public long SaveSequence { get; private set; }
         public SaveLoadResult? LoadResult { get; private set; }
+        public string WorldId => worldId;
 
         // Null disables saving, including probes without an explicit isolated root.
         public static string ResolveSaveRoot(string[] args, string defaultRoot, string worldId = DefaultWorldId) =>
@@ -73,7 +76,7 @@ namespace Atlantis.Persistence
                 // An Editor test root is validated exactly like an explicit override.
                 if (testRoot != null)
                     return ResolveSaveRoot(new[] { SaveRootArgument, testRoot }, defaultRoot, worldId, null);
-                return Array.IndexOf(args, FpsProbeArgument) >= 0 ? null : defaultRoot;
+                return IsProbeRun(args) ? null : defaultRoot;
             }
             if (index + 1 >= args.Length || Array.LastIndexOf(args, SaveRootArgument) != index)
                 return null;
@@ -134,7 +137,7 @@ namespace Atlantis.Persistence
         private static bool DirectoriesOverlap(string first, string second) =>
             IsWithin(first, second) || IsWithin(second, first);
 
-        private static bool IsDirectDirectoryPath(string path)
+        internal static bool IsDirectDirectoryPath(string path)
         {
             // Start at the world directory and check every component back to the filesystem root.
             for (var directory = new DirectoryInfo(path); directory != null; directory = directory.Parent)
@@ -226,12 +229,13 @@ namespace Atlantis.Persistence
             !string.IsNullOrWhiteSpace(id) && id != "." && id != ".." &&
             id.All(character => char.IsLetterOrDigit(character) || character == '.' || character == '_' || character == '-');
 
+        private static bool IsProbeRun(string[] args) => Array.IndexOf(args, FpsProbeArgument) >= 0 ||
+            Array.IndexOf(args, "-atlantisDigProbe") >= 0;
+
         private void Start()
         {
             string testRoot = null;
 #if UNITY_EDITOR
-            if (TestSaveRoot == string.Empty)
-                return;
             testRoot = TestSaveRoot;
 #endif
             Initialize(Environment.GetCommandLineArgs(), Path.Combine(Application.persistentDataPath, "saves"), testRoot);
@@ -245,7 +249,25 @@ namespace Atlantis.Persistence
                 vitals.Vitals == null)
                 return;
 
-            if (inventory.TryGetComponent(out input))
+            inventory.TryGetComponent(out input);
+            if (gameObject.scene.name == DigProfileArgument.SceneName)
+            {
+                if (input == null || input.ProfileSite == null)
+                {
+                    Debug.LogError("Regenerate Test_Excavation with Atlantis/Build Test_Excavation Scene to enable profile saves.", this);
+                    return;
+                }
+                worldId = DigProfileArgument.WorldId(input.ProfileSite.ProfileChoice);
+                input.PauseOptionSelected += SwitchExcavationProfile;
+            }
+
+            if (testRoot == string.Empty)
+            {
+                SetProfileSaveWarning("Bu test oturumunda kayıt kapalı.");
+                return;
+            }
+
+            if (input != null)
             {
                 input.ManualSavePressed += SaveFromInput;
                 input.ControlledExitPressed += ExitFromInput;
@@ -256,12 +278,16 @@ namespace Atlantis.Persistence
                 string root = ResolveSaveRoot(args, defaultRoot, worldId, testRoot);
                 if (root == null)
                 {
-                    bool probe = Array.IndexOf(args, FpsProbeArgument) >= 0;
-                    inventory.Report(probe ? "FPS ölçümünde kayıt kapalı." : "Geçersiz kayıt dizini. Bu oturumda kayıt kapalı.");
+                    bool probe = IsProbeRun(args);
+                    bool fpsProbe = Array.IndexOf(args, FpsProbeArgument) >= 0;
+                    ReportSaveDisabled(probe ? (fpsProbe ? "FPS ölçümünde kayıt kapalı." : "Kazı ölçümünde kayıt kapalı.")
+                        : "Geçersiz kayıt dizini. Bu oturumda kayıt kapalı.");
                     if (probe)
-                        Debug.Log($"[SaveManager] FPS probe saves are disabled. Pass {SaveRootArgument} with an isolated absolute path to enable them.", this);
+                        Debug.Log($"[SaveManager] {(fpsProbe ? "FPS" : "Dig")} probe saves are disabled. Pass {SaveRootArgument} with an isolated absolute path to enable them.", this);
                     else
                         Debug.LogWarning($"{SaveRootArgument} requires an absolute directory isolated from the live save tree. Saving is disabled.", this);
+                    if (Array.IndexOf(args, GameViewCapture.Argument) >= 0)
+                        Debug.LogError($"{GameViewCapture.Argument} requires a valid save root.", this);
                     return;
                 }
                 if (!IsValidWorldId(worldId))
@@ -297,7 +323,7 @@ namespace Atlantis.Persistence
                 {
                     case SaveLoadResult.NewerVersion:
                         store = null;
-                        inventory.Report("Kayıt daha yeni bir sürüme ait. Bu oturumda kayıt kapalı.");
+                        ReportSaveDisabled("Kayıt daha yeni bir sürüme ait. Bu oturumda kayıt kapalı.");
                         break;
                     case SaveLoadResult.LoadedBackup:
                         inventory.Report("Yedek kayıt yüklendi");
@@ -306,11 +332,12 @@ namespace Atlantis.Persistence
                         inventory.Report("Kayıt bozuk — korundu, yeni oyun");
                         break;
                 }
+                GameViewCapture.TryStart(this, args, root, input?.ProfileSite);
             }
             catch (Exception error) when (IsSaveError(error))
             {
                 store = null;
-                inventory.Report("Kayıt açılamadı. Bu oturumda kayıt kapalı.");
+                ReportSaveDisabled("Kayıt açılamadı. Bu oturumda kayıt kapalı.");
                 Debug.LogWarning($"Save load failed: {error.Message}", this);
             }
 
@@ -323,12 +350,25 @@ namespace Atlantis.Persistence
             }
         }
 
+        private void ReportSaveDisabled(string reason)
+        {
+            SetProfileSaveWarning(reason);
+            inventory.Report(reason);
+        }
+
+        private void SetProfileSaveWarning(string reason)
+        {
+            if (input != null && input.ProfileSite != null)
+                input.ProfileSwitchSaveWarning = reason;
+        }
+
         private void OnDestroy()
         {
             if (input != null)
             {
                 input.ManualSavePressed -= SaveFromInput;
                 input.ControlledExitPressed -= ExitFromInput;
+                input.PauseOptionSelected -= SwitchExcavationProfile;
             }
             if (inventory != null)
                 inventory.SaveRequested -= RequestSave;
@@ -337,6 +377,32 @@ namespace Atlantis.Persistence
                 vitals.CheckpointReached -= RequestSave;
                 vitals.Respawned -= RequestSave;
             }
+        }
+
+        private void SwitchExcavationProfile(int row)
+        {
+            if (row != PlayerInputReader.ProfilePauseOption || switchingProfile || input.Menu != PlayerMenu.Pause ||
+                input.ProfileSite is not ExcavationSite site)
+                return;
+            string scene = gameObject.scene.name;
+            if (!Application.CanStreamedLevelBeLoaded(scene))
+            {
+                inventory.Report("Kazı test sahnesi yüklenemedi");
+                return;
+            }
+
+            if (store != null)
+                SaveOnExit();
+            if ((store == null || pending) && !input.ProfileSwitchConfirmable)
+            {
+                input.AwaitingProfileSwitchConfirmation = true;
+                return;
+            }
+
+            switchingProfile = true;
+            input.CloseMenu(PlayerMenu.Pause);
+            DigProfileArgument.Select(site.ProfileChoice == DigProfileChoice.A ? DigProfileChoice.B : DigProfileChoice.A);
+            SceneManager.LoadScene(scene);
         }
 
         private void Update()
@@ -416,6 +482,11 @@ namespace Atlantis.Persistence
                 SaveSequence = snapshot.saveSequence;
                 pending = false;
                 retryAt = 0;
+                if (input != null && input.ProfileSwitchSaveWarning != null)
+                {
+                    SetProfileSaveWarning(null);
+                    input.AwaitingProfileSwitchConfirmation = false;
+                }
                 if (reportSuccess)
                     inventory.Report("Kaydedildi");
                 reportSuccess = false;
@@ -423,6 +494,7 @@ namespace Atlantis.Persistence
             catch (Exception error) when (IsSaveError(error))
             {
                 retryAt = Time.unscaledTimeAsDouble + RetryDelaySeconds;
+                SetProfileSaveWarning("Kayıt yazılamadı.");
                 inventory.Report("Kayıt yazılamadı");
                 Debug.LogWarning($"Save write failed: {error.Message}", this);
             }

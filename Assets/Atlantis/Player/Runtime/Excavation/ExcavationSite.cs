@@ -24,6 +24,8 @@ namespace Atlantis.Player
         [SerializeField, Min(1)] private int densityKgPerM3 = 1600;
         [Tooltip("Prototype value: sediment the diver can carry before digging is clipped.")]
         [SerializeField, Min(0)] private long sedimentCapacityGrams = 60_000;
+        [SerializeField] private ExcavationProfile balancedProfile;
+        [SerializeField] private ExcavationProfile arcadeProfile;
         [FormerlySerializedAs("chunkBudgetPerFrame")]
         [SerializeField, Min(1)] private int digBudgetPerFrame = 2;
         [SerializeField] private Material surfaceMaterial;
@@ -40,13 +42,15 @@ namespace Atlantis.Player
         private Texture2D depthRamp;
         private readonly Stopwatch watch = new();
 
+        public ExcavationProfile Profile { get; private set; }
+        public DigProfileChoice ProfileChoice { get; private set; }
+
         private sealed class Chunk
         {
-            public Mesh Mesh;
+            public Mesh CollisionMesh, RenderMesh;
             public MeshCollider Collider;
-            public Vector3[] Vertices;
-            public Vector3[] Normals;
-            public Vector2[] DepthUv;
+            public Vector3[] Samples, FaceVertices, FaceNormals;
+            public Vector2[] SampleDepthUv, FaceDepthUv;
             public int BuiltRevision = -1;
         }
 
@@ -95,6 +99,20 @@ namespace Atlantis.Player
 
         private void Awake() => Initialize();
 
+        public void ConfigureProfiles(ExcavationProfile balanced, ExcavationProfile arcade)
+        {
+            balancedProfile = balanced;
+            arcadeProfile = arcade;
+        }
+
+        internal ExcavationState CreateState()
+        {
+            var grid = new ExcavationGrid(chunksX, chunksZ, spacingMm, baseHeightsMm, floorHeightsMm);
+            return Profile == null ? new ExcavationState(regionId, gridVersion, grid, densityKgPerM3) :
+                new ExcavationState(regionId, gridVersion, grid, Profile.DensityKgPerM3, ProfileChoice.ToString(),
+                    Profile.SlopePercent);
+        }
+
         // Also called by editor tools (benchmark) where Awake does not run.
         public void Initialize()
         {
@@ -103,8 +121,12 @@ namespace Atlantis.Player
             instance = this;
             try
             {
-                var grid = new ExcavationGrid(chunksX, chunksZ, spacingMm, baseHeightsMm, floorHeightsMm);
-                State = new ExcavationState(regionId, gridVersion, grid, densityKgPerM3);
+                if (gameObject.scene.name == DigProfileArgument.SceneName && balancedProfile != null && arcadeProfile != null)
+                {
+                    ProfileChoice = DigProfileArgument.Selected;
+                    Profile = ProfileChoice == DigProfileChoice.A ? balancedProfile : arcadeProfile;
+                }
+                State = CreateState();
             }
             catch (ArgumentException error)
             {
@@ -112,7 +134,7 @@ namespace Atlantis.Player
                 enabled = false;
                 return;
             }
-            Stock = new SedimentStock(sedimentCapacityGrams);
+            Stock = new SedimentStock(Profile != null ? Profile.CapacityGrams : sedimentCapacityGrams);
             if (shadeByDepth && surfaceMaterial != null)
                 CreateDepthMaterial();
             BuildChunkObjects();
@@ -136,8 +158,8 @@ namespace Atlantis.Player
             {
                 if (chunk.Collider != null)
                     chunk.Collider.sharedMesh = null;
-                if (chunk.Mesh != null)
-                    Destroy(chunk.Mesh);
+                Destroy(chunk.CollisionMesh);
+                Destroy(chunk.RenderMesh);
             }
         }
 
@@ -173,8 +195,14 @@ namespace Atlantis.Player
         public DigOutcome Dig(Vector3 world, ExcavationToolDefinition definition)
         {
             Vector3 local = ToLocal(world);
-            return Dig(world, definition.Brush(local.x, local.z), 0);
+            return Dig(world, Brush(definition, local.x, local.z), 0);
         }
+
+        internal DigBrush Brush(ExcavationToolDefinition definition, float x, float z) =>
+            Profile != null ? Profile.Brush(definition.mode, x, z) : definition.Brush(x, z);
+
+        public float IntervalSeconds(ExcavationToolDefinition definition) =>
+            Profile != null ? Profile.Balance(definition.mode).intervalSeconds : definition.intervalSeconds;
 
         private DigOutcome Dig(Vector3 world, DigBrush brush, long commandId)
         {
@@ -283,7 +311,7 @@ namespace Atlantis.Player
                 filterMode = FilterMode.Bilinear
             };
             for (int i = 0; i < rampSize; i++)
-                depthRamp.SetPixel(i, 0, Color.Lerp(Color.white, new Color(0.74f, 0.68f, 0.6f),
+                depthRamp.SetPixel(i, 0, Color.Lerp(Color.white, new Color(0.84f, 0.79f, 0.72f),
                     i / (float)(rampSize - 1)));
             depthRamp.Apply(false, true);
             depthMaterial = new Material(surfaceMaterial) { mainTexture = depthRamp };
@@ -302,6 +330,10 @@ namespace Atlantis.Player
                 triangles[t++] = a; triangles[t++] = c; triangles[t++] = d;
                 triangles[t++] = a; triangles[t++] = d; triangles[t++] = b;
             }
+            // The renderer has three private vertices per face. The collider keeps the shared grid indices.
+            var renderIndices = new int[triangles.Length];
+            for (int i = 0; i < renderIndices.Length; i++)
+                renderIndices[i] = i;
 
             ExcavationGrid grid = State.Grid;
             chunks = new Chunk[grid.ChunksX * grid.ChunksZ];
@@ -314,20 +346,26 @@ namespace Atlantis.Player
                     cz * ExcavationGrid.ChunkCells * grid.Spacing);
                 go.isStatic = false;
                 // Not MarkDynamic: dynamic vertex buffers on D3D12 led to a driver crash on quit after digging.
-                var mesh = new Mesh { name = go.name };
                 var chunk = new Chunk
                 {
-                    Mesh = mesh,
-                    Vertices = new Vector3[n * n],
-                    Normals = new Vector3[n * n],
-                    DepthUv = depthMaterial != null ? new Vector2[n * n] : null
+                    CollisionMesh = new Mesh { name = go.name + " Collision" },
+                    RenderMesh = new Mesh { name = go.name + " Surface" },
+                    Samples = new Vector3[n * n],
+                    FaceVertices = new Vector3[triangles.Length],
+                    FaceNormals = new Vector3[triangles.Length],
+                    SampleDepthUv = depthMaterial != null ? new Vector2[n * n] : null,
+                    FaceDepthUv = depthMaterial != null ? new Vector2[triangles.Length] : null
                 };
                 for (int z = 0; z < n; z++)
                 for (int x = 0; x < n; x++)
-                    chunk.Vertices[z * n + x] = new Vector3(x * grid.Spacing, 0f, z * grid.Spacing);
-                mesh.vertices = chunk.Vertices;
-                mesh.triangles = triangles;
-                go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    chunk.Samples[z * n + x] = new Vector3(x * grid.Spacing, 0f, z * grid.Spacing);
+                for (int i = 0; i < triangles.Length; i++)
+                    chunk.FaceVertices[i] = chunk.Samples[triangles[i]];
+                chunk.CollisionMesh.vertices = chunk.Samples;
+                chunk.CollisionMesh.triangles = triangles;
+                chunk.RenderMesh.vertices = chunk.FaceVertices;
+                chunk.RenderMesh.triangles = renderIndices;
+                go.AddComponent<MeshFilter>().sharedMesh = chunk.RenderMesh;
                 MeshRenderer renderer = go.AddComponent<MeshRenderer>();
                 renderer.sharedMaterial = depthMaterial != null ? depthMaterial : surfaceMaterial;
                 chunk.Collider = go.AddComponent<MeshCollider>();
@@ -343,29 +381,48 @@ namespace Atlantis.Player
             int cx = index % grid.ChunksX, cz = index / grid.ChunksX;
             int ox = cx * ExcavationGrid.ChunkCells, oz = cz * ExcavationGrid.ChunkCells;
             Chunk chunk = chunks[index];
-            float spacing = grid.Spacing;
             for (int z = 0; z < n; z++)
             for (int x = 0; x < n; x++)
             {
                 int gx = ox + x, gz = oz + z;
                 int k = z * n + x;
                 int height = grid.HeightMm(gx, gz);
-                chunk.Vertices[k].y = height / 1000f;
-                if (chunk.DepthUv != null)
-                    chunk.DepthUv[k] = new Vector2(Mathf.Sqrt(Mathf.Clamp01((grid.BaseMm(gx, gz) - height) / 180f)), 0.5f);
-                // Normals from the shared grid (central differences), so neighbouring chunks shade without seams.
-                float left = grid.HeightMm(Mathf.Max(0, gx - 1), gz), right = grid.HeightMm(Mathf.Min(grid.CellsX, gx + 1), gz);
-                float down = grid.HeightMm(gx, Mathf.Max(0, gz - 1)), up = grid.HeightMm(gx, Mathf.Min(grid.CellsZ, gz + 1));
-                chunk.Normals[k] = new Vector3((left - right) / 1000f, 2f * spacing, (down - up) / 1000f).normalized;
+                chunk.Samples[k].y = height / 1000f;
+                if (chunk.SampleDepthUv != null)
+                {
+                    // Keep the shallow rim the same colour as the undisturbed sand.
+                    float tint = Mathf.Clamp01((grid.BaseMm(gx, gz) - height - 12f) / 420f);
+                    chunk.SampleDepthUv[k] = new Vector2(tint, 0.5f);
+                }
             }
-            chunk.Mesh.vertices = chunk.Vertices;
-            chunk.Mesh.normals = chunk.Normals;
-            if (chunk.DepthUv != null)
-                chunk.Mesh.uv = chunk.DepthUv;
-            chunk.Mesh.RecalculateBounds();
+
+            for (int i = 0; i < triangles.Length; i += 3)
+            {
+                int a = triangles[i], b = triangles[i + 1], c = triangles[i + 2];
+                Vector3 v0 = chunk.Samples[a], v1 = chunk.Samples[b], v2 = chunk.Samples[c];
+                chunk.FaceVertices[i] = v0;
+                chunk.FaceVertices[i + 1] = v1;
+                chunk.FaceVertices[i + 2] = v2;
+                chunk.FaceNormals[i] = chunk.FaceNormals[i + 1] = chunk.FaceNormals[i + 2] =
+                    Vector3.Cross(v1 - v0, v2 - v0).normalized;
+                if (chunk.FaceDepthUv != null)
+                {
+                    chunk.FaceDepthUv[i] = chunk.SampleDepthUv[a];
+                    chunk.FaceDepthUv[i + 1] = chunk.SampleDepthUv[b];
+                    chunk.FaceDepthUv[i + 2] = chunk.SampleDepthUv[c];
+                }
+            }
+
+            chunk.CollisionMesh.vertices = chunk.Samples;
+            chunk.CollisionMesh.RecalculateBounds();
+            chunk.RenderMesh.vertices = chunk.FaceVertices;
+            chunk.RenderMesh.normals = chunk.FaceNormals;
+            if (chunk.FaceDepthUv != null)
+                chunk.RenderMesh.uv = chunk.FaceDepthUv;
+            chunk.RenderMesh.bounds = chunk.CollisionMesh.bounds;
             // Reassigning forces PhysX to cook the new shape now, in the same frame as the visual change.
             chunk.Collider.sharedMesh = null;
-            chunk.Collider.sharedMesh = chunk.Mesh;
+            chunk.Collider.sharedMesh = chunk.CollisionMesh;
             chunk.BuiltRevision = revision;
             watch.Stop();
             LastRebuildMs = watch.Elapsed.TotalMilliseconds;

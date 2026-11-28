@@ -3,6 +3,7 @@ using Atlantis.Core;
 using Atlantis.Player;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEngine;
 
 namespace Atlantis.Tests.EditMode
 {
@@ -12,12 +13,14 @@ namespace Atlantis.Tests.EditMode
         private const int Density = 1600;
 
         private static ExcavationState Make(int chunksX = 2, int chunksZ = 1, int baseMm = 0, int floorMm = -3000,
-            int spacing = Spacing, int version = 1)
+            int spacing = Spacing, int version = 1, ExcavationProfile profile = null, string profileId = null,
+            int? density = null)
         {
             int count = (chunksX * ExcavationGrid.ChunkCells + 1) * (chunksZ * ExcavationGrid.ChunkCells + 1);
             var grid = new ExcavationGrid(chunksX, chunksZ, spacing, Enumerable.Repeat(baseMm, count).ToArray(),
                 Enumerable.Repeat(floorMm, count).ToArray());
-            return new ExcavationState("region.test", version, grid, Density);
+            return new ExcavationState("region.test", version, grid, density ?? profile?.DensityKgPerM3 ?? Density,
+                profileId, profile?.SlopePercent ?? 50);
         }
 
         // Exact invariant: everything dug (grams × denominator + remainder) equals the triangle volume of the
@@ -27,7 +30,7 @@ namespace Atlantis.Tests.EditMode
             ExcavationGrid grid = state.Grid;
             long sum = grid.CornerDropSum(0, 0, grid.CellsX, grid.CellsZ,
                 i => grid.BaseMm(i % grid.SamplesX, i / grid.SamplesX) - grid.HeightMm(i % grid.SamplesX, i / grid.SamplesX));
-            long numerator = sum * grid.SpacingMm * grid.SpacingMm * Density;
+            long numerator = sum * grid.SpacingMm * grid.SpacingMm * state.DensityKgPerM3;
             Assert.That(dugGrams * 6_000_000 + state.Remainder, Is.EqualTo(numerator));
         }
 
@@ -37,6 +40,132 @@ namespace Atlantis.Tests.EditMode
                 $"Assets/Atlantis/Content/Data/Excavation/Tool_{name}.asset");
             Assert.That(definition, Is.Not.Null);
             return definition;
+        }
+
+        private static ExcavationProfile LoadProfile(string name)
+        {
+            var profile = AssetDatabase.LoadAssetAtPath<ExcavationProfile>(
+                $"Assets/Atlantis/Content/Data/Excavation/Profile_{name}.asset");
+            Assert.That(profile, Is.Not.Null);
+            return profile;
+        }
+
+        [TestCase("A_Balanced")]
+        [TestCase("B_Arcade")]
+        public void ProfileShovelHitsVolumeAndLowersOneSpotToTheFloor(string name)
+        {
+            ExcavationProfile profile = LoadProfile(name);
+            ExcavationState state = Make(spacing: 125, floorMm: -600, profile: profile, profileId: name);
+            var stock = new SedimentStock(profile.CapacityGrams);
+            var brush = profile.Brush(ExcavationToolMode.Press, 4.375f, 2.375f);
+            float target = profile.Balance(ExcavationToolMode.Press).targetLitres;
+            int height = 0;
+            for (int i = 0; i < 240 && height > -600; i++)
+            {
+                DigOutcome dig = state.Dig(state.NextCommandId, brush, stock);
+                Assert.That(dig.Result, Is.EqualTo(DigResult.Dug), $"Stroke {i + 1}");
+                int next = state.Grid.HeightMm(35, 19);
+                if (i < 10)
+                {
+                    Assert.That(dig.VolumeLitres, Is.EqualTo(target).Within(target * 0.15));
+                    Assert.That(next, Is.LessThan(height), $"Stroke {i + 1}");
+                }
+                height = next;
+            }
+            Assert.That(height, Is.EqualTo(-600));
+            AssertMassConserved(state, stock.Grams + stock.DepositedGrams);
+            Assert.That(state.IsValid(state.Capture(stock, null)), Is.True);
+        }
+
+        [TestCase("A_Balanced")]
+        [TestCase("B_Arcade")]
+        public void ProfileVacuumHitsVolumePerSecondOnFlatGrid(string name)
+        {
+            ExcavationProfile profile = LoadProfile(name);
+            ExcavationState state = Make(spacing: 125, profile: profile, profileId: name);
+            var stock = new SedimentStock(profile.CapacityGrams);
+            var brush = profile.Brush(ExcavationToolMode.Hold, 4.1f, 2.06f);
+            var balance = profile.Balance(ExcavationToolMode.Hold);
+            int ticksPerSecond = Mathf.RoundToInt(1 / balance.intervalSeconds);
+            for (int second = 0; second < 4; second++)
+            {
+                double litres = 0;
+                for (int i = 0; i < ticksPerSecond; i++)
+                    litres += state.Dig(state.NextCommandId, brush, stock).VolumeLitres;
+                Assert.That(litres, Is.EqualTo(balance.targetLitres).Within(balance.targetLitres * 0.15));
+            }
+            AssertMassConserved(state, stock.Grams);
+        }
+
+        [TestCase("A_Balanced", ExcavationToolMode.Press)]
+        [TestCase("A_Balanced", ExcavationToolMode.Hold)]
+        [TestCase("B_Arcade", ExcavationToolMode.Press)]
+        [TestCase("B_Arcade", ExcavationToolMode.Hold)]
+        public void CoinAndChestFirstExposureMeetPacingWithinOneBag(string name, ExcavationToolMode mode)
+        {
+            ExcavationProfile profile = LoadProfile(name);
+            ExcavationState state = Make(chunksX: 4, chunksZ: 3, spacing: 125, profile: profile, profileId: name);
+            var stock = new SedimentStock(profile.CapacityGrams);
+            float interval = profile.Balance(mode).intervalSeconds;
+            float bite = mode == ExcavationToolMode.Press ? interval * ExcavationTool.ShovelBiteProgress : 0;
+            Measure(ExcavationLoot.Coin, "GoldCoin", 4f, 10, 20);
+            Measure(ExcavationLoot.Chest, "SmallChest", 9f, 30, 60);
+            Assert.That(stock.Free, Is.GreaterThan(0));
+            AssertMassConserved(state, stock.Grams);
+
+            void Measure(ExcavationLoot item, string meshName, float x, float earliest, float latest)
+            {
+                Mesh mesh = AssetDatabase.LoadAssetAtPath<Mesh>($"Assets/Atlantis/Content/Models/Meshes/Loot_{meshName}.asset");
+                Assert.That(mesh, Is.Not.Null);
+                float z = 4f + mesh.bounds.center.z, y = -profile.LootDepth(item);
+                float modelY = y - mesh.bounds.max.y;
+                Vector3[] vertices = mesh.vertices;
+                var brush = profile.Brush(mode, x, z);
+                float first = -1f;
+                for (int i = 0; i < Mathf.CeilToInt(100 / interval); i++)
+                {
+                    Assert.That(state.Dig(state.NextCommandId, brush, stock).Result, Is.EqualTo(DigResult.Dug), item.ToString());
+                    if (first < 0 && vertices.Any(vertex => state.Grid.SampleHeight(x + vertex.x, 4f + vertex.z)
+                        < modelY + vertex.y - 0.0005f))
+                    {
+                        first = bite + i * interval;
+                        Assert.That(first, Is.InRange(earliest, latest), $"First exposure of {item}");
+                    }
+                    if (first >= 0 && state.Grid.ExposedFraction(x - mesh.bounds.extents.x, z - mesh.bounds.extents.z,
+                        x + mesh.bounds.extents.x, z + mesh.bounds.extents.z, Mathf.RoundToInt(y * 1000)) >= 0.6f)
+                        return;
+                }
+                Assert.Fail($"{item} did not expose enough of its footprint.");
+            }
+        }
+
+        [Test]
+        public void DifferentProfileOrDensityIsRejectedBeforeRestoringTerrainOrSediment()
+        {
+            ExcavationProfile profile = LoadProfile("A_Balanced");
+            ExcavationState original = Make(spacing: 125, profile: profile, profileId: "A");
+            var stock = new SedimentStock(profile.CapacityGrams);
+            original.Dig(original.NextCommandId, profile.Brush(ExcavationToolMode.Press, 4, 2), stock);
+            ExcavationSaveData snapshot = original.Capture(stock, new[] { "coin" });
+            Assert.That(original.IsValid(snapshot), Is.True);
+            ExcavationState legacy = Make();
+            ExcavationSaveData oldSnapshot = legacy.Capture(new SedimentStock(0), null);
+            oldSnapshot.densityKgPerM3 = 0;
+            Assert.That(legacy.IsValid(oldSnapshot), Is.True);
+            Assert.That(original.IsValid(oldSnapshot), Is.False);
+
+            foreach (ExcavationState other in new[]
+            {
+                Make(spacing: 125, profile: profile, profileId: "B"),
+                Make(spacing: 125, profile: profile, profileId: "A", density: profile.DensityKgPerM3 + 1)
+            })
+            {
+                var emptyStock = new SedimentStock(profile.CapacityGrams);
+                Assert.That(other.IsValid(snapshot), Is.False);
+                Assert.Throws<System.ArgumentException>(() => other.Restore(snapshot, emptyStock));
+                Assert.That(other.Grid.SampleHeight(4, 2), Is.Zero);
+                Assert.That(emptyStock.Grams, Is.Zero);
+            }
         }
 
         [Test]
@@ -91,6 +220,39 @@ namespace Atlantis.Tests.EditMode
                 Assert.That(result.Result, Is.EqualTo(DigResult.Dug));
             }
             Assert.That(stock.Grams / (double)seconds, Is.InRange(3000.0, 6000.0));
+            AssertMassConserved(state, stock.Grams);
+        }
+
+        [TestCase("A_Balanced")]
+        [TestCase("B_Arcade")]
+        public void ProfileMassDigRespectsEveryMeshEdge(string name)
+        {
+            ExcavationProfile profile = LoadProfile(name);
+            ExcavationState state = Make(spacing: 125, profile: profile, profileId: name);
+            var stock = new SedimentStock(profile.CapacityGrams);
+            ExcavationGrid grid = state.Grid;
+            int cardinal = grid.SpacingMm * profile.SlopePercent / 100;
+            int diagonal = (int)System.Math.Floor(grid.SpacingMm * profile.SlopePercent / 100d * System.Math.Sqrt(2));
+            const float x = 4f, z = 2f;
+
+            // The four cardinal neighbours are already low, while both mesh-connected diagonals are flat.
+            foreach ((float dx, float dz) in new[] { (0.125f, 0f), (-0.125f, 0f), (0f, 0.125f), (0f, -0.125f) })
+                state.Dig(state.NextCommandId, new DigBrush(x + dx, z + dz, 0.1f, cardinal / 1000f), stock);
+            var cut = new DigBrush(x, z, 0.1f, 0.4f, targetGrams: 10_000);
+            Assert.That(state.Dig(state.NextCommandId, cut, stock).Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(grid.HeightMm(32, 16), Is.EqualTo(-diagonal));
+
+            for (int j = 0; j <= grid.CellsZ; j++)
+            for (int i = 0; i <= grid.CellsX; i++)
+            {
+                int height = grid.HeightMm(i, j);
+                if (i > 0)
+                    Assert.That(System.Math.Abs(height - grid.HeightMm(i - 1, j)), Is.LessThanOrEqualTo(cardinal));
+                if (j > 0)
+                    Assert.That(System.Math.Abs(height - grid.HeightMm(i, j - 1)), Is.LessThanOrEqualTo(cardinal));
+                if (i > 0 && j > 0)
+                    Assert.That(System.Math.Abs(height - grid.HeightMm(i - 1, j - 1)), Is.LessThanOrEqualTo(diagonal));
+            }
             AssertMassConserved(state, stock.Grams);
         }
 

@@ -33,7 +33,7 @@ namespace Atlantis.Presentation
 
             ExcavationSite site = tool.Site;
             ExcavationToolDefinition active = tool.ActiveTool;
-            if (!input.isActiveAndEnabled || input.HasMenu || !tool.isActiveAndEnabled ||
+            if (input.HasMenu || !tool.isActiveAndEnabled ||
                 active == null || site == null || site.Stock == null || vitals.Vitals?.IsDead == true)
                 return;
 

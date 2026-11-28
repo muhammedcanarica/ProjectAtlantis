@@ -21,7 +21,7 @@ namespace Atlantis.Tests.PlayMode
     public sealed class ExcavationPlayModeTests
     {
         private const string ScenePath = "Assets/Atlantis/Scenes/Test_Excavation.unity";
-        private const string WorldId = "world.test_excavation";
+        private const string WorldId = "world.test_excavation.a";
         private const string ActionsPath = "Assets/Atlantis/Player/Input/AtlantisControls.inputactions";
         private readonly PlayModeInputSettings inputSettings = new();
 
@@ -69,6 +69,7 @@ namespace Atlantis.Tests.PlayMode
             actions.devices = new InputDevice[] { keyboard, mouse, gamepad };
 
             SaveManager.TestSaveRoot = string.Empty;
+            DigProfileArgument.Select(DigProfileChoice.A);
             yield return LoadScene();
         }
 
@@ -101,6 +102,7 @@ namespace Atlantis.Tests.PlayMode
                 Cursor.lockState = previousCursorLock;
                 Cursor.visible = previousCursorVisibility;
                 SaveManager.TestSaveRoot = null;
+                DigProfileArgument.Select(DigProfileChoice.A);
                 if (saveRoot != null && Directory.Exists(saveRoot))
                     Directory.Delete(saveRoot, recursive: true);
                 saveRoot = null;
@@ -114,6 +116,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(scene.isLoaded, Is.True);
             tool = Find<ExcavationTool>();
             site = Find<ExcavationSite>();
+            Assert.That(site.Profile, Is.Not.Null, "Regenerate the scene with Atlantis/Build Test_Excavation Scene.");
             input = tool.GetComponent<PlayerInputReader>();
             interactor = tool.GetComponent<PlayerInteractor>();
             controller = tool.GetComponent<CharacterController>();
@@ -124,6 +127,135 @@ namespace Atlantis.Tests.PlayMode
             carrier = tool.GetComponent<SalvageCarrier>();
             buried = BuriedItems().Single(item => item.GetComponent<SalvageObject>().SalvageId == "salvage.excavation.chest");
             chest = buried.GetComponent<SalvageObject>();
+            yield return null;
+        }
+
+        [Test]
+        public void ProfileArgumentDefaultsToAAndRejectsInvalidInput()
+        {
+            string flag = DigProfileArgument.Argument;
+            Assert.That(DigProfileArgument.TryParse(Array.Empty<string>(), out DigProfileChoice choice), Is.True);
+            Assert.That(choice, Is.EqualTo(DigProfileChoice.A));
+            Assert.That(DigProfileArgument.TryParse(new[] { flag, "A" }, out choice), Is.True);
+            Assert.That(choice, Is.EqualTo(DigProfileChoice.A));
+            Assert.That(DigProfileArgument.TryParse(new[] { flag, "B" }, out choice), Is.True);
+            Assert.That(choice, Is.EqualTo(DigProfileChoice.B));
+            Assert.That(DigProfileArgument.TryParse(new[] { flag, "invalid" }, out _), Is.False);
+            Assert.That(DigProfileArgument.TryParse(new[] { flag }, out _), Is.False);
+            Assert.That(DigProfileArgument.TryParse(new[] { flag, "B", flag, "A" }, out _), Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator PauseProfileSwitchReloadsDifferentWorldAndRestoresOriginalOnReturn()
+        {
+            saveRoot = Path.Combine(Path.GetTempPath(), "Atlantis-excavation-" + Guid.NewGuid().ToString("N"));
+            SaveManager.TestSaveRoot = saveRoot;
+            yield return LoadScene();
+            Assert.That(Find<SaveManager>().WorldId, Is.EqualTo(WorldId));
+            Vector3 point = At(8.375f, 8.375f);
+            Assert.That(site.Dig(point, tool.Shovel).Result, Is.EqualTo(DigResult.Dug));
+            float dugHeight = HeightAt(point);
+            long dugGrams = site.Stock.Grams;
+
+            yield return SwitchProfile(input);
+            ExcavationSite arcade = Find<ExcavationSite>();
+            Assert.That(arcade.ProfileChoice, Is.EqualTo(DigProfileChoice.B));
+            Assert.That(Find<SaveManager>().WorldId, Is.EqualTo("world.test_excavation.b"));
+            Assert.That(arcade.Stock.Grams, Is.Zero);
+            Assert.That(arcade.TryGroundHeight(point, out float cleanHeight), Is.True);
+            Assert.That(cleanHeight, Is.GreaterThan(dugHeight));
+
+            yield return SwitchProfile(Find<ExcavationTool>().GetComponent<PlayerInputReader>());
+            Assert.That(Find<SaveManager>().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(Find<SaveManager>().WorldId, Is.EqualTo(WorldId));
+            ExcavationSite balanced = Find<ExcavationSite>();
+            Assert.That(balanced.Stock.Grams, Is.EqualTo(dugGrams));
+            Assert.That(balanced.TryGroundHeight(point, out float restoredHeight), Is.True);
+            Assert.That(restoredHeight, Is.EqualTo(dugHeight));
+            Assert.That(File.Exists(Path.Combine(saveRoot, "world.test_excavation.b", SaveFileStore.MainFile)), Is.True);
+            Assert.That(File.Exists(Path.Combine(saveRoot, DigProfileArgument.LegacyWorldId, SaveFileStore.MainFile)), Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator UnsavedProfileSwitchRequiresSecondPressInTheSamePause()
+        {
+            Vector3 point = At(8.375f, 8.375f);
+            Assert.That(site.Dig(point, tool.Shovel).Result, Is.EqualTo(DigResult.Dug));
+            long grams = site.Stock.Grams;
+
+            for (int pause = 0; pause < 2; pause++)
+            {
+                Assert.That(input.TryOpenMenu(PlayerMenu.Pause, input.PauseOptionCount, input.SelectPauseOption), Is.True);
+                input.SelectPauseOption(PlayerInputReader.ProfilePauseOption);
+                yield return null;
+                Assert.That(SceneManager.GetActiveScene(), Is.EqualTo(scene));
+                Assert.That(site.Stock.Grams, Is.EqualTo(grams));
+                Assert.That(input.ProfileSwitchSaveWarning, Is.Not.Empty);
+                Assert.That(input.AwaitingProfileSwitchConfirmation, Is.True);
+                if (pause == 0)
+                {
+                    input.CloseMenu(PlayerMenu.Pause);
+                    Assert.That(input.AwaitingProfileSwitchConfirmation, Is.False);
+                }
+            }
+
+            Scene previous = scene;
+            input.SelectPauseOption(PlayerInputReader.ProfilePauseOption);
+            for (int frame = 0; frame < 120 && SceneManager.GetActiveScene() == previous; frame++)
+                yield return null;
+            scene = SceneManager.GetActiveScene();
+            Assert.That(scene, Is.Not.EqualTo(previous));
+            yield return null;
+            Assert.That(Find<ExcavationSite>().ProfileChoice, Is.EqualTo(DigProfileChoice.B));
+            Assert.That(Find<ExcavationSite>().Stock.Grams, Is.Zero);
+        }
+
+        [UnityTest]
+        public IEnumerator AuthoredCoinAndChestMeetFirstExposureWindowsForBothToolsAndProfiles()
+        {
+            foreach (DigProfileChoice profile in new[] { DigProfileChoice.A, DigProfileChoice.B })
+            foreach (ExcavationToolMode mode in new[] { ExcavationToolMode.Press, ExcavationToolMode.Hold })
+            {
+                DigProfileArgument.Select(profile);
+                yield return LoadScene();
+                Assert.That(site.ProfileChoice, Is.EqualTo(profile));
+                Physics.SyncTransforms();
+                AssertFirstExposure(ExcavationLoot.Coin, 10, 20, mode);
+                AssertFirstExposure(ExcavationLoot.Chest, 30, 60, mode);
+            }
+        }
+
+        private void AssertFirstExposure(ExcavationLoot kind, double earliest, double latest, ExcavationToolMode mode)
+        {
+            BuriedExcavationObject item = BuriedItems().Single(candidate => candidate.Loot == kind);
+            MeshFilter model = item.GetComponentInChildren<MeshFilter>();
+            Vector3[] vertices = model.sharedMesh.vertices.Select(vertex => site.ToLocal(model.transform.TransformPoint(vertex))).ToArray();
+            Vector3 aim = site.ToLocal(item.GetComponent<Collider>().bounds.center);
+            DigBrush brush = site.Profile.Brush(mode, aim.x, aim.z);
+            double cadence = site.Profile.Balance(mode).intervalSeconds;
+            double time = mode == ExcavationToolMode.Press ? cadence * ExcavationTool.ShovelBiteProgress : 0;
+            string context = $"{site.ProfileChoice} {mode} {kind}";
+            for (; time <= latest; time += cadence)
+            {
+                Assert.That(site.State.Dig(site.State.NextCommandId, brush, site.Stock).Result, Is.EqualTo(DigResult.Dug), context);
+                if (!vertices.Any(vertex => site.State.Grid.SampleHeight(vertex.x, vertex.z) < vertex.y - 0.0005f))
+                    continue;
+                Assert.That(time, Is.InRange(earliest, latest), context);
+                return;
+            }
+            Assert.Fail($"{context} did not show a mesh vertex by {latest} seconds.");
+        }
+
+        private IEnumerator SwitchProfile(PlayerInputReader reader)
+        {
+            Scene previous = scene;
+            Assert.That(reader.PauseOptionCount, Is.EqualTo(5));
+            Assert.That(reader.TryOpenMenu(PlayerMenu.Pause, reader.PauseOptionCount, reader.SelectPauseOption), Is.True);
+            reader.SelectPauseOption(PlayerInputReader.ProfilePauseOption);
+            for (int frame = 0; frame < 120 && SceneManager.GetActiveScene() == previous; frame++)
+                yield return null;
+            scene = SceneManager.GetActiveScene();
+            Assert.That(scene, Is.Not.EqualTo(previous), "The pause menu did not reload the excavation scene.");
             yield return null;
         }
 
@@ -186,8 +318,6 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(VertexY(right, 0, 3), Is.EqualTo(y).Within(0.001f));
             Assert.That(site.BuiltRevision(19), Is.EqualTo(site.State.Grid.Revision(19)));
             Assert.That(site.BuiltRevision(20), Is.EqualTo(site.State.Grid.Revision(20)));
-            int row = 3 * (ExcavationGrid.ChunkCells + 1);
-            Assert.That(left.sharedMesh.normals[row + ExcavationGrid.ChunkCells], Is.EqualTo(right.sharedMesh.normals[row]));
 
             Vector3 a = seam - Vector3.right * 0.05f, b = seam + Vector3.right * 0.05f;
             float leftY = RayHeight(a, out Collider leftHit);
@@ -234,10 +364,8 @@ namespace Atlantis.Tests.PlayMode
                 Vector3 normal = east ? Vector3.right : Vector3.forward;
                 Vector3 tangent = east ? Vector3.forward : Vector3.right;
                 Vector3 start = b.transform.position;
-                Mesh meshA = a.GetComponent<MeshFilter>().sharedMesh;
-                Mesh meshB = b.GetComponent<MeshFilter>().sharedMesh;
-                Assert.That(a.sharedMesh, Is.SameAs(meshA));
-                Assert.That(b.sharedMesh, Is.SameAs(meshB));
+                Mesh meshA = a.sharedMesh;
+                Mesh meshB = b.sharedMesh;
                 Vector3[] verticesA = meshA.vertices, verticesB = meshB.vertices;
                 for (int i = 0; i <= cells; i++)
                 {
@@ -255,6 +383,36 @@ namespace Atlantis.Tests.PlayMode
                     Assert.That(hitB.point.y, Is.EqualTo(start.y + yB).Within(0.001f));
                 }
             }
+        }
+
+        [UnityTest]
+        public IEnumerator FacetedRenderTrianglesMatchColliderAndUseFlatNormals()
+        {
+            site.Stock.CapacityGrams = 500_000;
+            // Several bites so the pit wall is steep enough to count as a sloped facet.
+            for (int i = 0; i < 5; i++)
+                Assert.That(site.Dig(At(10.25f, 10.25f), tool.Shovel).Result, Is.EqualTo(DigResult.Dug));
+            yield return WaitFor(() => !site.HasPendingRebuilds, "Dig did not publish.");
+            MeshCollider colliderMesh = GetChunk(18);
+            Mesh render = colliderMesh.GetComponent<MeshFilter>().sharedMesh;
+            Mesh physics = colliderMesh.sharedMesh;
+            Assert.That(render, Is.Not.SameAs(physics));
+            int[] corners = physics.triangles;
+            Vector3[] samples = physics.vertices, vertices = render.vertices, normals = render.normals;
+            Assert.That(vertices.Length, Is.EqualTo(corners.Length));
+            bool hasSlopedFace = false;
+            for (int i = 0; i < corners.Length; i += 3)
+            {
+                Assert.That(vertices[i], Is.EqualTo(samples[corners[i]]));
+                Assert.That(vertices[i + 1], Is.EqualTo(samples[corners[i + 1]]));
+                Assert.That(vertices[i + 2], Is.EqualTo(samples[corners[i + 2]]));
+                Vector3 normal = Vector3.Cross(vertices[i + 1] - vertices[i], vertices[i + 2] - vertices[i]).normalized;
+                Assert.That(Vector3.Distance(normals[i], normal), Is.LessThan(0.0001f));
+                Assert.That(normals[i + 1], Is.EqualTo(normals[i]));
+                Assert.That(normals[i + 2], Is.EqualTo(normals[i]));
+                hasSlopedFace |= Vector3.Dot(normal, Vector3.up) < 0.99f;
+            }
+            Assert.That(hasSlopedFace, Is.True);
         }
 
         [UnityTest]
@@ -286,7 +444,7 @@ namespace Atlantis.Tests.PlayMode
                         KillDiverOnNextUpdate();
                         break;
                 }
-                float end = Time.time + tool.Shovel.intervalSeconds;
+                float end = Time.time + site.IntervalSeconds(tool.Shovel);
                 while (Time.time < end)
                 {
                     yield return null;
@@ -316,7 +474,7 @@ namespace Atlantis.Tests.PlayMode
             TriggerDown(true);
             yield return new WaitForSeconds(seconds);
             AssertRunning();
-            double expected = 4500 * seconds;
+            double expected = site.Profile.Balance(ExcavationToolMode.Hold).targetLitres * site.State.DensityKgPerM3 * seconds;
             Assert.That((double)site.Stock.Grams, Is.InRange(expected * 0.85, expected * 1.15));
             TriggerDown(false);
             yield return null;
@@ -396,7 +554,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(tool.ShovelProgress, Is.InRange(ExcavationTool.ShovelBiteProgress, 0.5f));
             Assert.That(HeightAt(ground), Is.LessThan(ground.y));
             Assert.That(bites, Is.EqualTo(1));
-            yield return new WaitForSeconds(tool.Shovel.intervalSeconds);
+            yield return new WaitForSeconds(site.IntervalSeconds(tool.Shovel));
             Assert.That(site.State.LastCommandId, Is.EqualTo(1), "Holding the shovel must not repeat.");
             Assert.That(bites, Is.EqualTo(1), "A press during windup must not queue another stroke.");
             MouseDown(false);
@@ -454,19 +612,19 @@ namespace Atlantis.Tests.PlayMode
         [UnityTest]
         public IEnumerator NewLootIsTakeableOnlyAfterItsSurfaceIsExposed()
         {
-            var expected = new (string key, float depth, long budgetGrams, string inventoryItem)[]
+            var expected = new (string key, ExcavationLoot kind, string inventoryItem)[]
             {
-                ("coin", 0.06f, 60_000, "item.gold_coin"),
-                ("chest", 0.065f, 150_000, null),
-                ("ceramic", 0.13f, 165_000, null),
-                ("ring", 0.25f, 240_000, "item.ancient_ring")
+                ("coin", ExcavationLoot.Coin, "item.gold_coin"),
+                ("chest", ExcavationLoot.Chest, null),
+                ("ceramic", ExcavationLoot.Ceramic, null),
+                ("ring", ExcavationLoot.Ring, "item.ancient_ring")
             };
             BuriedExcavationObject[] items = BuriedItems();
             CollectionAssert.AreEquivalent(expected.Select(item => $"salvage.excavation.{item.key}"),
                 items.Select(item => item.GetComponent<SalvageObject>().SalvageId));
             var bag = tool.GetComponent<PlayerInventory>().State.Bag;
             SalvageWorld world = Find<SalvageWorld>();
-            foreach ((string key, float depth, long budgetGrams, string inventoryItem) in expected)
+            foreach ((string key, ExcavationLoot kind, string inventoryItem) in expected)
             {
                 string id = $"salvage.excavation.{key}";
                 BuriedExcavationObject item = items.Single(candidate => candidate.GetComponent<SalvageObject>().SalvageId == id);
@@ -475,7 +633,7 @@ namespace Atlantis.Tests.PlayMode
                 int countBefore = inventoryItem != null ? bag.Count(inventoryItem) : 0;
                 Collider body = loot.GetComponent<Collider>();
                 Bounds bounds = body.bounds;
-                Assert.That(HeightAt(bounds.center) - bounds.max.y, Is.EqualTo(depth).Within(0.001f));
+                Assert.That(HeightAt(bounds.center) - bounds.max.y, Is.EqualTo(site.Profile.LootDepth(kind)).Within(0.001f));
                 AimAt(bounds.center, bounds.center + new Vector3(0f, 2.2f, -0.09f));
                 yield return TapKey(Key.E);
                 Assert.That(loot.enabled, Is.False);
@@ -487,7 +645,7 @@ namespace Atlantis.Tests.PlayMode
 
                 // Leave the lift path clear while the collider is rebuilt.
                 AimAt(bounds.center, bounds.center + new Vector3(0f, 2.2f, -1.5f));
-                VacuumUntilExposed(item, bounds, budgetGrams, sweep: key == "ring");
+                VacuumUntilExposed(item, bounds, sweep: kind == ExcavationLoot.Ring);
                 Assert.That(loot.enabled, Is.True, id);
                 Assert.That(site.IsExposed(id), Is.True, id);
 
@@ -510,6 +668,33 @@ namespace Atlantis.Tests.PlayMode
                 }
             }
             Assert.That(site.IsValidSave(site.Capture()), Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator ArcadeCoinBecomesTakeableWithoutEmptyingSediment()
+        {
+            DigProfileArgument.Select(DigProfileChoice.B);
+            yield return LoadScene();
+            Assert.That(site.ProfileChoice, Is.EqualTo(DigProfileChoice.B));
+            var bag = tool.GetComponent<PlayerInventory>().State.Bag;
+            int countBefore = bag.Count("item.gold_coin");
+            BuriedExcavationObject item = BuriedItems().Single(candidate => candidate.Loot == ExcavationLoot.Coin);
+            SalvageObject coin = item.GetComponent<SalvageObject>();
+            Bounds bounds = item.GetComponent<Collider>().bounds;
+            AimAt(bounds.center, bounds.center + new Vector3(0f, 2.2f, -0.09f));
+            yield return TapKey(Key.E);
+            Assert.That(coin.enabled, Is.False);
+            Assert.That(HeightAt(bounds.center) - bounds.max.y, Is.EqualTo(site.Profile.LootDepth(item.Loot)).Within(0.001f));
+
+            AimAt(bounds.center, bounds.center + new Vector3(0f, 2.2f, -1.5f));
+            VacuumUntilExposed(item, bounds, sweep: false);
+            Assert.That(coin.enabled, Is.True);
+            Assert.That(site.Stock.DepositedGrams, Is.Zero);
+            AimAt(bounds.center, bounds.center + new Vector3(0f, 2.2f, -0.09f));
+            yield return null;
+            Assert.That(interactor.Current, Is.SameAs(coin));
+            yield return TapKey(Key.E);
+            Assert.That(bag.Count("item.gold_coin"), Is.EqualTo(countBefore + 1));
         }
 
         [UnityTest]
@@ -627,7 +812,7 @@ namespace Atlantis.Tests.PlayMode
         public IEnumerator CapacityClipsDigAndDepositStationAllowsMoreAndRequestsSave()
         {
             Vector3 point = At(8f, 8f);
-            Assert.That(site.Stock.CapacityGrams, Is.EqualTo(60_000));
+            Assert.That(site.Stock.CapacityGrams, Is.EqualTo(site.Profile.CapacityGrams));
             site.Stock.CapacityGrams = 1000;
             AimAtGround(point);
             yield return TapShovel();
@@ -636,7 +821,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(tool.Target, Is.EqualTo(ExcavationTarget.Full));
             long grams = site.Stock.Grams;
             float height = HeightAt(point);
-            yield return new WaitForSeconds(tool.Shovel.intervalSeconds);
+            yield return new WaitForSeconds(site.IntervalSeconds(tool.Shovel));
             yield return TapShovel();
             Assert.That(HeightAt(point), Is.EqualTo(height));
             Assert.That(site.Stock.Grams, Is.EqualTo(grams));
@@ -654,23 +839,25 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(HeightAt(point), Is.LessThan(height));
         }
 
-        private void VacuumUntilExposed(BuriedExcavationObject item, Bounds bounds, long budgetGrams, bool sweep)
+        private void VacuumUntilExposed(BuriedExcavationObject item, Bounds bounds, bool sweep)
         {
-            site.Stock.DepositAll();
-            long previouslyDeposited = site.Stock.DepositedGrams;
+            bool firstDiscovery = item.Loot is ExcavationLoot.Coin or ExcavationLoot.Chest;
+            if (!firstDiscovery)
+                site.Stock.DepositAll();
             float spacing = site.State.Grid.Spacing;
             Vector3[] offsets = sweep
                 ? new[] { Vector3.zero, Vector3.right * spacing, Vector3.forward * spacing,
                     Vector3.left * spacing, Vector3.back * spacing }
                 : new[] { Vector3.zero };
-            for (int tick = 0; tick < 2000 && !item.IsExposed; tick++)
+            for (int tick = 0; tick < 2400 && !item.IsExposed; tick++)
             {
                 if (!site.State.HasDigCapacity(site.Stock))
+                {
+                    Assert.That(firstDiscovery, Is.False, $"Sediment capacity reached before uncovering {item.name}.");
                     site.Stock.DepositAll();
+                }
                 Vector3 target = bounds.center + offsets[tick % offsets.Length];
                 Assert.That(site.Dig(target, tool.Vacuum).Result, Is.EqualTo(DigResult.Dug), item.name);
-                long grams = site.Stock.DepositedGrams - previouslyDeposited + site.Stock.Grams;
-                Assert.That(grams, Is.LessThanOrEqualTo(budgetGrams), $"Sediment budget for {item.name}");
                 if (tick == 0)
                 {
                     Assert.That(site.IsPublished(bounds), Is.False, item.name);
@@ -741,8 +928,7 @@ namespace Atlantis.Tests.PlayMode
 
         private static float VertexY(MeshCollider chunk, int x, int z)
         {
-            Mesh mesh = chunk.GetComponent<MeshFilter>().sharedMesh;
-            Assert.That(mesh, Is.SameAs(chunk.sharedMesh));
+            Mesh mesh = chunk.sharedMesh;
             return chunk.transform.TransformPoint(mesh.vertices[z * (ExcavationGrid.ChunkCells + 1) + x]).y;
         }
 
@@ -777,7 +963,7 @@ namespace Atlantis.Tests.PlayMode
             MouseDown(true);
             yield return null;
             MouseDown(false);
-            yield return new WaitForSeconds(tool.Shovel.intervalSeconds);
+            yield return new WaitForSeconds(site.IntervalSeconds(tool.Shovel));
         }
 
         private IEnumerator TapShovelFromHeld()

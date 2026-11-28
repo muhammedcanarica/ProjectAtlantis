@@ -69,26 +69,32 @@ namespace Atlantis.Core
 
         // Limit each new cut against the pre-cut neighbours. Lowering both ends can only make the
         // edge gentler than this bound. Existing steep edges are allowed to relax as the high side is dug.
-        internal int ReposeDropLimitMm(int x, int z)
+        internal int ReposeDropLimitMm(int x, int z, int maxStepMm, int maxDiagonalStepMm)
         {
             if (x == 0 || z == 0 || x == CellsX || z == CellsZ)
                 return 0;
 
             int highest = Math.Max(Math.Max(HeightMm(x - 1, z), HeightMm(x + 1, z)),
                 Math.Max(HeightMm(x, z - 1), HeightMm(x, z + 1)));
-            int limit = Math.Max(FloorMm(x, z), highest - SpacingMm / 2);
+            // Each cell uses the a–d diagonal, so the other two diagonals do not share a mesh edge.
+            int highestDiagonal = Math.Max(HeightMm(x - 1, z - 1), HeightMm(x + 1, z + 1));
+            int limit = Math.Max(FloorMm(x, z), Math.Max(highest - maxStepMm, highestDiagonal - maxDiagonalStepMm));
             return Math.Max(0, HeightMm(x, z) - limit);
         }
 
         // Height in metres at a region-local point, interpolated on the same triangles the mesh uses.
-        public float SampleHeight(float x, float z)
+        public float SampleHeight(float x, float z) => SampleHeight(x, z, heightMm);
+        public float SampleBaseHeight(float x, float z) => SampleHeight(x, z, baseMm);
+
+        private float SampleHeight(float x, float z, int[] heights)
         {
             float gx = Math.Clamp(x / Spacing, 0f, CellsX);
             float gz = Math.Clamp(z / Spacing, 0f, CellsZ);
             int i = Math.Min((int)gx, CellsX - 1);
             int j = Math.Min((int)gz, CellsZ - 1);
             float u = gx - i, v = gz - j;
-            float a = HeightMm(i, j), b = HeightMm(i + 1, j), c = HeightMm(i, j + 1), d = HeightMm(i + 1, j + 1);
+            float a = heights[Index(i, j)], b = heights[Index(i + 1, j)],
+                c = heights[Index(i, j + 1)], d = heights[Index(i + 1, j + 1)];
             float mm = v >= u ? a + (d - c) * u + (c - a) * v : a + (b - a) * u + (d - b) * v;
             return mm / 1000f;
         }
@@ -122,12 +128,8 @@ namespace Atlantis.Core
                     continue;
                 heightMm[index] = clamped;
                 int x = index % SamplesX, z = index / SamplesX;
-                // Normals use the four neighbours, so chunks holding those samples change shading too.
+                // All chunks sharing this height sample must publish together.
                 TouchChunksOf(x, z);
-                TouchChunksOf(x - 1, z);
-                TouchChunksOf(x + 1, z);
-                TouchChunksOf(x, z - 1);
-                TouchChunksOf(x, z + 1);
             }
 
             long batch = ++lastBatch;

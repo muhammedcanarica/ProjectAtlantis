@@ -3,6 +3,7 @@ using UnityEngine;
 
 namespace Atlantis.Player
 {
+    [DefaultExecutionOrder(-25)]
     [RequireComponent(typeof(SalvageObject), typeof(Collider))]
     public sealed class BuriedExcavationObject : MonoBehaviour
     {
@@ -11,6 +12,8 @@ namespace Atlantis.Player
         private const float BlockedRetrySeconds = 0.5f;
 
         [SerializeField] private ExcavationSite site;
+        [SerializeField] private ExcavationLoot loot;
+        [SerializeField] private float authoredDepth;
         [SerializeField, Min(0.1f)] private float liftClearance = 1.5f;
 
         private SalvageObject salvage;
@@ -18,15 +21,23 @@ namespace Atlantis.Player
         private bool subscribed;
 
         public ExcavationSite Site => site;
+        public ExcavationLoot Loot => loot;
         public bool IsExposed { get; private set; }
         public event Action<Vector3> Revealed;
 
-        public void Configure(ExcavationSite region) => site = region;
+        public void Configure(ExcavationSite region, ExcavationLoot kind = ExcavationLoot.None, float depth = 0f)
+        {
+            site = region;
+            loot = kind;
+            authoredDepth = depth;
+        }
 
         private void Awake()
         {
             salvage = GetComponent<SalvageObject>();
             body = GetComponent<Collider>();
+            if (loot != ExcavationLoot.None && site != null && site.Profile != null)
+                transform.position += Vector3.down * (site.Profile.LootDepth(loot) - authoredDepth);
             salvage.enabled = false;
         }
 

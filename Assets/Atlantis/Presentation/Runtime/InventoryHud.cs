@@ -411,7 +411,10 @@ namespace Atlantis.Presentation
 
         private void DrawPause()
         {
-            GUILayout.BeginArea(HudStyle.Centered(460f, 370f), HudStyle.Panel);
+            ExcavationSite profileSite = input.ProfileSite;
+            string saveWarning = profileSite != null ? input.ProfileSwitchSaveWarning : null;
+            float height = profileSite == null ? 370f : saveWarning == null ? 422f : 484f;
+            GUILayout.BeginArea(HudStyle.Centered(460f, height), HudStyle.Panel);
             GUILayout.Label("Duraklatıldı", label);
             for (int row = 0; row < PauseOptions.Length; row++)
             {
@@ -422,6 +425,22 @@ namespace Atlantis.Presentation
                     input.NotePointerInput();
                     input.SelectPauseOption(row);
                 }
+            }
+            if (profileSite != null)
+            {
+                string other = profileSite.ProfileChoice == DigProfileChoice.A ? "B" : "A";
+                string profileOption = input.AwaitingProfileSwitchConfirmation
+                    ? $"Kazı profili {profileSite.ProfileChoice} → {other} · İlerlemeyi bırak ve geç"
+                    : $"Kazı profili {profileSite.ProfileChoice} · {profileSite.Profile.DisplayName} → {other}";
+                if (GUILayout.Button(input.RowLabel(PlayerInputReader.ProfilePauseOption, profileOption), HudStyle.Button))
+                {
+                    input.NotePointerInput();
+                    input.SelectPauseOption(PlayerInputReader.ProfilePauseOption);
+                }
+                if (saveWarning != null)
+                    GUILayout.Label(input.AwaitingProfileSwitchConfirmation
+                        ? $"{saveWarning} Kaydedilmemiş ilerlemeyi bırakmak için tekrar seç."
+                        : $"{saveWarning} Profil değiştirmek için onay gerekir.", label);
             }
             if (vitals == null || !vitals.IsRefilling || vitals.Depth > vitals.Vitals.SafeDepth)
                 GUILayout.Label("Manuel kayıt için güvenli ikmal noktasına dön.", label);

@@ -9,6 +9,7 @@ namespace Atlantis.Player
     [DefaultExecutionOrder(-100)]
     public sealed class PlayerInputReader : MonoBehaviour
     {
+        public const int ProfilePauseOption = 4;
         [SerializeField] private InputActionAsset actions;
         [SerializeField] private PlayerSwimController swim;
         [SerializeField] private FirstPersonLook look;
@@ -20,6 +21,7 @@ namespace Atlantis.Player
         private InputAction save, startPause, useTool;
         private PlayerVitals vitals;
         private PlayerExploration exploration;
+        private ExcavationTool excavation;
         private Action onClose;
         private Action<int> onSubmit;
         private int rowCount;
@@ -36,6 +38,23 @@ namespace Atlantis.Player
         public bool IsMapOpen => Menu == PlayerMenu.Map;
         public bool HasMenu => Menu != PlayerMenu.None;
         public int SelectedRow => miniGamePaused ? pauseRow : selectedRow;
+        public ExcavationSite ProfileSite => excavation != null && excavation.Site != null && excavation.Site.Profile != null
+            ? excavation.Site : null;
+        public int PauseOptionCount => ProfilePauseOption + (ProfileSite != null ? 1 : 0);
+        public string ProfileSwitchSaveWarning { get; set; }
+        public bool AwaitingProfileSwitchConfirmation
+        {
+            get => profileSwitchArmed;
+            set
+            {
+                profileSwitchArmed = value;
+                profileSwitchArmedFrame = value ? Time.frameCount : -1;
+            }
+        }
+        // Two submits in the arming frame (keyboard + mouse) must not confirm before the warning is visible.
+        public bool ProfileSwitchConfirmable => profileSwitchArmed && Time.frameCount > profileSwitchArmedFrame;
+        private bool profileSwitchArmed;
+        private int profileSwitchArmedFrame = -1;
         public bool MapAvailable { get; set; }
         public bool InventoryAvailable { get; set; }
         public string RowLabel(int row, string text) => row == SelectedRow ? "▶ " + text : text;
@@ -81,6 +100,7 @@ namespace Atlantis.Player
 
             TryGetComponent(out vitals);
             TryGetComponent(out exploration);
+            TryGetComponent(out excavation);
             if (vitals != null)
             {
                 vitals.Died += CloseAllMenus;
@@ -172,7 +192,10 @@ namespace Atlantis.Player
                 return;
 
             if (Menu == PlayerMenu.Pause)
+            {
                 Time.timeScale = previousTimeScale;
+                AwaitingProfileSwitchConfirmation = false;
+            }
             menuChangeFrame = Time.frameCount;
             if (miniGamePaused)
             {
@@ -205,7 +228,7 @@ namespace Atlantis.Player
             }
 
             if (Pressed(pause) || Pressed(startPause))
-                TryOpenMenu(PlayerMenu.Pause, 4, SelectPauseOption);
+                TryOpenMenu(PlayerMenu.Pause, PauseOptionCount, SelectPauseOption);
             else if (Pressed(inventory))
                 TryOpenMenu(PlayerMenu.Inventory);
             else if (Pressed(mapAction))
@@ -274,7 +297,7 @@ namespace Atlantis.Player
             }
 
             int direction = NavigationDirection();
-            int rows = miniGamePaused ? 4 : rowCount;
+            int rows = miniGamePaused ? PauseOptionCount : rowCount;
             if (rows > 0 && direction != 0 && direction != previousNavigation)
             {
                 int next = (SelectedRow + direction + rows) % rows;

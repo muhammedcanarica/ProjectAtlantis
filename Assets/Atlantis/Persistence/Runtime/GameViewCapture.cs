@@ -1,0 +1,146 @@
+using System;
+using System.Collections;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using Atlantis.Player;
+using UnityEngine;
+
+namespace Atlantis.Persistence
+{
+    internal static class GameViewCapture
+    {
+        public const string Argument = "-atlantisCapture";
+        private const string FixedArgument = "-atlantisCaptureFixed";
+
+        public static void TryStart(MonoBehaviour owner, string[] args, string root, ExcavationSite site)
+        {
+            int index = Array.IndexOf(args, Argument);
+            if (index < 0)
+                return;
+            if (index + 3 >= args.Length || Array.LastIndexOf(args, Argument) != index ||
+                !IsDirectoryName(args[index + 1]) ||
+                !int.TryParse(args[index + 2], NumberStyles.None, CultureInfo.InvariantCulture, out int fps) || fps < 1 || fps > 60 ||
+                !double.TryParse(args[index + 3], NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) ||
+                !(seconds > 0 && seconds <= 600))
+            {
+                Debug.LogError($"{Argument} expects a directory name, integer fps (1–60) and seconds (0–600].");
+                return;
+            }
+
+            Camera camera = Camera.main;
+            if (camera == null)
+            {
+                Debug.LogError($"{Argument} requires the main camera.");
+                return;
+            }
+
+            try
+            {
+                string directory = Path.Combine(root, "captures", args[index + 1]);
+                if (!SaveManager.IsDirectDirectoryPath(directory))
+                    throw new IOException("Capture directory must stay inside the save root and cannot use links.");
+                Directory.CreateDirectory(directory);
+                Action releasePose = null;
+                if (Array.IndexOf(args, FixedArgument) >= 0 && Array.IndexOf(args, "-atlantisFpsAt") < 0)
+                    releasePose = FixPose(camera, site, Array.IndexOf(args, "-atlantisFpsProbe") < 0);
+                owner.StartCoroutine(Capture(directory, fps, seconds, releasePose));
+            }
+            catch (Exception error) when (IsCaptureError(error))
+            {
+                Debug.LogError($"[GameViewCapture] {error.Message}");
+            }
+        }
+
+        private static bool IsDirectoryName(string name) => !string.IsNullOrEmpty(name) &&
+            name.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '_' or '-');
+
+        private static bool IsCaptureError(Exception error) => error is IOException || error is UnauthorizedAccessException ||
+            error is ArgumentException || error is NotSupportedException || error is System.Security.SecurityException ||
+            error is UnityException;
+
+        private static Action FixPose(Camera camera, ExcavationSite site, bool freezePlayer)
+        {
+            CharacterController controller = camera.GetComponentInParent<CharacterController>();
+            if (site == null || controller == null || !controller.TryGetComponent(out FirstPersonLook look) ||
+                !controller.TryGetComponent(out PlayerSwimController swim) || !controller.TryGetComponent(out PlayerVitals vitals))
+                throw new ArgumentException($"{FixedArgument} requires the Test_Excavation player and grid.");
+
+            Vector3 target = site.transform.position + ExcavationTool.FixedProbeOffset;
+            const float pitch = 78f, eyeHeight = 1.85f;
+            Vector3 eye = target + Vector3.up * eyeHeight - Vector3.forward * (eyeHeight / Mathf.Tan(pitch * Mathf.Deg2Rad));
+            look.SetView(0f, pitch);
+            bool controllerEnabled = controller.enabled;
+            controller.enabled = false;
+            controller.transform.position += eye - camera.transform.position;
+            controller.enabled = controllerEnabled;
+            if (!freezePlayer)
+                return null; // The frame-rate probe freezes the player after recording this pose.
+
+            bool lookEnabled = look.enabled, swimEnabled = swim.enabled, wasFrozen = vitals.FreezeVitals;
+            look.enabled = swim.enabled = false;
+            vitals.FreezeVitals = true;
+            return () =>
+            {
+                if (look != null) look.enabled = lookEnabled;
+                if (swim != null) swim.enabled = swimEnabled;
+                if (vitals != null) vitals.FreezeVitals = wasFrozen;
+            };
+        }
+
+        private static IEnumerator Capture(string directory, int fps, double seconds, Action releasePose)
+        {
+            var endOfFrame = new WaitForEndOfFrame();
+            int total = (int)Math.Ceiling(fps * seconds), written = 0, slot = 0;
+            double start = -1;
+            try
+            {
+                while (slot < total)
+                {
+                    yield return endOfFrame;
+                    double now = Time.realtimeSinceStartupAsDouble;
+                    if (start < 0)
+                        start = now;
+                    double elapsed = now - start;
+                    if (elapsed >= seconds && written > 0)
+                        break;
+                    int due = Math.Min(total - 1, (int)(elapsed * fps));
+                    if (due < slot)
+                        continue;
+                    if (!TryWriteFrame(Path.Combine(directory, $"frame_{due:D6}.png")))
+                        yield break;
+                    written++;
+                    slot = due + 1;
+                }
+                Debug.Log($"[GameViewCapture] frames={written}/{total} fps={fps} directory={directory}");
+            }
+            finally
+            {
+                releasePose?.Invoke();
+            }
+        }
+
+        private static bool TryWriteFrame(string path)
+        {
+            Texture2D frame = null;
+            try
+            {
+                frame = ScreenCapture.CaptureScreenshotAsTexture();
+                byte[] png = frame.EncodeToPNG();
+                using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                file.Write(png, 0, png.Length);
+                return true;
+            }
+            catch (Exception error) when (IsCaptureError(error))
+            {
+                Debug.LogError($"[GameViewCapture] {error.Message}");
+                return false;
+            }
+            finally
+            {
+                if (frame != null)
+                    UnityEngine.Object.Destroy(frame);
+            }
+        }
+    }
+}

@@ -21,6 +21,13 @@ namespace Atlantis.Player
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void LoadRequestedScene()
         {
+            if (!DigProfileArgument.IsValid)
+            {
+                StopInitialScene();
+                Application.Quit(1);
+                return;
+            }
+
             string scene = Parse(Environment.GetCommandLineArgs());
             if (scene == null || SceneManager.GetActiveScene().name == scene)
                 return;
@@ -28,15 +35,62 @@ namespace Atlantis.Player
             {
                 // Never fall back to the first scene: it would load and later write its own save.
                 Debug.LogError($"{Argument}: '{scene}' is not in the build. Quitting.");
-                foreach (GameObject root in SceneManager.GetActiveScene().GetRootGameObjects())
-                    root.SetActive(false);
+                StopInitialScene();
                 Application.Quit(1);
                 return;
             }
             // The first scene is switched off before any Start runs, so it neither loads nor writes its save.
-            foreach (GameObject root in SceneManager.GetActiveScene().GetRootGameObjects())
-                root.SetActive(false);
+            StopInitialScene();
             SceneManager.LoadScene(scene);
         }
+
+        private static void StopInitialScene()
+        {
+            foreach (GameObject root in SceneManager.GetActiveScene().GetRootGameObjects())
+                root.SetActive(false);
+        }
+    }
+
+    public enum DigProfileChoice { A, B }
+
+    public static class DigProfileArgument
+    {
+        public const string Argument = "-atlantisDigProfile";
+        public const string SceneName = "Test_Excavation";
+        public const string LegacyWorldId = "world.test_excavation";
+
+        public static DigProfileChoice Selected { get; private set; }
+        internal static bool IsValid { get; private set; }
+
+        public static bool TryParse(string[] args, out DigProfileChoice choice)
+        {
+            choice = DigProfileChoice.A;
+            if (Array.Exists(args, arg => arg != null && arg.StartsWith(Argument + "=", StringComparison.Ordinal)))
+                return false;
+            int index = Array.IndexOf(args, Argument);
+            if (index < 0)
+                return true;
+            if (index + 1 >= args.Length || Array.LastIndexOf(args, Argument) != index)
+                return false;
+            if (args[index + 1] == "B")
+            {
+                choice = DigProfileChoice.B;
+                return true;
+            }
+            return args[index + 1] == "A";
+        }
+
+        public static string WorldId(DigProfileChoice choice) => LegacyWorldId + (choice == DigProfileChoice.A ? ".a" : ".b");
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void ReadCommandLine()
+        {
+            IsValid = TryParse(Environment.GetCommandLineArgs(), out DigProfileChoice choice);
+            Selected = choice;
+            if (!IsValid)
+                Debug.LogError($"{Argument} requires A or B. Quitting.");
+        }
+
+        public static void Select(DigProfileChoice choice) => Selected = choice;
     }
 }

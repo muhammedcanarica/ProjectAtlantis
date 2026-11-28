@@ -13,7 +13,7 @@ namespace Atlantis.Player.Editor
     public static class TestExcavationSceneBuilder
     {
         public const string ScenePath = "Assets/Atlantis/Scenes/Test_Excavation.unity";
-        public const string WorldId = "world.test_excavation";
+        public const string WorldId = DigProfileArgument.LegacyWorldId;
         private const string RegionId = "excavation.test";
         private const string ChestId = "salvage.excavation.chest";
         private const string PlayerPath = "Assets/Atlantis/Player/Player.prefab";
@@ -26,6 +26,8 @@ namespace Atlantis.Player.Editor
         private const float DeepZoneStart = ChunksX * ChunkSize / 2f;
         private const float FloorY = -7f;
         private static readonly Vector3 SiteOrigin = new(-16f, FloorY, -4f);
+        private static readonly Vector2 CoinSpot = new(15f, 2.75f);
+        private static readonly Vector2 ChestSpot = new(18.5f, 3.5f);
 
         [MenuItem("Atlantis/Build Test_Excavation Scene")]
         private static void BuildFromMenu() => Build(confirm: true);
@@ -67,17 +69,24 @@ namespace Atlantis.Player.Editor
                 ExcavationToolMode.Press, ExcavationToolViewModel.Shovel, 0.28f, 0.045f, 1500, 0.55f);
             ExcavationToolDefinition vacuum = GetOrCreateTool("Tool_Vacuum", "tool.excavation.vacuum", "Vakum",
                 ExcavationToolMode.Hold, ExcavationToolViewModel.Pump, 0.55f, 0.006f, 4500, 0.05f);
+            ExcavationProfile balanced = RequireAsset<ExcavationProfile>(ToolPath + "/Profile_A_Balanced.asset");
+            ExcavationProfile arcade = RequireAsset<ExcavationProfile>(ToolPath + "/Profile_B_Arcade.asset");
 
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             ExcavationSite site = BuildSeabed(GetOrCreateExcavationSand(sand));
+            site.ConfigureProfiles(balanced, arcade);
             BuildExcavationMarkers(stakes, deepStakes, labelMaterial);
             new GameObject("Salvage World").AddComponent<SalvageWorld>();
             BuriedExcavationObject[] buried =
             {
-                BuildBuriedItem(site, "Buried Small Chest", "SmallChest", ChestId, 19f, 8f, 0.065f, darkWood),
-                BuildBuriedItem(site, "Buried Gold Coin", "GoldCoin", "salvage.excavation.coin", 12f, 5f, 0.06f),
-                BuildBuriedItem(site, "Buried Ancient Ceramic", "AncientCeramic", "salvage.excavation.ceramic", 22f, 9f, 0.13f),
-                BuildBuriedItem(site, "Buried Ancient Ring", "AncientRing", "salvage.excavation.ring", 25f, 10f, 0.25f)
+                BuildBuriedItem(site, "Buried Small Chest", "SmallChest", ChestId, ChestSpot.x, ChestSpot.y,
+                    ExcavationLoot.Chest, balanced, darkWood),
+                BuildBuriedItem(site, "Buried Gold Coin", "GoldCoin", "salvage.excavation.coin", CoinSpot.x, CoinSpot.y,
+                    ExcavationLoot.Coin, balanced),
+                BuildBuriedItem(site, "Buried Ancient Ceramic", "AncientCeramic", "salvage.excavation.ceramic", 22f, 9f,
+                    ExcavationLoot.Ceramic, balanced),
+                BuildBuriedItem(site, "Buried Ancient Ring", "AncientRing", "salvage.excavation.ring", 25f, 10f,
+                    ExcavationLoot.Ring, balanced)
             };
 
             RefillZone refill = TestTraversalSceneBuilder.BuildRefillStation("Oxygen and Checkpoint",
@@ -191,6 +200,8 @@ namespace Atlantis.Player.Editor
                 Stake(DeepZoneStart, z, deep: true);
                 Stake(width, z, deep: true);
             }
+            Guide(CoinSpot);
+            Guide(ChestSpot);
 
             const string sign = "Derin kazı alanı";
             float signX = DeepZoneStart + 2f;
@@ -215,10 +226,17 @@ namespace Atlantis.Player.Editor
                 CreateBox(markers, deep ? "Deep Zone Stake" : "Boundary Stake", new Vector3(x, 0.15f, z),
                     new Vector3(thickness, 0.3f, thickness), deep ? deepStakes : stakes, collidable: false);
             }
+
+            void Guide(Vector2 point)
+            {
+                foreach (float side in new[] { -0.8f, 0.8f })
+                    CreateBox(markers, "Dig Guide Stake", new Vector3(point.x + side, 0.12f, point.y - 0.9f),
+                        new Vector3(0.10f, 0.24f, 0.1f), stakes, collidable: false);
+            }
         }
 
         private static BuriedExcavationObject BuildBuriedItem(ExcavationSite site, string name, string assetName,
-            string id, float x, float z, float depth, Material chestWood = null)
+            string id, float x, float z, ExcavationLoot kind, ExcavationProfile balanced, Material chestWood = null)
         {
             SalvageDefinition definition = RequireAsset<SalvageDefinition>($"{DataPath}/Salvage/Salvage_{assetName}.asset");
             var root = new GameObject(name);
@@ -232,6 +250,7 @@ namespace Atlantis.Player.Editor
                 PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
             }
             Bounds bounds = model.GetComponent<MeshFilter>().sharedMesh.bounds;
+            float depth = balanced.LootDepth(kind);
             root.transform.position = SiteOrigin + new Vector3(x, -depth - bounds.max.y, z);
             BoxCollider body = root.AddComponent<BoxCollider>();
             body.center = bounds.center;
@@ -240,7 +259,7 @@ namespace Atlantis.Player.Editor
             salvage.Configure(definition, id, 0f);
             salvage.enabled = false;
             BuriedExcavationObject buried = root.AddComponent<BuriedExcavationObject>();
-            buried.Configure(site);
+            buried.Configure(site, kind, depth);
             return buried;
         }
 

@@ -114,8 +114,8 @@ namespace Atlantis.Presentation
             {
                 speaker.PlayOneShot(ProceduralAudio.Thud, 0.65f);
                 if (AwayFromEye(point))
-                    Burst(point, Mathf.Clamp(outcome.ChangedSamples, 4, 14), new Color(0.82f, 0.66f, 0.41f, 0.66f),
-                        0.045f, 0.36f, 0.33f);
+                    Burst(point, Mathf.Clamp(outcome.ChangedSamples, 4, 9), new Color(0.82f, 0.66f, 0.41f, 0.48f),
+                        0.028f, 0.36f, 0.19f);
             }
             else if (AwayFromEye(point))
                 PullSand(point, definition.radius);
@@ -204,9 +204,9 @@ namespace Atlantis.Presentation
             if (!suctionParticles.isPlaying)
                 suctionParticles.Play();
 
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < 4; i++)
             {
-                float travel = Random.Range(0.13f, 0.23f);
+                float travel = Random.Range(0.09f, 0.16f);
                 Vector2 scatter = Random.insideUnitCircle * radius * 0.65f;
                 Vector3 from = point + new Vector3(scatter.x, 0.035f, scatter.y);
                 if (tool.Site.TryGroundHeight(from, out float height))
@@ -215,8 +215,8 @@ namespace Atlantis.Presentation
                     continue;
                 var emit = new ParticleSystem.EmitParams
                 {
-                    startColor = new Color(0.76f, 0.59f, 0.36f, 0.65f),
-                    startSize = Random.Range(0.022f, 0.038f),
+                    startColor = new Color(0.76f, 0.59f, 0.36f, 0.52f),
+                    startSize = Random.Range(0.015f, 0.027f),
                     startLifetime = travel,
                     position = from,
                     velocity = Vector3.zero

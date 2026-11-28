@@ -10,14 +10,17 @@ namespace Atlantis.Core
     {
         public readonly float X, Z, Radius, Depth;
         public readonly double TargetGrams;
+        public readonly float RadiusGrowthPerMetre;
 
-        public DigBrush(float x, float z, float radius, float depth, double targetGrams = 0)
+        public DigBrush(float x, float z, float radius, float depth, double targetGrams = 0,
+            float radiusGrowthPerMetre = 0f)
         {
             X = x;
             Z = z;
             Radius = radius;
             Depth = depth;
             TargetGrams = targetGrams;
+            RadiusGrowthPerMetre = radiusGrowthPerMetre;
         }
     }
 
@@ -26,12 +29,14 @@ namespace Atlantis.Core
         public readonly DigResult Result;
         public readonly long Grams;
         public readonly int ChangedSamples;
+        public readonly double VolumeLitres;
 
-        public DigOutcome(DigResult result, long grams = 0, int changedSamples = 0)
+        public DigOutcome(DigResult result, long grams = 0, int changedSamples = 0, double volumeLitres = 0)
         {
             Result = result;
             Grams = grams;
             ChangedSamples = changedSamples;
+            VolumeLitres = volumeLitres;
         }
     }
 
@@ -67,30 +72,38 @@ namespace Atlantis.Core
     {
         // grams = cornerDropSum[mm] × spacing[mm]² × density[kg/m³] / 6e6; the remainder carries between digs.
         private const long GramDenominator = 6_000_000;
+        public const int LegacyDensityKgPerM3 = 1600;
 
         private readonly (int index, float weight, int drop)[] samples;
         private readonly List<(int index, int heightMm)> changes = new(128);
         private int sampleCount;
         private ExcavationSaveData pending;
+        private readonly int maxSlopeStepMm, maxDiagonalSlopeStepMm;
 
         public ExcavationGrid Grid { get; }
         public string RegionId { get; }
         public int GridVersion { get; }
         public int DensityKgPerM3 { get; }
+        public string ProfileId { get; }
         public long Remainder { get; private set; }
         public long LastCommandId { get; private set; }
         // A save made for another grid version is kept but not applied; digging stays off so the same sediment
         // cannot be dug and sold twice.
         public bool Locked { get; private set; }
 
-        public ExcavationState(string regionId, int gridVersion, ExcavationGrid grid, int densityKgPerM3)
+        public ExcavationState(string regionId, int gridVersion, ExcavationGrid grid, int densityKgPerM3,
+            string profileId = null, int slopePercent = 50)
         {
-            if (string.IsNullOrWhiteSpace(regionId) || grid == null || densityKgPerM3 <= 0)
-                throw new ArgumentException("A region id, a grid and a positive density are required.");
+            if (string.IsNullOrWhiteSpace(regionId) || grid == null || densityKgPerM3 <= 0 || slopePercent <= 0)
+                throw new ArgumentException("A region id, a grid, a positive density and a positive slope are required.");
             RegionId = regionId;
             GridVersion = gridVersion;
             Grid = grid;
             DensityKgPerM3 = densityKgPerM3;
+            ProfileId = profileId ?? string.Empty;
+            double slopeStepMm = grid.SpacingMm * (double)slopePercent / 100;
+            maxSlopeStepMm = Math.Max(1, (int)Math.Floor(slopeStepMm));
+            maxDiagonalSlopeStepMm = Math.Max(1, (int)Math.Floor(slopeStepMm * Math.Sqrt(2)));
             samples = new (int, float, int)[grid.SamplesX * grid.SamplesZ];
         }
 
@@ -125,10 +138,11 @@ namespace Atlantis.Core
             }
             LastCommandId = commandId;
             Grid.Lower(changes);
+            double volumeLitres = (numerator - Remainder) / (double)GramDenominator / DensityKgPerM3;
             long dug = numerator / GramDenominator;
             Remainder = numerator % GramDenominator;
             stock.Add(dug);
-            return new DigOutcome(DigResult.Dug, dug, changes.Count);
+            return new DigOutcome(DigResult.Dug, dug, changes.Count, volumeLitres);
         }
 
         private DigResult Plan(long commandId, DigBrush brush, SedimentStock stock, out double scale, out long numerator)
@@ -141,6 +155,14 @@ namespace Atlantis.Core
             bool byMass = brush.TargetGrams > 0;
             if (byMass && !HasDigCapacity(stock))
                 return DigResult.Full;
+            if (byMass && brush.RadiusGrowthPerMetre > 0f)
+            {
+                // A fixed footprint eventually hits a wall of pinned neighbours. Widen the cut as the
+                // pit deepens so the surrounding slope can recede with the centre.
+                float drop = Grid.SampleBaseHeight(brush.X, brush.Z) - Grid.SampleHeight(brush.X, brush.Z);
+                brush = new DigBrush(brush.X, brush.Z, brush.Radius + drop * brush.RadiusGrowthPerMetre,
+                    brush.Depth, brush.TargetGrams, brush.RadiusGrowthPerMetre);
+            }
             GetBounds(brush, out int x0, out int z0, out int x1, out int z1);
             sampleCount = 0;
             if (byMass)
@@ -209,7 +231,7 @@ namespace Atlantis.Core
             for (int x = x0; x <= x1; x++)
             {
                 float falloff = Falloff(brush, x, z);
-                int limit = falloff > 0f ? Grid.ReposeDropLimitMm(x, z) : 0;
+                int limit = falloff > 0f ? Grid.ReposeDropLimitMm(x, z, maxSlopeStepMm, maxDiagonalSlopeStepMm) : 0;
                 if (limit <= 0)
                     continue;
                 float weight = falloff * falloff * (3f - 2f * falloff);
@@ -230,6 +252,20 @@ namespace Atlantis.Core
             }
             int maxDepthMm = (int)Math.Floor(brush.Depth * 1000f);
             double depthMm = Math.Min(maxDepthMm, targetMm / totalWeight);
+            if (brush.RadiusGrowthPerMetre > 0f && depthMm < maxDepthMm && DropSumAt(depthMm) < targetMm - 0.5)
+            {
+                // If a sample reaches the floor or slope limit, spend the unused volume on the rest
+                // of the footprint up to the tool's per-use depth limit.
+                double high = maxDepthMm;
+                for (int step = 0; step < 16; step++)
+                {
+                    double mid = (depthMm + high) / 2;
+                    if (DropSumAt(mid) <= targetMm)
+                        depthMm = mid;
+                    else
+                        high = mid;
+                }
+            }
             // Carry sub-mm drops between samples so shallow vacuum ticks still remove real volume.
             // Rotate the starting sample between commands to avoid a stationary quantisation pattern.
             int start = (int)(commandId % sampleCount);
@@ -243,6 +279,14 @@ namespace Atlantis.Core
                 fraction = dropMm - drop;
                 samples[sample].drop = drop;
             }
+        }
+
+        private double DropSumAt(double depthMm)
+        {
+            double sum = 0;
+            for (int i = 0; i < sampleCount; i++)
+                sum += Math.Min(samples[i].drop, depthMm * samples[i].weight);
+            return sum;
         }
 
         private int ScaledDrop(int sample, double scale) => (int)Math.Floor(samples[sample].drop * scale);
@@ -288,6 +332,8 @@ namespace Atlantis.Core
             {
                 regionId = RegionId,
                 gridVersion = GridVersion,
+                profileId = ProfileId,
+                densityKgPerM3 = DensityKgPerM3,
                 lastCommandId = LastCommandId,
                 remainder = Remainder,
                 sedimentGrams = stock?.Grams ?? 0,
@@ -305,6 +351,10 @@ namespace Atlantis.Core
                 Array.IndexOf(data.exposed, null) >= 0 || data.remainder < 0 || data.remainder >= GramDenominator ||
                 data.lastCommandId < 0 || data.lastCommandId == long.MaxValue || data.sedimentGrams < 0 ||
                 data.depositedGrams < 0)
+                return false;
+            int savedDensity = data.densityKgPerM3 == 0 && string.IsNullOrEmpty(data.profileId)
+                ? LegacyDensityKgPerM3 : data.densityKgPerM3;
+            if ((data.profileId ?? string.Empty) != ProfileId || savedDensity != DensityKgPerM3)
                 return false;
             if (data.regionId != RegionId || data.gridVersion != GridVersion)
                 return true; // kept as is and locked, never applied
@@ -356,6 +406,7 @@ namespace Atlantis.Core
         // JsonUtility writes an absent block as an empty object; both mean "nothing dug yet".
         public static bool IsEmpty(ExcavationSaveData data) =>
             data == null || (string.IsNullOrEmpty(data.regionId) && data.gridVersion == 0 && data.lastCommandId == 0 &&
+                string.IsNullOrEmpty(data.profileId) && data.densityKgPerM3 == 0 &&
                 data.remainder == 0 && data.sedimentGrams == 0 && data.depositedGrams == 0 &&
                 (data.chunks == null || data.chunks.Length == 0) && (data.exposed == null || data.exposed.Length == 0));
 

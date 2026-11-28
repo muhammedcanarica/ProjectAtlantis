@@ -11,6 +11,11 @@ namespace Atlantis.Core
         public string regionId;
         [DataMember(IsRequired = true)]
         public int gridVersion;
+        // Older schema 3 saves omit these fields and belong to the unprofiled 1600 kg/m³ rule set.
+        [DataMember]
+        public string profileId;
+        [DataMember]
+        public int densityKgPerM3;
         [DataMember(IsRequired = true)]
         public long lastCommandId;
         // Gram rounding remainder (numerator units), so repeated small digs neither lose nor create mass.
