@@ -8,6 +8,7 @@ namespace Atlantis.Player
     {
         private const float ExposureThreshold = 0.6f;
         private const float CastSkin = 0.015f;
+        private const float BlockedRetrySeconds = 0.5f;
 
         [SerializeField] private ExcavationSite site;
         [SerializeField, Min(0.1f)] private float liftClearance = 1.5f;
@@ -39,7 +40,11 @@ namespace Atlantis.Player
             Evaluate();
         }
 
-        private void OnDisable() => Unsubscribe();
+        private void OnDisable()
+        {
+            CancelInvoke(nameof(Evaluate));
+            Unsubscribe();
+        }
 
         private void Evaluate()
         {
@@ -64,7 +69,12 @@ namespace Atlantis.Player
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) ||
                 Physics.BoxCast(end, halfExtents, Vector3.down, Quaternion.identity, liftClearance,
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+            {
+                // Uncovered but blocked (diver, carried load): no further dig may come, so check again shortly.
+                CancelInvoke(nameof(Evaluate));
+                Invoke(nameof(Evaluate), BlockedRetrySeconds);
                 return;
+            }
 
             site.MarkExposed(id);
             Open();
@@ -75,7 +85,20 @@ namespace Atlantis.Player
         {
             IsExposed = true;
             salvage.enabled = true;
+            CancelInvoke(nameof(Evaluate));
             Unsubscribe();
+            // Next frame, after saved positions were applied: see LiftIfBuried.
+            if (site.State.Locked)
+                Invoke(nameof(LiftIfBuried), 0f);
+        }
+
+        // A save from another region layout keeps the exposure but not the hole, and a saved drop spot may point
+        // into the undug ground; the object is lifted onto the surface so it stays takeable.
+        private void LiftIfBuried()
+        {
+            if (site.TryGroundHeight(body.bounds.center, out float ground) && body.bounds.min.y < ground)
+                transform.position += Vector3.up * (ground - body.bounds.min.y);
+            salvage.ResetGroundRest();
         }
 
         private void Unsubscribe()

@@ -235,7 +235,8 @@ namespace Atlantis.Player
                 return;
             if (!State.Restore(data, Stock))
                 Debug.LogWarning("Excavation save belongs to another region layout; it is kept and digging is locked.", this);
-            else if (!ExcavationState.IsEmpty(data))
+            // Uncovered objects stay takeable even when the dug ground itself could not be applied.
+            if (!ExcavationState.IsEmpty(data))
                 exposed.UnionWith(data.exposed);
             RebuildAll();
         }

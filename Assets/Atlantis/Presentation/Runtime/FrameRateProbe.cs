@@ -22,8 +22,8 @@ namespace Atlantis.Presentation
         private float[] frameTimes;
         private int count;
         // Render counters; a player build that does not expose them reports n/a.
-        private ProfilerRecorder drawCalls, batches;
-        private double drawCallTotal, batchTotal;
+        private ProfilerRecorder drawCalls, batches, gcAllocated;
+        private double drawCallTotal, batchTotal, gcAllocatedTotal;
         private string[] arguments;
         private Camera view;
         private PlayerVitals monitoredPlayer;
@@ -166,6 +166,7 @@ namespace Atlantis.Presentation
 
             drawCalls = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count");
             batches = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Batches Count");
+            gcAllocated = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame");
             initialCameraPosition = view.transform.position;
             initialCameraRotation = view.transform.rotation;
             Vector3 euler = initialCameraRotation.eulerAngles;
@@ -295,6 +296,7 @@ namespace Atlantis.Presentation
                 }
                 drawCallTotal += drawCalls.Valid ? drawCalls.LastValue : 0;
                 batchTotal += batches.Valid ? batches.LastValue : 0;
+                gcAllocatedTotal += gcAllocated.Valid ? gcAllocated.LastValue : 0;
             }
 
             if (elapsed < WarmUpSeconds + duration && count < frameTimes.Length)
@@ -304,10 +306,11 @@ namespace Atlantis.Presentation
             string render = drawCalls.Valid && drawCallTotal > 0
                 ? $" drawCalls={drawCallTotal / count:0} batches={batchTotal / count:0}"
                 : " drawCalls=n/a";
+            string gc = gcAllocated.Valid ? $" gcBytesPerFrame={gcAllocatedTotal / count:0}" : " gcBytesPerFrame=n/a";
             string times = timingCount > 0
                 ? $" cpuMs={cpuTotal / timingCount:0.00} gpuMs={(gpuCount > 0 ? (gpuTotal / gpuCount).ToString("0.00") : "n/a")}"
                 : " cpuMs=n/a gpuMs=n/a";
-            Debug.Log($"[FrameRateProbe] {Screen.width}x{Screen.height} frames={count} avgFps={average:0.0} onePercentLowFps={low:0.0}{render}{times} slowFrames50ms={slowFrames} startupStallMs={startupStall * 1000f:0} gcCollections={GC.CollectionCount(0) - gcAtStart}");
+            Debug.Log($"[FrameRateProbe] {Screen.width}x{Screen.height} frames={count} avgFps={average:0.0} onePercentLowFps={low:0.0}{render}{times}{gc} slowFrames50ms={slowFrames} startupStallMs={startupStall * 1000f:0} gcCollections={GC.CollectionCount(0) - gcAtStart}");
             enabled = false;
             Application.Quit();
         }
@@ -325,6 +328,7 @@ namespace Atlantis.Presentation
         {
             drawCalls.Dispose();
             batches.Dispose();
+            gcAllocated.Dispose();
             if (monitoredPlayer == null)
                 return;
             monitoredPlayer.Respawned -= PlayerRelocated;

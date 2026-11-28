@@ -202,6 +202,56 @@ namespace Atlantis.Tests.EditMode
         }
 
         [Test]
+        public void EditedSavesThatWouldReleaseSedimentAgainAreRejected()
+        {
+            ExcavationState state = Make();
+            var stock = new SedimentStock(long.MaxValue);
+            state.Dig(1, new DigBrush(16f, 8f, 1.6f, 0.4f), stock); // across the chunk border at x = 16 m
+            int n = ExcavationGrid.ChunkCells + 1;
+            int shared = 16 * n; // local (0, 16) of chunk 1 = local (32, 16) of chunk 0
+            ExcavationSaveData Fresh() => state.Capture(stock, new string[0]);
+            Assert.That(state.IsValid(Fresh()), Is.True);
+
+            ExcavationSaveData conflicting = Fresh();
+            ExcavationChunkSaveData right = conflicting.chunks.Single(chunk => chunk.chunkX == 1);
+            Assert.That(right.dropMm[shared], Is.GreaterThan(0));
+            right.dropMm[shared] = 0;
+            Assert.That(state.IsValid(conflicting), Is.False, "two copies of a shared sample disagree");
+
+            ExcavationSaveData missing = Fresh();
+            missing.chunks = missing.chunks.Where(chunk => chunk.chunkX == 0).ToArray();
+            Assert.That(state.IsValid(missing), Is.False, "a lowered border sample lost its neighbour copy");
+
+            ExcavationSaveData moreSediment = Fresh();
+            moreSediment.sedimentGrams += 1;
+            Assert.That(state.IsValid(moreSediment), Is.False, "grams no longer match the dug volume");
+
+            ExcavationSaveData wrapped = state.Capture(new SedimentStock(long.MaxValue), new string[0]);
+            wrapped.chunks = new ExcavationChunkSaveData[0];
+            wrapped.sedimentGrams = 0;
+            wrapped.depositedGrams = 144115188075855872; // × 6e6 wraps to 0 in 64-bit
+            wrapped.remainder = 0;
+            Assert.That(state.IsValid(wrapped), Is.False, "overflowing gram counts must not pass the mass check");
+
+            ExcavationSaveData lastId = Fresh();
+            lastId.lastCommandId = long.MaxValue;
+            Assert.That(state.IsValid(lastId), Is.False, "the next command id would overflow");
+
+            ExcavationSaveData hugeDrop = Fresh();
+            hugeDrop.chunks[0].dropMm[5 * n + 5] = int.MaxValue;
+            Assert.That(state.IsValid(hugeDrop), Is.False, "a drop must not wrap past the floor");
+
+            ExcavationSaveData noExposed = Fresh();
+            noExposed.exposed = null;
+            Assert.That(state.IsValid(noExposed), Is.False);
+
+            var unnamed = new ExcavationSaveData { sedimentGrams = 5, chunks = new ExcavationChunkSaveData[0], exposed = new string[0] };
+            Assert.That(ExcavationState.IsEmpty(unnamed), Is.False, "a block with content is not empty without a region id");
+            Assert.That(state.IsValid(unnamed), Is.False);
+            Assert.That(ExcavationState.IsEmpty(new ExcavationSaveData()), Is.True);
+        }
+
+        [Test]
         public void InvalidSavesAreRejected()
         {
             ExcavationState state = Make(floorMm: -500);

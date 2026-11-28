@@ -20,7 +20,6 @@ namespace Atlantis.Player
         private bool pressed;
         private bool holdStarted;
         private float nextShovel, nextVacuum;
-        private long fullStock = -1;
         private ExcavationProbe probe;
 
         public ExcavationSite Site => site;
@@ -127,7 +126,6 @@ namespace Atlantis.Player
             }
             else if (outcome.Result == DigResult.Full)
             {
-                fullStock = site.Stock.Grams;
                 Target = ExcavationTarget.Full;
                 SetSuction(false);
             }
@@ -155,7 +153,7 @@ namespace Atlantis.Player
         {
             if (site.State.Locked)
                 return ExcavationTarget.Locked;
-            if (site.Stock.Free <= 0 || site.Stock.Grams == fullStock)
+            if (site.Stock.Free <= 0)
                 return ExcavationTarget.Full;
 
             // Check the same samples as the brush, including the grid's millimetre resolution.

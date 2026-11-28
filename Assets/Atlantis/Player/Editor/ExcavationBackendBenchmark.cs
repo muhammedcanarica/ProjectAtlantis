@@ -14,7 +14,9 @@ namespace Atlantis.Player.Editor
 {
     // D01 backend decision: the same 200 dig commands drive the chunk-mesh surface (ExcavationSite) and an
     // equivalent pair of 33×33 Unity Terrains. Both read heights from one ExcavationGrid, so only the surface
-    // update (mesh + MeshCollider cook vs SetHeightsDelayLOD + SyncHeightmap) is compared. Editor timing.
+    // update (mesh + MeshCollider cook vs SetHeightsDelayLOD + SyncHeightmap) is compared. Editor timing only:
+    // managed allocation is not measured here (GC.GetAllocatedBytesForCurrentThread is always 0 on Unity's Mono
+    // and heap-size counters miss small allocations); GC is judged from collections in the player build.
     public static class ExcavationBackendBenchmark
     {
         public const int Commands = 200;
@@ -46,10 +48,9 @@ namespace Atlantis.Player.Editor
         private readonly struct Result
         {
             public readonly double Mean, P95, Max, Total;
-            public readonly long Bytes;
             public readonly int Updates;
 
-            public Result(List<double> samples, long bytes)
+            public Result(List<double> samples)
             {
                 samples.Sort();
                 Updates = samples.Count;
@@ -57,11 +58,10 @@ namespace Atlantis.Player.Editor
                 Mean = Updates > 0 ? Total / Updates : 0;
                 P95 = Updates > 0 ? samples[Math.Min(Updates - 1, (int)(Updates * 0.95))] : 0;
                 Max = Updates > 0 ? samples[Updates - 1] : 0;
-                Bytes = bytes;
             }
 
             public override string ToString() =>
-                $"updates={Updates} mean={Mean:0.000} ms p95={P95:0.000} ms max={Max:0.000} ms total={Total:0.0} ms gc={Bytes / 1024.0:0.0} KB ({Bytes / Math.Max(1, Updates)} B/update)";
+                $"updates={Updates} mean={Mean:0.000} ms p95={P95:0.000} ms max={Max:0.000} ms total={Total:0.0} ms";
         }
 
         // Shovel and vacuum strokes mixed, a third of them across the chunk border at x = 16 m.
@@ -96,20 +96,17 @@ namespace Atlantis.Player.Editor
             ExcavationSite site = MakeSite();
             var samples = new List<double>();
             var watch = new Stopwatch();
-            long bytes = 0;
             foreach (var b in brushes)
             {
                 site.Dig(new Vector3(b.x, 0f, b.z), b.radius, b.depth);
-                long before = GC.GetAllocatedBytesForCurrentThread();
                 watch.Restart();
                 site.RebuildAll();
                 watch.Stop();
-                bytes += GC.GetAllocatedBytesForCurrentThread() - before;
                 samples.Add(watch.Elapsed.TotalMilliseconds);
             }
             error = MaxError(site.State.Grid, site.transform.position);
             UnityEngine.Object.DestroyImmediate(site.gameObject);
-            return new Result(samples, bytes);
+            return new Result(samples);
         }
 
         private static Result MeasureTerrain((float x, float z, float radius, float depth)[] brushes, out float error)
@@ -133,11 +130,9 @@ namespace Atlantis.Player.Editor
 
             var samples = new List<double>();
             var watch = new Stopwatch();
-            long bytes = 0;
             foreach (var b in brushes)
             {
                 site.State.Dig(site.State.NextCommandId, new DigBrush(b.x, b.z, b.radius, b.depth), site.Stock);
-                long before = GC.GetAllocatedBytesForCurrentThread();
                 watch.Restart();
                 while (grid.TryTakeDirty(out int chunk, out _))
                 {
@@ -148,11 +143,10 @@ namespace Atlantis.Player.Editor
                     terrains[chunk].terrainData.SyncHeightmap();
                 }
                 watch.Stop();
-                bytes += GC.GetAllocatedBytesForCurrentThread() - before;
                 samples.Add(watch.Elapsed.TotalMilliseconds);
             }
             error = MaxError(grid, Vector3.zero);
-            return new Result(samples, bytes);
+            return new Result(samples);
         }
 
         // Largest difference between the physics surface (downward raycast) and the authority grid.

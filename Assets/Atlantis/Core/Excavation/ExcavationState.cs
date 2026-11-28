@@ -236,13 +236,17 @@ namespace Atlantis.Core
         {
             if (IsEmpty(data))
                 return true;
-            if (data.chunks == null || data.remainder < 0 || data.remainder >= GramDenominator ||
-                data.lastCommandId < 0 || data.sedimentGrams < 0 || data.depositedGrams < 0)
+            if (string.IsNullOrEmpty(data.regionId) || data.chunks == null || data.exposed == null ||
+                Array.IndexOf(data.exposed, null) >= 0 || data.remainder < 0 || data.remainder >= GramDenominator ||
+                data.lastCommandId < 0 || data.lastCommandId == long.MaxValue || data.sedimentGrams < 0 ||
+                data.depositedGrams < 0)
                 return false;
             if (data.regionId != RegionId || data.gridVersion != GridVersion)
                 return true; // kept as is and locked, never applied
             int n = ExcavationGrid.ChunkCells + 1;
             var seen = new HashSet<int>();
+            var drops = new int[Grid.SamplesX * Grid.SamplesZ];
+            var written = new bool[drops.Length];
             foreach (ExcavationChunkSaveData chunk in data.chunks)
             {
                 if (chunk?.dropMm == null || chunk.dropMm.Length != n * n || chunk.chunkX < 0 || chunk.chunkZ < 0 ||
@@ -253,16 +257,44 @@ namespace Atlantis.Core
                 for (int x = 0; x < n; x++)
                 {
                     int gx = chunk.chunkX * ExcavationGrid.ChunkCells + x, gz = chunk.chunkZ * ExcavationGrid.ChunkCells + z;
-                    int drop = chunk.dropMm[z * n + x];
-                    if (drop < 0 || Grid.BaseMm(gx, gz) - drop < Grid.FloorMm(gx, gz))
+                    int index = Grid.Index(gx, gz), drop = chunk.dropMm[z * n + x];
+                    // Chunks share border samples: two copies of one sample must agree.
+                    // Compared in 64-bit so a huge drop cannot wrap past the floor check.
+                    if (drop < 0 || drop > (long)Grid.BaseMm(gx, gz) - Grid.FloorMm(gx, gz) ||
+                        (written[index] && drops[index] != drop))
                         return false;
+                    drops[index] = drop;
+                    written[index] = true;
                 }
             }
-            return true;
+            // Capture writes every chunk that holds a lowered sample, so a missing copy means an edited save.
+            for (int index = 0; index < drops.Length; index++)
+                if (drops[index] != 0)
+                    foreach (int chunk in Grid.ChunksOf(index % Grid.SamplesX, index / Grid.SamplesX))
+                        if (!seen.Contains(chunk))
+                            return false;
+            // Every gram ever dug is still carried or was deposited.
+            // shortcut: exact while sediment only leaves by deposit; D02 selling/sifting must add its own counter here.
+            // Compared as quotient and remainder so huge edited gram counts cannot wrap around.
+            long dug;
+            try
+            {
+                dug = checked(Grid.CornerDropSum(0, 0, Grid.CellsX, Grid.CellsZ, i => drops[i]) * GramFactor);
+            }
+            catch (OverflowException)
+            {
+                return false;
+            }
+            long grams = dug / GramDenominator;
+            return data.remainder == dug % GramDenominator && data.sedimentGrams <= grams &&
+                data.depositedGrams == grams - data.sedimentGrams;
         }
 
         // JsonUtility writes an absent block as an empty object; both mean "nothing dug yet".
-        public static bool IsEmpty(ExcavationSaveData data) => data == null || string.IsNullOrEmpty(data.regionId);
+        public static bool IsEmpty(ExcavationSaveData data) =>
+            data == null || (string.IsNullOrEmpty(data.regionId) && data.gridVersion == 0 && data.lastCommandId == 0 &&
+                data.remainder == 0 && data.sedimentGrams == 0 && data.depositedGrams == 0 &&
+                (data.chunks == null || data.chunks.Length == 0) && (data.exposed == null || data.exposed.Length == 0));
 
         // Returns false when the save belongs to another region layout; it is then kept and digging is locked.
         public bool Restore(ExcavationSaveData data, SedimentStock stock)

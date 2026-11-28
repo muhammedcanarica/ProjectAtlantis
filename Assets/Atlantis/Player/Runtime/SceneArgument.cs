@@ -12,7 +12,10 @@ namespace Atlantis.Player
         public static string Parse(string[] args)
         {
             int index = Array.IndexOf(args, Argument);
-            return index >= 0 && index + 1 < args.Length && !string.IsNullOrWhiteSpace(args[index + 1]) ? args[index + 1] : null;
+            if (index < 0)
+                return null;
+            // Present but without a name is an error (empty string), not "no request".
+            return index + 1 < args.Length && !string.IsNullOrWhiteSpace(args[index + 1]) ? args[index + 1] : string.Empty;
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -21,9 +24,13 @@ namespace Atlantis.Player
             string scene = Parse(Environment.GetCommandLineArgs());
             if (scene == null || SceneManager.GetActiveScene().name == scene)
                 return;
-            if (!Application.CanStreamedLevelBeLoaded(scene))
+            if (scene.Length == 0 || !Application.CanStreamedLevelBeLoaded(scene))
             {
-                Debug.LogError($"{Argument}: '{scene}' is not in the build.");
+                // Never fall back to the first scene: it would load and later write its own save.
+                Debug.LogError($"{Argument}: '{scene}' is not in the build. Quitting.");
+                foreach (GameObject root in SceneManager.GetActiveScene().GetRootGameObjects())
+                    root.SetActive(false);
+                Application.Quit(1);
                 return;
             }
             // The first scene is switched off before any Start runs, so it neither loads nor writes its save.

@@ -104,7 +104,16 @@ namespace Atlantis.Core
                     continue;
                 heightMm[index] = clamped;
                 int x = index % SamplesX, z = index / SamplesX;
+                // Normals use the four neighbours, so chunks holding those samples change shading too.
                 foreach (int chunk in ChunksOf(x, z))
+                    touched.Add(chunk);
+                foreach (int chunk in ChunksOf(Math.Max(0, x - 1), z))
+                    touched.Add(chunk);
+                foreach (int chunk in ChunksOf(Math.Min(CellsX, x + 1), z))
+                    touched.Add(chunk);
+                foreach (int chunk in ChunksOf(x, Math.Max(0, z - 1)))
+                    touched.Add(chunk);
+                foreach (int chunk in ChunksOf(x, Math.Min(CellsZ, z + 1)))
                     touched.Add(chunk);
             }
             foreach (int chunk in touched)
@@ -144,7 +153,7 @@ namespace Atlantis.Core
         }
 
         // A border sample belongs to every chunk that contains it.
-        private IEnumerable<int> ChunksOf(int x, int z)
+        internal IEnumerable<int> ChunksOf(int x, int z)
         {
             int cx = Math.Min(x / ChunkCells, ChunksX - 1), cz = Math.Min(z / ChunkCells, ChunksZ - 1);
             bool left = x % ChunkCells == 0 && x > 0 && x < CellsX;

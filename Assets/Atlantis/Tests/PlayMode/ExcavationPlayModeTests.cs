@@ -278,9 +278,10 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(site.IsPublished(bounds), Is.True);
             Assert.That(chest.enabled, Is.False, "A solid above the chest still blocks its lift path.");
 
+            // No further dig: the chest must open on its own once the blocker is gone.
             roof.SetActive(false);
             Physics.SyncTransforms();
-            site.RebuildAll();
+            yield return new WaitForSeconds(0.7f);
             Assert.That(chest.enabled, Is.True);
             Assert.That(site.IsExposed(chest.SalvageId), Is.True);
 
