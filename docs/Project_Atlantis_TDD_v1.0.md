@@ -142,3 +142,49 @@ Her görevde ilgili testler + tam regresyon, mümkünse ekran görüntüsü/vide
 Claude Desktop teknik lider ve geliştirici, Codex Desktop Developer/Reviewer; mevcut Business oturumu kullanılabilir ancak yeni oturum doğrulanır. Köprü tek Codex yazıcı sınırına uy; aynı dosya/sahneye eşzamanlı yazma yok. Üç tur inceleme sınırı, KISS, küçük kararlar bağımsız; gerekmedikçe worktree/tam kopya/cache üretme. Second Brain notlarını oku ve doğrulanmış sonuçları yaz. `/goal` görevleri 4.000 karakter altı. GitHub push/merge öncesi kapsam, kullanıcı kabulü ve çalışma ağacı kontrol edilir.
 
 Açık teknik kararlar: zemin backend'i/çözünürlük, chunk streaming, tortu dağılımı, kesin save migration, vinç fizik modeli, gemi geçişi, otomasyon tick ve limitleri, ağ paket sürümleri, donanım/FPS hedefleri. Bunlar uygulanmış karar değil, prototip ölçüm kapılarıdır. Bu doküman kaynak kodu veya repo dosyalarını değiştirmez.
+
+## 12 | D01 sonuçları: gerçek zamanlı fiziksel kazı (28.11.2026)
+Uygulandı; kullanıcı manuel kabulü bekliyor. Eğlence, kullanıcı testi olmadan doğrulanmış sayılmaz.
+
+| Konu | Karar / sonuç |
+|---|---|
+| Zemin backend'i | **Chunk tabanlı özel mesh heightfield** (16 m chunk, 0,5 m örnek, 33×33). Aynı 200 kazı girdisiyle Editor ölçümü (birkaç tekrar): mesh güncelleme ort. 0,62–0,68 ms, p95 ~0,9–1,1 ms, en kötü 1,0–2,7 ms; 33² Unity Terrain ort. 0,08–0,11 ms. Yükseklik hatası (fizik ışını ↔ ızgara) mesh 0,0 mm, Terrain 0,1 mm. Mesh maliyetinin ~0,54 ms'si MeshCollider pişirme; pişirme seçenekleri farkı değiştirmedi. Terrain güncellemesi ~6–7 kat ucuz, yine de mesh seçildi: görsel ve collider aynı mesh'ten aynı revizyonda üretilir (Terrain'in çizim LOD'u collider'dan sapabilir); Low Poly malzeme ve normal kontrolü; tek üçgen bölmesi hacim, zemin sorgusu ve mesh'te ortak; Coral Gardens'a SetHoles ile yama. Maliyet bütçenin çok altında: build'de collider yenileme ort. 0,51–0,66 ms, en kötü 1,44 ms. Terrain, pişirme darboğaz olursa ölçülmüş yedektir. Voxel kullanılmadı. Editor'da yönetilen tahsis ölçülemedi (`GC.GetAllocatedBytesForCurrentThread` Unity Mono'da hep 0); GC build'de ölçüldü (aşağıda). |
+| Kurallar (Unity'den bağımsız) | `Core/Excavation`: `ExcavationGrid` örnekleri bölge genelinde bir kez saklar (chunk sınırında dikiş/çift sayım yok, dış halka tabana sabit). `ExcavationState.Dig` yalnız aşağı kazar, yarıçap/derinlik fırçası ve örnek başına taban uygular. Hacim = Σ üçgen XZ alanı × köşe düşüşü ortalaması. Gram tamsayıdır, yuvarlama kalanı taşınır ve kaydedilir. Kapasite dolunca kazı ikili aramayla küçültülür (kütle yok olmaz, oluşmaz). Tekrar komut `lastCommandId` ile reddedilir. Farklı ızgara sürümündeki kayıt saklanır, uygulanmaz ve kazı kilitlenir. |
+| Unity tarafı | `ExcavationSite`: chunk başına Mesh + MeshCollider, aynı kare ve aynı revizyonda. Kirli chunk kuyruğu kare başına 2 chunk bütçeli. Normaller paylaşılan ızgaradan (dikişsiz gölge; komşu chunk da kirlenir). `IsPublished`, collider'ın son kazıyı gösterip göstermediğini söyler. Kazılan bölgedeki yükler `SalvageObject.ResetGroundRest` ile yeniden oturur. `WorldBoundary` bölgede kazılmış yüzeyi zemin sayar. |
+| Aletler | Kürek: basış başına tek darbe (r 0,55 m, 0,12 m, 0,35 s). Vakum: tutuldukça tick (r 1,1 m, 0,025 m, 0,08 s); bırakınca, menüde ve ölümde durur. Değerler `Content/Data/Excavation/Tool_*.asset`; fiyat alanı prototip (0). Girdi mevcut UseTool (sol fare / RT); alet değiştirme istasyonu E/A. Kum partikülü, kürek sesi/animasyonu, vakum döngü sesi ve titreşimi. Kapasite 60 kg (prototip, `ExcavationSite`). |
+| Gömülü nesne | `BuriedExcavationObject`: üst ayak izinin %60'ı açık, collider yayımlanmış ve yukarı yol boşsa `SalvageObject` etkinleşir. Yol geçici olarak kapalıysa 0,5 s'de bir yeniden denenir. Durum kaydedilir; kilitli (farklı ızgara) yüklemede nesne zemin üstüne kaldırılır. Sonra mevcut taşıma ve teslim aynen çalışır. |
+| Test sahnesi | `Test_Excavation` (kurucu: `Atlantis → Build Test_Excavation Scene`): 32×16 m bölge. Sığ serbest alan (taban −0,6 m) ve derin özel alan (−2,5 m'ye kadar). Gömülü sandık, ikmal/güvenli dönüş, tortu boşaltma, alet istasyonu, işaret kazıkları ve tabela. `worldId = world.test_excavation`. Build'de `-atlantisScene Test_Excavation` ile açılır; geçersiz veya boş ad kayıt başlamadan çıkış yapar. |
+| Kayıt | Şema 3, yalnız ekleme. `excavation` bloğu: değişen chunk'ların mm düşüşleri, tortu ve boşaltılan gram, kalan, son komut, açılmış nesneler. Doğrulama: ortak örnek kopyaları eşit, düşük örnek her içeren chunk'ta var, kütle değişmezi (eldeki + boşaltılan gram ile kalan, kazılmış hacme eşit; taşmaya dayanıklı). Eski alanlar 2→3'te aynen taşınır. İlk yeni yazımdan önce eski dosya `world.v2.json` olarak bir kez saklanır (yalnız yedek okunabiliyorsa yedekten). Kazı bölgesi olmayan sahne yüklediği bloğu geri yazar. Test_Traversal artık `world.test_traversal`; eski ortak kayıt senaryosu testle korunur. |
+| Kapanış çökmesi | Release build'de D3D12 + Graphics Jobs (SplitJobs) + partikül yayımı, çıkışta `D3D12Core.dll` 0xc0000005 verdi: kazılı koşuların çoğunda çöktü; kazısız 0/7, D3D11'de 0/4, `-force-gfx-direct` ile 0/6. Windows için **Graphics Jobs kapatıldı** → 0/8 ve sonraki tüm koşular temiz. Oyun kodu kaynaklı olmadığı ölçümle ayrıldı. |
+
+D01 doğrulama:
+- EditMode 243/243 (15 yeni), PlayMode 158/158 (8 yeni: 7 kazı + 1 v2 kayıt). Şema 3 ve kayıt kimliği ayrımı için eski kayıt testlerinin beklentileri uyarlandı.
+- `Builds/ATL-D01` build PASS.
+- İzole smoke PASS: Test_Excavation iki açılış (ikinci açılış kazıyı ve gramları yükledi, 5,7 KB), Coral Gardens açılışı, hatalı/boş `-atlantisScene` exit 1. 0 hata; gerçek kayıt hash'leri değişmedi.
+- Multiplayer NOT_RUN.
+
+D01 performansı (1920×1080, Test_Excavation, aynı poz, 20 sn, vsync kapalı, RTX 3060 Laptop; minimum donanım değil; CPU/GPU ayrı Frame Timing build'inde, teslim build'inde bu ayar kapalı):
+
+| Durum | Ort. FPS | %1 low | CPU ms | GPU ms | Draw call | Kazı / yenileme |
+|---|---|---|---|---|---|---|
+| Boşta | 764–814 | 439–496 | 1,23–1,28 | 0,84–0,86 | 83 | — |
+| Tek chunk kürek | 743–803 | 419–475 | 1,25–1,32 | 0,85–0,87 | 84 | 35 darbe, yenileme ort. 0,53–0,59 ms, en kötü 0,86 ms |
+| Sınırı geçen sürekli vakum | 725–792 | 414–459 | 1,26–1,36 | 0,85–0,89 | 84 | 248 tick, yenileme ort. 0,51–0,60 ms, en kötü 1,02 ms |
+
+- 50 ms'yi aşan kare yok. 60 FPS hedefi bu cihazda büyük payla karşılanıyor.
+- GC (Development build, "GC Allocated In Frame"): boşta ~10,3 KB/kare (mevcut HUD vb., kazıdan önce de var), tek chunk kürek ~10,3, sürekli vakum ~10,5 KB/kare. Kazı komutu tahsis yapıyor (liste/sözlük), etkisi küçük. Build'de GC toplama sayısı boşta ve kazıda aynı (~155–169 / 20 sn).
+- Kayıt: 2 kazılmış chunk ile `world.json` 5,7 KB; yükleme (okuma + doğrulama + geri yükleme + mesh) 153–189 ms; kayıtsız açılış 1,3–2,0 ms.
+
+V02 açılış takılması (kanıt):
+- `-atlantisStartupProfile` ile her koşuda motor başlatması, ilk sahne yüklenmeden önce ~2,1 s sürüyor.
+- İlk kare ~2,9 s (başlatma ve sahne yüklemesini içerir), ikinci kare ~0,7–0,8 s, sonrası ≤6 ms. Desen Coral Gardens ve basit sahnede, D3D12 ve D3D11'de aynı.
+- Probun `startupStallMs` değeri (3,6–4,5 s) büyük ölçüde uygulama açılışıdır, oyun içi takılma değildir.
+- Shader derlemesi olduğu kanıtlanmadı. İkinci karenin içeriği marker düzeyinde ayrılamadı (Development build'de ProfilerRecorder marker değeri döndürmedi).
+
+Bağımsız inceleme (Codex `reviewer-f982c3`, Business; 3 tur, salt okunur):
+- Tur 1: kritik 0, önemli 5 (çelişkili chunk kopyasıyla tortu tekrarı, geçersiz blok, kilitli yüklemede sandık, geçici engel, hatalı sahne argümanı), küçük 3.
+- Tur 2: kritik 0, önemli 3 (64-bit taşma, kilitli yüklemede kayıtlı konum, değeri boş argüman).
+- Tur 3: kritik 0, önemli 2 (kayıttaki 32-bit düşüşün taban kontrolünü aşması, `lastCommandId = long.MaxValue`).
+- Tüm bulgular düzeltildi ve EditMode testleriyle kapsandı; tur 3'ün iki düzeltmesi üç tur sınırı nedeniyle reviewer'a geri gönderilmedi, Claude tarafından testle doğrulandı.
+
+Açık: kullanıcı eğlence testi ve manuel kabul; kazı hissinin dengesi (yarıçap/derinlik/kapasite); Coral Gardens entegrasyonu (D03); tortunun eleme ve satışı (D02; kütle doğrulaması o zaman satılan gram sayacıyla genişletilmeli); `Dig` tahsislerinin azaltılması (ölçülen etki küçük).
