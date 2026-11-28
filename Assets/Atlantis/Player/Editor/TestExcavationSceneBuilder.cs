@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using Atlantis.Core;
 using Atlantis.Persistence;
 using Atlantis.Presentation;
@@ -22,8 +21,9 @@ namespace Atlantis.Player.Editor
         private const string ToolPath = DataPath + "/Excavation";
         private const string Materials = "Assets/Atlantis/Content/Models/Materials/";
 
-        private const int ChunksX = 2, ChunksZ = 1, SpacingMm = 500;
+        private const int ChunksX = 8, ChunksZ = 4, SpacingMm = 125;
         private const float ChunkSize = ExcavationGrid.ChunkCells * SpacingMm / 1000f;
+        private const float DeepZoneStart = ChunksX * ChunkSize / 2f;
         private const float FloorY = -7f;
         private static readonly Vector3 SiteOrigin = new(-16f, FloorY, -4f);
 
@@ -48,11 +48,10 @@ namespace Atlantis.Player.Editor
                 return;
 
             GameObject playerPrefab = RequireAsset<GameObject>(PlayerPath);
-            SalvageDefinition chestDefinition = RequireAsset<SalvageDefinition>(DataPath + "/Salvage/Salvage_SmallChest.asset");
-            ModelKit.Prefab("Loot_SmallChest");
             ModelKit.Prefab("Gear_Shovel");
             ModelKit.Prefab("Gear_SandPump");
             Material sand = RequireAsset<Material>(Materials + "Visual_Sand.mat");
+            Material darkWood = RequireAsset<Material>(Materials + "Visual_WoodWreck.mat");
             Material gold = RequireAsset<Material>(Materials + "Visual_Gold.mat");
             Material bronze = RequireAsset<Material>(Materials + "Visual_Bronze.mat");
             Material blue = RequireAsset<Material>(Materials + "Visual_Gem.mat");
@@ -65,15 +64,21 @@ namespace Atlantis.Player.Editor
                 AssetDatabase.CreateFolder(DataPath, "Excavation");
 
             ExcavationToolDefinition shovel = GetOrCreateTool("Tool_Shovel", "tool.excavation.shovel", "Kürek",
-                ExcavationToolMode.Press, ExcavationToolViewModel.Shovel, 0.55f, 0.12f, 0.35f);
+                ExcavationToolMode.Press, ExcavationToolViewModel.Shovel, 0.28f, 0.045f, 1500, 0.55f);
             ExcavationToolDefinition vacuum = GetOrCreateTool("Tool_Vacuum", "tool.excavation.vacuum", "Vakum",
-                ExcavationToolMode.Hold, ExcavationToolViewModel.Pump, 1.1f, 0.025f, 0.08f);
+                ExcavationToolMode.Hold, ExcavationToolViewModel.Pump, 0.55f, 0.006f, 4500, 0.05f);
 
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            ExcavationSite site = BuildSeabed(sand, GetOrCreateExcavationSand(sand));
+            ExcavationSite site = BuildSeabed(GetOrCreateExcavationSand(sand));
             BuildExcavationMarkers(stakes, deepStakes, labelMaterial);
             new GameObject("Salvage World").AddComponent<SalvageWorld>();
-            BuriedExcavationObject chest = BuildChest(site, chestDefinition);
+            BuriedExcavationObject[] buried =
+            {
+                BuildBuriedItem(site, "Buried Small Chest", "SmallChest", ChestId, 19f, 8f, 0.065f, darkWood),
+                BuildBuriedItem(site, "Buried Gold Coin", "GoldCoin", "salvage.excavation.coin", 12f, 5f, 0.06f),
+                BuildBuriedItem(site, "Buried Ancient Ceramic", "AncientCeramic", "salvage.excavation.ceramic", 22f, 9f, 0.13f),
+                BuildBuriedItem(site, "Buried Ancient Ring", "AncientRing", "salvage.excavation.ring", 25f, 10f, 0.25f)
+            };
 
             RefillZone refill = TestTraversalSceneBuilder.BuildRefillStation("Oxygen and Checkpoint",
                 new Vector3(0f, -5.75f, -7.5f), blue, isCamp: true);
@@ -81,7 +86,7 @@ namespace Atlantis.Player.Editor
 
             GameObject player = TestTraversalSceneBuilder.SpawnPlayer(playerPrefab, scene, refill.RespawnPoint,
                 refill.RespawnPoint.position);
-            ConfigurePlayer(player, site, chest, shovel, vacuum, particles);
+            ConfigurePlayer(player, site, buried, shovel, vacuum, particles);
 
             using (var manager = new SerializedObject(new GameObject("Save Manager").AddComponent<SaveManager>()))
             {
@@ -93,18 +98,14 @@ namespace Atlantis.Player.Editor
             if (!EditorSceneManager.SaveScene(scene, ScenePath))
                 throw new InvalidOperationException($"Could not save {ScenePath}.");
 
-            var scenes = new List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);
-            scenes.RemoveAll(entry => entry.path == ScenePath);
-            scenes.Add(new EditorBuildSettingsScene(ScenePath, true));
-            EditorBuildSettings.scenes = scenes.ToArray();
-            Debug.Log($"Built {ScenePath} and appended it to Build Settings.");
+            Debug.Log($"Built {ScenePath}.");
         }
 
         private static T RequireAsset<T>(string path) where T : UnityEngine.Object =>
             AssetDatabase.LoadAssetAtPath<T>(path) ?? throw new InvalidOperationException($"Missing asset at {path}.");
 
         private static ExcavationToolDefinition GetOrCreateTool(string name, string id, string displayName,
-            ExcavationToolMode mode, ExcavationToolViewModel viewModel, float radius, float depth, float interval)
+            ExcavationToolMode mode, ExcavationToolViewModel viewModel, float radius, float maxDepth, int targetGrams, float interval)
         {
             string path = $"{ToolPath}/{name}.asset";
             ExcavationToolDefinition tool = AssetDatabase.LoadAssetAtPath<ExcavationToolDefinition>(path);
@@ -117,7 +118,8 @@ namespace Atlantis.Player.Editor
             tool.mode = mode;
             tool.viewModel = viewModel;
             tool.radius = radius;
-            tool.depth = depth;
+            tool.maxDepth = maxDepth;
+            tool.targetGrams = targetGrams;
             tool.intervalSeconds = interval;
             tool.reach = 3f;
             AssetDatabase.CreateAsset(tool, path);
@@ -131,12 +133,12 @@ namespace Atlantis.Player.Editor
             if (sand != null)
                 return sand;
 
-            sand = new Material(bankSand) { color = new Color(0.76f, 0.65f, 0.47f) };
+            sand = new Material(bankSand) { color = new Color(0.8f, 0.66f, 0.44f) };
             AssetDatabase.CreateAsset(sand, path);
             return sand;
         }
 
-        private static ExcavationSite BuildSeabed(Material bankSand, Material excavationSand)
+        private static ExcavationSite BuildSeabed(Material sand)
         {
             // Four banks meet the patch edge and leave its whole underside clear.
             var banks = new GameObject("Sand Banks").transform;
@@ -148,7 +150,7 @@ namespace Atlantis.Player.Editor
             void Bank(float minX, float maxX, float minZ, float maxZ)
             {
                 CreateBox(banks, "Sand", new Vector3((minX + maxX) * 0.5f, FloorY - 0.5f, (minZ + maxZ) * 0.5f),
-                    new Vector3(maxX - minX, 1f, maxZ - minZ), bankSand);
+                    new Vector3(maxX - minX, 1f, maxZ - minZ), sand);
             }
 
             int cellsX = ChunksX * ExcavationGrid.ChunkCells, cellsZ = ChunksZ * ExcavationGrid.ChunkCells;
@@ -158,17 +160,17 @@ namespace Atlantis.Player.Editor
             for (int x = 1; x < cellsX; x++)
             {
                 int depth = 600;
-                if (x > ExcavationGrid.ChunkCells)
+                if (x > cellsX / 2)
                 {
-                    int edge = Mathf.Min(x - ExcavationGrid.ChunkCells, cellsX - x, z, cellsZ - z);
-                    depth = Mathf.RoundToInt(Mathf.Lerp(600f, 2500f, Mathf.Clamp01(edge / 6f)));
+                    int edge = Mathf.Min(x - cellsX / 2, cellsX - x, z, cellsZ - z);
+                    depth = Mathf.RoundToInt(Mathf.Lerp(600f, 2500f, Mathf.Clamp01(edge * SpacingMm / 3000f)));
                 }
                 floor[z * (cellsX + 1) + x] = -depth;
             }
 
             var site = new GameObject("Excavation Site").AddComponent<ExcavationSite>();
             site.transform.position = SiteOrigin;
-            site.Configure(RegionId, 1, ChunksX, ChunksZ, SpacingMm, 1600, 60_000, excavationSand, surface, floor);
+            site.Configure(RegionId, 2, ChunksX, ChunksZ, SpacingMm, 1600, 60_000, sand, surface, floor, depthShading: true);
             return site;
         }
 
@@ -180,18 +182,18 @@ namespace Atlantis.Player.Editor
             float width = ChunksX * ChunkSize, length = ChunksZ * ChunkSize;
             for (float x = 0f; x <= width; x += spacing)
             {
-                Stake(x, 0f, x >= ChunkSize);
-                Stake(x, length, x >= ChunkSize);
+                Stake(x, 0f, x >= DeepZoneStart);
+                Stake(x, length, x >= DeepZoneStart);
             }
             for (float z = spacing; z < length; z += spacing)
             {
                 Stake(0f, z, deep: false);
-                Stake(ChunkSize, z, deep: true);
+                Stake(DeepZoneStart, z, deep: true);
                 Stake(width, z, deep: true);
             }
 
             const string sign = "Derin kazı alanı";
-            float signX = ChunkSize + 2f;
+            float signX = DeepZoneStart + 2f;
             Stake(signX, -0.3f, deep: true);
             var label = new GameObject(sign);
             label.transform.SetParent(markers, false);
@@ -215,17 +217,27 @@ namespace Atlantis.Player.Editor
             }
         }
 
-        private static BuriedExcavationObject BuildChest(ExcavationSite site, SalvageDefinition definition)
+        private static BuriedExcavationObject BuildBuriedItem(ExcavationSite site, string name, string assetName,
+            string id, float x, float z, float depth, Material chestWood = null)
         {
-            var root = new GameObject("Buried Small Chest");
-            GameObject model = ModelKit.Place("Loot_SmallChest", root.transform, Vector3.zero, Vector3.zero);
+            SalvageDefinition definition = RequireAsset<SalvageDefinition>($"{DataPath}/Salvage/Salvage_{assetName}.asset");
+            var root = new GameObject(name);
+            GameObject model = ModelKit.Place($"Loot_{assetName}", root.transform, Vector3.zero, Vector3.zero);
+            if (chestWood != null)
+            {
+                Renderer renderer = model.GetComponent<Renderer>();
+                Material[] materials = renderer.sharedMaterials;
+                materials[1] = chestWood;
+                renderer.sharedMaterials = materials;
+                PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+            }
             Bounds bounds = model.GetComponent<MeshFilter>().sharedMesh.bounds;
-            root.transform.position = SiteOrigin + new Vector3(19f, -0.6f - bounds.max.y, 8f);
+            root.transform.position = SiteOrigin + new Vector3(x, -depth - bounds.max.y, z);
             BoxCollider body = root.AddComponent<BoxCollider>();
             body.center = bounds.center;
             body.size = bounds.size;
             SalvageObject salvage = root.AddComponent<SalvageObject>();
-            salvage.Configure(definition, ChestId, 0f);
+            salvage.Configure(definition, id, 0f);
             salvage.enabled = false;
             BuriedExcavationObject buried = root.AddComponent<BuriedExcavationObject>();
             buried.Configure(site);
@@ -252,7 +264,7 @@ namespace Atlantis.Player.Editor
             pad.GetComponent<BoxCollider>().enabled = false;
         }
 
-        private static void ConfigurePlayer(GameObject player, ExcavationSite site, BuriedExcavationObject chest,
+        private static void ConfigurePlayer(GameObject player, ExcavationSite site, BuriedExcavationObject[] buried,
             ExcavationToolDefinition shovel, ExcavationToolDefinition vacuum, Material particles)
         {
             if (!player.TryGetComponent(out SalvageCarrier _))
@@ -270,6 +282,9 @@ namespace Atlantis.Player.Editor
             ExcavationTool tool = player.AddComponent<ExcavationTool>();
             tool.Configure(site, camera, shovel, vacuum);
             player.AddComponent<ExcavationHud>();
+            InventoryHud inventoryHud = player.GetComponent<InventoryHud>();
+            inventoryHud.HideGoal();
+            PrefabUtility.RecordPrefabInstancePropertyModifications(inventoryHud);
 
             var gear = new GameObject("Excavation View Model").transform;
             gear.SetParent(camera, false);
@@ -277,7 +292,7 @@ namespace Atlantis.Player.Editor
             GameObject shovelModel = PlaceTool("Gear_Shovel", new Vector3(10f, -15f, 0f));
             GameObject pumpModel = PlaceTool("Gear_SandPump", new Vector3(5f, -10f, 0f));
             viewModel.Configure(null, null, shovelModel, pumpModel, null);
-            player.AddComponent<ExcavationEffects>().Configure(chest, viewModel, particles);
+            player.AddComponent<ExcavationEffects>().Configure(buried, viewModel, particles);
 
             GameObject PlaceTool(string name, Vector3 euler)
             {

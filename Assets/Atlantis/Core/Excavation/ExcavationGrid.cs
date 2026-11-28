@@ -15,8 +15,11 @@ namespace Atlantis.Core
         private readonly int[] floorMm;
         private readonly int[] heightMm;
         private readonly int[] chunkRevision;
-        private readonly bool[] queued;
-        private readonly Queue<int> dirty = new();
+        private readonly long[] pendingBatch;
+        private readonly Queue<int> dirty;
+        private readonly HashSet<int> touched = new();
+        private readonly HashSet<long> overlappingBatches = new();
+        private long lastBatch;
 
         public int CellsX { get; }
         public int CellsZ { get; }
@@ -53,7 +56,8 @@ namespace Atlantis.Core
                 floorMm[i] = border ? baseMm[i] : Math.Min(baseMm[i], floorHeightsMm[i]);
             }
             chunkRevision = new int[ChunksX * ChunksZ];
-            queued = new bool[chunkRevision.Length];
+            pendingBatch = new long[chunkRevision.Length];
+            dirty = new Queue<int>(chunkRevision.Length);
         }
 
         public int Index(int x, int z) => z * SamplesX + x;
@@ -62,6 +66,19 @@ namespace Atlantis.Core
         public int FloorMm(int x, int z) => floorMm[Index(x, z)];
         public int Revision(int chunk) => chunkRevision[chunk];
         public int ChunkIndex(int chunkX, int chunkZ) => chunkZ * ChunksX + chunkX;
+
+        // Limit each new cut against the pre-cut neighbours. Lowering both ends can only make the
+        // edge gentler than this bound. Existing steep edges are allowed to relax as the high side is dug.
+        internal int ReposeDropLimitMm(int x, int z)
+        {
+            if (x == 0 || z == 0 || x == CellsX || z == CellsZ)
+                return 0;
+
+            int highest = Math.Max(Math.Max(HeightMm(x - 1, z), HeightMm(x + 1, z)),
+                Math.Max(HeightMm(x, z - 1), HeightMm(x, z + 1)));
+            int limit = Math.Max(FloorMm(x, z), highest - SpacingMm / 2);
+            return Math.Max(0, HeightMm(x, z) - limit);
+        }
 
         // Height in metres at a region-local point, interpolated on the same triangles the mesh uses.
         public float SampleHeight(float x, float z)
@@ -96,28 +113,53 @@ namespace Atlantis.Core
         // Lowers samples; heights only ever move down and never below the floor.
         internal void Lower(IReadOnlyList<(int index, int heightMm)> changes)
         {
-            var touched = new HashSet<int>();
-            foreach ((int index, int height) in changes)
+            touched.Clear();
+            for (int i = 0; i < changes.Count; i++)
             {
+                (int index, int height) = changes[i];
                 int clamped = Math.Max(floorMm[index], height);
                 if (clamped >= heightMm[index])
                     continue;
                 heightMm[index] = clamped;
                 int x = index % SamplesX, z = index / SamplesX;
                 // Normals use the four neighbours, so chunks holding those samples change shading too.
-                foreach (int chunk in ChunksOf(x, z))
-                    touched.Add(chunk);
-                foreach (int chunk in ChunksOf(Math.Max(0, x - 1), z))
-                    touched.Add(chunk);
-                foreach (int chunk in ChunksOf(Math.Min(CellsX, x + 1), z))
-                    touched.Add(chunk);
-                foreach (int chunk in ChunksOf(x, Math.Max(0, z - 1)))
-                    touched.Add(chunk);
-                foreach (int chunk in ChunksOf(x, Math.Min(CellsZ, z + 1)))
-                    touched.Add(chunk);
+                TouchChunksOf(x, z);
+                TouchChunksOf(x - 1, z);
+                TouchChunksOf(x + 1, z);
+                TouchChunksOf(x, z - 1);
+                TouchChunksOf(x, z + 1);
             }
+
+            long batch = ++lastBatch;
+            overlappingBatches.Clear();
             foreach (int chunk in touched)
-                MarkDirty(chunk);
+            {
+                chunkRevision[chunk]++;
+                long existing = pendingBatch[chunk];
+                if (existing != 0)
+                {
+                    batch = Math.Min(batch, existing);
+                    overlappingBatches.Add(existing);
+                }
+            }
+
+            // Rebuilds read the latest heights. Pending commands that share a chunk have to publish together.
+            // shortcut: a merged group is unbounded; player input queues one aim point per frame (<= 4 chunks),
+            // so only scripted multi-point digs in one frame grow it. Stage rebuilds across frames if that changes.
+            if (overlappingBatches.Count > 1)
+                foreach (int chunk in dirty)
+                    if (overlappingBatches.Contains(pendingBatch[chunk]))
+                        pendingBatch[chunk] = batch;
+
+            foreach (int chunk in touched)
+                QueueDirty(chunk, batch);
+        }
+
+        private void TouchChunksOf(int x, int z)
+        {
+            for (int cz = FirstChunkAt(z); cz <= LastChunkAt(z, ChunksZ); cz++)
+            for (int cx = FirstChunkAt(x); cx <= LastChunkAt(x, ChunksX); cx++)
+                touched.Add(ChunkIndex(cx, cz));
         }
 
         public bool TryTakeDirty(out int chunk, out int revision)
@@ -128,43 +170,58 @@ namespace Atlantis.Core
                 return false;
             }
             chunk = dirty.Dequeue();
-            queued[chunk] = false;
+            pendingBatch[chunk] = 0;
             revision = chunkRevision[chunk];
             return true;
         }
 
         public void MarkAllDirty()
         {
+            long batch = ++lastBatch;
             for (int chunk = 0; chunk < chunkRevision.Length; chunk++)
-                if (!queued[chunk])
+                QueueDirty(chunk, batch);
+        }
+
+        public bool TryTakeDirtyBatch(List<int> chunks)
+        {
+            chunks.Clear();
+            if (dirty.Count == 0)
+                return false;
+
+            long batch = pendingBatch[dirty.Peek()];
+            int count = dirty.Count;
+            for (int i = 0; i < count; i++)
+            {
+                int chunk = dirty.Dequeue();
+                if (pendingBatch[chunk] == batch)
                 {
-                    queued[chunk] = true;
-                    dirty.Enqueue(chunk);
+                    pendingBatch[chunk] = 0;
+                    chunks.Add(chunk);
                 }
+                else
+                    dirty.Enqueue(chunk);
+            }
+            return true;
         }
 
-        private void MarkDirty(int chunk)
+        private void QueueDirty(int chunk, long batch)
         {
-            chunkRevision[chunk]++;
-            if (queued[chunk])
-                return;
-            queued[chunk] = true;
-            dirty.Enqueue(chunk);
+            if (pendingBatch[chunk] == 0)
+                dirty.Enqueue(chunk);
+            pendingBatch[chunk] = batch;
         }
 
-        // A border sample belongs to every chunk that contains it.
-        internal IEnumerable<int> ChunksOf(int x, int z)
+        // An interior border sample belongs to both adjoining chunks on that axis.
+        private static int FirstChunkAt(int sample) => Math.Max(0, (sample - 1) / ChunkCells);
+        private static int LastChunkAt(int sample, int chunkCount) => Math.Min(sample / ChunkCells, chunkCount - 1);
+
+        internal bool HasAllChunksOf(int x, int z, HashSet<int> chunks)
         {
-            int cx = Math.Min(x / ChunkCells, ChunksX - 1), cz = Math.Min(z / ChunkCells, ChunksZ - 1);
-            bool left = x % ChunkCells == 0 && x > 0 && x < CellsX;
-            bool down = z % ChunkCells == 0 && z > 0 && z < CellsZ;
-            yield return ChunkIndex(cx, cz);
-            if (left)
-                yield return ChunkIndex(cx - 1, cz);
-            if (down)
-                yield return ChunkIndex(cx, cz - 1);
-            if (left && down)
-                yield return ChunkIndex(cx - 1, cz - 1);
+            for (int cz = FirstChunkAt(z); cz <= LastChunkAt(z, ChunksZ); cz++)
+            for (int cx = FirstChunkAt(x); cx <= LastChunkAt(x, ChunksX); cx++)
+                if (!chunks.Contains(ChunkIndex(cx, cz)))
+                    return false;
+            return true;
         }
 
         // Share of samples inside the footprint whose height is at or below topMm (1 when no sample falls inside).

@@ -3,11 +3,12 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using Atlantis.Core;
 using UnityEngine;
+using UnityEngine.Serialization;
 using Debug = UnityEngine.Debug;
 
 namespace Atlantis.Player
 {
-    // One diggable region rendered as 16 m chunk meshes with matching MeshColliders. The transform is the
+    // One diggable region rendered as chunk meshes with matching MeshColliders. The transform is the
     // region's minimum corner; heights are local Y. The visual mesh and the collider of a chunk are always
     // rebuilt together from the same grid snapshot, so both show the same revision.
     [DefaultExecutionOrder(-50)]
@@ -23,15 +24,20 @@ namespace Atlantis.Player
         [SerializeField, Min(1)] private int densityKgPerM3 = 1600;
         [Tooltip("Prototype value: sediment the diver can carry before digging is clipped.")]
         [SerializeField, Min(0)] private long sedimentCapacityGrams = 60_000;
-        [SerializeField, Min(1)] private int chunkBudgetPerFrame = 2;
+        [FormerlySerializedAs("chunkBudgetPerFrame")]
+        [SerializeField, Min(1)] private int digBudgetPerFrame = 2;
         [SerializeField] private Material surfaceMaterial;
+        [SerializeField] private bool shadeByDepth;
         // Authored surface and lowest allowed height per sample (mm, local), written by the scene builder.
         [SerializeField, HideInInspector] private int[] baseHeightsMm;
         [SerializeField, HideInInspector] private int[] floorHeightsMm;
 
         private Chunk[] chunks;
         private readonly HashSet<string> exposed = new();
+        private readonly List<int> rebuildBatch = new(4);
         private int[] triangles;
+        private Material depthMaterial;
+        private Texture2D depthRamp;
         private readonly Stopwatch watch = new();
 
         private sealed class Chunk
@@ -40,19 +46,26 @@ namespace Atlantis.Player
             public MeshCollider Collider;
             public Vector3[] Vertices;
             public Vector3[] Normals;
+            public Vector2[] DepthUv;
             public int BuiltRevision = -1;
         }
 
         public ExcavationState State { get; private set; }
         public SedimentStock Stock { get; private set; }
         public string RegionId => regionId;
-        public int ChunkBudgetPerFrame { get => chunkBudgetPerFrame; set => chunkBudgetPerFrame = Mathf.Max(1, value); }
+        public int DigBudgetPerFrame { get => digBudgetPerFrame; set => digBudgetPerFrame = Mathf.Max(1, value); }
         // Rebuild cost of the last processed chunk and running totals, for the performance report.
         public double LastRebuildMs { get; private set; }
         public double TotalRebuildMs { get; private set; }
         public int RebuildCount { get; private set; }
         public double MaxRebuildMs { get; private set; }
         public bool HasPendingRebuilds => State != null && State.Grid.DirtyCount > 0;
+
+        internal void ResetRebuildTimings()
+        {
+            LastRebuildMs = TotalRebuildMs = MaxRebuildMs = 0;
+            RebuildCount = 0;
+        }
 
         public event Action<DigOutcome, Vector3> Dug;
         public event Action ChunksRebuilt;
@@ -65,7 +78,7 @@ namespace Atlantis.Player
         }
 
         public void Configure(string region, int version, int chunkCountX, int chunkCountZ, int spacing, int density,
-            long capacityGrams, Material material, int[] baseMm, int[] floorMm)
+            long capacityGrams, Material material, int[] baseMm, int[] floorMm, bool depthShading = false)
         {
             regionId = region;
             gridVersion = version;
@@ -75,6 +88,7 @@ namespace Atlantis.Player
             densityKgPerM3 = density;
             sedimentCapacityGrams = capacityGrams;
             surfaceMaterial = material;
+            shadeByDepth = depthShading;
             baseHeightsMm = baseMm;
             floorHeightsMm = floorMm;
         }
@@ -99,6 +113,8 @@ namespace Atlantis.Player
                 return;
             }
             Stock = new SedimentStock(sedimentCapacityGrams);
+            if (shadeByDepth && surfaceMaterial != null)
+                CreateDepthMaterial();
             BuildChunkObjects();
             State.Grid.MarkAllDirty();
             RebuildAll();
@@ -108,6 +124,10 @@ namespace Atlantis.Player
         {
             if (instance == this)
                 instance = null;
+            if (depthMaterial != null)
+                Destroy(depthMaterial);
+            if (depthRamp != null)
+                Destroy(depthRamp);
             if (chunks == null)
                 return;
             // Detach before destroying: a MeshCollider must never outlive its mesh (seen as a release-build
@@ -146,11 +166,22 @@ namespace Atlantis.Player
         // Digs at a world point. Repeated command ids are rejected by the authority.
         public DigOutcome Dig(Vector3 world, float radius, float depth, long commandId = 0)
         {
+            Vector3 local = ToLocal(world);
+            return Dig(world, new DigBrush(local.x, local.z, radius, depth), commandId);
+        }
+
+        public DigOutcome Dig(Vector3 world, ExcavationToolDefinition definition)
+        {
+            Vector3 local = ToLocal(world);
+            return Dig(world, definition.Brush(local.x, local.z), 0);
+        }
+
+        private DigOutcome Dig(Vector3 world, DigBrush brush, long commandId)
+        {
             if (State == null || !enabled)
                 return new DigOutcome(DigResult.NothingToDig);
-            Vector3 local = ToLocal(world);
             long id = commandId > 0 ? commandId : State.NextCommandId;
-            DigOutcome outcome = State.Dig(id, new DigBrush(local.x, local.z, radius, depth), Stock);
+            DigOutcome outcome = State.Dig(id, brush, Stock);
             if (outcome.Result == DigResult.Dug)
                 Dug?.Invoke(outcome, world);
             return outcome;
@@ -190,15 +221,16 @@ namespace Atlantis.Player
         {
             if (State == null || State.Grid.DirtyCount == 0)
                 return;
-            int budget = chunkBudgetPerFrame;
-            bool any = false;
-            while (budget-- > 0 && State.Grid.TryTakeDirty(out int chunk, out int revision))
-            {
-                Rebuild(chunk, revision);
-                any = true;
-            }
-            if (any)
-                OnChunksRebuilt();
+            PublishDigs(digBudgetPerFrame);
+            OnChunksRebuilt();
+        }
+
+        private void PublishDigs(int budget)
+        {
+            ExcavationGrid grid = State.Grid;
+            while (budget-- > 0 && grid.TryTakeDirtyBatch(rebuildBatch))
+                foreach (int chunk in rebuildBatch)
+                    Rebuild(chunk, grid.Revision(chunk));
         }
 
         private void OnChunksRebuilt()
@@ -216,8 +248,7 @@ namespace Atlantis.Player
         {
             if (State == null)
                 return;
-            while (State.Grid.TryTakeDirty(out int chunk, out int revision))
-                Rebuild(chunk, revision);
+            PublishDigs(int.MaxValue);
             OnChunksRebuilt();
         }
 
@@ -239,6 +270,23 @@ namespace Atlantis.Player
             if (!ExcavationState.IsEmpty(data))
                 exposed.UnionWith(data.exposed);
             RebuildAll();
+        }
+
+        private void CreateDepthMaterial()
+        {
+            // Sample a small albedo ramp with per-vertex depth UVs on the existing URP Lit material.
+            const int rampSize = 32;
+            depthRamp = new Texture2D(rampSize, 1, TextureFormat.RGBA32, false, true)
+            {
+                name = "Excavation Depth Tint",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            for (int i = 0; i < rampSize; i++)
+                depthRamp.SetPixel(i, 0, Color.Lerp(Color.white, new Color(0.74f, 0.68f, 0.6f),
+                    i / (float)(rampSize - 1)));
+            depthRamp.Apply(false, true);
+            depthMaterial = new Material(surfaceMaterial) { mainTexture = depthRamp };
         }
 
         private void BuildChunkObjects()
@@ -271,7 +319,8 @@ namespace Atlantis.Player
                 {
                     Mesh = mesh,
                     Vertices = new Vector3[n * n],
-                    Normals = new Vector3[n * n]
+                    Normals = new Vector3[n * n],
+                    DepthUv = depthMaterial != null ? new Vector2[n * n] : null
                 };
                 for (int z = 0; z < n; z++)
                 for (int x = 0; x < n; x++)
@@ -280,7 +329,7 @@ namespace Atlantis.Player
                 mesh.triangles = triangles;
                 go.AddComponent<MeshFilter>().sharedMesh = mesh;
                 MeshRenderer renderer = go.AddComponent<MeshRenderer>();
-                renderer.sharedMaterial = surfaceMaterial;
+                renderer.sharedMaterial = depthMaterial != null ? depthMaterial : surfaceMaterial;
                 chunk.Collider = go.AddComponent<MeshCollider>();
                 chunks[grid.ChunkIndex(cx, cz)] = chunk;
             }
@@ -300,7 +349,10 @@ namespace Atlantis.Player
             {
                 int gx = ox + x, gz = oz + z;
                 int k = z * n + x;
-                chunk.Vertices[k].y = grid.HeightMm(gx, gz) / 1000f;
+                int height = grid.HeightMm(gx, gz);
+                chunk.Vertices[k].y = height / 1000f;
+                if (chunk.DepthUv != null)
+                    chunk.DepthUv[k] = new Vector2(Mathf.Sqrt(Mathf.Clamp01((grid.BaseMm(gx, gz) - height) / 180f)), 0.5f);
                 // Normals from the shared grid (central differences), so neighbouring chunks shade without seams.
                 float left = grid.HeightMm(Mathf.Max(0, gx - 1), gz), right = grid.HeightMm(Mathf.Min(grid.CellsX, gx + 1), gz);
                 float down = grid.HeightMm(gx, Mathf.Max(0, gz - 1)), up = grid.HeightMm(gx, Mathf.Min(grid.CellsZ, gz + 1));
@@ -308,6 +360,8 @@ namespace Atlantis.Player
             }
             chunk.Mesh.vertices = chunk.Vertices;
             chunk.Mesh.normals = chunk.Normals;
+            if (chunk.DepthUv != null)
+                chunk.Mesh.uv = chunk.DepthUv;
             chunk.Mesh.RecalculateBounds();
             // Reassigning forces PhysX to cook the new shape now, in the same frame as the visual change.
             chunk.Collider.sharedMesh = null;

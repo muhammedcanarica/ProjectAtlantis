@@ -11,6 +11,9 @@ namespace Atlantis.Presentation
     {
         [SerializeField] private PlayerInventory inventory;
         [SerializeField] private PlayerInteractor interactor;
+        [SerializeField] private bool hideGoal;
+
+        public void HideGoal() => hideGoal = true;
 
         private static readonly string[] PauseOptions = { "Devam", "Kaydet", "", "Çık" };
         private PlayerInputReader input;
@@ -302,7 +305,7 @@ namespace Atlantis.Presentation
 
         private void DrawGoal(float margin)
         {
-            if (exploration == null)
+            if (hideGoal || exploration == null)
                 return;
             // The salvage prototype guides with operation goals; the creature tutorial stays for Test_Traversal.
             if (SalvageWorld.Find() is { } world)

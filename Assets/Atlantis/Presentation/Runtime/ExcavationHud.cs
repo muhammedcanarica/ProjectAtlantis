@@ -15,13 +15,15 @@ namespace Atlantis.Presentation
         private PlayerInputReader input;
         private ExcavationToolDefinition displayedTool;
         private bool displayedGamepad;
-        private long displayedGrams = -1, displayedCapacity = -1, displayedDeposited = -1;
-        private string usage, amount, deposited;
+        private long displayedGrams = -1, displayedCapacity = -1;
+        private string usage, amount;
+        private PlayerVitals vitals;
 
         private void Awake()
         {
             tool = GetComponent<ExcavationTool>();
             input = GetComponent<PlayerInputReader>();
+            vitals = GetComponent<PlayerVitals>();
         }
 
         private void OnGUI()
@@ -32,7 +34,7 @@ namespace Atlantis.Presentation
             ExcavationSite site = tool.Site;
             ExcavationToolDefinition active = tool.ActiveTool;
             if (!input.isActiveAndEnabled || input.HasMenu || !tool.isActiveAndEnabled ||
-                active == null || site == null || !site.Contains(transform.position))
+                active == null || site == null || site.Stock == null || vitals.Vitals?.IsDead == true)
                 return;
 
             SedimentStock stock = site.Stock;
@@ -49,15 +51,9 @@ namespace Atlantis.Presentation
                 displayedCapacity = stock.CapacityGrams;
                 amount = $"Tortu {SedimentDepositZone.Kilograms(displayedGrams)} / {SedimentDepositZone.Kilograms(displayedCapacity)} kg";
             }
-            if (displayedDeposited != stock.DepositedGrams)
-            {
-                displayedDeposited = stock.DepositedGrams;
-                deposited = $"Boşaltılan toplam {SedimentDepositZone.Kilograms(displayedDeposited)} kg";
-            }
-
             float scale = HudStyle.Scale;
             float margin = 16f * scale;
-            float width = Mathf.Min(430f * scale, Screen.width * 0.36f);
+            float width = Mathf.Min(340f * scale, Screen.width * 0.36f);
             float availableHeight = Screen.height - 2f * margin;
             GUIStyle panel = HudStyle.Panel;
             float textWidth = width - panel.padding.horizontal;
@@ -69,10 +65,9 @@ namespace Atlantis.Presentation
             float usageHeight = MeasureRow(usage);
             float targetHeight = MeasureRow(target);
             float amountHeight = MeasureRow(amount);
-            float depositedHeight = MeasureRow(deposited);
             float gap = 4f * scale, barHeight = 8f * scale;
             float height = panel.padding.vertical + usageHeight + targetHeight + amountHeight +
-                barHeight + depositedHeight + 4f * gap;
+                barHeight + 3f * gap;
             height = Mathf.Min(height, availableHeight);
 
             GUI.BeginGroup(new Rect(margin, Screen.height - height - margin, width, height));
@@ -83,8 +78,6 @@ namespace Atlantis.Presentation
             DrawRow(amount, amountHeight);
             DrawBar(new Rect(panel.padding.left, y, textWidth, barHeight),
                 (float)stock.Grams / Mathf.Max(1f, stock.CapacityGrams));
-            y += barHeight + gap;
-            DrawRow(deposited, depositedHeight);
             GUI.EndGroup();
 
             float MeasureRow(string text)
@@ -104,11 +97,11 @@ namespace Atlantis.Presentation
         private static string TargetText(ExcavationTarget target) => target switch
         {
             ExcavationTarget.Diggable => "Kazılabilir zemin",
-            ExcavationTarget.Floor => "Taban — daha derine inilemez",
-            ExcavationTarget.Full => "Tortu dolu — boşaltma noktasına dön",
-            ExcavationTarget.Locked => "Kazı alanı kilitli",
-            ExcavationTarget.TooFar => "Çok uzak — zemine yaklaş",
-            _ => "Kazı alanı dışında"
+            ExcavationTarget.Floor => "Taban · kenarlardan genişlet",
+            ExcavationTarget.Full => "Tortu dolu",
+            ExcavationTarget.Locked => "Eski kayıt · kazı kilitli",
+            ExcavationTarget.TooFar => "Çok uzak",
+            _ => "Kazı alanı dışı"
         };
 
         private static void DrawBar(Rect bar, float fraction)

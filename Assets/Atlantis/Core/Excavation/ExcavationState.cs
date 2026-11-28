@@ -5,17 +5,19 @@ namespace Atlantis.Core
 {
     public enum DigResult { Dug, Duplicate, Full, NothingToDig, Locked }
 
-    // A brush in region-local metres: the drop is `depth` at the centre and falls off to zero at `radius`.
+    // A brush in region-local metres. A mass-targeted brush uses Depth as its maximum centre drop.
     public readonly struct DigBrush
     {
         public readonly float X, Z, Radius, Depth;
+        public readonly double TargetGrams;
 
-        public DigBrush(float x, float z, float radius, float depth)
+        public DigBrush(float x, float z, float radius, float depth, double targetGrams = 0)
         {
             X = x;
             Z = z;
             Radius = radius;
             Depth = depth;
+            TargetGrams = targetGrams;
         }
     }
 
@@ -66,6 +68,9 @@ namespace Atlantis.Core
         // grams = cornerDropSum[mm] × spacing[mm]² × density[kg/m³] / 6e6; the remainder carries between digs.
         private const long GramDenominator = 6_000_000;
 
+        private readonly (int index, float weight, int drop)[] samples;
+        private readonly List<(int index, int heightMm)> changes = new(128);
+        private int sampleCount;
         private ExcavationSaveData pending;
 
         public ExcavationGrid Grid { get; }
@@ -86,11 +91,19 @@ namespace Atlantis.Core
             GridVersion = gridVersion;
             Grid = grid;
             DensityKgPerM3 = densityKgPerM3;
+            samples = new (int, float, int)[grid.SamplesX * grid.SamplesZ];
         }
 
         private long GramFactor => (long)Grid.SpacingMm * Grid.SpacingMm * DensityKgPerM3;
 
         public long NextCommandId => LastCommandId + 1;
+
+        // The perimeter is pinned. Every movable sample contributes to six triangle corners.
+        public bool HasDigCapacity(SedimentStock stock) => stock.Free > 0 &&
+            (6 * GramFactor + Remainder) / GramDenominator <= stock.Free;
+
+        public bool CanDig(DigBrush brush, SedimentStock stock) => !Locked &&
+            Plan(NextCommandId, brush, stock, out _, out _) == DigResult.Dug;
 
         public DigOutcome Dig(long commandId, DigBrush brush, SedimentStock stock)
         {
@@ -98,40 +111,18 @@ namespace Atlantis.Core
                 return new DigOutcome(DigResult.Locked);
             if (commandId <= LastCommandId)
                 return new DigOutcome(DigResult.Duplicate);
-            if (stock == null || brush.Radius <= 0f || brush.Depth <= 0f)
-                return new DigOutcome(DigResult.NothingToDig);
+            DigResult result = Plan(commandId, brush, stock, out double scale, out long numerator);
+            if (result != DigResult.Dug)
+                return new DigOutcome(result);
 
-            List<(int index, int drop)> desired = Plan(brush, out int x0, out int z0, out int x1, out int z1);
-            if (desired.Count == 0)
-                return new DigOutcome(DigResult.NothingToDig);
-            if (stock.Free <= 0)
-                return new DigOutcome(DigResult.Full);
-
-            // Shrink the whole dig uniformly until the sediment fits; nothing is dropped or created.
-            List<(int index, int heightMm)> changes = Scaled(desired, 1.0);
-            long numerator = Numerator(changes, x0, z0, x1, z1);
-            if (numerator / GramDenominator > stock.Free)
+            changes.Clear();
+            for (int i = 0; i < sampleCount; i++)
             {
-                double low = 0.0, high = 1.0;
-                changes = null;
-                for (int step = 0; step < 24; step++)
-                {
-                    double mid = (low + high) / 2;
-                    List<(int, int)> trial = Scaled(desired, mid);
-                    long value = Numerator(trial, x0, z0, x1, z1);
-                    if (value / GramDenominator <= stock.Free)
-                    {
-                        low = mid;
-                        changes = trial;
-                        numerator = value;
-                    }
-                    else
-                        high = mid;
-                }
+                int drop = ScaledDrop(i, scale);
+                int index = samples[i].index;
+                if (drop > 0)
+                    changes.Add((index, Grid.HeightMm(index % Grid.SamplesX, index / Grid.SamplesX) - drop));
             }
-            if (changes == null || changes.Count == 0)
-                return new DigOutcome(DigResult.Full);
-
             LastCommandId = commandId;
             Grid.Lower(changes);
             long dug = numerator / GramDenominator;
@@ -140,55 +131,129 @@ namespace Atlantis.Core
             return new DigOutcome(DigResult.Dug, dug, changes.Count);
         }
 
-        private List<(int index, int drop)> Plan(DigBrush brush, out int x0, out int z0, out int x1, out int z1)
+        private DigResult Plan(long commandId, DigBrush brush, SedimentStock stock, out double scale, out long numerator)
         {
-            var result = new List<(int, int)>();
+            scale = 1.0;
+            numerator = 0;
+            if (stock == null || brush.Radius <= 0f || brush.Depth <= 0f)
+                return DigResult.NothingToDig;
+
+            bool byMass = brush.TargetGrams > 0;
+            if (byMass && !HasDigCapacity(stock))
+                return DigResult.Full;
+            GetBounds(brush, out int x0, out int z0, out int x1, out int z1);
+            sampleCount = 0;
+            if (byMass)
+                PlanMass(brush, commandId, stock.Free, x0, z0, x1, z1);
+            else
+                PlanDepth(brush, x0, z0, x1, z1);
+            numerator = Numerator(scale);
+            if (numerator == Remainder)
+                return DigResult.NothingToDig;
+            if (stock.Free <= 0)
+                return DigResult.Full;
+            if (numerator / GramDenominator <= stock.Free)
+                return DigResult.Dug;
+
+            // Shrink the whole dig uniformly until the sediment fits; nothing is dropped or created.
+            scale = 0.0;
+            numerator = Remainder;
+            double high = 1.0;
+            for (int step = 0; step < 24; step++)
+            {
+                double mid = (scale + high) / 2.0;
+                long value = Numerator(mid);
+                if (value / GramDenominator <= stock.Free)
+                {
+                    scale = mid;
+                    numerator = value;
+                }
+                else
+                    high = mid;
+            }
+            return numerator == Remainder ? DigResult.Full : DigResult.Dug;
+        }
+
+        private void GetBounds(DigBrush brush, out int x0, out int z0, out int x1, out int z1)
+        {
             float spacing = Grid.Spacing;
             x0 = Math.Max(0, (int)Math.Floor((brush.X - brush.Radius) / spacing));
             z0 = Math.Max(0, (int)Math.Floor((brush.Z - brush.Radius) / spacing));
             x1 = Math.Min(Grid.CellsX, (int)Math.Ceiling((brush.X + brush.Radius) / spacing));
             z1 = Math.Min(Grid.CellsZ, (int)Math.Ceiling((brush.Z + brush.Radius) / spacing));
+        }
+
+        private float Falloff(DigBrush brush, int x, int z)
+        {
+            float dx = x * Grid.Spacing - brush.X, dz = z * Grid.Spacing - brush.Z;
+            return Math.Max(0f, 1f - (dx * dx + dz * dz) / (brush.Radius * brush.Radius));
+        }
+
+        private void PlanDepth(DigBrush brush, int x0, int z0, int x1, int z1)
+        {
             for (int z = z0; z <= z1; z++)
             for (int x = x0; x <= x1; x++)
             {
-                float dx = x * spacing - brush.X, dz = z * spacing - brush.Z;
-                float t = (dx * dx + dz * dz) / (brush.Radius * brush.Radius);
-                if (t >= 1f)
-                    continue;
-                int index = Grid.Index(x, z);
-                int current = Grid.HeightMm(x, z);
-                int room = current - Grid.FloorMm(x, z);
-                int drop = Math.Min(room, (int)Math.Round(brush.Depth * (1f - t) * 1000f));
+                int room = Grid.HeightMm(x, z) - Grid.FloorMm(x, z);
+                int drop = Math.Min(room, (int)Math.Round(brush.Depth * Falloff(brush, x, z) * 1000f));
                 if (drop > 0)
-                    result.Add((index, drop));
+                    samples[sampleCount++] = (Grid.Index(x, z), 0f, drop);
             }
-            return result;
         }
 
-        private List<(int, int)> Scaled(List<(int index, int drop)> desired, double scale)
+        private void PlanMass(DigBrush brush, long commandId, long freeGrams,
+            int x0, int z0, int x1, int z1)
         {
-            var changes = new List<(int, int)>(desired.Count);
-            foreach ((int index, int drop) in desired)
+            double totalWeight = 0;
+            for (int z = z0; z <= z1; z++)
+            for (int x = x0; x <= x1; x++)
             {
-                int scaled = (int)Math.Floor(drop * scale);
-                if (scaled > 0)
-                    changes.Add((index, HeightAt(index) - scaled));
+                float falloff = Falloff(brush, x, z);
+                int limit = falloff > 0f ? Grid.ReposeDropLimitMm(x, z) : 0;
+                if (limit <= 0)
+                    continue;
+                float weight = falloff * falloff * (3f - 2f * falloff);
+                samples[sampleCount++] = (Grid.Index(x, z), weight, limit);
+                totalWeight += weight;
             }
-            return changes;
+
+            if (sampleCount == 0)
+                return;
+
+            long numeratorPerMm = 6 * GramFactor;
+            double targetMm = brush.TargetGrams * GramDenominator / numeratorPerMm;
+            if (freeGrams < brush.TargetGrams + (double)numeratorPerMm / GramDenominator)
+            {
+                double allowedMm = Math.Floor((freeGrams * (double)GramDenominator +
+                    GramDenominator - 1 - Remainder) / numeratorPerMm);
+                targetMm = Math.Min(targetMm, allowedMm);
+            }
+            int maxDepthMm = (int)Math.Floor(brush.Depth * 1000f);
+            double depthMm = Math.Min(maxDepthMm, targetMm / totalWeight);
+            // Carry sub-mm drops between samples so shallow vacuum ticks still remove real volume.
+            // Rotate the starting sample between commands to avoid a stationary quantisation pattern.
+            int start = (int)(commandId % sampleCount);
+            double fraction = 0.5;
+            for (int i = 0; i < sampleCount; i++)
+            {
+                int sample = (start + i) % sampleCount;
+                var candidate = samples[sample];
+                double dropMm = Math.Min(candidate.drop, depthMm * candidate.weight) + fraction;
+                int drop = (int)dropMm;
+                fraction = dropMm - drop;
+                samples[sample].drop = drop;
+            }
         }
 
-        private long Numerator(List<(int index, int heightMm)> changes, int x0, int z0, int x1, int z1) =>
-            Sum(changes, x0, z0, x1, z1) * GramFactor + Remainder;
+        private int ScaledDrop(int sample, double scale) => (int)Math.Floor(samples[sample].drop * scale);
 
-        private int HeightAt(int index) => Grid.HeightMm(index % Grid.SamplesX, index / Grid.SamplesX);
-
-        // Triangle-weighted drop of the applied (quantised) changes: the same numbers drive grams and the save.
-        private long Sum(List<(int index, int heightMm)> changes, int x0, int z0, int x1, int z1)
+        private long Numerator(double scale)
         {
-            var drops = new Dictionary<int, int>(changes.Count);
-            foreach ((int index, int height) in changes)
-                drops[index] = HeightAt(index) - height;
-            return Grid.CornerDropSum(x0, z0, x1, z1, i => drops.TryGetValue(i, out int d) ? d : 0);
+            // Every movable sample is interior and contributes its drop to exactly six triangle corners.
+            long dropMm = 0;
+            for (int i = 0; i < sampleCount; i++)
+                dropMm += ScaledDrop(i, scale);
+            return 6 * dropMm * GramFactor + Remainder;
         }
 
         // Grams that a given total height change would hold; used by tests and the HUD.
@@ -269,10 +334,8 @@ namespace Atlantis.Core
             }
             // Capture writes every chunk that holds a lowered sample, so a missing copy means an edited save.
             for (int index = 0; index < drops.Length; index++)
-                if (drops[index] != 0)
-                    foreach (int chunk in Grid.ChunksOf(index % Grid.SamplesX, index / Grid.SamplesX))
-                        if (!seen.Contains(chunk))
-                            return false;
+                if (drops[index] != 0 && !Grid.HasAllChunksOf(index % Grid.SamplesX, index / Grid.SamplesX, seen))
+                    return false;
             // Every gram ever dug is still carried or was deposited.
             // shortcut: exact while sediment only leaves by deposit; D02 selling/sifting must add its own counter here.
             // Compared as quotient and remainder so huge edited gram counts cannot wrap around.

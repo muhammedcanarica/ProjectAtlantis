@@ -15,9 +15,10 @@ MonoBehaviour:
   id: tool.excavation.shovel
   displayName: "K\xFCrek"
   mode: 0
-  radius: 0.55
-  depth: 0.12
-  intervalSeconds: 0.35
+  radius: 0.28
+  maxDepth: 0.045
+  targetGrams: 1500
+  intervalSeconds: 0.55
   reach: 3
   price: 0
   viewModel: 0

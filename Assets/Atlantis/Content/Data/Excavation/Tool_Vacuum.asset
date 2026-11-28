@@ -15,9 +15,10 @@ MonoBehaviour:
   id: tool.excavation.vacuum
   displayName: Vakum
   mode: 1
-  radius: 1.1
-  depth: 0.025
-  intervalSeconds: 0.08
+  radius: 0.55
+  maxDepth: 0.006
+  targetGrams: 4500
+  intervalSeconds: 0.05
   reach: 3
   price: 0
   viewModel: 1

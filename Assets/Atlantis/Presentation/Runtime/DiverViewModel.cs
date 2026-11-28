@@ -29,8 +29,6 @@ namespace Atlantis.Presentation
         private PlayerInputReader reader;
         private PlayerVitals vitals;
         private ExcavationTool excavation;
-        private float excavationShovelStarted = float.NegativeInfinity;
-        private bool excavationSuction;
         private float digStarted = float.NegativeInfinity;
         private float ignoreScansThrough = float.NegativeInfinity;
         private int hiddenFrame = -1;
@@ -52,10 +50,6 @@ namespace Atlantis.Presentation
             pump = pumpModel;
             balloon = balloonModel;
         }
-
-        internal void PlayExcavationShovel() => excavationShovelStarted = Time.time;
-
-        internal void SetExcavationSuction(bool active) => excavationSuction = active;
 
         private void Awake()
         {
@@ -124,8 +118,6 @@ namespace Atlantis.Presentation
         private void OnDied()
         {
             digStarted = float.NegativeInfinity;
-            excavationShovelStarted = float.NegativeInfinity;
-            excavationSuction = false;
             ignoreScansThrough = Time.time;
             hiddenFrame = Time.frameCount;
             ShowTool(null);
@@ -155,12 +147,11 @@ namespace Atlantis.Presentation
             bool scanning = instruments != null && instruments.LastScanTime > ignoreScansThrough && scanAge < ScanVisibleSeconds;
             GameObject tool = null;
             bool showExcavation = excavation != null && excavation.isActiveAndEnabled && excavation.ActiveTool != null &&
-                (excavationSuction || now - excavationShovelStarted < 0.52f ||
+                (excavation.IsVacuumRunning || excavation.ShovelProgress < 1f ||
                  (carrier?.Held == null && excavation.Site != null && excavation.Site.Contains(excavation.transform.position)));
             if (!hidden && showExcavation)
             {
                 tool = excavation.ActiveTool.viewModel == ExcavationToolViewModel.Pump ? pump : shovel;
-                digAge = now - excavationShovelStarted;
             }
             else if (!hidden && digAge < 1.1f && (!scanning || digAge <= scanAge))
                 tool = diggingWithPump ? pump : shovel;
@@ -189,18 +180,27 @@ namespace Atlantis.Presentation
             Quaternion rotation;
             if (shown == shovel)
             {
-                float plunge = Bump(digAge, 0.18f);
-                float scoop = Bump(digAge - 0.12f, 0.4f);
-                offset += new Vector3(0f, -0.09f * plunge + 0.065f * scoop, 0.12f * plunge - 0.055f * scoop);
-                rotation = shovelRest * Quaternion.Euler(24f * plunge - 24f * scoop, 0f, 6f * scoop);
+                if (showExcavation)
+                {
+                    ExcavationShovelPose(excavation.ShovelProgress, out Vector3 stroke, out float pitch);
+                    offset += stroke;
+                    rotation = shovelRest * Quaternion.Euler(pitch, 0f, 0f);
+                }
+                else
+                {
+                    float plunge = Bump(digAge, 0.18f);
+                    float scoop = Bump(digAge - 0.12f, 0.4f);
+                    offset += new Vector3(0f, -0.09f * plunge + 0.065f * scoop, 0.12f * plunge - 0.055f * scoop);
+                    rotation = shovelRest * Quaternion.Euler(24f * plunge - 24f * scoop, 0f, 6f * scoop);
+                }
             }
             else if (shown == pump)
             {
                 if (showExcavation)
                 {
-                    float vibration = excavationSuction ? Mathf.Sin(now * 90f) : 0f;
-                    offset += new Vector3(vibration * 0.009f, vibration * 0.005f, 0f);
-                    rotation = pumpRest * Quaternion.Euler(vibration * 2f, 0f, vibration);
+                    ExcavationPumpPose(now, out Vector3 vibration, out Quaternion tilt);
+                    offset += vibration;
+                    rotation = pumpRest * tilt;
                 }
                 else
                 {
@@ -223,6 +223,44 @@ namespace Atlantis.Presentation
                 AnimateDetector(instruments.DetectorStrength);
             }
             shown.transform.SetLocalPositionAndRotation(toolAnchor + offset, rotation);
+        }
+
+        private static void ExcavationShovelPose(float progress, out Vector3 offset, out float pitch)
+        {
+            const float windupEnd = 0.26f, bite = ExcavationTool.ShovelBiteProgress, liftEnd = 0.7f;
+            Vector3 windup = new(0f, 0.06f, -0.1f);
+            Vector3 cut = new(0f, -0.14f, 0.18f);
+            Vector3 lifted = new(0f, 0.11f, 0.07f);
+            if (progress < windupEnd)
+                Blend(0f, windupEnd, Vector3.zero, windup, 0f, -25f, out offset, out pitch);
+            else if (progress < bite)
+                Blend(windupEnd, bite, windup, cut, -25f, 32f, out offset, out pitch);
+            else if (progress < liftEnd)
+                Blend(bite, liftEnd, cut, lifted, 32f, -29f, out offset, out pitch);
+            else
+                Blend(liftEnd, 1f, lifted, Vector3.zero, -29f, 0f, out offset, out pitch);
+
+            void Blend(float from, float to, Vector3 a, Vector3 b, float angleA, float angleB,
+                out Vector3 position, out float angle)
+            {
+                float t = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(from, to, progress));
+                position = Vector3.Lerp(a, b, t);
+                angle = Mathf.Lerp(angleA, angleB, t);
+            }
+        }
+
+        private void ExcavationPumpPose(float time, out Vector3 offset, out Quaternion tilt)
+        {
+            float vibration = excavation.IsSuctionActive ? Mathf.Sin(time * 90f) : 0f;
+            offset = new Vector3(vibration * 0.009f, vibration * 0.005f, 0f);
+            tilt = Quaternion.Euler(vibration * 2f, 0f, vibration);
+        }
+
+        internal bool TryGetExcavationIntake(out Vector3 position)
+        {
+            bool visible = pump != null && pump.activeInHierarchy;
+            position = visible ? pump.transform.TransformPoint(PumpIntake) : default;
+            return visible;
         }
 
         // Aim the particles at the nozzle's approximate pose when they arrive.

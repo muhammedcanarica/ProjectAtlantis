@@ -1,6 +1,8 @@
 using System.Linq;
 using Atlantis.Core;
+using Atlantis.Player;
 using NUnit.Framework;
+using UnityEditor;
 
 namespace Atlantis.Tests.EditMode
 {
@@ -9,12 +11,13 @@ namespace Atlantis.Tests.EditMode
         private const int Spacing = 500;
         private const int Density = 1600;
 
-        private static ExcavationState Make(int chunksX = 2, int chunksZ = 1, int baseMm = 0, int floorMm = -3000)
+        private static ExcavationState Make(int chunksX = 2, int chunksZ = 1, int baseMm = 0, int floorMm = -3000,
+            int spacing = Spacing, int version = 1)
         {
             int count = (chunksX * ExcavationGrid.ChunkCells + 1) * (chunksZ * ExcavationGrid.ChunkCells + 1);
-            var grid = new ExcavationGrid(chunksX, chunksZ, Spacing, Enumerable.Repeat(baseMm, count).ToArray(),
+            var grid = new ExcavationGrid(chunksX, chunksZ, spacing, Enumerable.Repeat(baseMm, count).ToArray(),
                 Enumerable.Repeat(floorMm, count).ToArray());
-            return new ExcavationState("region.test", 1, grid, Density);
+            return new ExcavationState("region.test", version, grid, Density);
         }
 
         // Exact invariant: everything dug (grams × denominator + remainder) equals the triangle volume of the
@@ -24,8 +27,102 @@ namespace Atlantis.Tests.EditMode
             ExcavationGrid grid = state.Grid;
             long sum = grid.CornerDropSum(0, 0, grid.CellsX, grid.CellsZ,
                 i => grid.BaseMm(i % grid.SamplesX, i / grid.SamplesX) - grid.HeightMm(i % grid.SamplesX, i / grid.SamplesX));
-            long numerator = sum * Spacing * Spacing * Density;
+            long numerator = sum * grid.SpacingMm * grid.SpacingMm * Density;
             Assert.That(dugGrams * 6_000_000 + state.Remainder, Is.EqualTo(numerator));
+        }
+
+        private static ExcavationToolDefinition LoadTool(string name)
+        {
+            var definition = AssetDatabase.LoadAssetAtPath<ExcavationToolDefinition>(
+                $"Assets/Atlantis/Content/Data/Excavation/Tool_{name}.asset");
+            Assert.That(definition, Is.Not.Null);
+            return definition;
+        }
+
+        [Test]
+        public void ShovelAssetMovesHalfToTwoKgPerStrokeOnFineGrid()
+        {
+            ExcavationToolDefinition shovel = LoadTool("Shovel");
+            var stock = new SedimentStock(60_000);
+            ExcavationState state = Make(spacing: 125);
+            for (int i = 0; i < 10; i++)
+            {
+                DigOutcome result = state.Dig(state.NextCommandId, shovel.Brush(0.65f + i * 0.73f, 2.03f), stock);
+                Assert.That(result.Result, Is.EqualTo(DigResult.Dug));
+                Assert.That(result.Grams, Is.InRange(500L, 2000L));
+            }
+            AssertMassConserved(state, stock.Grams);
+        }
+
+        [Test]
+        public void ShovelPreviewMatchesDigThroughQuantizedExhaustion()
+        {
+            ExcavationState state = Make(chunksX: 3, chunksZ: 3, spacing: 125);
+            DigBrush brush = LoadTool("Shovel").Brush(8.375f, 8.375f);
+            var stock = new SedimentStock(60_000);
+            for (int i = 0; i < 500; i++)
+            {
+                stock.DepositAll();
+                bool canDig = state.CanDig(brush, stock);
+                DigOutcome result = state.Dig(state.NextCommandId, brush, stock);
+                Assert.That(canDig, Is.EqualTo(result.Result == DigResult.Dug), $"Stroke {i + 1}");
+                if (result.Result == DigResult.NothingToDig)
+                {
+                    Assert.That(i, Is.GreaterThan(0));
+                    AssertMassConserved(state, stock.Grams + stock.DepositedGrams);
+                    return;
+                }
+                Assert.That(result.Result, Is.EqualTo(DigResult.Dug));
+            }
+            Assert.Fail("The fixed shovel footprint did not reach quantized exhaustion.");
+        }
+
+        [Test]
+        public void VacuumAssetMovesThreeToSixKgPerSecondOnFineGrid()
+        {
+            ExcavationToolDefinition vacuum = LoadTool("Vacuum");
+            var stock = new SedimentStock(60_000);
+            ExcavationState state = Make(spacing: 125);
+            const int seconds = 4;
+            int ticks = (int)System.Math.Round(seconds / vacuum.intervalSeconds);
+            for (int i = 0; i < ticks; i++)
+            {
+                DigOutcome result = state.Dig(state.NextCommandId, vacuum.Brush(3.1f + i * 0.025f, 2.06f), stock);
+                Assert.That(result.Result, Is.EqualTo(DigResult.Dug));
+            }
+            Assert.That(stock.Grams / (double)seconds, Is.InRange(3000.0, 6000.0));
+            AssertMassConserved(state, stock.Grams);
+        }
+
+        [Test]
+        public void MassBrushKeepsSlopesBoundedWhileOnlyLoweringAndConservingMass()
+        {
+            ExcavationState state = Make(spacing: 125, floorMm: -115);
+            ExcavationGrid grid = state.Grid;
+            var stock = new SedimentStock(2825);
+            var before = new int[grid.SamplesX * grid.SamplesZ];
+            for (int i = 0; i < 30; i++)
+            {
+                var brush = new DigBrush(i % 2 == 0 ? 4f : 4.25f, 2.125f, 0.32f, 0.2f, 150_000);
+                DigOutcome result = state.Dig(state.NextCommandId, brush, stock);
+                Assert.That(result.Result, Is.EqualTo(DigResult.Dug));
+                Assert.That(stock.Grams, Is.LessThanOrEqualTo(stock.CapacityGrams));
+                for (int z = 0; z <= grid.CellsZ; z++)
+                for (int x = 0; x <= grid.CellsX; x++)
+                {
+                    int height = grid.HeightMm(x, z), index = grid.Index(x, z);
+                    Assert.That(height, Is.InRange(grid.FloorMm(x, z), before[index]));
+                    if (x > 0)
+                        Assert.That(System.Math.Abs(height - grid.HeightMm(x - 1, z)), Is.LessThanOrEqualTo(62));
+                    if (z > 0)
+                        Assert.That(System.Math.Abs(height - grid.HeightMm(x, z - 1)), Is.LessThanOrEqualTo(62));
+                    before[index] = height;
+                }
+                stock.DepositAll();
+            }
+            Assert.That(grid.HeightMm(32, 17), Is.LessThan(-62));
+            AssertMassConserved(state, stock.Grams + stock.DepositedGrams);
+            Assert.That(state.IsValid(state.Capture(stock, null)), Is.True);
         }
 
         [Test]
@@ -190,9 +287,7 @@ namespace Atlantis.Tests.EditMode
             var stock = new SedimentStock(long.MaxValue);
             state.Dig(1, new DigBrush(8f, 8f, 1f, 0.2f), stock);
             ExcavationSaveData saved = state.Capture(stock, new string[0]);
-            saved.gridVersion = 99;
-
-            ExcavationState loaded = Make();
+            ExcavationState loaded = Make(spacing: 125, version: 2);
             Assert.That(loaded.Restore(saved, new SedimentStock(long.MaxValue)), Is.False);
             Assert.That(loaded.Locked, Is.True);
             Assert.That(loaded.Grid.HeightMm(16, 16), Is.Zero);

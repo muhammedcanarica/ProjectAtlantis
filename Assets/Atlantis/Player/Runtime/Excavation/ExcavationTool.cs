@@ -1,6 +1,7 @@
 using System;
 using Atlantis.Core;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 namespace Atlantis.Player
 {
@@ -10,6 +11,9 @@ namespace Atlantis.Player
     [RequireComponent(typeof(PlayerInputReader), typeof(PlayerVitals))]
     public sealed class ExcavationTool : MonoBehaviour
     {
+        public const float ShovelBiteProgress = 0.4f;
+        private const int MaxVacuumTicksPerFrame = 4;
+
         [SerializeField] private ExcavationSite site;
         [SerializeField] private Transform view;
         [SerializeField] private ExcavationToolDefinition shovel;
@@ -19,7 +23,10 @@ namespace Atlantis.Player
         private PlayerVitals vitals;
         private bool pressed;
         private bool holdStarted;
-        private float nextShovel, nextVacuum;
+        private bool shovelBit;
+        private double shovelStarted = double.NegativeInfinity;
+        private double nextVacuum = double.NegativeInfinity;
+        private Gamepad rumblingPad;
         private ExcavationProbe probe;
 
         public ExcavationSite Site => site;
@@ -27,8 +34,12 @@ namespace Atlantis.Player
         public ExcavationToolDefinition Vacuum => vacuum;
         public ExcavationToolDefinition ActiveTool { get; private set; }
         public ExcavationTarget Target { get; private set; }
+        public float ShovelProgress => ActiveTool?.mode == ExcavationToolMode.Press &&
+            !double.IsNegativeInfinity(shovelStarted)
+            ? Mathf.Clamp01((float)((Time.timeAsDouble - shovelStarted) / ActiveTool.intervalSeconds)) : 1f;
+        public bool IsVacuumRunning => holdStarted;
         public bool IsSuctionActive { get; private set; }
-        public event Action<ExcavationToolDefinition> Dug;
+        public event Action<ExcavationToolDefinition, DigOutcome, Vector3> Dug;
         public event Action<bool> SuctionChanged;
 
         public void Configure(ExcavationSite region, Transform camera, ExcavationToolDefinition shovelTool,
@@ -83,6 +94,7 @@ namespace Atlantis.Player
         {
             pressed = false;
             holdStarted = false;
+            shovelStarted = nextVacuum = double.NegativeInfinity;
             Target = ExcavationTarget.Outside;
             SetSuction(false);
         }
@@ -104,31 +116,70 @@ namespace Atlantis.Player
 
             bool press = pressed;
             pressed = false;
-            bool holding = ActiveTool.mode == ExcavationToolMode.Hold && input.IsUseToolHeld;
-            holdStarted = holding && (holdStarted || press);
-
             Target = FindTarget(out Vector3 point);
-            if (Target != ExcavationTarget.Diggable || (!holdStarted && ActiveTool.mode == ExcavationToolMode.Hold))
-                SetSuction(false);
+            if (ActiveTool.mode == ExcavationToolMode.Press)
+                UpdateShovel(press, point);
+            else
+                UpdateVacuum(press, point);
+        }
 
-            bool use = ActiveTool.mode == ExcavationToolMode.Press ? press : holdStarted;
-            ref float nextUse = ref (ActiveTool == shovel ? ref nextShovel : ref nextVacuum);
-            if (Target != ExcavationTarget.Diggable || !use || Time.time < nextUse)
+        private void UpdateShovel(bool press, Vector3 point)
+        {
+            if (!double.IsNegativeInfinity(shovelStarted))
+            {
+                float progress = ShovelProgress;
+                if (!shovelBit && progress >= ShovelBiteProgress)
+                {
+                    shovelBit = true;
+                    if (Target == ExcavationTarget.Diggable)
+                        ApplyDig(point);
+                }
+                if (progress < 1f)
+                    return;
+                shovelStarted = double.NegativeInfinity;
+            }
+            if (press && Target == ExcavationTarget.Diggable)
+            {
+                shovelStarted = Time.timeAsDouble;
+                shovelBit = false;
+            }
+        }
+
+        private void UpdateVacuum(bool press, Vector3 point)
+        {
+            holdStarted = input.IsUseToolHeld && (holdStarted || press);
+            if (!holdStarted || Target != ExcavationTarget.Diggable)
+            {
+                nextVacuum = double.NegativeInfinity;
+                SetSuction(false);
                 return;
+            }
 
-            nextUse = Time.time + ActiveTool.intervalSeconds;
-            DigOutcome outcome = site.Dig(point, ActiveTool.radius, ActiveTool.depth);
-            if (outcome.Result == DigResult.Dug)
+            double now = Time.timeAsDouble;
+            double interval = Math.Max(0.01, ActiveTool.intervalSeconds);
+            if (double.IsNegativeInfinity(nextVacuum))
+                nextVacuum = now;
+            nextVacuum = Math.Max(nextVacuum, now - (MaxVacuumTicksPerFrame - 1) * interval);
+            while (nextVacuum <= now && Target == ExcavationTarget.Diggable)
             {
-                Dug?.Invoke(ActiveTool);
-                Target = DescribeTarget(point);
-                SetSuction(holdStarted && Target == ExcavationTarget.Diggable);
+                nextVacuum += interval;
+                SetSuction(ApplyDig(point) && Target == ExcavationTarget.Diggable);
             }
-            else if (outcome.Result == DigResult.Full)
+        }
+
+        private bool ApplyDig(Vector3 point)
+        {
+            DigOutcome outcome = site.Dig(point, ActiveTool);
+            Target = outcome.Result switch
             {
-                Target = ExcavationTarget.Full;
-                SetSuction(false);
-            }
+                DigResult.Full => ExcavationTarget.Full,
+                DigResult.NothingToDig => ExcavationTarget.Floor,
+                _ => DescribeTarget(point)
+            };
+            if (outcome.Result != DigResult.Dug)
+                return false;
+            Dug?.Invoke(ActiveTool, outcome, point);
+            return true;
         }
 
         private ExcavationTarget FindTarget(out Vector3 point)
@@ -153,31 +204,23 @@ namespace Atlantis.Player
         {
             if (site.State.Locked)
                 return ExcavationTarget.Locked;
-            if (site.Stock.Free <= 0)
+            if (!site.State.HasDigCapacity(site.Stock))
                 return ExcavationTarget.Full;
 
-            // Check the same samples as the brush, including the grid's millimetre resolution.
-            ExcavationGrid grid = site.State.Grid;
             Vector3 local = site.ToLocal(point);
-            float spacing = grid.Spacing, radius = ActiveTool.radius, radiusSquared = radius * radius;
-            int x0 = Mathf.Max(0, Mathf.FloorToInt((local.x - radius) / spacing));
-            int z0 = Mathf.Max(0, Mathf.FloorToInt((local.z - radius) / spacing));
-            int x1 = Mathf.Min(grid.CellsX, Mathf.CeilToInt((local.x + radius) / spacing));
-            int z1 = Mathf.Min(grid.CellsZ, Mathf.CeilToInt((local.z + radius) / spacing));
-            for (int z = z0; z <= z1; z++)
-            for (int x = x0; x <= x1; x++)
-            {
-                float dx = x * spacing - local.x, dz = z * spacing - local.z;
-                float t = (dx * dx + dz * dz) / radiusSquared;
-                if (t < 1f && ActiveTool.depth * (1f - t) * 1000f > 0.5f &&
-                    grid.HeightMm(x, z) > grid.FloorMm(x, z))
-                    return ExcavationTarget.Diggable;
-            }
-            return ExcavationTarget.Floor;
+            return site.State.CanDig(ActiveTool.Brush(local.x, local.z), site.Stock)
+                ? ExcavationTarget.Diggable : ExcavationTarget.Floor;
         }
 
         private void SetSuction(bool active)
         {
+            Gamepad pad = active && input.UsesGamepad ? Gamepad.current : null;
+            if (rumblingPad != pad)
+            {
+                rumblingPad?.SetMotorSpeeds(0f, 0f);
+                rumblingPad = pad;
+                rumblingPad?.SetMotorSpeeds(0.1f, 0.06f);
+            }
             if (IsSuctionActive == active)
                 return;
             IsSuctionActive = active;
@@ -190,17 +233,19 @@ namespace Atlantis.Player
         private const float WarmUpSeconds = 3f;
         private readonly ExcavationSite site;
         private readonly ExcavationToolDefinition definition;
-        private readonly bool sweep;
-        private float elapsed, nextUse;
+        private readonly string mode;
+        private readonly double duration;
+        private double elapsed, nextUse;
         private int digs, attempts;
-        private long grams;
-        private bool reported;
+        private long grams, minGrams = long.MaxValue, maxGrams;
+        private bool started, reported;
 
-        private ExcavationProbe(ExcavationSite site, ExcavationToolDefinition definition, bool sweep)
+        private ExcavationProbe(ExcavationSite site, ExcavationToolDefinition definition, string mode, double duration)
         {
             this.site = site;
             this.definition = definition;
-            this.sweep = sweep;
+            this.mode = mode;
+            this.duration = duration;
         }
 
         public static ExcavationProbe FromCommandLine(ExcavationSite site, ExcavationToolDefinition shovel,
@@ -216,11 +261,11 @@ namespace Atlantis.Player
                 return null;
 
             string mode = args[dig + 1];
-            if (mode == "single" && shovel != null)
-                return new ExcavationProbe(site, shovel, false);
-            if (mode == "sweep" && vacuum != null)
-                return new ExcavationProbe(site, vacuum, true);
-            Debug.LogError("-atlantisDigProbe requires single or sweep and a configured tool.");
+            if ((mode == "single" || mode == "shovel") && shovel != null)
+                return new ExcavationProbe(site, shovel, mode, seconds);
+            if ((mode == "sweep" || mode == "vacuum") && vacuum != null)
+                return new ExcavationProbe(site, vacuum, mode, seconds);
+            Debug.LogError("-atlantisDigProbe requires single, sweep, shovel or vacuum and a configured tool.");
             return null;
         }
 
@@ -231,21 +276,41 @@ namespace Atlantis.Player
                 return;
 
             elapsed += delta;
-            float running = elapsed - WarmUpSeconds;
-            if (running < nextUse)
+            double running = elapsed - WarmUpSeconds;
+            if (running < 0)
                 return;
-            nextUse = running + definition.intervalSeconds;
+            if (!started)
+            {
+                site.ResetRebuildTimings();
+                started = true;
+            }
+            double interval = Math.Max(0.01, definition.intervalSeconds);
+            while (nextUse <= running && nextUse < duration)
+            {
+                Sample((float)nextUse);
+                nextUse += interval;
+            }
+        }
 
-            float x = sweep ? 12f + Mathf.PingPong(running, 8f) : 8f;
-            Vector3 point = site.transform.position + new Vector3(x, 0f, 8f);
+        private void Sample(float seconds)
+        {
+            // Fresh ground for each balance stroke at a mix of sub-grid offsets. Single keeps the
+            // fixed point for rebuild profiling; the vacuum crosses the central chunk seam.
+            Vector3 offset = mode switch
+            {
+                "shovel" => new Vector3(1f + attempts % 42 * 0.73f, 0f, 1f + attempts / 42 % 20 * 0.71f),
+                "single" => new Vector3(8.375f, 0f, 8.375f),
+                _ => new Vector3(12f + Mathf.PingPong(seconds, 8f), 0f, 8.16f)
+            };
+            Vector3 point = site.transform.position + offset;
             if (site.TryGroundHeight(point, out float height))
                 point.y = height;
             attempts++;
-            DigOutcome result = site.Dig(point, definition.radius, definition.depth);
+            DigOutcome result = site.Dig(point, definition);
             if (result.Result == DigResult.Full)
             {
                 site.Stock.DepositAll();
-                result = site.Dig(point, definition.radius, definition.depth);
+                result = site.Dig(point, definition);
             }
 
             if (result.Result == DigResult.Dug)
@@ -253,6 +318,8 @@ namespace Atlantis.Player
                 digs++;
                 grams += result.Grams;
             }
+            minGrams = Math.Min(minGrams, result.Grams);
+            maxGrams = Math.Max(maxGrams, result.Grams);
         }
 
         public void Report()
@@ -262,7 +329,13 @@ namespace Atlantis.Player
             reported = true;
             int rebuilds = site.RebuildCount;
             double average = rebuilds > 0 ? site.TotalRebuildMs / rebuilds : 0.0;
-            Debug.Log(FormattableString.Invariant($"[ExcavationProbe] digs={digs} grams={grams} rebuilds={rebuilds} avgRebuildMs={average:F3} maxRebuildMs={site.MaxRebuildMs:F3} attempts={attempts}"));
+            double actedSeconds = Math.Clamp(elapsed - WarmUpSeconds, 0.0, duration);
+            double mean = attempts > 0 ? (double)grams / attempts : 0.0;
+            long min = attempts > 0 ? minGrams : 0;
+            string balance = definition.mode == ExcavationToolMode.Press
+                ? FormattableString.Invariant($"meanGramsPerStroke={mean:F1} minGramsPerStroke={min} maxGramsPerStroke={maxGrams}")
+                : FormattableString.Invariant($"gramsPerSecond={(actedSeconds > 0 ? grams / actedSeconds : 0):F1}");
+            Debug.Log(FormattableString.Invariant($"[ExcavationProbe] mode={mode} seconds={actedSeconds:F3} attempts={attempts} digs={digs} grams={grams} {balance} rebuilds={rebuilds} avgRebuildMs={average:F3} maxRebuildMs={site.MaxRebuildMs:F3}"));
         }
     }
 }

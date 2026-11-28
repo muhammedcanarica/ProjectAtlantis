@@ -7,7 +7,7 @@ namespace Atlantis.Presentation
     {
         private const int Rate = 22050;
         private static AudioClip chime, coin, thud, scrape, whoosh, pop, suction, reveal, surface;
-        private static AudioClip water, ruins, woodCreak, metalCreak;
+        private static AudioClip water, ruins, woodCreak, metalCreak, excavationMotor, excavationSuction;
 
         // Unity's null check, not ??=: clips are destroyed when play mode ends but the static fields survive.
         public static AudioClip Chime => chime != null ? chime : chime = Tones("Fx Chime", 0.5f, 660f, 990f);
@@ -17,6 +17,8 @@ namespace Atlantis.Presentation
         public static AudioClip Whoosh => whoosh != null ? whoosh : whoosh = Noise("Fx Whoosh", 0.8f, 500f, 0.35f);
         public static AudioClip Pop => pop != null ? pop : pop = Tones("Fx Pop", 0.12f, 440f, 880f);
         public static AudioClip Suction => suction != null ? suction : suction = Noise("Fx Sand Pump", 0.36f, 420f, 0.85f);
+        public static AudioClip ExcavationMotor => excavationMotor != null ? excavationMotor : excavationMotor = MotorLoop();
+        public static AudioClip ExcavationSuction => excavationSuction != null ? excavationSuction : excavationSuction = SuctionLoop();
         public static AudioClip Reveal => reveal != null ? reveal : reveal = Glide("Fx Excavation Reveal", 0.43f, 310f, 810f, 1.5f);
         public static AudioClip Surface => surface != null ? surface : surface = Glide("Fx Surface Bubbles", 0.28f, 460f, 275f, 1.95f);
         public static AudioClip Water => water != null ? water : water = WaterLoop();
@@ -108,6 +110,39 @@ namespace Atlantis.Presentation
                     0.04f * Mathf.Sin(41f * 108f * phase + Mathf.Sin(3f * phase))) * swell;
             }
             return Clip("Ambient Ruins", data);
+        }
+
+        private static AudioClip MotorLoop()
+        {
+            var data = new float[Rate];
+            for (int i = 0; i < data.Length; i++)
+            {
+                float phase = 2f * Mathf.PI * i / Rate;
+                float pulse = 0.85f + 0.15f * Mathf.Cos(7f * phase);
+                data[i] = (0.4f * Mathf.Sin(54f * phase) + 0.17f * Mathf.Sin(108f * phase) +
+                    0.09f * Mathf.Sin(162f * phase)) * pulse;
+            }
+            return Clip("Excavation Motor", data);
+        }
+
+        private static AudioClip SuctionLoop()
+        {
+            const int overlap = Rate / 20;
+            var data = new float[Rate];
+            var head = new float[overlap];
+            var random = new System.Random(73);
+            float filtered = 0f;
+            for (int i = 0; i < data.Length + overlap; i++)
+            {
+                filtered += 0.16f * ((float)random.NextDouble() * 2f - 1f - filtered);
+                if (i < overlap)
+                    head[i] = filtered;
+                else if (i < data.Length)
+                    data[i - overlap] = filtered;
+                else
+                    data[i - overlap] = Mathf.Lerp(filtered, head[i - data.Length], (i - data.Length) / (float)overlap);
+            }
+            return Clip("Excavation Suction", data);
         }
 
         private static AudioClip Clip(string name, float[] data)
