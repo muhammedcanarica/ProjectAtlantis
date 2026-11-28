@@ -20,6 +20,8 @@ namespace Atlantis.Presentation
         [SerializeField] private GameObject shovel;
         [SerializeField] private GameObject pump;
         [SerializeField] private GameObject balloon;
+        [SerializeField] private GameObject jet, drill;
+        [SerializeField] private Transform jetOutlet, drillBit;
         [SerializeField] private Vector3 toolAnchor = new(0.26f, -0.3f, 0.62f);
         [SerializeField] private Vector3 balloonAnchor = new(-0.3f, -0.34f, 0.6f);
 
@@ -51,6 +53,14 @@ namespace Atlantis.Presentation
             balloon = balloonModel;
         }
 
+        public void ConfigureExcavationGear(GameObject jetModel, Transform outlet, GameObject drillModel, Transform bit)
+        {
+            jet = jetModel;
+            jetOutlet = outlet;
+            drill = drillModel;
+            drillBit = bit;
+        }
+
         private void Awake()
         {
             instruments = GetComponentInParent<DiverInstruments>();
@@ -65,7 +75,7 @@ namespace Atlantis.Presentation
             pumpRest = RestRotation(pump);
             block = new MaterialPropertyBlock();
             SetUpDisplays();
-            foreach (GameObject model in new[] { sonar, detector, shovel, pump, balloon })
+            foreach (GameObject model in new[] { sonar, detector, shovel, pump, balloon, jet, drill })
                 if (model != null)
                     model.SetActive(false);
         }
@@ -147,11 +157,17 @@ namespace Atlantis.Presentation
             bool scanning = instruments != null && instruments.LastScanTime > ignoreScansThrough && scanAge < ScanVisibleSeconds;
             GameObject tool = null;
             bool showExcavation = excavation != null && excavation.isActiveAndEnabled && excavation.ActiveTool != null &&
-                (excavation.IsVacuumRunning || excavation.ShovelProgress < 1f ||
+                (excavation.IsContinuousRunning || excavation.ShovelProgress < 1f ||
                  (carrier?.Held == null && excavation.Site != null && excavation.Site.Contains(excavation.transform.position)));
             if (!hidden && showExcavation)
             {
-                tool = excavation.ActiveTool.viewModel == ExcavationToolViewModel.Pump ? pump : shovel;
+                tool = excavation.ActiveTool.kind switch
+                {
+                    ExcavationToolKind.Vacuum => pump,
+                    ExcavationToolKind.Jet => jet,
+                    ExcavationToolKind.Drill => drill,
+                    _ => shovel
+                };
             }
             else if (!hidden && digAge < 1.1f && (!scanning || digAge <= scanAge))
                 tool = diggingWithPump ? pump : shovel;
@@ -209,6 +225,15 @@ namespace Atlantis.Presentation
                     rotation = pumpRest * recoil;
                 }
             }
+            else if (shown == jet || shown == drill)
+            {
+                bool drilling = shown == drill;
+                float pulse = excavation.IsWorking ? Mathf.Sin(now * (drilling ? 105f : 48f)) : 0f;
+                offset.z -= (drilling ? 0.018f : 0.006f) * pulse;
+                rotation = Quaternion.Euler(6f + pulse, -8f, 0f);
+                if (drilling && drillBit != null && excavation.IsWorking)
+                    drillBit.Rotate(0f, 0f, 1440f * Time.deltaTime);
+            }
             else if (shown == sonar)
             {
                 float kick = Bump(scanAge, 0.26f);
@@ -254,6 +279,13 @@ namespace Atlantis.Presentation
             float vibration = excavation.IsSuctionActive ? Mathf.Sin(time * 90f) : 0f;
             offset = new Vector3(vibration * 0.009f, vibration * 0.005f, 0f);
             tilt = Quaternion.Euler(vibration * 2f, 0f, vibration);
+        }
+
+        internal bool TryGetJetOutlet(out Vector3 position)
+        {
+            bool visible = jetOutlet != null && jetOutlet.gameObject.activeInHierarchy;
+            position = visible ? jetOutlet.position : default;
+            return visible;
         }
 
         internal bool TryGetExcavationIntake(out Vector3 position)

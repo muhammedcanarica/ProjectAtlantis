@@ -33,6 +33,7 @@ namespace Atlantis.Player
         // Authored surface and lowest allowed height per sample (mm, local), written by the scene builder.
         [SerializeField, HideInInspector] private int[] baseHeightsMm;
         [SerializeField, HideInInspector] private int[] floorHeightsMm;
+        [SerializeField, HideInInspector] private int[] hardTopsMm;
 
         private Chunk[] chunks;
         private readonly HashSet<string> exposed = new();
@@ -63,12 +64,14 @@ namespace Atlantis.Player
         public double TotalRebuildMs { get; private set; }
         public int RebuildCount { get; private set; }
         public double MaxRebuildMs { get; private set; }
+        public double MaxFrameRebuildMs { get; private set; }
+        public int MaxChunksPerFrame { get; private set; }
         public bool HasPendingRebuilds => State != null && State.Grid.DirtyCount > 0;
 
         internal void ResetRebuildTimings()
         {
-            LastRebuildMs = TotalRebuildMs = MaxRebuildMs = 0;
-            RebuildCount = 0;
+            LastRebuildMs = TotalRebuildMs = MaxRebuildMs = MaxFrameRebuildMs = 0;
+            RebuildCount = MaxChunksPerFrame = 0;
         }
 
         public event Action<DigOutcome, Vector3> Dug;
@@ -82,7 +85,8 @@ namespace Atlantis.Player
         }
 
         public void Configure(string region, int version, int chunkCountX, int chunkCountZ, int spacing, int density,
-            long capacityGrams, Material material, int[] baseMm, int[] floorMm, bool depthShading = false)
+            long capacityGrams, Material material, int[] baseMm, int[] floorMm, bool depthShading = false,
+            int[] hardMm = null)
         {
             regionId = region;
             gridVersion = version;
@@ -95,6 +99,7 @@ namespace Atlantis.Player
             shadeByDepth = depthShading;
             baseHeightsMm = baseMm;
             floorHeightsMm = floorMm;
+            hardTopsMm = hardMm;
         }
 
         private void Awake() => Initialize();
@@ -107,7 +112,8 @@ namespace Atlantis.Player
 
         internal ExcavationState CreateState()
         {
-            var grid = new ExcavationGrid(chunksX, chunksZ, spacingMm, baseHeightsMm, floorHeightsMm);
+            var grid = new ExcavationGrid(chunksX, chunksZ, spacingMm, baseHeightsMm, floorHeightsMm,
+                hardTopsMm?.Length > 0 ? hardTopsMm : null);
             return Profile == null ? new ExcavationState(regionId, gridVersion, grid, densityKgPerM3) :
                 new ExcavationState(regionId, gridVersion, grid, Profile.DensityKgPerM3, ProfileChoice.ToString(),
                     Profile.SlopePercent);
@@ -192,17 +198,89 @@ namespace Atlantis.Player
             return Dig(world, new DigBrush(local.x, local.z, radius, depth), commandId);
         }
 
-        public DigOutcome Dig(Vector3 world, ExcavationToolDefinition definition)
+        public DigOutcome Dig(Vector3 world, ExcavationToolDefinition definition, Vector3 direction = default)
         {
-            Vector3 local = ToLocal(world);
-            return Dig(world, Brush(definition, local.x, local.z), 0);
+            if (State == null || !enabled)
+                return new DigOutcome(DigResult.NothingToDig);
+            if (State.Locked)
+                return new DigOutcome(DigResult.Locked);
+            DigBrush brush = BrushAt(world, definition, direction);
+            if (brush.Disperses && ProtectsSalvage(brush))
+                return new DigOutcome(DigResult.Protected);
+            return Dig(world, brush, 0);
         }
 
-        internal DigBrush Brush(ExcavationToolDefinition definition, float x, float z) =>
-            Profile != null ? Profile.Brush(definition.mode, x, z) : definition.Brush(x, z);
+        internal DigResult Preview(Vector3 world, ExcavationToolDefinition definition, Vector3 direction)
+        {
+            if (State.Locked)
+                return DigResult.Locked;
+            DigBrush brush = BrushAt(world, definition, direction);
+            return brush.Disperses && ProtectsSalvage(brush) ? DigResult.Protected : State.Preview(brush, Stock);
+        }
+
+        private DigBrush BrushAt(Vector3 world, ExcavationToolDefinition definition, Vector3 direction)
+        {
+            Vector3 local = ToLocal(world);
+            return Brush(definition, local.x, local.z, direction);
+        }
+
+        private bool ProtectsSalvage(DigBrush brush)
+        {
+            SalvageWorld salvage = SalvageWorld.Find();
+            if (salvage == null)
+                return false;
+            // Include one cell around the load so none of the triangles supporting its footprint is cut.
+            float margin = State.Grid.Spacing * 1.415f;
+            float axisX = brush.AxisX, axisZ = brush.AxisZ;
+            float absX = Mathf.Abs(axisX), absZ = Mathf.Abs(axisZ);
+            foreach (SalvageObject item in salvage.Objects)
+            {
+                if (item == null || !item.isActiveAndEnabled || !Contains(item.transform.position))
+                    continue;
+                Bounds bounds = item.GetComponent<Collider>().bounds;
+                // Only loads resting on the ground need support; a carried load must not lock the seabed below it.
+                if (TryGroundHeight(bounds.center, out float groundY) && bounds.min.y - groundY > 0.3f)
+                    continue;
+                Vector3 center = ToLocal(bounds.center);
+                // shortcut: world AABB in brush axes over-protects rotated loads at diagonal angles (refuses some
+                // safe cuts, never allows an unsafe one); use circle-to-oriented-box distance if players hit it.
+                float x = center.x - brush.X, z = center.z - brush.Z;
+                // Bound the supporting triangles in brush coordinates, including the jet's offset and aspect.
+                float along = Mathf.Max(0f, Mathf.Abs(x * axisX + z * axisZ) -
+                    (bounds.extents.x * absX + bounds.extents.z * absZ + margin));
+                float across = Mathf.Max(0f, Mathf.Abs(x * axisZ - z * axisX) -
+                    (bounds.extents.x * absZ + bounds.extents.z * absX + margin)) / brush.Aspect;
+                if (along * along + across * across <= brush.Radius * brush.Radius)
+                    return true;
+            }
+            return false;
+        }
+
+        internal DigBrush Brush(ExcavationToolDefinition definition, float x, float z, Vector3 direction = default)
+        {
+            if (Profile != null && definition.CollectsSediment)
+                return Profile.Brush(definition.mode, x, z);
+            var axis = new Vector2(direction.x, direction.z).normalized;
+            if (axis == Vector2.zero)
+                axis = Vector2.up;
+            return definition.Brush(x, z, State.DensityKgPerM3, axis.x, axis.y);
+        }
 
         public float IntervalSeconds(ExcavationToolDefinition definition) =>
-            Profile != null ? Profile.Balance(definition.mode).intervalSeconds : definition.intervalSeconds;
+            Profile != null && definition.CollectsSediment ? Profile.Balance(definition.mode).intervalSeconds :
+                definition.intervalSeconds;
+
+        internal DigOutcome DrillRock(ExcavationRock rock)
+        {
+            if (!State.HitRock(rock.Id, rock.HitPoints))
+                return new DigOutcome(State.Locked ? DigResult.Locked : DigResult.NothingToDig);
+            if (State.IsRockBroken(rock.Id))
+            {
+                rock.gameObject.SetActive(false);
+                ChunksRebuilt?.Invoke();
+            }
+            return new DigOutcome(DigResult.RockHit);
+        }
 
         private DigOutcome Dig(Vector3 world, DigBrush brush, long commandId)
         {
@@ -249,7 +327,11 @@ namespace Atlantis.Player
         {
             if (State == null || State.Grid.DirtyCount == 0)
                 return;
+            int chunksBefore = RebuildCount;
+            double msBefore = TotalRebuildMs;
             PublishDigs(digBudgetPerFrame);
+            MaxChunksPerFrame = Math.Max(MaxChunksPerFrame, RebuildCount - chunksBefore);
+            MaxFrameRebuildMs = Math.Max(MaxFrameRebuildMs, TotalRebuildMs - msBefore);
             OnChunksRebuilt();
         }
 
@@ -286,17 +368,60 @@ namespace Atlantis.Player
 
         public ExcavationSaveData Capture() => State?.Capture(Stock, exposed);
 
-        public bool IsValidSave(ExcavationSaveData data) => State != null && State.IsValid(data);
+        public bool IsValidSave(ExcavationSaveData data) =>
+            State != null && State.IsValid(data) && MatchesAuthoredRocks(data);
+
+        private bool MatchesAuthoredRocks(ExcavationSaveData data)
+        {
+            // The core retains mismatched layouts as pending. Authored IDs and HP apply to this layout only.
+            if (data == null || data.regionId != State.RegionId || data.gridVersion != State.GridVersion)
+                return true;
+
+            var authored = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (ExcavationRock rock in GetComponentsInChildren<ExcavationRock>(true))
+                if (string.IsNullOrWhiteSpace(rock.Id) || !authored.TryAdd(rock.Id, rock.HitPoints))
+                    return false;
+            var broken = new HashSet<string>(StringComparer.Ordinal);
+            if (data.brokenRocks != null)
+                foreach (string id in data.brokenRocks)
+                {
+                    if (string.IsNullOrEmpty(id) || !authored.ContainsKey(id))
+                        return false;
+                    broken.Add(id);
+                }
+            if (data.damagedRocks != null)
+                foreach (var entry in data.damagedRocks)
+                    if (entry == null || string.IsNullOrEmpty(entry.id) ||
+                        !authored.TryGetValue(entry.id, out int hitPoints) || entry.hits >= hitPoints)
+                        return false;
+
+            if (data.exposed?.Length > 0)
+            {
+                var exposedIds = new HashSet<string>(data.exposed, StringComparer.Ordinal);
+                foreach (var item in FindObjectsByType<BuriedExcavationObject>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+                    if (item.Site == this && !item.MatchesSavedCovers(exposedIds, broken))
+                        return false;
+            }
+            return true;
+        }
 
         public void Restore(ExcavationSaveData data)
         {
             if (State == null)
                 return;
+            if (!MatchesAuthoredRocks(data))
+                throw new ArgumentException("Excavation save conflicts with authored rock covers.", nameof(data));
             if (!State.Restore(data, Stock))
                 Debug.LogWarning("Excavation save belongs to another region layout; it is kept and digging is locked.", this);
             // Uncovered objects stay takeable even when the dug ground itself could not be applied.
             if (!ExcavationState.IsEmpty(data))
+            {
                 exposed.UnionWith(data.exposed);
+                foreach (ExcavationRock rock in GetComponentsInChildren<ExcavationRock>(true))
+                    if (State.IsRockBroken(rock.Id) || (State.Locked &&
+                        Array.IndexOf(data.brokenRocks ?? Array.Empty<string>(), rock.Id) >= 0))
+                        rock.gameObject.SetActive(false);
+            }
             RebuildAll();
         }
 

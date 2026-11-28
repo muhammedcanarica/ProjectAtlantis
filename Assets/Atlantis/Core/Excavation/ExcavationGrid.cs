@@ -13,6 +13,7 @@ namespace Atlantis.Core
 
         private readonly int[] baseMm;
         private readonly int[] floorMm;
+        private readonly int[] hardTopMm;
         private readonly int[] heightMm;
         private readonly int[] chunkRevision;
         private readonly long[] pendingBatch;
@@ -33,7 +34,8 @@ namespace Atlantis.Core
 
         // floorMm is the lowest allowed height per sample. The outer ring is pinned to the base height so the
         // region always meets the surrounding ground.
-        public ExcavationGrid(int chunksX, int chunksZ, int spacingMm, int[] baseHeightsMm, int[] floorHeightsMm)
+        public ExcavationGrid(int chunksX, int chunksZ, int spacingMm, int[] baseHeightsMm, int[] floorHeightsMm,
+            int[] hardTopsMm = null)
         {
             if (chunksX <= 0 || chunksZ <= 0 || spacingMm <= 0)
                 throw new ArgumentOutOfRangeException(nameof(chunksX));
@@ -42,11 +44,12 @@ namespace Atlantis.Core
             SpacingMm = spacingMm;
             int count = SamplesX * SamplesZ;
             if (baseHeightsMm == null || floorHeightsMm == null || baseHeightsMm.Length != count ||
-                floorHeightsMm.Length != count)
+                floorHeightsMm.Length != count || (hardTopsMm != null && hardTopsMm.Length != count))
                 throw new ArgumentException("One base and one floor height per sample are required.");
 
             baseMm = (int[])baseHeightsMm.Clone();
             floorMm = new int[count];
+            hardTopMm = new int[count];
             heightMm = (int[])baseHeightsMm.Clone();
             for (int z = 0; z < SamplesZ; z++)
             for (int x = 0; x < SamplesX; x++)
@@ -54,6 +57,7 @@ namespace Atlantis.Core
                 int i = Index(x, z);
                 bool border = x == 0 || z == 0 || x == CellsX || z == CellsZ;
                 floorMm[i] = border ? baseMm[i] : Math.Min(baseMm[i], floorHeightsMm[i]);
+                hardTopMm[i] = Math.Clamp(hardTopsMm?[i] ?? floorMm[i], floorMm[i], baseMm[i]);
             }
             chunkRevision = new int[ChunksX * ChunksZ];
             pendingBatch = new long[chunkRevision.Length];
@@ -64,6 +68,7 @@ namespace Atlantis.Core
         public int HeightMm(int x, int z) => heightMm[Index(x, z)];
         public int BaseMm(int x, int z) => baseMm[Index(x, z)];
         public int FloorMm(int x, int z) => floorMm[Index(x, z)];
+        public int HardTopMm(int x, int z) => hardTopMm[Index(x, z)];
         public int Revision(int chunk) => chunkRevision[chunk];
         public int ChunkIndex(int chunkX, int chunkZ) => chunkZ * ChunksX + chunkX;
 

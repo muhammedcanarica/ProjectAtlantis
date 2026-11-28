@@ -1,4 +1,8 @@
+using System.IO;
 using System.Linq;
+using System.Runtime.Serialization.Json;
+using System.Text;
+using System.Text.RegularExpressions;
 using Atlantis.Core;
 using Atlantis.Player;
 using NUnit.Framework;
@@ -14,11 +18,12 @@ namespace Atlantis.Tests.EditMode
 
         private static ExcavationState Make(int chunksX = 2, int chunksZ = 1, int baseMm = 0, int floorMm = -3000,
             int spacing = Spacing, int version = 1, ExcavationProfile profile = null, string profileId = null,
-            int? density = null)
+            int? density = null, int? hardTop = null)
         {
             int count = (chunksX * ExcavationGrid.ChunkCells + 1) * (chunksZ * ExcavationGrid.ChunkCells + 1);
             var grid = new ExcavationGrid(chunksX, chunksZ, spacing, Enumerable.Repeat(baseMm, count).ToArray(),
-                Enumerable.Repeat(floorMm, count).ToArray());
+                Enumerable.Repeat(floorMm, count).ToArray(),
+                hardTop.HasValue ? Enumerable.Repeat(hardTop.Value, count).ToArray() : null);
             return new ExcavationState("region.test", version, grid, density ?? profile?.DensityKgPerM3 ?? Density,
                 profileId, profile?.SlopePercent ?? 50);
         }
@@ -48,6 +53,171 @@ namespace Atlantis.Tests.EditMode
                 $"Assets/Atlantis/Content/Data/Excavation/Profile_{name}.asset");
             Assert.That(profile, Is.Not.Null);
             return profile;
+        }
+
+        [Test]
+        public void ShovelRepeatsOnlyWhileHeldAndCompletesOneReleasedStroke()
+        {
+            var stroke = new ShovelStroke();
+            Assert.That(stroke.Tick(0d, 1d, pressed: true, held: true, canStart: true), Is.False);
+            Assert.That(stroke.Tick(0.41d, 1d, false, true, true), Is.True);
+            Assert.That(stroke.Tick(0.75d, 1d, false, true, true), Is.False);
+            Assert.That(stroke.Tick(1d, 1d, false, true, true), Is.False);
+            Assert.That(stroke.Progress(1d, 1d), Is.Zero);
+            Assert.That(stroke.Tick(1.41d, 1d, false, false, true), Is.True, "Released stroke reaches its bite.");
+            Assert.That(stroke.Tick(2d, 1d, false, false, true), Is.False);
+            Assert.That(stroke.Tick(3d, 1d, false, false, true), Is.False);
+            Assert.That(stroke.Progress(3d, 1d), Is.EqualTo(1f));
+
+            stroke.Tick(4d, 1d, true, false, true);
+            Assert.That(stroke.Tick(4.41d, 1d, false, false, true), Is.True, "A tap still bites.");
+            stroke.Tick(6d, 1d, true, true, true);
+            stroke.Cancel();
+            Assert.That(stroke.Tick(7d, 1d, false, false, true), Is.False);
+        }
+
+        [Test]
+        public void JetIsDirectionalAndRoundTripsExactDispersedMassWithAFullBag()
+        {
+            ExcavationProfile profile = LoadProfile("B_Arcade");
+            ExcavationState state = Make(spacing: 125, profile: profile, profileId: "B");
+            var stock = new SedimentStock(profile.CapacityGrams);
+            state.Dig(state.NextCommandId, profile.Brush(ExcavationToolMode.Press, 2f, 2f), stock);
+            Assert.That(stock.DepositAll(), Is.GreaterThan(0));
+            state.Dig(state.NextCommandId, profile.Brush(ExcavationToolMode.Hold, 2f, 2f), stock);
+            long bagBefore = stock.Grams;
+            stock.CapacityGrams = bagBefore;
+
+            var jet = LoadTool("Jet");
+            DigBrush brush = jet.Brush(4f, 2f, profile.DensityKgPerM3, axisX: 1f, axisZ: 0f);
+            for (int i = 0; i < 9; i++)
+                Assert.That(state.Dig(state.NextCommandId, brush, stock).Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(state.Grid.SampleHeight(5f, 2f), Is.LessThan(0f));
+            Assert.That(state.Grid.SampleHeight(4f, 3f), Is.Zero);
+            Assert.That(stock.Grams, Is.EqualTo(bagBefore));
+            Assert.That(state.DispersedGrams, Is.GreaterThan(0));
+            AssertMassConserved(state, stock.Grams + stock.DepositedGrams + state.DispersedGrams);
+
+            ExcavationSaveData saved = ReadExcavation(JsonUtility.ToJson(state.Capture(stock, null)));
+            ExcavationState restored = Make(spacing: 125, profile: profile, profileId: "B");
+            var restoredStock = new SedimentStock(profile.CapacityGrams);
+            Assert.That(restored.Restore(saved, restoredStock), Is.True);
+            Assert.That(restored.DispersedGrams, Is.EqualTo(state.DispersedGrams));
+            Assert.That(restoredStock.Grams, Is.EqualTo(bagBefore));
+            AssertMassConserved(restored, restoredStock.Grams + restoredStock.DepositedGrams + restored.DispersedGrams);
+            saved.dispersedGrams++;
+            Assert.That(restored.IsValid(saved), Is.False);
+            saved.dispersedGrams = long.MaxValue;
+            saved.depositedGrams = long.MaxValue;
+            Assert.That(restored.IsValid(saved), Is.False);
+        }
+
+        [TestCase("A_Balanced", "A", 200)]
+        [TestCase("B_Arcade", "B", 150)]
+        public void D012ProfileSaveWithoutNewFieldsStillLoads(string name, string id, int density)
+        {
+            ExcavationProfile profile = LoadProfile(name);
+            Assert.That(profile.DensityKgPerM3, Is.EqualTo(density));
+            var stock = new SedimentStock(profile.CapacityGrams);
+            ExcavationState state = Make(spacing: 125, profile: profile, profileId: id);
+            state.Dig(1, profile.Brush(ExcavationToolMode.Press, 4f, 2f), stock);
+            string legacyJson = Regex.Replace(JsonUtility.ToJson(state.Capture(stock, null)),
+                ",\"(dispersedGrams|brokenRocks|damagedRocks)\":(0|\\[\\])", "");
+            Assert.That(legacyJson, Does.Not.Contain("dispersedGrams"));
+
+            // Add the band over a sample that was already below its top in an older save.
+            ExcavationState restored = Make(spacing: 125, profile: profile, profileId: id, hardTop: -10);
+            var newStock = new SedimentStock(profile.CapacityGrams);
+            Assert.That(restored.Restore(ReadExcavation(legacyJson), newStock), Is.True);
+            Assert.That(restored.DispersedGrams, Is.Zero);
+            Assert.That(restored.Grid.HeightMm(32, 16), Is.EqualTo(state.Grid.HeightMm(32, 16)).And.LessThan(-10));
+            Assert.That(newStock.Grams, Is.EqualTo(stock.Grams));
+            Assert.That(restored.IsRockBroken("rock.excavation.1"), Is.False);
+        }
+
+        [TestCase("Shovel")]
+        [TestCase("Vacuum")]
+        [TestCase("Jet")]
+        [TestCase("Drill")]
+        public void ToolCutsOnlyDownAndRespectsHardTopFloorAndMeshEdges(string name)
+        {
+            const int band = -35, floor = -195;
+            ExcavationProfile profile = LoadProfile("B_Arcade");
+            ExcavationToolDefinition tool = LoadTool(name);
+            foreach (bool hardGround in new[] { true, false })
+            {
+                ExcavationState state = Make(spacing: 125, floorMm: floor, profile: profile,
+                    hardTop: hardGround ? band : (int?)null);
+                ExcavationGrid grid = state.Grid;
+                var stock = new SedimentStock(profile.CapacityGrams);
+                DigBrush brush = tool.CollectsSediment ? profile.Brush(tool.mode, 4.125f, 2f) :
+                    tool.Brush(4.125f, 2f, profile.DensityKgPerM3);
+                var previous = new int[grid.SamplesX * grid.SamplesZ];
+                DigResult result = DigResult.Dug;
+                for (int i = 0; i < 500 && result == DigResult.Dug; i++)
+                {
+                    result = state.Dig(state.NextCommandId, brush, stock).Result;
+                    for (int z = 0; z <= grid.CellsZ; z++)
+                    for (int x = 0; x <= grid.CellsX; x++)
+                    {
+                        int index = grid.Index(x, z), height = grid.HeightMm(x, z);
+                        if (height > previous[index] || height < floor)
+                            Assert.Fail($"{name}, tick {i}: invalid height at ({x}, {z}).");
+                        previous[index] = height;
+                        if ((x > 0 && Mathf.Abs(height - grid.HeightMm(x - 1, z)) > 165) ||
+                            (z > 0 && Mathf.Abs(height - grid.HeightMm(x, z - 1)) > 165) ||
+                            (x > 0 && z > 0 && Mathf.Abs(height - grid.HeightMm(x - 1, z - 1)) > 233))
+                            Assert.Fail($"{name}, tick {i}: slope exceeded at ({x}, {z}).");
+                    }
+                }
+                if (hardGround && name != "Drill")
+                {
+                    Assert.That(result, Is.EqualTo(DigResult.HardLayer));
+                    Assert.That(previous.Min(), Is.EqualTo(band));
+                }
+                else
+                    Assert.That(previous.Min(), Is.EqualTo(name == "Jet" ? -85 : floor));
+                AssertMassConserved(state, stock.Grams + state.DispersedGrams);
+            }
+        }
+
+        [Test]
+        public void RockPartialDamageAndBrokenIdsRoundTrip()
+        {
+            ExcavationState state = Make();
+            var stock = new SedimentStock(0);
+            Assert.That(state.HitRock("rock.1", 2), Is.True);
+            Assert.That(state.HitsOnRock("rock.1"), Is.EqualTo(1));
+            Assert.That(state.IsRockBroken("rock.1"), Is.False);
+            Assert.That(state.HitRock("rock.2", 1), Is.True);
+
+            ExcavationState restored = Make();
+            var saved = ReadExcavation(JsonUtility.ToJson(state.Capture(stock, null)));
+            Assert.That(restored.Restore(saved, stock), Is.True);
+            Assert.That(restored.IsRockBroken("rock.2"), Is.True);
+            Assert.That(restored.HitRock("rock.2", 1), Is.False);
+            Assert.That(restored.HitsOnRock("rock.1"), Is.EqualTo(1));
+            Assert.That(restored.HitRock("rock.1", 2), Is.True);
+            Assert.That(restored.IsRockBroken("rock.1"), Is.True);
+            Assert.That(restored.HitsOnRock("rock.1"), Is.Zero);
+            saved.brokenRocks = new[] { "rock.1" };
+            Assert.That(restored.IsValid(saved), Is.False, "A rock cannot be both broken and partially damaged.");
+        }
+
+        private static ExcavationSaveData ReadExcavation(string json)
+        {
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+            return (ExcavationSaveData)new DataContractJsonSerializer(typeof(ExcavationSaveData)).ReadObject(stream);
+        }
+
+        [Test]
+        public void DefaultProfileIsBAndAIsStillSelectable()
+        {
+            Assert.That(DigProfileArgument.TryParse(System.Array.Empty<string>(), out var defaultChoice), Is.True);
+            Assert.That(defaultChoice, Is.EqualTo(DigProfileChoice.B));
+            Assert.That(DigProfileArgument.TryParse(new[] { DigProfileArgument.Argument, "A" }, out var explicitChoice), Is.True);
+            Assert.That(explicitChoice, Is.EqualTo(DigProfileChoice.A));
+            Assert.That(DigProfileArgument.WorldId(explicitChoice), Is.EqualTo("world.test_excavation.a"));
         }
 
         [TestCase("A_Balanced")]

@@ -66,9 +66,11 @@ namespace Atlantis.Player.Editor
                 AssetDatabase.CreateFolder(DataPath, "Excavation");
 
             ExcavationToolDefinition shovel = GetOrCreateTool("Tool_Shovel", "tool.excavation.shovel", "Kürek",
-                ExcavationToolMode.Press, ExcavationToolViewModel.Shovel, 0.28f, 0.045f, 1500, 0.55f);
+                ExcavationToolMode.Press, ExcavationToolKind.Shovel, 0.28f, 0.045f, 1500, 0.55f);
             ExcavationToolDefinition vacuum = GetOrCreateTool("Tool_Vacuum", "tool.excavation.vacuum", "Vakum",
-                ExcavationToolMode.Hold, ExcavationToolViewModel.Pump, 0.55f, 0.006f, 4500, 0.05f);
+                ExcavationToolMode.Hold, ExcavationToolKind.Vacuum, 0.55f, 0.006f, 4500, 0.05f);
+            ExcavationToolDefinition jet = RequireAsset<ExcavationToolDefinition>(ToolPath + "/Tool_Jet.asset");
+            ExcavationToolDefinition drill = RequireAsset<ExcavationToolDefinition>(ToolPath + "/Tool_Drill.asset");
             ExcavationProfile balanced = RequireAsset<ExcavationProfile>(ToolPath + "/Profile_A_Balanced.asset");
             ExcavationProfile arcade = RequireAsset<ExcavationProfile>(ToolPath + "/Profile_B_Arcade.asset");
 
@@ -77,6 +79,10 @@ namespace Atlantis.Player.Editor
             site.ConfigureProfiles(balanced, arcade);
             BuildExcavationMarkers(stakes, deepStakes, labelMaterial);
             new GameObject("Salvage World").AddComponent<SalvageWorld>();
+            ExcavationRock[] covers = BuildHardGroundRocks(site);
+            ExcavationRock hardLayerCover = BuildRock(site, ExcavationTool.HardProbeOffset + Vector3.down * 0.04f,
+                32f, 0.42f, "rock.excavation.hard-layer", 8);
+            BuildCleaningSurface(site);
             BuriedExcavationObject[] buried =
             {
                 BuildBuriedItem(site, "Buried Small Chest", "SmallChest", ChestId, ChestSpot.x, ChestSpot.y,
@@ -86,7 +92,15 @@ namespace Atlantis.Player.Editor
                 BuildBuriedItem(site, "Buried Ancient Ceramic", "AncientCeramic", "salvage.excavation.ceramic", 22f, 9f,
                     ExcavationLoot.Ceramic, balanced),
                 BuildBuriedItem(site, "Buried Ancient Ring", "AncientRing", "salvage.excavation.ring", 25f, 10f,
-                    ExcavationLoot.Ring, balanced)
+                    ExcavationLoot.Ring, balanced),
+                BuildBuriedItem(site, "Crust Artifact", "AncientRing", "salvage.excavation.surface",
+                    ExcavationTool.SurfaceProbeOffset.x, ExcavationTool.SurfaceProbeOffset.z,
+                    ExcavationLoot.None, balanced, depthOverride: 0.03f),
+                BuildBuriedItem(site, "Hard Layer Artifact", "AncientRing", "salvage.excavation.hard",
+                    ExcavationTool.HardProbeOffset.x, ExcavationTool.HardProbeOffset.z,
+                    ExcavationLoot.None, balanced, depthOverride: 0.14f, covers: new[] { hardLayerCover }),
+                BuildBuriedItem(site, "Rock Covered Coin", "GoldCoin", "salvage.excavation.rock",
+                    26.9f, 4.25f, ExcavationLoot.None, balanced, depthOverride: -0.05f, covers: covers)
             };
 
             RefillZone refill = TestTraversalSceneBuilder.BuildRefillStation("Oxygen and Checkpoint",
@@ -95,7 +109,7 @@ namespace Atlantis.Player.Editor
 
             GameObject player = TestTraversalSceneBuilder.SpawnPlayer(playerPrefab, scene, refill.RespawnPoint,
                 refill.RespawnPoint.position);
-            ConfigurePlayer(player, site, buried, shovel, vacuum, particles);
+            ConfigurePlayer(player, site, buried, shovel, vacuum, jet, drill, particles);
 
             using (var manager = new SerializedObject(new GameObject("Save Manager").AddComponent<SaveManager>()))
             {
@@ -114,7 +128,7 @@ namespace Atlantis.Player.Editor
             AssetDatabase.LoadAssetAtPath<T>(path) ?? throw new InvalidOperationException($"Missing asset at {path}.");
 
         private static ExcavationToolDefinition GetOrCreateTool(string name, string id, string displayName,
-            ExcavationToolMode mode, ExcavationToolViewModel viewModel, float radius, float maxDepth, int targetGrams, float interval)
+            ExcavationToolMode mode, ExcavationToolKind kind, float radius, float maxDepth, int targetGrams, float interval)
         {
             string path = $"{ToolPath}/{name}.asset";
             ExcavationToolDefinition tool = AssetDatabase.LoadAssetAtPath<ExcavationToolDefinition>(path);
@@ -125,7 +139,7 @@ namespace Atlantis.Player.Editor
             tool.id = id;
             tool.displayName = displayName;
             tool.mode = mode;
-            tool.viewModel = viewModel;
+            tool.kind = kind;
             tool.radius = radius;
             tool.maxDepth = maxDepth;
             tool.targetGrams = targetGrams;
@@ -165,6 +179,7 @@ namespace Atlantis.Player.Editor
             int cellsX = ChunksX * ExcavationGrid.ChunkCells, cellsZ = ChunksZ * ExcavationGrid.ChunkCells;
             var surface = new int[(cellsX + 1) * (cellsZ + 1)];
             var floor = new int[surface.Length];
+            var hard = new int[surface.Length];
             for (int z = 1; z < cellsZ; z++)
             for (int x = 1; x < cellsX; x++)
             {
@@ -174,12 +189,18 @@ namespace Atlantis.Player.Editor
                     int edge = Mathf.Min(x - cellsX / 2, cellsX - x, z, cellsZ - z);
                     depth = Mathf.RoundToInt(Mathf.Lerp(600f, 2500f, Mathf.Clamp01(edge * SpacingMm / 3000f)));
                 }
-                floor[z * (cellsX + 1) + x] = -depth;
+                int sample = z * (cellsX + 1) + x;
+                floor[sample] = -depth;
+                float metresX = x * SpacingMm / 1000f, metresZ = z * SpacingMm / 1000f;
+                hard[sample] = metresX >= 23f && metresX <= 29f && metresZ >= 2f && metresZ <= 6.75f
+                    ? -35 : floor[sample];
             }
 
             var site = new GameObject("Excavation Site").AddComponent<ExcavationSite>();
             site.transform.position = SiteOrigin;
-            site.Configure(RegionId, 2, ChunksX, ChunksZ, SpacingMm, 1600, 60_000, sand, surface, floor, depthShading: true);
+            // Keep the D01.2 height/floor and grid version so its saved cuts still apply.
+            site.Configure(RegionId, 2, ChunksX, ChunksZ, SpacingMm, 1600, 60_000, sand, surface, floor,
+                depthShading: true, hardMm: hard);
             return site;
         }
 
@@ -203,22 +224,29 @@ namespace Atlantis.Player.Editor
             Guide(CoinSpot);
             Guide(ChestSpot);
 
-            const string sign = "Derin kazı alanı";
-            float signX = DeepZoneStart + 2f;
-            Stake(signX, -0.3f, deep: true);
-            var label = new GameObject(sign);
-            label.transform.SetParent(markers, false);
-            label.transform.localPosition = new Vector3(signX, 0.5f, -0.3f);
-            TextMesh text = label.AddComponent<TextMesh>();
-            text.text = sign;
-            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            text.fontSize = 64;
-            text.characterSize = 0.035f;
-            text.anchor = TextAnchor.MiddleCenter;
-            text.alignment = TextAlignment.Center;
-            text.color = new Color(1f, 0.78f, 0.42f);
-            label.GetComponent<MeshRenderer>().sharedMaterial = labelMaterial;
-            label.AddComponent<WorldLabel>();
+            Guide(new Vector2(ExcavationTool.SurfaceProbeOffset.x, ExcavationTool.SurfaceProbeOffset.z));
+            Guide(new Vector2(ExcavationTool.HardProbeOffset.x, ExcavationTool.HardProbeOffset.z));
+            Sign("Yumuşak kum · Kürek / Vakum", 16.5f, 0.65f, new Color(1f, 0.78f, 0.42f));
+            Sign("Yüzey temizliği · Su jeti", 10.25f, 1.8f, new Color(0.49f, 0.93f, 1f));
+            Sign("Sert zemin · Matkap", 25.75f, 1.8f, new Color(1f, 0.64f, 0.45f));
+
+            void Sign(string caption, float x, float z, Color color)
+            {
+                Stake(x, z, deep: true);
+                var label = new GameObject(caption);
+                label.transform.SetParent(markers, false);
+                label.transform.localPosition = new Vector3(x, 0.55f, z);
+                TextMesh text = label.AddComponent<TextMesh>();
+                text.text = caption;
+                text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                text.fontSize = 64;
+                text.characterSize = 0.027f;
+                text.anchor = TextAnchor.MiddleCenter;
+                text.alignment = TextAlignment.Center;
+                text.color = color;
+                label.GetComponent<MeshRenderer>().sharedMaterial = labelMaterial;
+                label.AddComponent<WorldLabel>();
+            }
 
             void Stake(float x, float z, bool deep)
             {
@@ -235,8 +263,45 @@ namespace Atlantis.Player.Editor
             }
         }
 
+        private static void BuildCleaningSurface(ExcavationSite site)
+        {
+            Vector3 aim = ExcavationTool.SurfaceProbeOffset;
+            for (int i = 0; i < 3; i++)
+            {
+                GameObject plank = ModelKit.Place("Decor_Plank", site.transform,
+                    new Vector3(aim.x + (i - 1) * 0.32f, 0f, aim.z + 0.54f), new Vector3(0f, 12f, 0f), 1.5f);
+                float top = plank.GetComponent<Renderer>().bounds.max.y;
+                plank.transform.position += Vector3.up * (SiteOrigin.y - 0.022f - top);
+            }
+        }
+
+        private static ExcavationRock[] BuildHardGroundRocks(ExcavationSite site)
+        {
+            // Give the three covers separate aim points. The middle rock covers the coin.
+            const float rockSpacing = 0.72f;
+            var covers = new ExcavationRock[3];
+            for (int i = 0; i < covers.Length; i++)
+                covers[i] = BuildRock(site, new Vector3(26.9f + (i - 1) * rockSpacing, -0.04f, 4.25f + i * 0.06f),
+                    32f + i * 31f, 0.47f - 0.05f * i, $"rock.excavation.{i + 1}", 12 - i * 2);
+            return covers;
+        }
+
+        private static ExcavationRock BuildRock(ExcavationSite site, Vector3 position, float yaw, float scale,
+            string id, int hitPoints)
+        {
+            GameObject rock = ModelKit.Place("Decor_ReefRock", site.transform, position, new Vector3(0f, yaw, 0f), scale);
+            Bounds bounds = rock.GetComponent<MeshFilter>().sharedMesh.bounds;
+            var body = rock.AddComponent<BoxCollider>();
+            body.center = bounds.center;
+            body.size = bounds.size;
+            var cover = rock.AddComponent<ExcavationRock>();
+            cover.Configure(id, hitPoints);
+            return cover;
+        }
+
         private static BuriedExcavationObject BuildBuriedItem(ExcavationSite site, string name, string assetName,
-            string id, float x, float z, ExcavationLoot kind, ExcavationProfile balanced, Material chestWood = null)
+            string id, float x, float z, ExcavationLoot kind, ExcavationProfile balanced, Material chestWood = null,
+            float? depthOverride = null, ExcavationRock[] covers = null)
         {
             SalvageDefinition definition = RequireAsset<SalvageDefinition>($"{DataPath}/Salvage/Salvage_{assetName}.asset");
             var root = new GameObject(name);
@@ -250,7 +315,7 @@ namespace Atlantis.Player.Editor
                 PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
             }
             Bounds bounds = model.GetComponent<MeshFilter>().sharedMesh.bounds;
-            float depth = balanced.LootDepth(kind);
+            float depth = depthOverride ?? balanced.LootDepth(kind);
             root.transform.position = SiteOrigin + new Vector3(x, -depth - bounds.max.y, z);
             BoxCollider body = root.AddComponent<BoxCollider>();
             body.center = bounds.center;
@@ -259,7 +324,7 @@ namespace Atlantis.Player.Editor
             salvage.Configure(definition, id, 0f);
             salvage.enabled = false;
             BuriedExcavationObject buried = root.AddComponent<BuriedExcavationObject>();
-            buried.Configure(site, kind, depth);
+            buried.Configure(site, kind, depth, covers);
             return buried;
         }
 
@@ -284,7 +349,8 @@ namespace Atlantis.Player.Editor
         }
 
         private static void ConfigurePlayer(GameObject player, ExcavationSite site, BuriedExcavationObject[] buried,
-            ExcavationToolDefinition shovel, ExcavationToolDefinition vacuum, Material particles)
+            ExcavationToolDefinition shovel, ExcavationToolDefinition vacuum, ExcavationToolDefinition jet,
+            ExcavationToolDefinition drill, Material particles)
         {
             if (!player.TryGetComponent(out SalvageCarrier _))
                 player.AddComponent<SalvageCarrier>();
@@ -299,7 +365,7 @@ namespace Atlantis.Player.Editor
 
             Transform camera = player.GetComponentInChildren<Camera>().transform;
             ExcavationTool tool = player.AddComponent<ExcavationTool>();
-            tool.Configure(site, camera, shovel, vacuum);
+            tool.Configure(site, camera, shovel, vacuum, jet, drill);
             player.AddComponent<ExcavationHud>();
             InventoryHud inventoryHud = player.GetComponent<InventoryHud>();
             inventoryHud.HideGoal();
@@ -311,13 +377,78 @@ namespace Atlantis.Player.Editor
             GameObject shovelModel = PlaceTool("Gear_Shovel", new Vector3(10f, -15f, 0f));
             GameObject pumpModel = PlaceTool("Gear_SandPump", new Vector3(5f, -10f, 0f));
             viewModel.Configure(null, null, shovelModel, pumpModel, null);
-            player.AddComponent<ExcavationEffects>().Configure(buried, viewModel, particles);
+            BuildContinuousGear(gear, viewModel);
+            Mesh stone = RequireAsset<Mesh>(ModelKit.ModelFolder + "/Meshes/Wreck_ImpactRock.asset");
+            player.AddComponent<ExcavationEffects>().Configure(buried, viewModel, particles,
+                RequireAsset<Material>(Materials + "Fx_Bubble.mat"), stone);
 
             GameObject PlaceTool(string name, Vector3 euler)
             {
                 GameObject model = ModelKit.Place(name, gear, Vector3.zero, euler);
                 model.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
                 return model;
+            }
+        }
+
+        private static void BuildContinuousGear(Transform gear, DiverViewModel viewModel)
+        {
+            Material steel = RequireAsset<Material>(Materials + "Visual_Steel.mat");
+            Material rubber = RequireAsset<Material>(Materials + "Visual_Leather.mat");
+            Material blue = RequireAsset<Material>(Materials + "Visual_TankBlue.mat");
+            Material yellow = RequireAsset<Material>(Materials + "Visual_SafetyYellow.mat");
+            Material iron = RequireAsset<Material>(Materials + "Visual_Iron.mat");
+
+            Transform jet = PartRoot("Water Jet", gear, Vector3.zero);
+            Tube(jet, "Pressure body", new Vector3(0f, 0.055f, 0.08f), 0.071f, 0.22f, blue);
+            Tube(jet, "Nozzle", new Vector3(0f, 0.055f, 0.25f), 0.039f, 0.18f, steel);
+            Tube(jet, "Outlet collar", new Vector3(0f, 0.055f, 0.345f), 0.056f, 0.027f, iron);
+            Grip(jet);
+            Tube(jet, "Hose stub", new Vector3(0f, -0.07f, -0.12f), 0.031f, 0.22f, rubber, 117f);
+            Transform outlet = PartRoot("Outlet", jet, new Vector3(0f, 0.055f, 0.36f));
+
+            Transform drill = PartRoot("Hydraulic Drill", gear, Vector3.zero);
+            Tube(drill, "Hydraulic motor", new Vector3(0f, 0.06f, 0.08f), 0.09f, 0.24f, yellow);
+            Tube(drill, "Drive collar", new Vector3(0f, 0.06f, 0.21f), 0.079f, 0.06f, iron);
+            Grip(drill);
+            Transform bit = PartRoot("Drill Bit", drill, new Vector3(0f, 0.06f, 0.235f));
+            Tube(bit, "Bit shaft", new Vector3(0f, 0f, 0.12f), 0.026f, 0.25f, steel);
+            for (int i = 0; i < 4; i++)
+            {
+                GameObject flute = CreateBox(bit, "Cutting flute", Vector3.forward * (0.06f + i * 0.045f),
+                    new Vector3(0.105f, 0.026f, 0.035f), iron, collidable: false);
+                flute.transform.localRotation = Quaternion.Euler(0f, 0f, i * 42f);
+                flute.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
+            }
+            viewModel.ConfigureExcavationGear(jet.gameObject, outlet, drill.gameObject, bit);
+
+            void Grip(Transform parent)
+            {
+                GameObject grip = CreateBox(parent, "Grip", new Vector3(0f, -0.045f, 0.015f),
+                    new Vector3(0.079f, 0.16f, 0.08f), rubber, collidable: false);
+                grip.transform.localRotation = Quaternion.Euler(18f, 0f, 0f);
+                grip.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
+            }
+
+            static Transform PartRoot(string name, Transform parent, Vector3 localPosition)
+            {
+                var part = new GameObject(name).transform;
+                part.SetParent(parent, false);
+                part.localPosition = localPosition;
+                return part;
+            }
+
+            static void Tube(Transform parent, string name, Vector3 position, float radius, float length,
+                Material material, float pitch = 90f)
+            {
+                GameObject part = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                part.name = name;
+                part.transform.SetParent(parent, false);
+                part.transform.SetLocalPositionAndRotation(position, Quaternion.Euler(pitch, 0f, 0f));
+                part.transform.localScale = new Vector3(radius * 2f, length * 0.5f, radius * 2f);
+                var renderer = part.GetComponent<Renderer>();
+                renderer.sharedMaterial = material;
+                renderer.shadowCastingMode = ShadowCastingMode.Off;
+                UnityEngine.Object.DestroyImmediate(part.GetComponent<Collider>());
             }
         }
 

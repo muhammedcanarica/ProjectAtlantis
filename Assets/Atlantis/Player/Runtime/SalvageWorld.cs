@@ -30,7 +30,7 @@ namespace Atlantis.Player
         public IReadOnlyList<SalvageCarrier> Carriers => carriers;
         public ClueDefinition LastClue { get; private set; }
         public float LastClueTime { get; private set; } = float.NegativeInfinity;
-        public IEnumerable<SalvageObject> Objects => objects.Values;
+        public Dictionary<string, SalvageObject>.ValueCollection Objects => objects.Values;
         public IReadOnlyList<SalvageSpawnPoint> SpawnPoints => spawnPoints;
 
         public static SalvageWorld Find()

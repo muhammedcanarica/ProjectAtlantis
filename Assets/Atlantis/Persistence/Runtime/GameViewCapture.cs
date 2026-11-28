@@ -66,7 +66,15 @@ namespace Atlantis.Persistence
                 !controller.TryGetComponent(out PlayerSwimController swim) || !controller.TryGetComponent(out PlayerVitals vitals))
                 throw new ArgumentException($"{FixedArgument} requires the Test_Excavation player and grid.");
 
-            Vector3 target = site.transform.position + ExcavationTool.FixedProbeOffset;
+            string[] args = Environment.GetCommandLineArgs();
+            int dig = Array.IndexOf(args, "-atlantisDigProbe");
+            ExcavationToolKind kind = dig >= 0 && dig + 1 < args.Length ? args[dig + 1] switch
+            {
+                "jet" => ExcavationToolKind.Jet,
+                "drill" => ExcavationToolKind.Drill,
+                _ => ExcavationToolKind.Shovel
+            } : ExcavationToolKind.Shovel;
+            Vector3 target = site.transform.position + ExcavationTool.ProbeOffset(kind);
             const float pitch = 78f, eyeHeight = 1.85f;
             Vector3 eye = target + Vector3.up * eyeHeight - Vector3.forward * (eyeHeight / Mathf.Tan(pitch * Mathf.Deg2Rad));
             look.SetView(0f, pitch);

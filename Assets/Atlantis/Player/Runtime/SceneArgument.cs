@@ -59,12 +59,12 @@ namespace Atlantis.Player
         public const string SceneName = "Test_Excavation";
         public const string LegacyWorldId = "world.test_excavation";
 
-        public static DigProfileChoice Selected { get; private set; }
+        public static DigProfileChoice Selected { get; private set; } = DigProfileChoice.B;
         internal static bool IsValid { get; private set; }
 
         public static bool TryParse(string[] args, out DigProfileChoice choice)
         {
-            choice = DigProfileChoice.A;
+            choice = DigProfileChoice.B;
             if (Array.Exists(args, arg => arg != null && arg.StartsWith(Argument + "=", StringComparison.Ordinal)))
                 return false;
             int index = Array.IndexOf(args, Argument);
@@ -72,12 +72,12 @@ namespace Atlantis.Player
                 return true;
             if (index + 1 >= args.Length || Array.LastIndexOf(args, Argument) != index)
                 return false;
-            if (args[index + 1] == "B")
+            if (args[index + 1] == "A")
             {
-                choice = DigProfileChoice.B;
+                choice = DigProfileChoice.A;
                 return true;
             }
-            return args[index + 1] == "A";
+            return args[index + 1] == "B";
         }
 
         public static string WorldId(DigProfileChoice choice) => LegacyWorldId + (choice == DigProfileChoice.A ? ".a" : ".b");

@@ -1,11 +1,14 @@
 #if UNITY_EDITOR
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Atlantis.Core;
 using Atlantis.Persistence;
 using Atlantis.Player;
+using Atlantis.Presentation;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -23,9 +26,12 @@ namespace Atlantis.Tests.PlayMode
         private const string ScenePath = "Assets/Atlantis/Scenes/Test_Excavation.unity";
         private const string WorldId = "world.test_excavation.a";
         private const string ActionsPath = "Assets/Atlantis/Player/Input/AtlantisControls.inputactions";
+        private const string HardLayerCoverId = "rock.excavation.hard-layer";
+        private const string HardLayerArtifactId = "salvage.excavation.hard";
         private readonly PlayModeInputSettings inputSettings = new();
 
         private Scene scene;
+        private DigProfileChoice previousProfile;
         private string saveRoot;
         private float previousCaptureDeltaTime;
         private CursorLockMode previousCursorLock;
@@ -49,6 +55,7 @@ namespace Atlantis.Tests.PlayMode
         [UnitySetUp]
         public IEnumerator SetUp()
         {
+            previousProfile = DigProfileArgument.Selected;
             previousCaptureDeltaTime = Time.captureDeltaTime;
             previousCursorLock = Cursor.lockState;
             previousCursorVisibility = Cursor.visible;
@@ -102,7 +109,7 @@ namespace Atlantis.Tests.PlayMode
                 Cursor.lockState = previousCursorLock;
                 Cursor.visible = previousCursorVisibility;
                 SaveManager.TestSaveRoot = null;
-                DigProfileArgument.Select(DigProfileChoice.A);
+                DigProfileArgument.Select(previousProfile);
                 if (saveRoot != null && Directory.Exists(saveRoot))
                     Directory.Delete(saveRoot, recursive: true);
                 saveRoot = null;
@@ -131,11 +138,11 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [Test]
-        public void ProfileArgumentDefaultsToAAndRejectsInvalidInput()
+        public void ProfileArgumentDefaultsToBAndRejectsInvalidInput()
         {
             string flag = DigProfileArgument.Argument;
             Assert.That(DigProfileArgument.TryParse(Array.Empty<string>(), out DigProfileChoice choice), Is.True);
-            Assert.That(choice, Is.EqualTo(DigProfileChoice.A));
+            Assert.That(choice, Is.EqualTo(DigProfileChoice.B));
             Assert.That(DigProfileArgument.TryParse(new[] { flag, "A" }, out choice), Is.True);
             Assert.That(choice, Is.EqualTo(DigProfileChoice.A));
             Assert.That(DigProfileArgument.TryParse(new[] { flag, "B" }, out choice), Is.True);
@@ -330,7 +337,7 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator FourChunkJunctionPublishesMatchingEdgesEveryFrame()
+        public IEnumerator FourChunkJunctionPublishesMatchingRenderAndColliderEdgesEveryFrame()
         {
             site.DigBudgetPerFrame = 1;
             Vector3 junction = At(16f, 8f);
@@ -341,6 +348,7 @@ namespace Atlantis.Tests.PlayMode
             // The second cut overlaps the pending corner cut and also extends into another chunk.
             Assert.That(site.Dig(At(19.875f, 9f), tool.Shovel).Result, Is.EqualTo(DigResult.Dug));
 
+            bool sawLoweredRenderBorder = false;
             for (int frame = 0; frame < 5; frame++)
             {
                 AssertEdge(sw, se, east: true);
@@ -356,6 +364,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(site.HasPendingRebuilds, Is.False);
             Assert.That(HeightAt(junction), Is.LessThan(junction.y));
             Assert.That(VertexY(ne, 0, 0), Is.EqualTo(HeightAt(junction)).Within(0.001f));
+            Assert.That(sawLoweredRenderBorder, Is.True, "A rebuilt, lowered render edge was compared.");
 
             void AssertEdge(MeshCollider a, MeshCollider b, bool east)
             {
@@ -366,12 +375,19 @@ namespace Atlantis.Tests.PlayMode
                 Vector3 start = b.transform.position;
                 Mesh meshA = a.sharedMesh;
                 Mesh meshB = b.sharedMesh;
+                var renderA = RenderEdge(a, start, normal, tangent);
+                var renderB = RenderEdge(b, start, normal, tangent);
+                Assert.That(renderA.Count, Is.EqualTo(cells + 1));
+                Assert.That(renderB.Count, Is.EqualTo(cells + 1));
                 Vector3[] verticesA = meshA.vertices, verticesB = meshB.vertices;
                 for (int i = 0; i <= cells; i++)
                 {
                     float yA = verticesA[east ? i * (cells + 1) + cells : cells * (cells + 1) + i].y;
                     float yB = verticesB[east ? i * (cells + 1) : i].y;
                     Assert.That(yA, Is.EqualTo(yB).Within(0.00001f));
+                    Assert.That(renderA[i], Is.EqualTo(renderB[i]).Within(0.00001f));
+                    Assert.That(renderB[i], Is.EqualTo(start.y + yB).Within(0.00001f));
+                    sawLoweredRenderBorder |= renderB[i] < start.y;
                     if (i == 0 || i == cells)
                         continue;
                     Vector3 rayStart = start + tangent * (i * spacing + 0.00025f) + Vector3.up;
@@ -382,6 +398,26 @@ namespace Atlantis.Tests.PlayMode
                     Assert.That(hitA.point.y, Is.EqualTo(start.y + yA).Within(0.001f));
                     Assert.That(hitB.point.y, Is.EqualTo(start.y + yB).Within(0.001f));
                 }
+            }
+
+            Dictionary<int, float> RenderEdge(MeshCollider chunk, Vector3 start, Vector3 normal, Vector3 tangent)
+            {
+                Mesh render = chunk.GetComponent<MeshFilter>().sharedMesh;
+                Vector3[] vertices = render.vertices;
+                var heights = new Dictionary<int, float>();
+                foreach (int index in render.triangles)
+                {
+                    Vector3 world = chunk.transform.TransformPoint(vertices[index]);
+                    Vector3 offset = world - start;
+                    if (Mathf.Abs(Vector3.Dot(offset, normal)) > 0.00001f)
+                        continue;
+                    int sample = Mathf.RoundToInt(Vector3.Dot(offset, tangent) / site.State.Grid.Spacing);
+                    if (heights.TryGetValue(sample, out float existing))
+                        Assert.That(world.y, Is.EqualTo(existing).Within(0.00001f));
+                    else
+                        heights.Add(sample, world.y);
+                }
+                return heights;
             }
         }
 
@@ -430,12 +466,15 @@ namespace Atlantis.Tests.PlayMode
                 MouseDown(true);
                 yield return null;
                 Assert.That(tool.ShovelProgress, Is.LessThan(ExcavationTool.ShovelBiteProgress));
-                MouseDown(false);
                 switch (cancellation)
                 {
                     case 0:
-                        Assert.That(tool.SwitchTool(), Is.True);
-                        Assert.That(tool.SwitchTool(), Is.True);
+                        yield return TapKey(Key.R);
+                        Assert.That(tool.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Vacuum));
+                        yield return TapGamepad(GamepadButton.RightStick);
+                        yield return TapKey(Key.R);
+                        yield return TapKey(Key.R);
+                        Assert.That(tool.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Shovel));
                         break;
                     case 1:
                         Assert.That(input.TryOpenMenu(PlayerMenu.Inventory), Is.True);
@@ -457,6 +496,8 @@ namespace Atlantis.Tests.PlayMode
                 Assert.That(bites, Is.Zero);
                 if (cancellation == 2)
                     Assert.That(deaths, Is.EqualTo(1));
+                MouseDown(false);
+                yield return null;
                 input.CloseMenu(PlayerMenu.Inventory);
             }
         }
@@ -467,7 +508,8 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(tool.SwitchTool(), Is.True);
             AimAtGround(At(11.375f, 9.375f));
             AudioSource[] loops = tool.transform.Find("Excavation Audio").GetComponents<AudioSource>()
-                .Where(source => source.loop).ToArray();
+                .Where(source => source.clip == ProceduralAudio.ExcavationMotor ||
+                    source.clip == ProceduralAudio.ExcavationSuction).ToArray();
             Assert.That(loops.Length, Is.EqualTo(2));
 
             const float seconds = 2f;
@@ -536,7 +578,7 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator ShovelDigsAtBiteAndVacuumStopsOnReleaseMenuAndRespawn()
+        public IEnumerator ShovelHoldRepeatsAtBiteAndReleaseStopsBeforeSwitchingToVacuum()
         {
             site.Stock.CapacityGrams = 2_000_000;
             Vector3 ground = At(8.375f, 8.375f);
@@ -549,23 +591,23 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(site.State.LastCommandId, Is.Zero);
             Assert.That(HeightAt(ground), Is.EqualTo(ground.y));
             Assert.That(bites, Is.Zero);
-            yield return TapShovelFromHeld();
             yield return WaitFor(() => site.State.LastCommandId == 1, "The windup did not produce a bite.");
             Assert.That(tool.ShovelProgress, Is.InRange(ExcavationTool.ShovelBiteProgress, 0.5f));
             Assert.That(HeightAt(ground), Is.LessThan(ground.y));
             Assert.That(bites, Is.EqualTo(1));
-            yield return new WaitForSeconds(site.IntervalSeconds(tool.Shovel));
-            Assert.That(site.State.LastCommandId, Is.EqualTo(1), "Holding the shovel must not repeat.");
-            Assert.That(bites, Is.EqualTo(1), "A press during windup must not queue another stroke.");
+            yield return WaitFor(() => site.State.LastCommandId == 2, "Holding the shovel must repeat after one cycle.");
+            Assert.That(bites, Is.EqualTo(2));
             MouseDown(false);
-            yield return null;
+            yield return new WaitForSeconds(2f * site.IntervalSeconds(tool.Shovel));
+            Assert.That(bites, Is.EqualTo(2));
+            Assert.That(tool.ShovelProgress, Is.EqualTo(1f));
 
             ToolSwitchStation station = Find<ToolSwitchStation>();
             yield return UseStation(station);
             Assert.That(tool.ActiveTool, Is.SameAs(tool.Vacuum));
             AimAtGround(At(11f, 8f));
             TriggerDown(true);
-            yield return WaitFor(() => site.State.LastCommandId >= 4, "Holding RT should dig repeatedly.");
+            yield return WaitFor(() => site.State.LastCommandId >= 5, "Holding RT should dig repeatedly.");
             Assert.That(tool.IsSuctionActive, Is.True);
 
             view.rotation = Quaternion.LookRotation(Vector3.up, Vector3.forward);
@@ -610,21 +652,211 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator JetAndDrillHoldStopTheirAudioAndRumbleWhenReleased()
+        {
+            var chips = tool.transform.Find("Drill Stone Chips").GetComponent<ParticleSystemRenderer>();
+            Assert.That(chips.renderMode, Is.EqualTo(ParticleSystemRenderMode.Mesh));
+            Assert.That(chips.mesh.subMeshCount, Is.EqualTo(1));
+
+            yield return TapKey(Key.R);
+            Assert.That(tool.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Vacuum));
+            yield return TapGamepad(GamepadButton.RightStick);
+            Assert.That(tool.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Jet));
+
+            Vector3 surface = site.transform.position + ExcavationTool.SurfaceProbeOffset;
+            AimAtGround(surface);
+            long before = site.State.DispersedGrams;
+            yield return CheckRelease(ProceduralAudio.ExcavationJet, rumbles: false);
+            Assert.That(site.State.DispersedGrams, Is.GreaterThan(before));
+            Assert.That(site.Stock.Grams, Is.Zero);
+
+            Vector3 hard = site.transform.position + ExcavationTool.HardProbeOffset;
+            AimAtGround(hard);
+            before = site.State.DispersedGrams;
+            yield return CheckRelease(ProceduralAudio.ExcavationDrill, rumbles: true, cycleOnPress: true);
+            Assert.That(tool.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Drill));
+            Assert.That(site.State.DispersedGrams, Is.GreaterThan(before));
+            Assert.That(site.Stock.Grams, Is.Zero);
+
+            TriggerDown(true);
+            yield return WaitFor(() => tool.IsWorking, "Drill should restart on a new press.");
+            yield return TapKey(Key.Tab);
+            Assert.That(tool.IsWorking, Is.False);
+            Assert.That(gamepad.Motors, Is.EqualTo(Vector2.zero));
+            TriggerDown(false);
+            yield return null;
+            input.CloseMenu(PlayerMenu.Inventory);
+            yield return TapKey(Key.R);
+            Assert.That(tool.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Shovel));
+
+            IEnumerator CheckRelease(AudioClip clip, bool rumbles, bool cycleOnPress = false)
+            {
+                AudioSource loop = tool.transform.Find("Excavation Audio").GetComponents<AudioSource>()
+                    .Single(source => source.clip == clip);
+                long commandBefore = site.State.LastCommandId;
+                if (cycleOnPress)
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.R));
+                TriggerDown(true);
+                if (cycleOnPress)
+                {
+                    yield return null;
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                }
+                yield return WaitFor(() => tool.IsWorking && site.State.LastCommandId >= commandBefore + 2,
+                    "The held tool must apply multiple ticks.");
+                Assert.That(loop.isPlaying, Is.True);
+                Assert.That(gamepad.Motors.magnitude > 0f, Is.EqualTo(rumbles));
+                TriggerDown(false);
+                yield return null;
+                Assert.That(loop.isPlaying, Is.False);
+                Assert.That(tool.IsWorking, Is.False);
+                Assert.That(gamepad.Motors, Is.EqualTo(Vector2.zero));
+                long released = site.State.LastCommandId;
+                yield return new WaitForSeconds(0.25f);
+                Assert.That(site.State.LastCommandId, Is.EqualTo(released));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator DrillAndJetProtectExposedSalvageAndStillCutNearby()
+        {
+            yield return TapKey(Key.R);
+            yield return TapKey(Key.R);
+            AimAtGround(site.transform.position + ExcavationTool.SurfaceProbeOffset);
+            BuriedExcavationObject artifact = BuriedItems().Single(item => item.name == "Crust Artifact");
+            MouseDown(true);
+            yield return WaitFor(() => artifact.IsExposed, "The jet should uncover the shallow artifact.", 4f);
+            MouseDown(false);
+            yield return null;
+            yield return TapKey(Key.R);
+            yield return new WaitForSeconds(0.3f);
+
+            Vector3 artifactPosition = artifact.transform.position;
+            Quaternion artifactOrientation = artifact.transform.rotation;
+            Vector3 aim = artifactPosition + Vector3.right * 0.26f;
+            aim.y = HeightAt(aim);
+            AimAtGround(aim);
+            TriggerDown(true);
+            yield return null;
+            Assert.That(tool.Target, Is.EqualTo(ExcavationTarget.Protected));
+            long before = site.State.LastCommandId;
+            yield return new WaitForSeconds(0.3f);
+            Assert.That(site.State.LastCommandId, Is.EqualTo(before));
+            aim += Vector3.right * 0.62f;
+            aim.y = HeightAt(aim);
+            AimAtGround(aim);
+            yield return WaitFor(() => site.State.LastCommandId > before, "The drill should cut nearby unoccupied terrain.");
+            TriggerDown(false);
+            yield return null;
+            Assert.That(artifact.IsExposed, Is.True);
+            Assert.That(artifact.transform.position, Is.EqualTo(artifactPosition));
+            Assert.That(artifact.transform.rotation, Is.EqualTo(artifactOrientation));
+
+            yield return DropChestOnFlatSand();
+            Collider body = chest.GetComponent<Collider>();
+            Vector3 support = body.bounds.center;
+            Vector3 frontSupport = support + Vector3.back * (body.bounds.extents.z - 0.01f);
+            float supportHeight = HeightAt(support);
+            float frontSupportHeight = HeightAt(frontSupport);
+            Vector3 settledPosition = chest.transform.position;
+            yield return SelectTool(ExcavationToolKind.Jet);
+            // The jet's shifted footprint reaches under the front of the chest from here.
+            Vector3 jetAim = support + Vector3.back * 1.62f;
+            jetAim.y = HeightAt(jetAim);
+            AimAtGround(jetAim);
+            before = site.State.LastCommandId;
+            TriggerDown(true);
+            yield return null;
+            Assert.That(tool.Target, Is.EqualTo(ExcavationTarget.Protected));
+            Assert.That(site.Dig(jetAim, tool.ActiveTool, view.forward).Result, Is.EqualTo(DigResult.Protected));
+            yield return new WaitForSeconds(0.3f);
+            Assert.That(site.State.LastCommandId, Is.EqualTo(before));
+            Assert.That(chest.transform.position, Is.EqualTo(settledPosition));
+            Assert.That(HeightAt(support), Is.EqualTo(supportHeight));
+            Assert.That(HeightAt(frontSupport), Is.EqualTo(frontSupportHeight));
+
+            Vector3 freeSand = jetAim + Vector3.left * 1.5f;
+            float freeHeight = HeightAt(freeSand);
+            AimAtGround(freeSand);
+            yield return WaitFor(() => HeightAt(freeSand) < freeHeight, "The held jet should cut nearby free sand.");
+            TriggerDown(false);
+            yield return null;
+            // Rebuilding a nearby chunk re-settles loads on the same support; allow sub-millimetre float drift.
+            Assert.That(Vector3.Distance(chest.transform.position, settledPosition), Is.LessThan(0.001f));
+            Assert.That(HeightAt(support), Is.EqualTo(supportHeight));
+            Assert.That(HeightAt(frontSupport), Is.EqualTo(frontSupportHeight));
+        }
+
+        [UnityTest]
+        public IEnumerator OnlyDrillBreaksRockCoversAndReloadKeepsLootUnlocked()
+        {
+            saveRoot = Path.Combine(Path.GetTempPath(), "Atlantis-excavation-" + Guid.NewGuid().ToString("N"));
+            SaveManager.TestSaveRoot = saveRoot;
+            yield return LoadScene();
+            ExcavationRock[] rocks = CoinCovers();
+            Assert.That(rocks.Select(rock => rock.HitPoints), Is.EquivalentTo(new[] { 12, 10, 8 }));
+            BuriedExcavationObject loot = BuriedItems().Single(item => item.name == "Rock Covered Coin");
+            Assert.That(loot.IsExposed, Is.False);
+            AimAtGround(rocks[0].GetComponent<Collider>().bounds.center);
+            for (int i = 0; i < 3; i++)
+            {
+                MouseDown(true);
+                yield return null;
+                Assert.That(tool.Target, Is.EqualTo(ExcavationTarget.HardLayer));
+                Assert.That(rocks.All(rock => site.State.HitsOnRock(rock.Id) == 0), Is.True);
+                MouseDown(false);
+                yield return null;
+                yield return TapKey(Key.R);
+            }
+            Assert.That(tool.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Drill));
+
+            yield return DrillRockCovers(rocks);
+            yield return WaitFor(() => loot.IsExposed, "Removing the last rock should unlock the covered coin.");
+            Find<SaveManager>().SaveOnExit();
+            string savePath = Path.Combine(saveRoot, WorldId, SaveFileStore.MainFile);
+            Assert.That(File.Exists(savePath), Is.True, "The rock/exposure save was not written.");
+            SaveData saved = SaveData.ParseJson(File.ReadAllText(savePath));
+            Assert.That(saved.excavation.brokenRocks, Is.EquivalentTo(rocks.Select(rock => rock.Id)));
+            Assert.That(saved.excavation.exposed, Does.Contain(loot.GetComponent<SalvageObject>().SalvageId));
+            yield return LoadScene();
+            Assert.That(Find<SaveManager>().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(CoinCovers(), Is.Empty);
+            Assert.That(BuriedItems().Single(item => item.name == "Rock Covered Coin").IsExposed, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator FpsProbeStyleDisabledInputHidesDigHint()
+        {
+            ExcavationHud hud = tool.GetComponent<ExcavationHud>();
+            Assert.That(hud.ShowDigHint, Is.True);
+            input.enabled = false;
+            yield return null;
+            Assert.That(tool.HasDigProbe, Is.False);
+            Assert.That(hud.ShowDigHint, Is.False);
+            input.enabled = true;
+            yield return null;
+            Assert.That(hud.ShowDigHint, Is.True);
+        }
+
+        [UnityTest]
         public IEnumerator NewLootIsTakeableOnlyAfterItsSurfaceIsExposed()
         {
-            var expected = new (string key, ExcavationLoot kind, string inventoryItem)[]
+            var expected = new (string key, ExcavationLoot kind, string inventoryItem, float? authoredDepth)[]
             {
-                ("coin", ExcavationLoot.Coin, "item.gold_coin"),
-                ("chest", ExcavationLoot.Chest, null),
-                ("ceramic", ExcavationLoot.Ceramic, null),
-                ("ring", ExcavationLoot.Ring, "item.ancient_ring")
+                ("coin", ExcavationLoot.Coin, "item.gold_coin", null),
+                ("chest", ExcavationLoot.Chest, null, null),
+                ("ceramic", ExcavationLoot.Ceramic, null, null),
+                ("ring", ExcavationLoot.Ring, "item.ancient_ring", null),
+                ("surface", ExcavationLoot.None, "item.ancient_ring", 0.03f),
+                ("hard", ExcavationLoot.None, "item.ancient_ring", 0.14f),
+                ("rock", ExcavationLoot.None, "item.gold_coin", -0.05f)
             };
             BuriedExcavationObject[] items = BuriedItems();
             CollectionAssert.AreEquivalent(expected.Select(item => $"salvage.excavation.{item.key}"),
                 items.Select(item => item.GetComponent<SalvageObject>().SalvageId));
             var bag = tool.GetComponent<PlayerInventory>().State.Bag;
             SalvageWorld world = Find<SalvageWorld>();
-            foreach ((string key, ExcavationLoot kind, string inventoryItem) in expected)
+            foreach (var (key, kind, inventoryItem, authoredDepth) in expected)
             {
                 string id = $"salvage.excavation.{key}";
                 BuriedExcavationObject item = items.Single(candidate => candidate.GetComponent<SalvageObject>().SalvageId == id);
@@ -633,9 +865,12 @@ namespace Atlantis.Tests.PlayMode
                 int countBefore = inventoryItem != null ? bag.Count(inventoryItem) : 0;
                 Collider body = loot.GetComponent<Collider>();
                 Bounds bounds = body.bounds;
-                Assert.That(HeightAt(bounds.center) - bounds.max.y, Is.EqualTo(site.Profile.LootDepth(kind)).Within(0.001f));
+                Assert.That(item.Loot, Is.EqualTo(kind), id);
+                Assert.That(HeightAt(bounds.center) - bounds.max.y,
+                    Is.EqualTo(authoredDepth ?? site.Profile.LootDepth(kind)).Within(0.001f), id);
                 AimAt(bounds.center, bounds.center + new Vector3(0f, 2.2f, -0.09f));
                 yield return TapKey(Key.E);
+                Assert.That(item.IsExposed, Is.False, id);
                 Assert.That(loot.enabled, Is.False);
                 Assert.That(interactor.Current, Is.Not.SameAs(loot));
                 Assert.That(carrier.Held, Is.Null);
@@ -643,9 +878,25 @@ namespace Atlantis.Tests.PlayMode
                 if (inventoryItem != null)
                     Assert.That(bag.Count(inventoryItem), Is.EqualTo(countBefore), id);
 
-                // Leave the lift path clear while the collider is rebuilt.
-                AimAt(bounds.center, bounds.center + new Vector3(0f, 2.2f, -1.5f));
-                VacuumUntilExposed(item, bounds, sweep: kind == ExcavationLoot.Ring);
+                switch (key)
+                {
+                    case "surface":
+                        yield return UncoverWithHeldTool(item, ExcavationToolKind.Jet, ExcavationTool.SurfaceProbeOffset);
+                        break;
+                    case "hard":
+                        yield return UncoverWithHeldTool(item, ExcavationToolKind.Drill, ExcavationTool.HardProbeOffset);
+                        break;
+                    case "rock":
+                        yield return SelectTool(ExcavationToolKind.Drill);
+                        yield return DrillRockCovers(CoinCovers());
+                        yield return WaitFor(() => item.IsExposed, "The covered coin should unlock.");
+                        break;
+                    default:
+                        // Leave the lift path clear while the collider is rebuilt.
+                        AimAt(bounds.center, bounds.center + new Vector3(0f, 2.2f, -1.5f));
+                        VacuumUntilExposed(item, bounds, sweep: kind == ExcavationLoot.Ring);
+                        break;
+                }
                 Assert.That(loot.enabled, Is.True, id);
                 Assert.That(site.IsExposed(id), Is.True, id);
 
@@ -743,19 +994,9 @@ namespace Atlantis.Tests.PlayMode
         [UnityTest]
         public IEnumerator DroppedLoadSettlesAgainAfterTheGroundUnderItIsDug()
         {
-            ClearChestFootprint();
-            site.RebuildAll();
-            Assert.That(chest.enabled, Is.True);
-            Assert.That(carrier.TryGrab(chest), Is.EqualTo(SalvageResult.Success));
-
+            yield return DropChestOnFlatSand();
             Vector3 ground = At(8f, 8f);
-            PlaceHoldPoint(ground + Vector3.up * 0.9f);
-            yield return WaitFor(() => Vector3.Distance(chest.transform.position, carrier.HoldPoint) < 0.01f,
-                "The carried chest did not follow the diver.", 5f);
-
-            carrier.Release();
             Collider body = chest.GetComponent<Collider>();
-            yield return WaitFor(() => Mathf.Abs(body.bounds.min.y - ground.y) < 0.02f, "The dropped chest did not settle.");
 
             for (int i = 0; i < 4; i++)
             {
@@ -767,6 +1008,106 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(lower, Is.LessThan(ground.y - 0.1f));
             yield return WaitFor(() => Mathf.Abs(body.bounds.min.y - lower) < 0.025f,
                 "The dropped chest did not settle on the new excavation surface.");
+        }
+
+        [UnityTest]
+        public IEnumerator LegacyWorldSaveKeepsPitAndMassButRequiresHardArtifactCoverToBreak()
+        {
+            saveRoot = Path.Combine(Path.GetTempPath(), "Atlantis-excavation-" + Guid.NewGuid().ToString("N"));
+            SaveManager.TestSaveRoot = saveRoot;
+            foreach (var profile in new[] { DigProfileChoice.A, DigProfileChoice.B })
+            {
+                DigProfileArgument.Select(profile);
+                yield return LoadScene();
+                var manager = Find<SaveManager>();
+                manager.SaveOnExit();
+                string path = Path.Combine(saveRoot, manager.WorldId, SaveFileStore.MainFile);
+                SaveData fixture = SaveData.ParseJson(File.ReadAllText(path));
+
+                ExcavationGrid current = site.State.Grid;
+                var surface = new int[current.SamplesX * current.SamplesZ];
+                var floor = new int[surface.Length];
+                for (int z = 0; z < current.SamplesZ; z++)
+                for (int x = 0; x < current.SamplesX; x++)
+                {
+                    surface[current.Index(x, z)] = current.BaseMm(x, z);
+                    floor[current.Index(x, z)] = current.FloorMm(x, z);
+                }
+                var oldGrid = new ExcavationGrid(current.ChunksX, current.ChunksZ, current.SpacingMm, surface, floor);
+                var oldState = new ExcavationState(site.RegionId, site.State.GridVersion, oldGrid,
+                    site.State.DensityKgPerM3, site.State.ProfileId, site.Profile.SlopePercent);
+                var stock = new SedimentStock(site.Stock.CapacityGrams);
+                Vector3 local = ExcavationTool.HardProbeOffset;
+                var shovel = site.Profile.Brush(ExcavationToolMode.Press, local.x, local.z);
+                Assert.That(oldState.Dig(oldState.NextCommandId, shovel, stock).Result, Is.EqualTo(DigResult.Dug));
+                Assert.That(stock.DepositAll(), Is.Positive);
+                for (int i = 0; i < 100 && oldGrid.SampleHeight(local.x, local.z) > -0.30f; i++)
+                    Assert.That(oldState.Dig(oldState.NextCommandId, shovel, stock).Result, Is.EqualTo(DigResult.Dug));
+                float legacyHeight = oldGrid.SampleHeight(local.x, local.z);
+                Assert.That(legacyHeight, Is.LessThanOrEqualTo(-0.30f));
+                Assert.That(stock.Grams, Is.Positive);
+                fixture.excavation = oldState.Capture(stock, null);
+                string json = Regex.Replace(JsonUtility.ToJson(fixture),
+                    ",\"(?:brokenRocks|damagedRocks|dispersedGrams)\":(?:null|\\[\\]|0)", "");
+                Assert.That(json, Does.Not.Contain("\"brokenRocks\""));
+                Assert.That(json, Does.Not.Contain("\"damagedRocks\""));
+                Assert.That(json, Does.Not.Contain("\"dispersedGrams\""));
+                File.WriteAllText(path, json);
+
+                yield return LoadScene();
+                Assert.That(Find<SaveManager>().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain), profile.ToString());
+                Vector3 point = site.transform.position + local;
+                Assert.That(HeightAt(point) - point.y, Is.EqualTo(legacyHeight).Within(0.001f));
+                Assert.That(site.Stock.Grams, Is.EqualTo(stock.Grams));
+                Assert.That(site.Stock.DepositedGrams, Is.EqualTo(stock.DepositedGrams));
+                Assert.That(site.State.Remainder, Is.EqualTo(oldState.Remainder));
+                BuriedExcavationObject artifact = BuriedItems().Single(item =>
+                    item.GetComponent<SalvageObject>().SalvageId == HardLayerArtifactId);
+                Bounds bounds = artifact.GetComponent<Collider>().bounds;
+                Assert.That(site.ExposedFraction(bounds, bounds.max.y), Is.GreaterThanOrEqualTo(0.6f));
+                Assert.That(artifact.IsExposed, Is.False);
+                Assert.That(artifact.GetComponent<SalvageObject>().enabled, Is.False);
+
+                yield return SelectTool(ExcavationToolKind.Drill);
+                yield return DrillRockCovers(new[] { HardLayerCover() });
+                yield return WaitFor(() => artifact.IsExposed, "The cleared legacy pit still needs its drill cover removed.");
+                Assert.That(site.Stock.Grams, Is.EqualTo(stock.Grams));
+                Assert.That(HeightAt(point) - point.y, Is.EqualTo(legacyHeight).Within(0.001f));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator RockSaveValidationChecksAuthoredIdsDamageAndEveryCover()
+        {
+            ExcavationSaveData data = site.Capture();
+            ExcavationRock gate = HardLayerCover();
+            data.brokenRocks = new[] { "rock.excavation.unknown" };
+            Assert.That(site.IsValidSave(data), Is.False);
+            data.brokenRocks = null;
+            var damage = new ExcavationRockSaveData { id = "rock.excavation.unknown", hits = 1 };
+            data.damagedRocks = new[] { damage };
+            Assert.That(site.IsValidSave(data), Is.False);
+            damage.id = gate.Id;
+            damage.hits = gate.HitPoints - 1;
+            Assert.That(site.IsValidSave(data), Is.True);
+            damage.hits = gate.HitPoints;
+            Assert.That(site.IsValidSave(data), Is.False);
+            Assert.Throws<ArgumentException>(() => site.Restore(data));
+            damage.hits++;
+            Assert.That(site.IsValidSave(data), Is.False);
+
+            data.damagedRocks = null;
+            data.exposed = new[] { HardLayerArtifactId };
+            Assert.That(site.IsValidSave(data), Is.False);
+            data.brokenRocks = new[] { gate.Id };
+            Assert.That(site.IsValidSave(data), Is.True);
+            data.exposed = new[] { "salvage.excavation.rock" };
+            string[] coinIds = CoinCovers().Select(rock => rock.Id).ToArray();
+            data.brokenRocks = coinIds.Take(2).ToArray();
+            Assert.That(site.IsValidSave(data), Is.False);
+            data.brokenRocks = coinIds;
+            Assert.That(site.IsValidSave(data), Is.True);
+            yield return null;
         }
 
         [UnityTest]
@@ -871,6 +1212,74 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(item.IsExposed, Is.True, $"The vacuum did not uncover {item.name}.");
         }
 
+        private IEnumerator SelectTool(ExcavationToolKind kind)
+        {
+            for (int i = 0; i < 4 && tool.ActiveTool.kind != kind; i++)
+                yield return TapKey(Key.R);
+            Assert.That(tool.ActiveTool.kind, Is.EqualTo(kind));
+        }
+
+        private ExcavationRock[] CoinCovers() => site.GetComponentsInChildren<ExcavationRock>()
+            .Where(rock => rock.Id != HardLayerCoverId).ToArray();
+
+        private ExcavationRock HardLayerCover() => site.GetComponentsInChildren<ExcavationRock>()
+            .Single(rock => rock.Id == HardLayerCoverId);
+
+        private IEnumerator DropChestOnFlatSand()
+        {
+            ClearChestFootprint();
+            site.RebuildAll();
+            Assert.That(chest.enabled, Is.True);
+            Assert.That(carrier.TryGrab(chest), Is.EqualTo(SalvageResult.Success));
+            Vector3 ground = At(8f, 8f);
+            PlaceHoldPoint(ground + Vector3.up * 0.9f);
+            yield return WaitFor(() => Vector3.Distance(chest.transform.position, carrier.HoldPoint) < 0.01f,
+                "The carried chest did not follow the diver.", 5f);
+            carrier.Release();
+            Collider body = chest.GetComponent<Collider>();
+            yield return WaitFor(() => Mathf.Abs(body.bounds.min.y - ground.y) < 0.001f, "The dropped chest did not settle.");
+            yield return null;
+        }
+
+        private IEnumerator UncoverWithHeldTool(BuriedExcavationObject item, ExcavationToolKind kind, Vector3 offset)
+        {
+            yield return SelectTool(kind);
+            AimAtGround(site.transform.position + offset);
+            TriggerDown(true);
+            yield return WaitFor(() => item.IsExposed, $"The {kind} should uncover {item.name}.", 5f);
+            TriggerDown(false);
+            yield return null;
+        }
+
+        private IEnumerator DrillRockCovers(ExcavationRock[] rocks)
+        {
+            Assert.That(tool.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Drill));
+            float heldSeconds = 0f;
+            foreach (ExcavationRock rock in rocks)
+            {
+                Assert.That(rock.gameObject.activeSelf, Is.True, $"{rock.Id} broke while aimed at another rock.");
+                Collider body = rock.GetComponent<Collider>();
+                AimAtGround(body.bounds.center);
+                yield return null;
+                Assert.That(Physics.Raycast(view.position, view.forward, out RaycastHit hit, tool.ActiveTool.reach,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore), Is.True, $"{rock.Id} is out of reach.");
+                Assert.That(hit.collider, Is.SameAs(body), $"{rock.Id} must be the first solid hit.");
+                Assert.That(tool.Target, Is.EqualTo(ExcavationTarget.Diggable), rock.Id);
+
+                float start = Time.time;
+                TriggerDown(true);
+                yield return WaitFor(() => site.State.HitsOnRock(rock.Id) > 0,
+                    $"{rock.Id} should take damage from a fresh RT press.", 0.5f);
+                yield return WaitFor(() => !rock.gameObject.activeSelf,
+                    $"The drill should break {rock.Id} ({rock.HitPoints} HP).", 5f - (Time.time - start));
+                heldSeconds += Time.time - start;
+                Assert.That(site.State.IsRockBroken(rock.Id), Is.True, rock.Id);
+                TriggerDown(false);
+                yield return null;
+            }
+            Assert.That(heldSeconds, Is.LessThanOrEqualTo(5f), "One full drill hold per rock should take at most five seconds total.");
+        }
+
         private void ClearChestFootprint()
         {
             Bounds bounds = chest.GetComponent<Collider>().bounds;
@@ -924,7 +1333,11 @@ namespace Atlantis.Tests.PlayMode
             return y;
         }
 
-        private MeshCollider GetChunk(int index) => site.transform.GetChild(index).GetComponent<MeshCollider>();
+        private MeshCollider GetChunk(int index)
+        {
+            int columns = site.State.Grid.ChunksX;
+            return site.transform.Find($"Excavation Chunk {index % columns},{index / columns}").GetComponent<MeshCollider>();
+        }
 
         private static float VertexY(MeshCollider chunk, int x, int z)
         {
@@ -966,11 +1379,11 @@ namespace Atlantis.Tests.PlayMode
             yield return new WaitForSeconds(site.IntervalSeconds(tool.Shovel));
         }
 
-        private IEnumerator TapShovelFromHeld()
+        private IEnumerator TapGamepad(GamepadButton button)
         {
-            MouseDown(false);
+            InputSystem.QueueStateEvent(gamepad, new GamepadState().WithButton(button));
             yield return null;
-            MouseDown(true);
+            InputSystem.QueueStateEvent(gamepad, new GamepadState());
             yield return null;
         }
 

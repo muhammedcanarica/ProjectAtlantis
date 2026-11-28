@@ -25,11 +25,26 @@ namespace Atlantis.Core
         public long sedimentGrams;
         [DataMember(IsRequired = true)]
         public long depositedGrams;
+        [DataMember]
+        public long dispersedGrams;
+        [DataMember]
+        public string[] brokenRocks;
+        [DataMember]
+        public ExcavationRockSaveData[] damagedRocks;
         [DataMember(IsRequired = true)]
         public ExcavationChunkSaveData[] chunks;
         // Buried objects already uncovered far enough to be taken.
         [DataMember(IsRequired = true)]
         public string[] exposed;
+    }
+
+    [Serializable, DataContract]
+    public sealed class ExcavationRockSaveData
+    {
+        [DataMember(IsRequired = true)]
+        public string id;
+        [DataMember(IsRequired = true)]
+        public int hits;
     }
 
     [Serializable, DataContract]

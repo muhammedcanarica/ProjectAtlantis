@@ -9,6 +9,8 @@ namespace Atlantis.Presentation
         private static AudioClip chime, coin, thud, scrape, whoosh, pop, suction, reveal, surface;
         private static AudioClip water, ruins, woodCreak, metalCreak, excavationMotor, excavationSuction;
 
+        private static AudioClip excavationJet, excavationDrill;
+
         // Unity's null check, not ??=: clips are destroyed when play mode ends but the static fields survive.
         public static AudioClip Chime => chime != null ? chime : chime = Tones("Fx Chime", 0.5f, 660f, 990f);
         public static AudioClip Coin => coin != null ? coin : coin = Tones("Fx Coin", 0.25f, 1320f, 1760f);
@@ -19,6 +21,10 @@ namespace Atlantis.Presentation
         public static AudioClip Suction => suction != null ? suction : suction = Noise("Fx Sand Pump", 0.36f, 420f, 0.85f);
         public static AudioClip ExcavationMotor => excavationMotor != null ? excavationMotor : excavationMotor = MotorLoop();
         public static AudioClip ExcavationSuction => excavationSuction != null ? excavationSuction : excavationSuction = SuctionLoop();
+        public static AudioClip ExcavationJet => excavationJet != null ? excavationJet : excavationJet =
+            ToolLoop("Excavation Water Jet", drill: false);
+        public static AudioClip ExcavationDrill => excavationDrill != null ? excavationDrill : excavationDrill =
+            ToolLoop("Excavation Hydraulic Drill", drill: true);
         public static AudioClip Reveal => reveal != null ? reveal : reveal = Glide("Fx Excavation Reveal", 0.43f, 310f, 810f, 1.5f);
         public static AudioClip Surface => surface != null ? surface : surface = Glide("Fx Surface Bubbles", 0.28f, 460f, 275f, 1.95f);
         public static AudioClip Water => water != null ? water : water = WaterLoop();
@@ -143,6 +149,33 @@ namespace Atlantis.Presentation
                     data[i - overlap] = Mathf.Lerp(filtered, head[i - data.Length], (i - data.Length) / (float)overlap);
             }
             return Clip("Excavation Suction", data);
+        }
+
+        private static AudioClip ToolLoop(string name, bool drill)
+        {
+            const int overlap = Rate / 30;
+            var data = new float[Rate];
+            var head = new float[overlap];
+            var random = new System.Random(drill ? 31 : 41);
+            float filtered = 0f, low = 0f;
+            for (int i = 0; i < data.Length + overlap; i++)
+            {
+                float phase = 2f * Mathf.PI * i / Rate;
+                float noise = (float)random.NextDouble() * 2f - 1f;
+                filtered += (noise - filtered) * (drill ? 0.32f : 0.66f);
+                low += (filtered - low) * 0.055f;
+                float sample = drill
+                    ? (filtered * 0.52f + Mathf.Sin(81f * phase) * 0.36f) *
+                        (0.56f + 0.44f * Mathf.Cos(23f * phase))
+                    : (filtered - low) * (0.58f + 0.1f * Mathf.Sin(17f * phase));
+                if (i < overlap)
+                    head[i] = sample;
+                else if (i < data.Length)
+                    data[i - overlap] = sample;
+                else
+                    data[i - overlap] = Mathf.Lerp(sample, head[i - data.Length], (i - data.Length) / (float)overlap);
+            }
+            return Clip(name, data);
         }
 
         private static AudioClip Clip(string name, float[] data)

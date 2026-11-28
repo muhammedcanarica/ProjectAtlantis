@@ -21,4 +21,4 @@ MonoBehaviour:
   intervalSeconds: 0.05
   reach: 3
   price: 0
-  viewModel: 1
+  kind: 1

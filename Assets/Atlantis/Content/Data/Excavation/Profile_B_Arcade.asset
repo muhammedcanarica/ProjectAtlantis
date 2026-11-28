@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.ExcavationProfile
   displayName: "Arcade"
   densityKgPerM3: 150
-  capacityKg: 315
+  capacityKg: 450
   slopePercent: 132
   radiusGrowthPerMetre: 1.25
   shovel:
@@ -23,9 +23,9 @@ MonoBehaviour:
     maxDepth: 0.125
     intervalSeconds: 0.8
   vacuum:
-    radius: 0.6
-    targetLitres: 25
-    maxDepth: 0.014
+    radius: 0.92
+    targetLitres: 60
+    maxDepth: 0.012
     intervalSeconds: 0.05
   coinDepth: 0.39
   chestDepth: 0.65

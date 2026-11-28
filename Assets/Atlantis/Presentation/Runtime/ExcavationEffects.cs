@@ -13,19 +13,26 @@ namespace Atlantis.Presentation
         [SerializeField] private DiverViewModel viewModel;
         [SerializeField] private Material sandMaterial;
 
+        [SerializeField] private Material waterMaterial;
+        [SerializeField] private Mesh stoneMesh;
+
         private ExcavationTool tool;
-        private AudioSource speaker, motor, suction;
-        private ParticleSystem particles, suctionParticles;
+        private AudioSource speaker, motor, suction, waterLoop, drillLoop;
+        private ParticleSystem particles, suctionParticles, waterParticles, stoneParticles;
         private readonly ParticleSystem.Particle[] liveSand = new ParticleSystem.Particle[SuctionParticleCap];
         private Light revealFlash;
         private Transform eye;
-        private float load;
+        private float load, waterEmission;
+        private float chipSize = 0.085f;
 
-        public void Configure(BuriedExcavationObject[] buried, DiverViewModel gear, Material sand)
+        public void Configure(BuriedExcavationObject[] buried, DiverViewModel gear, Material sand,
+            Material water = null, Mesh stone = null)
         {
             buriedItems = buried;
             viewModel = gear;
             sandMaterial = sand;
+            waterMaterial = water;
+            stoneMesh = stone;
         }
 
         private void Awake()
@@ -38,9 +45,31 @@ namespace Atlantis.Presentation
             speaker.playOnAwake = false;
             motor = CreateLoop(audio, ProceduralAudio.ExcavationMotor);
             suction = CreateLoop(audio, ProceduralAudio.ExcavationSuction);
+            waterLoop = CreateLoop(audio, ProceduralAudio.ExcavationJet);
+            drillLoop = CreateLoop(audio, ProceduralAudio.ExcavationDrill);
+            waterLoop.volume = 0.45f;
+            drillLoop.volume = 0.47f;
 
             particles = CreateParticles("Excavation Particles", 40);
             suctionParticles = CreateParticles("Excavation Suction Particles", SuctionParticleCap);
+            waterParticles = CreateParticles("Water Jet Stream", 40);
+            var stream = waterParticles.GetComponent<ParticleSystemRenderer>();
+            stream.sharedMaterial = waterMaterial != null ? waterMaterial : sandMaterial;
+            stream.renderMode = ParticleSystemRenderMode.Stretch;
+            stream.velocityScale = 0.08f;
+
+            stoneParticles = CreateParticles("Drill Stone Chips", 42);
+            ParticleSystem.MainModule chips = stoneParticles.main;
+            chips.gravityModifier = 0.28f;
+            // Particle meshes must have exactly one sub mesh; otherwise keep billboard chips.
+            if (stoneMesh != null && stoneMesh.subMeshCount == 1)
+            {
+                var renderer = stoneParticles.GetComponent<ParticleSystemRenderer>();
+                renderer.renderMode = ParticleSystemRenderMode.Mesh;
+                renderer.mesh = stoneMesh;
+                Vector3 size = stoneMesh.bounds.size;
+                chipSize /= Mathf.Max(size.x, size.y, size.z);
+            }
             var flash = new GameObject("Excavation Reveal Light");
             flash.transform.SetParent(transform, false);
             revealFlash = flash.AddComponent<Light>();
@@ -88,7 +117,7 @@ namespace Atlantis.Presentation
                     if (buried != null)
                         buried.Revealed += OnRevealed;
             tool.Dug += OnDug;
-            tool.SuctionChanged += OnSuctionChanged;
+            tool.WorkingChanged += OnWorkingChanged;
         }
 
         private void OnDisable()
@@ -98,12 +127,13 @@ namespace Atlantis.Presentation
                     if (buried != null)
                         buried.Revealed -= OnRevealed;
             tool.Dug -= OnDug;
-            tool.SuctionChanged -= OnSuctionChanged;
-            OnSuctionChanged(false);
+            tool.WorkingChanged -= OnWorkingChanged;
+            OnWorkingChanged(false);
             motor.Stop();
             load = 0f;
             speaker.Stop();
             particles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            stoneParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             CancelInvoke(nameof(StopRevealFlash));
             StopRevealFlash();
         }
@@ -118,7 +148,22 @@ namespace Atlantis.Presentation
                         0.028f, 0.36f, 0.19f);
             }
             else if (AwayFromEye(point))
-                PullSand(point, definition.radius);
+            {
+                switch (definition.kind)
+                {
+                    case ExcavationToolKind.Vacuum:
+                        PullSand(point, definition.radius);
+                        break;
+                    case ExcavationToolKind.Jet:
+                        Burst(point, 5, new Color(0.76f, 0.61f, 0.38f, 0.52f), 0.04f, 0.7f, 0.25f,
+                            drift: eye.forward * 0.7f);
+                        break;
+                    case ExcavationToolKind.Drill:
+                        Burst(point, outcome.Result == DigResult.RockHit ? 6 : 4, new Color(0.48f, 0.47f, 0.42f, 0.9f),
+                            chipSize, 0.7f, 0.38f, pool: stoneParticles);
+                        break;
+                }
+            }
         }
 
         private void OnRevealed(Vector3 point)
@@ -143,9 +188,9 @@ namespace Atlantis.Presentation
             {
                 if (motor.isPlaying)
                     motor.Stop();
-                if (suctionParticles.isPlaying)
-                    OnSuctionChanged(false);
                 load = 0f;
+                if (tool.IsWorking && tool.ActiveTool?.kind == ExcavationToolKind.Jet)
+                    SprayWater();
                 return;
             }
 
@@ -180,21 +225,63 @@ namespace Atlantis.Presentation
             suctionParticles.SetParticles(liveSand, count);
         }
 
-        private void OnSuctionChanged(bool active)
+        private void OnWorkingChanged(bool active)
         {
             if (active)
             {
-                // Start on the event itself so sound never lags a frame behind Update order.
-                if (!motor.isPlaying)
-                    motor.Play();
-                if (!suction.isPlaying)
-                    suction.Play();
+                switch (tool.ActiveTool.kind)
+                {
+                    case ExcavationToolKind.Vacuum:
+                        if (!motor.isPlaying)
+                            motor.Play();
+                        suction.Play();
+                        break;
+                    case ExcavationToolKind.Jet:
+                        waterEmission = 1f;
+                        waterLoop.Play();
+                        break;
+                    case ExcavationToolKind.Drill:
+                        drillLoop.Play();
+                        break;
+                }
                 return;
             }
-            suction.Stop();
             if (!tool.IsVacuumRunning)
                 motor.Stop();
+            suction.Stop();
+            waterLoop.Stop();
+            drillLoop.Stop();
             suctionParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            waterParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        }
+
+        private void SprayWater()
+        {
+            if (viewModel == null || !viewModel.TryGetJetOutlet(out Vector3 outlet))
+                return;
+
+            waterEmission = Mathf.Min(4f, waterEmission + Time.deltaTime * 62f);
+            int count = (int)waterEmission;
+            if (count == 0)
+                return;
+            waterEmission -= count;
+            if (!waterParticles.isPlaying)
+                waterParticles.Play();
+            Vector3 span = tool.AimPoint - outlet;
+            const float travelSpeed = 17f;
+            var emit = new ParticleSystem.EmitParams
+            {
+                startColor = new Color(0.55f, 0.91f, 1f, 0.74f),
+                startSize = 0.053f,
+                startLifetime = span.magnitude / travelSpeed,
+                position = outlet,
+                velocity = span.normalized * travelSpeed
+            };
+            for (int i = 0; i < count; i++)
+            {
+                emit.position = outlet + span * (i * 0.065f) + Random.insideUnitSphere * 0.013f;
+                waterParticles.Emit(emit, 1);
+            }
         }
 
         private void PullSand(Vector3 point, float radius)
@@ -225,17 +312,19 @@ namespace Atlantis.Presentation
             }
         }
 
-        private void Burst(Vector3 point, int count, Color color, float size, float speed, float lifetime)
+        private void Burst(Vector3 point, int count, Color color, float size, float speed, float lifetime,
+            Vector3 drift = default, ParticleSystem pool = null)
         {
-            if (!particles.isPlaying)
-                particles.Play();
+            pool ??= particles;
+            if (!pool.isPlaying)
+                pool.Play();
 
             var emit = new ParticleSystem.EmitParams { startColor = color, startSize = size, startLifetime = lifetime };
             for (int i = 0; i < count; i++)
             {
                 emit.position = point + Vector3.up * 0.05f + Random.insideUnitSphere * 0.11f;
-                emit.velocity = (Vector3.up + Random.insideUnitSphere) * speed;
-                particles.Emit(emit, 1);
+                emit.velocity = drift + (Vector3.up + Random.insideUnitSphere) * speed;
+                pool.Emit(emit, 1);
             }
         }
     }

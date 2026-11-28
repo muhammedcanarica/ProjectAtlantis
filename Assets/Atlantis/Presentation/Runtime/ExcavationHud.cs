@@ -19,6 +19,8 @@ namespace Atlantis.Presentation
         private string usage, amount;
         private PlayerVitals vitals;
 
+        public bool ShowDigHint => input.isActiveAndEnabled || tool.HasDigProbe;
+
         private void Awake()
         {
             tool = GetComponent<ExcavationTool>();
@@ -38,18 +40,23 @@ namespace Atlantis.Presentation
                 return;
 
             SedimentStock stock = site.Stock;
+            bool collects = active.CollectsSediment;
+            long grams = collects ? stock.Grams : site.State.DispersedGrams;
+            long capacity = collects ? stock.CapacityGrams : 0L;
             if (displayedTool != active || displayedGamepad != input.UsesGamepad)
             {
                 displayedTool = active;
                 displayedGamepad = input.UsesGamepad;
-                string action = active.mode == ExcavationToolMode.Hold ? "Basılı tut" : "Bas";
-                usage = $"{active.displayName} · {input.Hint("Sol tık", "RT")} {action}";
+                string action = active.mode == ExcavationToolMode.Hold ? "Basılı tut" : "Bas / basılı tut";
+                usage = $"{active.displayName} · {input.Hint("Sol tık", "RT")} {action} · {input.Hint("R", "RS")} Alet";
             }
-            if (displayedGrams != stock.Grams || displayedCapacity != stock.CapacityGrams)
+            if (displayedGrams != grams || displayedCapacity != capacity)
             {
-                displayedGrams = stock.Grams;
-                displayedCapacity = stock.CapacityGrams;
-                amount = $"Tortu {SedimentDepositZone.Kilograms(displayedGrams)} / {SedimentDepositZone.Kilograms(displayedCapacity)} kg";
+                displayedGrams = grams;
+                displayedCapacity = capacity;
+                amount = collects
+                    ? $"Tortu {SedimentDepositZone.Kilograms(grams)} / {SedimentDepositZone.Kilograms(capacity)} kg"
+                    : $"Dağıtılan tortu {SedimentDepositZone.Kilograms(grams)} kg";
             }
             float scale = HudStyle.Scale;
             float margin = 16f * scale;
@@ -62,22 +69,23 @@ namespace Atlantis.Presentation
 
             GUIStyle label = HudStyle.Label;
             string target = TargetText(tool.Target);
-            float usageHeight = MeasureRow(usage);
+            string title = ShowDigHint ? usage : active.displayName;
+            float usageHeight = MeasureRow(title);
             float targetHeight = MeasureRow(target);
             float amountHeight = MeasureRow(amount);
-            float gap = 4f * scale, barHeight = 8f * scale;
+            float gap = 4f * scale, barHeight = collects ? 8f * scale : 0f;
             float height = panel.padding.vertical + usageHeight + targetHeight + amountHeight +
-                barHeight + 3f * gap;
+                barHeight + (collects ? 3f : 2f) * gap;
             height = Mathf.Min(height, availableHeight);
 
             GUI.BeginGroup(new Rect(margin, Screen.height - height - margin, width, height));
             GUI.Box(new Rect(0f, 0f, width, height), GUIContent.none, panel);
             float y = panel.padding.top;
-            DrawRow(usage, usageHeight);
+            DrawRow(title, usageHeight);
             DrawRow(target, targetHeight);
             DrawRow(amount, amountHeight);
-            DrawBar(new Rect(panel.padding.left, y, textWidth, barHeight),
-                (float)stock.Grams / Mathf.Max(1f, stock.CapacityGrams));
+            if (collects)
+                DrawBar(new Rect(panel.padding.left, y, textWidth, barHeight), (float)grams / Mathf.Max(1f, capacity));
             GUI.EndGroup();
 
             float MeasureRow(string text)
@@ -99,6 +107,8 @@ namespace Atlantis.Presentation
             ExcavationTarget.Diggable => "Kazılabilir zemin",
             ExcavationTarget.Floor => "Taban · kenarlardan genişlet",
             ExcavationTarget.Full => "Tortu dolu",
+            ExcavationTarget.HardLayer => "Sert zemin — matkap gerekir",
+            ExcavationTarget.Protected => "Eserin çevresinde kazı durdu",
             ExcavationTarget.Locked => "Eski kayıt · kazı kilitli",
             ExcavationTarget.TooFar => "Çok uzak",
             _ => "Kazı alanı dışı"

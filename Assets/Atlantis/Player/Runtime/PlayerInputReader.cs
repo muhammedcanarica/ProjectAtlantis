@@ -18,7 +18,7 @@ namespace Atlantis.Player
         private InputActionMap gameplay;
         private InputAction move, lookDelta, analogLook, ascend, descend, sprint, interact, command, sonar;
         private InputAction mapAction, mark, shallower, deeper, inventory, pause, back, cancel, submit, navigate;
-        private InputAction save, startPause, useTool;
+        private InputAction save, startPause, useTool, cycleExcavationTool;
         private PlayerVitals vitals;
         private PlayerExploration exploration;
         private ExcavationTool excavation;
@@ -65,6 +65,7 @@ namespace Atlantis.Player
         public float VerticalInput => swim.VerticalInput;
         public bool IsUseToolHeld => isActiveAndEnabled && !HasMenu && menuChangeFrame != Time.frameCount &&
             useTool?.IsPressed() == true;
+        public Gamepad ToolGamepad => useTool?.activeControl?.device as Gamepad;
 
         public event Action CommandPressed;
         public event Action SonarPressed;
@@ -244,6 +245,17 @@ namespace Atlantis.Player
 
             if (Pressed(interact))
                 interactor?.Interact();
+            else if (Pressed(cycleExcavationTool) && excavation != null && excavation.SwitchTool())
+            {
+                // A fresh press can arrive alongside the cycle and belongs to the newly selected tool.
+                // A button that was already held still has to be released after switching.
+                if (Pressed(useTool))
+                {
+                    SetCursorLocked(true);
+                    UseToolPressed?.Invoke();
+                }
+                return;
+            }
             else if (Pressed(useTool))
             {
                 SetCursorLocked(true);
@@ -339,7 +351,7 @@ namespace Atlantis.Player
             InputAction action = context.action;
             bool used = action == save || (!HasMenu && action != navigate && action != submit &&
                 action != back && action != cancel && action != shallower && action != deeper && action != mark &&
-                (action != mapAction || MapAvailable) &&
+                (action != mapAction || MapAvailable) && (action != cycleExcavationTool || excavation != null) &&
                 ((action != inventory && action != pause && action != startPause) || InventoryAvailable));
             if (HasMenu)
             {
@@ -405,6 +417,7 @@ namespace Atlantis.Player
             save = map.FindAction("ManualSave");
             startPause = map.FindAction("StartPause");
             useTool = map.FindAction("UseTool");
+            cycleExcavationTool = map.FindAction("CycleExcavationTool");
             gameplay = map;
             return true;
         }

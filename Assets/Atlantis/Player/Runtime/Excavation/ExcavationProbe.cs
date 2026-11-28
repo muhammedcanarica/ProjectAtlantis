@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Collections.Generic;
 using Atlantis.Core;
 using UnityEngine;
 
@@ -8,6 +9,11 @@ namespace Atlantis.Player
     internal sealed class ExcavationProbe
     {
         private const double WarmUpSeconds = 3.0;
+        private const double CompareSeconds = 10.0;
+        private const string SurfaceLootId = "salvage.excavation.surface";
+        private const string HardLootId = "salvage.excavation.hard";
+        private readonly ExcavationToolDefinition[] comparisonTools;
+        private readonly Dictionary<string, Bounds> comparisonLoot;
         private static readonly int[] VacuumMarks = { 5, 15, 30 };
         private readonly ExcavationSite site;
         private readonly ExcavationToolDefinition definition;
@@ -21,6 +27,10 @@ namespace Atlantis.Player
         private bool started, reported;
 
         public ExcavationToolDefinition Tool => definition;
+        public DigOutcome LastDig { get; private set; }
+        public Vector3 Point { get; private set; }
+        public bool DrivesTool => definition != null && !reported;
+        public bool Running => started && !reported && elapsed < WarmUpSeconds + duration;
 
         private ExcavationProbe(ExcavationSite site, ExcavationToolDefinition definition, string mode, double duration)
         {
@@ -53,8 +63,23 @@ namespace Atlantis.Player
             }
         }
 
-        public static ExcavationProbe FromCommandLine(ExcavationSite site, ExcavationToolDefinition shovel,
-            ExcavationToolDefinition vacuum)
+        private ExcavationProbe(ExcavationSite site, ExcavationToolDefinition[] tools)
+        {
+            this.site = site;
+            mode = "compare";
+            comparisonTools = tools;
+            comparisonLoot = new Dictionary<string, Bounds>(StringComparer.Ordinal);
+            // Start precedes SaveManager's restore, so trial targets use their authored footprints.
+            Physics.SyncTransforms();
+            foreach (var item in UnityEngine.Object.FindObjectsByType<BuriedExcavationObject>(FindObjectsSortMode.None))
+            {
+                string id = item.GetComponent<SalvageObject>().SalvageId;
+                if (item.Site == site && (id == SurfaceLootId || id == HardLootId))
+                    comparisonLoot.Add(id, item.GetComponent<Collider>().bounds);
+            }
+        }
+
+        public static ExcavationProbe FromCommandLine(ExcavationSite site, ExcavationToolDefinition[] tools)
         {
             string[] args = Environment.GetCommandLineArgs();
             int dig = Array.IndexOf(args, "-atlantisDigProbe");
@@ -64,15 +89,20 @@ namespace Atlantis.Player
             string mode = dig + 1 < args.Length ? args[dig + 1] : string.Empty;
             if (mode == "discovery" && site.Profile != null)
                 return new ExcavationProbe(site);
-            var tool = mode switch
+            if (mode == "compare" && tools.Length == 4)
+                return new ExcavationProbe(site, tools);
+            ExcavationToolKind? kind = mode switch
             {
-                "single" or "shovel" => shovel,
-                "sweep" or "vacuum" => vacuum,
+                "single" or "shovel" => ExcavationToolKind.Shovel,
+                "sweep" or "vacuum" => ExcavationToolKind.Vacuum,
+                "jet" => ExcavationToolKind.Jet,
+                "drill" => ExcavationToolKind.Drill,
                 _ => null
             };
+            var tool = Array.Find(tools, candidate => candidate.kind == kind);
             if (tool == null)
             {
-                Debug.LogError("-atlantisDigProbe requires shovel, vacuum, discovery, single or sweep and a configured site.");
+                Debug.LogError("-atlantisDigProbe requires shovel, vacuum, jet, drill, compare, discovery, single or sweep and a configured site.");
                 return null;
             }
 
@@ -86,6 +116,7 @@ namespace Atlantis.Player
 
         public void Tick()
         {
+            LastDig = new DigOutcome(DigResult.NothingToDig);
             float delta = Time.unscaledDeltaTime;
             if (reported || site == null || site.Stock == null || (elapsed < WarmUpSeconds && delta > 0.25f))
                 return;
@@ -105,8 +136,17 @@ namespace Atlantis.Player
                     return;
                 }
 
-                if (mode is "shovel" or "vacuum")
+                if (comparisonTools != null)
                 {
+                    MeasureComparison();
+                    Report();
+                    return;
+                }
+
+                if (mode is "shovel" or "vacuum" or "jet" or "drill")
+                {
+                    Vector3 offset = ExcavationTool.ProbeOffset(definition.kind);
+                    Point = site.transform.position + offset;
                     ExcavationGrid grid = site.State.Grid;
                     startingHeights = new int[grid.SamplesX * grid.SamplesZ];
                     for (int z = 0; z < grid.SamplesZ; z++)
@@ -124,19 +164,27 @@ namespace Atlantis.Player
                 while (nextVacuumMark < VacuumMarks.Length && VacuumMarks[nextVacuumMark] <= measured)
                     ReportPit($"seconds={VacuumMarks[nextVacuumMark++]}");
             if (running >= duration && !site.HasPendingRebuilds)
+            {
+                if (mode is "jet" or "drill")
+                {
+                    var (width, depth) = MeasurePit(site.State.Grid, startingHeights, 20);
+                    Debug.Log(FormattableString.Invariant($"[ExcavationProbe] profile={site.ProfileChoice} mode={mode} collectedKg=0.000 dispersedKg={grams / 1000d:F3} widthAbove2cmM={width:F3} maxDepthCm={depth / 10d:F1} blocked={attempts - digs}"));
+                }
                 Report();
+            }
         }
 
         private void Sample(float seconds)
         {
             Vector3 offset = mode == "sweep"
                 ? new Vector3(12f + Mathf.PingPong(seconds, 8f), 0f, 8.16f)
-                : ExcavationTool.FixedProbeOffset;
+                : ExcavationTool.ProbeOffset(definition.kind);
             Vector3 point = site.transform.position + offset;
             if (site.TryGroundHeight(point, out float height))
                 point.y = height;
+            Point = point;
             attempts++;
-            DigOutcome result = site.Dig(point, definition);
+            DigOutcome result = site.Dig(point, definition, Vector3.forward);
             if (result.Result == DigResult.Full)
             {
                 site.Stock.DepositAll();
@@ -146,6 +194,7 @@ namespace Atlantis.Player
 
             if (result.Result == DigResult.Dug)
             {
+                LastDig = result;
                 digs++;
                 grams += result.Grams;
                 litres += result.VolumeLitres;
@@ -159,14 +208,19 @@ namespace Atlantis.Player
 
         private void ReportPit(string mark)
         {
-            ExcavationGrid grid = site.State.Grid;
+            var (width, maxDrop) = MeasurePit(site.State.Grid, startingHeights, 20);
+            Debug.Log(FormattableString.Invariant($"[ExcavationProbe] profile={site.ProfileChoice} mode={mode} {mark} litres={litres:F2} kg={grams / 1000d:F3} widthAbove2cmM={width:F3} maxDepthCm={maxDrop / 10d:F1} deposits={deposits}"));
+        }
+
+        private static (float Width, int DepthMm) MeasurePit(ExcavationGrid grid, int[] before, int thresholdMm)
+        {
             int minX = grid.CellsX, maxX = 0, minZ = grid.CellsZ, maxZ = 0, maxDrop = 0;
             for (int z = 0; z < grid.SamplesZ; z++)
             for (int x = 0; x < grid.SamplesX; x++)
             {
-                int drop = startingHeights[grid.Index(x, z)] - grid.HeightMm(x, z);
+                int drop = (before?[grid.Index(x, z)] ?? grid.BaseMm(x, z)) - grid.HeightMm(x, z);
                 maxDrop = Math.Max(maxDrop, drop);
-                if (drop <= 20)
+                if (drop <= thresholdMm)
                     continue;
                 minX = Math.Min(minX, x);
                 maxX = Math.Max(maxX, x);
@@ -174,8 +228,70 @@ namespace Atlantis.Player
                 maxZ = Math.Max(maxZ, z);
             }
             float width = Math.Max(0, Math.Max(maxX - minX, maxZ - minZ)) * grid.Spacing;
-            Debug.Log(FormattableString.Invariant($"[ExcavationProbe] profile={site.ProfileChoice} mode={mode} {mark} litres={litres:F2} kg={grams / 1000d:F3} widthAbove2cmM={width:F3} maxDepthCm={maxDrop / 10d:F1} deposits={deposits}"));
+            return (width, maxDrop);
         }
+
+        private void MeasureComparison()
+        {
+            foreach (var tool in comparisonTools)
+            {
+                MeasureGround(tool, "soft", ExcavationTool.FixedProbeOffset);
+                MeasureGround(tool, "hard", ExcavationTool.HardProbeOffset);
+            }
+            MeasureNewDiscovery(ExcavationToolKind.Jet, SurfaceLootId);
+            MeasureNewDiscovery(ExcavationToolKind.Drill, HardLootId);
+        }
+
+        private void MeasureGround(ExcavationToolDefinition tool, string ground, Vector3 point)
+        {
+            // Same initial heightfield and simulated hold window for every trial.
+            ExcavationState state = site.CreateState();
+            var stock = new SedimentStock(site.Stock.CapacityGrams);
+            DigBrush brush = site.Brush(tool, point.x, point.z, Vector3.forward);
+            double cadence = site.IntervalSeconds(tool);
+            double start = tool.mode == ExcavationToolMode.Press ? cadence * ExcavationTool.ShovelBiteProgress : 0d;
+            double volume = 0d;
+            int blocked = 0;
+            for (int use = 0; start + use * cadence < CompareSeconds; use++)
+            {
+                DigOutcome result = state.Dig(state.NextCommandId, brush, stock);
+                volume += result.VolumeLitres;
+                if (result.Result != DigResult.Dug)
+                    blocked++;
+            }
+            var (width, depth) = MeasurePit(state.Grid, null, 20);
+            Debug.Log(FormattableString.Invariant($"[ExcavationProbe] profile={site.ProfileChoice} mode=compare ground={ground} tool={ToolName(tool)} seconds={CompareSeconds:F1} litres={volume:F2} collectedKg={stock.Grams / 1000d:F3} dispersedKg={state.DispersedGrams / 1000d:F3} widthAbove2cmM={width:F3} maxDepthCm={depth / 10d:F1} blocked={blocked}"));
+        }
+
+        private void MeasureNewDiscovery(ExcavationToolKind kind, string id)
+        {
+            var tool = Array.Find(comparisonTools, candidate => candidate.kind == kind);
+            if (comparisonLoot.TryGetValue(id, out Bounds world))
+            {
+                Vector3 min = site.ToLocal(world.min), max = site.ToLocal(world.max);
+                int topMm = Mathf.RoundToInt(max.y * 1000f);
+                Vector3 point = ExcavationTool.ProbeOffset(kind);
+                ExcavationState state = site.CreateState();
+                var stock = new SedimentStock(site.Stock.CapacityGrams);
+                DigBrush brush = site.Brush(tool, point.x, point.z, Vector3.forward);
+                double cadence = site.IntervalSeconds(tool);
+                double volume = 0d;
+                for (int i = 0; (i + 1) * cadence <= 30d; i++)
+                {
+                    DigOutcome result = state.Dig(state.NextCommandId, brush, stock);
+                    if (result.Result != DigResult.Dug)
+                        break;
+                    volume += result.VolumeLitres;
+                    if (state.Grid.ExposedFraction(min.x, min.z, max.x, max.z, topMm) < 0.6f)
+                        continue;
+                    Debug.Log(FormattableString.Invariant($"[ExcavationProbe] profile={site.ProfileChoice} mode=compare tool={ToolName(tool)} loot={id} surfaceExposureSeconds={i * cadence:F2} litres={volume:F2} dispersedKg={state.DispersedGrams / 1000d:F3}"));
+                    return;
+                }
+            }
+            Debug.LogWarning($"[ExcavationProbe] profile={site.ProfileChoice} mode=compare tool={ToolName(tool)} loot={id} surfaceExposureSeconds=unreached");
+        }
+
+        private static string ToolName(ExcavationToolDefinition tool) => tool.kind.ToString().ToLowerInvariant();
 
         private void MeasureDiscovery()
         {
@@ -240,7 +356,7 @@ namespace Atlantis.Player
             string balance = definition.mode == ExcavationToolMode.Press
                 ? FormattableString.Invariant($"meanGramsPerStroke={mean:F1} minGramsPerStroke={min} maxGramsPerStroke={maxGrams}")
                 : FormattableString.Invariant($"gramsPerSecond={(actedSeconds > 0 ? grams / actedSeconds : 0):F1}");
-            Debug.Log(FormattableString.Invariant($"[ExcavationProbe] mode={mode} seconds={actedSeconds:F3} attempts={attempts} digs={digs} grams={grams} {balance} rebuilds={rebuilds} avgRebuildMs={average:F3} maxRebuildMs={site.MaxRebuildMs:F3} profile={site.ProfileChoice} litres={litres:F2} deposits={deposits}"));
+            Debug.Log(FormattableString.Invariant($"[ExcavationProbe] mode={mode} seconds={actedSeconds:F3} attempts={attempts} digs={digs} grams={grams} {balance} rebuilds={rebuilds} avgRebuildMs={average:F3} maxRebuildMs={site.MaxRebuildMs:F3} maxFrameRebuildMs={site.MaxFrameRebuildMs:F3} maxChunksPerFrame={site.MaxChunksPerFrame} profile={site.ProfileChoice} litres={litres:F2} deposits={deposits}"));
         }
     }
 }

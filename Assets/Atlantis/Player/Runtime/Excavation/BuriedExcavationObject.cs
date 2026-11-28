@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using Atlantis.Core;
 using UnityEngine;
 
 namespace Atlantis.Player
@@ -16,6 +18,8 @@ namespace Atlantis.Player
         [SerializeField] private float authoredDepth;
         [SerializeField, Min(0.1f)] private float liftClearance = 1.5f;
 
+        [SerializeField] private ExcavationRock[] coveringRocks;
+
         private SalvageObject salvage;
         private Collider body;
         private bool subscribed;
@@ -25,11 +29,23 @@ namespace Atlantis.Player
         public bool IsExposed { get; private set; }
         public event Action<Vector3> Revealed;
 
-        public void Configure(ExcavationSite region, ExcavationLoot kind = ExcavationLoot.None, float depth = 0f)
+        internal bool MatchesSavedCovers(HashSet<string> exposed, HashSet<string> broken)
+        {
+            if (coveringRocks == null || !exposed.Contains(GetComponent<SalvageObject>().SalvageId))
+                return true;
+            foreach (ExcavationRock rock in coveringRocks)
+                if (rock != null && !broken.Contains(rock.Id))
+                    return false;
+            return true;
+        }
+
+        public void Configure(ExcavationSite region, ExcavationLoot kind = ExcavationLoot.None, float depth = 0f,
+            ExcavationRock[] covers = null)
         {
             site = region;
             loot = kind;
             authoredDepth = depth;
+            coveringRocks = covers;
         }
 
         private void Awake()
@@ -59,6 +75,11 @@ namespace Atlantis.Player
 
         private void Evaluate()
         {
+            if (coveringRocks != null)
+                foreach (ExcavationRock rock in coveringRocks)
+                    if (rock != null && rock.gameObject.activeSelf)
+                        return;
+
             string id = salvage.SalvageId;
             if (site.IsExposed(id))
             {
@@ -76,10 +97,9 @@ namespace Atlantis.Player
             Vector3 start = new(footprint.center.x, top + 2f * CastSkin, footprint.center.z);
             Vector3 end = start + Vector3.up * liftClearance;
             // The reverse sweep also checks the front faces of the heightfield above the chest.
-            if (Physics.BoxCast(start, halfExtents, Vector3.up, Quaternion.identity, liftClearance,
-                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) ||
-                Physics.BoxCast(end, halfExtents, Vector3.down, Quaternion.identity, liftClearance,
-                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+            bool goesInBag = (salvage.Definition.methods & SalvageTransport.Inventory) != 0;
+            if (PathBlocked(start, halfExtents, Vector3.up, goesInBag) ||
+                PathBlocked(end, halfExtents, Vector3.down, goesInBag))
             {
                 // Uncovered but blocked (diver, carried load): no further dig may come, so check again shortly.
                 CancelInvoke(nameof(Evaluate));
@@ -91,6 +111,26 @@ namespace Atlantis.Player
             Open();
             Revealed?.Invoke(new Vector3(footprint.center.x, top, footprint.center.z));
         }
+
+        private bool PathBlocked(Vector3 start, Vector3 halfExtents, Vector3 direction, bool goesInBag)
+        {
+            if (!Physics.BoxCast(start, halfExtents, direction, out RaycastHit first, Quaternion.identity,
+                    liftClearance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                return false;
+            if (!goesInBag || !IsDiver(first.collider))
+                return true;
+
+            // A diver hovering over a hand pickup does not need space to lift a physical load.
+            // Other solids still block the path, including anything behind the diver.
+            foreach (RaycastHit hit in Physics.BoxCastAll(start, halfExtents, direction, Quaternion.identity,
+                         liftClearance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                if (!IsDiver(hit.collider))
+                    return true;
+            return false;
+        }
+
+        private static bool IsDiver(Collider blocker) =>
+            blocker is CharacterController && blocker.GetComponentInParent<PlayerInputReader>() != null;
 
         private void Open()
         {
