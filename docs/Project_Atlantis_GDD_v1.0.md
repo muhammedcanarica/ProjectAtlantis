@@ -58,6 +58,8 @@ Yumuşak zeminlerde serbest kazı; özel kazı alanlarında daha derin kazı. Ka
 
 Taslak notları: dağıtılan tortu envantere girmez ve eleme ürünü vermez; "envanter dolduğunda kazanılan tortu kaybolmamalı" kuralı toplayan aletler için geçerlidir. Hız, yarıçap ve kapasite prototip test değerleridir.
 
+**Kazı hissi taslağı (ATL-D01.4, kullanıcı onayı bekliyor).** Kazı gerçekçi kum fiziği değil, abartılı ve hızlı Arcade hissi hedefler: her alet zemine kendi şeklini doğrudan basar; tortu litre gibi basit bir oyun birimiyle sayılır. Kürek ritmik dar lokmalar, vakum çok geniş ve hızlı düz tabanlı iz (küreğin birkaç katı), su geniş ve sığ katman soyma, matkap sert zemini çatlak aşamalarıyla karo karo kırar. Kazılmış yüzey doğal yüzeyden ayırt edilir; çukur kenarları keskin Low Poly'dir.
+
 Küçük tortu ve ganimet envantere alınır; büyük yük fiziksel kalır. Envanter dolduğunda kazıdan kazanılan tortu kaybolmamalı. Tortu, doğrudan satılan ana ürün değildir: değerli mineral, mücevher ve küçük eserler eleme ile ayrılır. Örnek kaynaklar bakır, gümüş, altın, kehribar, yakut, zümrüt, elmas, antik sikke. Liste ve nadirlik oranları taslaktır.
 
 Eleme başlangıçta kısa bir manuel etkileşimdir; daha sonra titreşimli elek, tamburlu ayırıcı ve otomatik sistemlerle angarya azalır. Aynı tortudan tekrar ödül çıkmaz. Büyük eserler zeminde fiziksel olarak açığa çıkar ve ayrıca kurtarılır; eleme sonucunda büyük batık oluşmaz.

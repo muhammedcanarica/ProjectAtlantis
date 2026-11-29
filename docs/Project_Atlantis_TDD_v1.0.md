@@ -275,3 +275,33 @@ Performans (aynı makine durumu, Coral Gardens 497 FPS): boşta 757 FPS, sürekl
 Doğrulama: EditMode 268/268; PlayMode tam regresyon 173/174 son koşu (kalan tek hata zamanlamaya duyarlı koruma testi; düzeltildi, kazı grubu 23/23); Coral Gardens tablet testi kararsız (arka plan Editor'de zaman aşımı, tekrarda geçer, D01.2'de de görüldü). `Builds/ATL-D01.3` build ve izole smoke PASS; gerçek kayıtlar değişmedi.
 
 İnceleme (Codex `reviewer-192669`, 2 tur): tur 1 kritik 0, önemli 3 (eski kayıtla sert katman eserinin matkapsız açılması, kaya/açıklık kayıt doğrulaması, suyun yerdeki eseri oynatması), hepsi düzeltildi. Tur 2 kritik 0, önemli 2: (a) gelecekte düzen değişip yeni kapak eklenirse daha önce açılmış ama alınmamış eser kilitli kalabilir — açık risk, şu an böyle bir kayıt yok; (b) koruma sınırı çapraz açıda fazla korumacı ve taşınan yük alttaki zemini kilitliyordu — dikey ayrım düzeltildi, çapraz fazla koruma `shortcut` olarak belgelendi (güvenli kesimi bazen reddeder, güvensize izin vermez). Küçük açık: kaya kırma yolu destek kontrolü yapmıyor; matkap probu kapak altını doğrudan kesiyor.
+
+## 16 | D01.4: sadeleştirilmiş Arcade kazı, profil C (29.11.2026)
+D01.3 geri bildirimi (6/6 manuel PASS, kabul yok): kürek 3/5, vakum 1/5, su 3/5, matkap 2/5, çeşitlilik 1/5, hız 2/5, zemin 2/5; ses/efekt ve HUD/kontrol 4/5. "Kum fazla gerçekçi; kumun gittiğini hissetmek istiyorum; vakum çok az çekiyor; aletler aynı fırçanın hız varyasyonu gibi." D01.4 uygulandı; kullanıcı denemeden kabul sayılmaz.
+
+| Konu | Karar / sonuç |
+|---|---|
+| Model | Yeni varsayılan **profil C "Basit Arcade"**: kütle hedefi yerine her alet kendi maskesini zemine doğrudan basar (yalnız alçaltır, taban ve sert üst sınırına kıstırılır). Muhasebe aynı kesinlikte; iç birim 1 = 1 mL (yoğunluk zorunlu değil), HUD litre gösterir. Stok 20.000 L. Kayıt `world.test_excavation.c`, C grid sürümü 3 (eski C verisi bekler, kazı kilitli); A/B (sürüm 2, `.a/.b`) değişmedi. |
+| Eğim | C'de kapalı (kasıtlı): keskin dikey Low Poly duvarlar. A/B eğim kuralları aynı. |
+| Kürek | Basılı tutunca ritmik; her darbede 0,45 m yuvarlak lokma, merkez 180 mm, 0,8 sn döngü. |
+| Vakum | r 1,4 m düz tabanlı disk, tick başına 2 mm, 20 Hz, 550 mm sınır: ~250 L/sn, 1 sn'de 6,3 m²; hareketle kesintisiz iz. |
+| Su | 2,0 × 0,8 m yönlü şerit, tick başına 30 mm, toplam 40 mm sınır: derin çukur yok; tortu dağıtılır. |
+| Matkap | Sert katman 0,5 m tam karolara hizalı (yarı açık aralık); çatlak 0,30 / 0,70 sn, kırılma 1,10 sn'de karonun tamamı 300 mm düşer (75 L dağıtılır). Yalnız tam sert karo çatlar. Kayıt doğrulaması yarım kırılmış karoyu reddeder. Aynı karede bırak-bas yeniden başlatır. |
+| Görsel | Kazılmış taban koyu (ıslak kum) tonla doğal yüzeyden ayrılır; toz az. |
+| Test sahnesi | Dört alet için etiketli yan yana test noktası, aynı sabit kamera kadrajı, erken gömülü nesneler. |
+| Kararsız testler (kök neden) | Input System 1.18, Editor yeniden odaklanınca her cihazdan senkron ister ve senkronlanamayan sahte test cihazlarını sıfırlar; tablet testindeki tek `W` ve matkap testindeki RT basılı tutması kayboluyordu. Test fixture'ları kendi sahte cihazları için `RequestSyncCommand`'ı başarılı yanıtlar (yalnız test asmdef'inde unsafe). Kanıt: koşu sırasında 20 zorlanmış odak değişimiyle tam PlayMode 181/181. Traversal teardown'ı girdi durumunu dosya silmeden önce geri yükler. |
+
+Build ölçümü (1080p, profil C, sabit nokta; 1 / 10 / 20 sn):
+
+| Alet | Hacim | Alan > 2 cm | En derin |
+|---|---|---|---|
+| Kürek | 19 / 84 / 84 L | 0,20 / 0,23 m² | 18 / 60 / 60 cm (taban) |
+| Vakum | 251 / 2.506 / 3.446 L | 6,26 / 6,81 / 6,83 m² | 4 / 40 / 55 cm (taban) |
+| Su | 74 L (1 sn'de katman sınırı) | 1,86 m² | 4 cm |
+| Matkap | 0 → 75 L (1,1 sn kırılma) | 0,36 m² | 30 cm |
+
+Vakum ilk saniyede küreğin ~13 katı hacim ve ~31 katı alan. Keşif: sikke 1,1 sn (kürek) / 5,5 sn (vakum), sandık 9,9 / 6,0 sn, 0 boşaltma. Chunk yenileme ort. 0,85 ms, en kötü kare 4,0 ms (2 chunk). FPS: C boşta 654–699, vakum 656–677, B boşta 688; Coral Gardens 412–439; draw call 242 (B 200).
+
+Doğrulama: EditMode 284/284, PlayMode 181/181 (odak değişimleriyle), Traversal 11/11 son düzeltme sonrası; `Builds/ATL-D01.4` build ve izole smoke PASS (C, B, Coral Gardens, hatalı profil exit 1), gerçek kayıtlar değişmedi. Görüntüler `Builds/Reports/D01.4` (aynı kadraj; kürek/vakum 0/1/5/10/20 sn, su 0/1/5, matkap 0/1).
+
+İnceleme (Codex `reviewer-241daa`, 2 tur): tur 1 kritik 0, önemli 3 (C eğim ayarı etkisiz → kasıtlı kapalı; yarım matkap karoları; yarım karoyu kabul eden kayıt) düzeltildi. Tur 2 kritik 0, önemli 1 (teardown sırası) düzeltildi; küçük açık: Traversal'ın kendi cihazları senkron korumasının dışında, profil değişim testi C grid sürümünü sabitlemiyor.
