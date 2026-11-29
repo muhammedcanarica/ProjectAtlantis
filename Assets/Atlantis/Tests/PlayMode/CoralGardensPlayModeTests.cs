@@ -50,6 +50,229 @@ namespace Atlantis.Tests.PlayMode
         private Vector3 Camp => InScene<RefillZone>().Single(zone => zone.IsCamp).RespawnPoint.position;
         private SaveManager Saves => InScene<SaveManager>().Single();
 
+        [UnityTest]
+        public IEnumerator WestCacheRaycastsAndCapsuleCrossTheTerrainStripAndPatch()
+        {
+            yield return Load(Prototype);
+            var site = InScene<ExcavationSite>().Single();
+            var seabed = InScene<Seabed>().Single();
+            var terrain = InScene<Terrain>().Single();
+            var strip = InScene<MeshCollider>().Single(collider => collider.name == "West Cache Seabed Transition");
+            var terrains = terrain.GetComponent<TerrainCollider>();
+            Assert.That(site.ProfileChoice, Is.EqualTo(DigProfileChoice.C));
+            Assert.That(reader.ProfileSite, Is.Null);
+            Assert.That(site.State.GridVersion, Is.EqualTo(1));
+
+            VerifyGround(-85f, -40f, null, inHole: true);
+            VerifyGround(-91.95f, -46.95f, null, inHole: true);
+            foreach (Vector2 edge in new[]
+            {
+                new Vector2(-92.06f, -39f), new Vector2(-75.94f, -39f),
+                new Vector2(-84f, -47.06f), new Vector2(-84f, -30.94f),
+                new Vector2(-93.70f, -48.78f), new Vector2(-74.27f, -29.35f)
+            })
+                VerifyGround(edge.x, edge.y, strip, inHole: true);
+            VerifyGround(-93.81f, -42f, terrains, inHole: false);
+
+            // The world query stays on the published collider while a queued dig is still on the authority grid.
+            Vector3 aim = new(-85.75f, 0f, -39.75f);
+            Assert.That(seabed.TryGetSeabedHeight(aim, out float before), Is.True);
+            Assert.That(site.Dig(aim, player.GetComponent<ExcavationTool>().Shovel).Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(site.TryGroundHeight(aim, out float lowered), Is.True);
+            Assert.That(lowered, Is.LessThan(before));
+            Assert.That(seabed.TryGetSeabedHeight(aim, out float pending), Is.True);
+            Assert.That(pending, Is.EqualTo(before).Within(0.001f));
+            site.RebuildAll();
+            Assert.That(seabed.TryGetSeabedHeight(aim, out float published), Is.True);
+            Assert.That(published, Is.EqualTo(lowered).Within(0.001f));
+
+            float clearance = player.height / 2f - player.center.y + 0.05f;
+            Vector3 next = new(-94.2f, 0f, -42f);
+            Assert.That(seabed.TryGetSeabedHeight(next, out float startY), Is.True);
+            next.y = startY + clearance;
+            Place(next);
+            for (int step = 1; step <= 32; step++)
+            {
+                next.x = -94.2f + step * 0.12f;
+                Assert.That(seabed.TryGetSeabedHeight(next, out float ground), Is.True, next.ToString());
+                next.y = ground + clearance;
+                CollisionFlags hit = player.Move(next - player.transform.position);
+                Assert.That(hit.HasFlag(CollisionFlags.Sides), Is.False, next.ToString());
+                Assert.That(player.transform.position.x, Is.EqualTo(next.x).Within(0.05f));
+            }
+
+            void VerifyGround(float x, float z, Collider expected, bool inHole)
+            {
+                var point = new Vector3(x, -5f, z);
+                var ray = new Ray(point, Vector3.down);
+                Assert.That(terrains.Raycast(ray, out _, 100f), Is.EqualTo(!inHole), point.ToString());
+                var hit = Physics.RaycastAll(ray, 100f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
+                    .Where(candidate => seabed.IsGround(candidate.collider)).OrderBy(candidate => candidate.distance).First();
+                if (expected != null)
+                    Assert.That(hit.collider, Is.SameAs(expected));
+                else
+                    Assert.That(ExcavationSite.OwnerOf(hit.collider), Is.SameAs(site));
+                Assert.That(seabed.TryGetSeabedHeight(point, out float y), Is.True);
+                Assert.That(y, Is.EqualTo(hit.point.y).Within(0.05f));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator WestCacheFourToolsUseProfileCAndBoatDepositEmptiesTheSameStock()
+        {
+            yield return Load(Prototype);
+            var tool = player.GetComponent<ExcavationTool>();
+            var site = tool.HomeSite;
+            var seabed = InScene<Seabed>().Single();
+            var look = vitals.GetComponent<FirstPersonLook>();
+            Transform camera = vitals.GetComponentInChildren<Camera>().transform;
+            vitals.FreezeVitals = true;
+            swim.enabled = false;
+
+            foreach (var (kind, x, z) in new[]
+            {
+                (ExcavationToolKind.Shovel, -88.75f, -43.75f),
+                (ExcavationToolKind.Vacuum, -85.75f, -39.75f),
+                (ExcavationToolKind.Jet, -82.75f, -38.75f),
+                (ExcavationToolKind.Drill, -78.75f, -36.75f)
+            })
+            {
+                if (tool.ActiveTool.kind != kind)
+                    Assert.That(tool.SwitchTool(), Is.True);
+                Assert.That(tool.ActiveTool.kind, Is.EqualTo(kind));
+                var point = new Vector3(x, 0f, z);
+                Assert.That(seabed.TryGetSeabedHeight(point, out float before), Is.True);
+                point.y = before;
+                Vector3 offset = new(0f, 1.55f, -0.33f);
+                Place(point + offset - (camera.position - player.transform.position));
+                look.SetView(0f, Mathf.Atan2(offset.y, -offset.z) * Mathf.Rad2Deg);
+                yield return null;
+                Assert.That(tool.Target, Is.EqualTo(ExcavationTarget.Diggable), kind.ToString());
+                Assert.That(tool.Site, Is.SameAs(site));
+                InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
+                for (int frame = 0; frame < 54; frame++)
+                    yield return null;
+                InputSystem.QueueStateEvent(mouse, new MouseState());
+                yield return null;
+                Assert.That(site.TryGroundHeight(point, out float after), Is.True);
+                Assert.That(after, Is.LessThan(before - 0.002f), kind.ToString());
+            }
+
+            long carried = site.Stock.Grams;
+            Assert.That(carried, Is.Positive);
+            Assert.That(site.Stock.DispersedGrams, Is.Positive);
+            var deposit = InScene<SedimentDepositZone>().Single();
+            look.SetView(0f, 0f);
+            yield return AimAt(deposit.GetComponent<Collider>(), deposit);
+            yield return Tap(Key.E);
+            Assert.That(site.Stock.Grams, Is.Zero);
+            Assert.That(site.Stock.DepositedGrams, Is.EqualTo(carried));
+        }
+
+        [UnityTest]
+        public IEnumerator FirstSolidHitSelectsTheSecondPatchAndItsStructureFootprintStaysPinned()
+        {
+            yield return Load(Prototype);
+            var tool = player.GetComponent<ExcavationTool>();
+            var home = tool.HomeSite;
+            var seabed = InScene<Seabed>().Single();
+            var terrain = InScene<Terrain>().Single();
+            Vector3 origin = new(-70f, 0f, -42f);
+            Assert.That(seabed.TryGetSeabedHeight(origin, out float terrainY), Is.True);
+            origin.y = terrainY + 0.55f;
+
+            var other = new GameObject("Second test patch");
+            other.SetActive(false);
+            other.transform.position = origin;
+            var patch = other.AddComponent<ExcavationSite>();
+            const int cells = ExcavationGrid.ChunkCells, side = cells + 1;
+            var floor = Enumerable.Repeat(-900, side * side).ToArray();
+            for (int z = 12; z <= 20; z++)
+            for (int x = 12; x <= 20; x++)
+                floor[z * side + x] = 0;
+            patch.Configure("excavation.test.second", 1, 1, 1, 125, 1000, home.Stock.CapacityGrams, null,
+                new int[floor.Length], floor);
+            patch.ConfigureOcean(terrain, home.Profile, default, new Rect(origin.x, origin.z, 4f, 4f));
+            var structure = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            structure.name = "Protected test prop";
+            structure.transform.SetParent(other.transform, false);
+            structure.transform.localPosition = new Vector3(2f, 0.3f, 2f);
+            structure.transform.localScale = Vector3.one * 0.6f;
+            structure.GetComponent<BoxCollider>().enabled = false;
+            var prop = structure.AddComponent<MeshCollider>();
+            prop.sharedMesh = structure.GetComponent<MeshFilter>().sharedMesh;
+            other.SetActive(true);
+            Physics.SyncTransforms();
+            Assert.That(patch.Stock, Is.SameAs(home.Stock));
+
+            vitals.FreezeVitals = true;
+            swim.enabled = false;
+            var look = vitals.GetComponent<FirstPersonLook>();
+            Transform camera = vitals.GetComponentInChildren<Camera>().transform;
+            Vector3 center = origin + new Vector3(2f, 0f, 2f);
+            const float pitch = 78f;
+            Aim(center);
+            yield return null;
+            Assert.That(ExcavationSite.OwnerOf(prop), Is.Null);
+            Assert.That(tool.Target, Is.EqualTo(ExcavationTarget.Outside), "Solid prop blocks the tool's ray.");
+            Assert.That(patch.Dig(center, tool.Shovel).Result, Is.EqualTo(DigResult.NothingToDig));
+            Assert.That(patch.State.Grid.HeightMm(16, 16), Is.Zero);
+
+            Vector3 open = origin + new Vector3(0.75f, 0f, 0.75f);
+            Aim(open);
+            yield return null;
+            Assert.That(tool.Site, Is.SameAs(patch));
+            Assert.That(tool.Target, Is.EqualTo(ExcavationTarget.Diggable));
+
+            void Aim(Vector3 target)
+            {
+                Vector3 eye = target + new Vector3(0f, 1.55f, -1.55f / Mathf.Tan(pitch * Mathf.Deg2Rad));
+                Place(eye - (camera.position - player.transform.position));
+                look.SetView(0f, pitch);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator UnwiredPatchSharesPlayerStockAndBothRegionsSurviveReload()
+        {
+            const string id = "excavation.test.unwired";
+            Vector3 origin = new(-70f, -18f, -42f);
+            yield return Load(Prototype, AddUnwiredPatch);
+            var tool = player.GetComponent<ExcavationTool>();
+            var second = InScene<ExcavationSite>().Single(site => site.RegionId == id);
+            Assert.That(second.Stock, Is.SameAs(tool.HomeSite.Stock));
+            Assert.That(second.Stock.CapacityGrams, Is.EqualTo(tool.HomeSite.Profile.CapacityGrams));
+            Assert.That(tool.HomeSite.Dig(new Vector3(-85.75f, 0f, -39.75f), tool.Shovel).Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(second.Dig(origin + new Vector3(2f, 0f, 2f), 0.5f, 0.15f).Result, Is.EqualTo(DigResult.Dug));
+            long grams = second.Stock.Grams;
+            Saves.SaveOnExit();
+            string path = Path.Combine(saveRoot, Saves.WorldId, SaveFileStore.MainFile);
+            var saved = SaveData.ParseJson(File.ReadAllText(path));
+            Assert.That(saved.excavationRegions.Select(region => region.regionId),
+                Is.EquivalentTo(new[] { tool.HomeSite.RegionId, id }));
+            Assert.That(saved.playerStates.Single().sediment.carriedGrams, Is.EqualTo(grams));
+
+            yield return Load(Prototype, AddUnwiredPatch);
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            tool = player.GetComponent<ExcavationTool>();
+            second = InScene<ExcavationSite>().Single(site => site.RegionId == id);
+            Assert.That(second.Stock, Is.SameAs(tool.HomeSite.Stock));
+            Assert.That(second.Stock.Grams, Is.EqualTo(grams));
+            Assert.That(second.State.Grid.HeightMm(16, 16), Is.LessThan(0));
+
+            void AddUnwiredPatch(Scene loaded)
+            {
+                var root = new GameObject("Unwired test patch");
+                root.SetActive(false);
+                SceneManager.MoveGameObjectToScene(root, loaded);
+                root.transform.position = origin;
+                const int count = 33 * 33;
+                root.AddComponent<ExcavationSite>().Configure(id, 1, 1, 1, 125, 1000, 123, null,
+                    new int[count], Enumerable.Repeat(-1000, count).ToArray());
+                root.SetActive(true);
+            }
+        }
+
         [SetUp]
         public void SetUp()
         {
@@ -677,7 +900,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(InScene<SharkCreature>().Single().HasSonar, Is.True);
         }
 
-        private IEnumerator Load(string path)
+        private IEnumerator Load(string path, Action<Scene> beforeStart = null)
         {
             if (keyboard == null)
             {
@@ -690,8 +913,19 @@ namespace Atlantis.Tests.PlayMode
                 mouse = InputSystem.AddDevice<Mouse>();
                 actions.devices = new InputDevice[] { keyboard, mouse };
             }
-            scene = EditorSceneManager.LoadSceneInPlayMode(path, new LoadSceneParameters(LoadSceneMode.Single));
-            yield return null;
+            void Loaded(Scene loaded, LoadSceneMode mode) => beforeStart(loaded);
+            if (beforeStart != null)
+                SceneManager.sceneLoaded += Loaded;
+            try
+            {
+                scene = EditorSceneManager.LoadSceneInPlayMode(path, new LoadSceneParameters(LoadSceneMode.Single));
+                yield return null;
+            }
+            finally
+            {
+                if (beforeStart != null)
+                    SceneManager.sceneLoaded -= Loaded;
+            }
             Assert.That(scene.isLoaded, Is.True);
             vitals = InScene<PlayerVitals>().Single();
             inventory = vitals.GetComponent<PlayerInventory>();

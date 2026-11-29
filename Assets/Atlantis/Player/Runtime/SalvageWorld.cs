@@ -12,10 +12,12 @@ namespace Atlantis.Player
     public sealed class SalvageWorld : MonoBehaviour
     {
         private static SalvageWorld instance;
+        [SerializeField] private Seabed seabed;
         private readonly Dictionary<string, SalvageObject> objects = new();
         private readonly List<SalvageSpawnPoint> spawnPoints = new();
         private readonly List<PointOfInterest> pointsOfInterest = new();
         private readonly List<BuriedSalvage> buriedSites = new();
+        private readonly List<IMetalDetectorTarget> detectorTargets = new();
         private readonly List<SalvageCarrier> carriers = new();
 
         public SalvageAuthority Authority { get; } = new();
@@ -27,11 +29,14 @@ namespace Atlantis.Player
         public const float HeavyGoalKg = 80f;
         public IReadOnlyList<PointOfInterest> PointsOfInterest => pointsOfInterest;
         public IReadOnlyList<BuriedSalvage> BuriedSites => buriedSites;
+        public IReadOnlyList<IMetalDetectorTarget> DetectorTargets => detectorTargets;
         public IReadOnlyList<SalvageCarrier> Carriers => carriers;
         public ClueDefinition LastClue { get; private set; }
         public float LastClueTime { get; private set; } = float.NegativeInfinity;
         public Dictionary<string, SalvageObject>.ValueCollection Objects => objects.Values;
         public IReadOnlyList<SalvageSpawnPoint> SpawnPoints => spawnPoints;
+        internal Seabed Seabed => seabed;
+        public void ConfigureSeabed(Seabed ground) => seabed = ground;
 
         public static SalvageWorld Find()
         {
@@ -74,7 +79,11 @@ namespace Atlantis.Player
         {
             if (!buriedSites.Contains(buried))
                 buriedSites.Add(buried);
+            RegisterDetector(buried);
         }
+
+        internal void RegisterDetector(IMetalDetectorTarget target) => detectorTargets.Add(target);
+        internal void UnregisterDetector(IMetalDetectorTarget target) => detectorTargets.Remove(target);
 
         internal void Join(SalvageCarrier carrier)
         {
@@ -168,6 +177,8 @@ namespace Atlantis.Player
                     Authority.MarkGone(id, collected ? SalvageStatus.Collected : SalvageStatus.Delivered);
                     if (!collected && economy == null)
                         RecordDelivery(item);
+                    if (item.TryGetComponent(out BuriedExcavationObject _))
+                        item.gameObject.SetActive(false);
                 }
             }
 

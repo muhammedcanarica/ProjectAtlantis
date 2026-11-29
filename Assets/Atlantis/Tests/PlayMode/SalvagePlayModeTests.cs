@@ -5,7 +5,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Atlantis.Core;
+using Atlantis.Creatures;
 using Atlantis.Persistence;
 using Atlantis.Player;
 using NUnit.Framework;
@@ -167,6 +169,58 @@ namespace Atlantis.Tests.PlayMode
             interactor.Interact();
             yield return null;
             Assert.That(record.Status, Is.EqualTo(SalvageStatus.Carried));
+        }
+
+        [UnityTest]
+        public IEnumerator ChestReleasedBesideWreckBulkheadSettlesOnDeckAndReloadsThere()
+        {
+            yield return Load();
+            const string id = "salvage.treasure_chest.01";
+            var chest = Item(id);
+            var body = chest.GetComponent<Collider>();
+            Transform hull = Hull("poi.merchant_wreck");
+            var wreck = hull.Find("Model").GetComponent<MeshCollider>();
+            Vector3 extents = body.bounds.extents;
+            Vector3 rootOffset = chest.transform.position - body.bounds.center;
+            Vector3? deck = null;
+            const float dropHeight = 0.45f;
+            // The cabin's forward bulkhead and the aft deck are triangles of the same collider. Find a spot where
+            // the old low box sweep starts against the wall, while the load's restore clearance stays open.
+            // Scan the whole hull footprint; the first offline guess (a single line) missed the authored geometry.
+            for (int i = 0; i < 25 * 73 && !deck.HasValue; i++)
+            {
+                Vector3 above = hull.TransformPoint(new Vector3(-3f + (i % 25) * 0.25f, 4f, -9f + (i / 25) * 0.25f));
+                if (!wreck.Raycast(new Ray(above, Vector3.down), out RaycastHit floor, 1f))
+                    continue;
+                Vector3 release = floor.point + Vector3.up * (dropHeight + 0.06f);
+                bool touchesWall = Physics.BoxCastAll(release, new Vector3(extents.x, 0.01f, extents.z),
+                    Vector3.down, Quaternion.identity, 1f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
+                    .Any(hit => hit.collider == wreck && hit.distance <= 0f);
+                Vector3 suspendedCenter = floor.point + Vector3.up * (extents.y + dropHeight);
+                bool blockedOnReload = Physics.OverlapBox(suspendedCenter, extents * 0.85f, Quaternion.identity,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore).Contains(wreck);
+                if (touchesWall && !blockedOnReload)
+                    deck = floor.point;
+            }
+            if (!deck.HasValue)
+                Assert.Inconclusive("The authored wreck has no deck spot where a low sweep starts inside the shared bulkhead collider.");
+            Vector3 support = deck.Value;
+
+            Assert.That(carrier.TryGrab(chest), Is.EqualTo(SalvageResult.Success));
+            yield return null;
+            chest.transform.position = support + rootOffset + Vector3.up * (extents.y + dropHeight);
+            Physics.SyncTransforms();
+            carrier.Release();
+            // Capture the released position while the load is still in the water column.
+            InScene<SaveManager>().Single().SaveOnExit();
+            yield return Seconds(1.2f);
+            Assert.That(body.bounds.min.y, Is.EqualTo(support.y).Within(0.035f));
+            Vector3 settled = chest.transform.position;
+
+            yield return Load();
+            yield return Seconds(1.2f);
+            Assert.That(InScene<SaveManager>().Single().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(Vector3.Distance(Item(id).transform.position, settled), Is.LessThan(0.05f));
         }
 
         [UnityTest]
@@ -631,7 +685,9 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(wreckLoot.Select(item => item.Definition.weightClass).Distinct().Count(), Is.EqualTo(4),
                 "The wreck holds small, medium, heavy and massive salvage.");
             Assert.That(wreck.Clue.id, Is.EqualTo("clue.captains_log"));
-            Assert.That(InScene<BuriedSalvage>().Count(), Is.GreaterThanOrEqualTo(5));
+            Assert.That(InScene<BuriedExcavationObject>().Count(), Is.EqualTo(5));
+            Assert.That(InScene<BuriedSalvage>().Select(dig => dig.BuriedId),
+                Is.EquivalentTo(new[] { "buried.ruin.tablet", "buried.ruin.ceramic" }));
             Assert.That(player.GetComponent<DiverInstruments>(), Is.Not.Null);
         }
 
@@ -682,39 +738,191 @@ namespace Atlantis.Tests.PlayMode
         {
             yield return Load();
             var instruments = player.GetComponent<DiverInstruments>();
-            BuriedSalvage coin = Buried("buried.cache.old_coin");
-            Teleport(coin.transform.position + new Vector3(5f, 2f, 3f));
+            const string id = "salvage.cache.old_coin";
+            BuriedExcavationObject coin = PhysicalDig(id);
+            Teleport(coin.DetectorPosition + new Vector3(5f, 2f, 0f));
             yield return null;
             Assert.That(instruments.DetectorTarget, Is.SameAs(coin));
             float far = instruments.DetectorStrength;
             Assert.That(far, Is.GreaterThan(0f));
             Assert.That(coin.Pinpointed, Is.False);
 
-            yield return FaceCollider(coin.GetComponent<Collider>());
+            FaceFromAbove(coin.DetectorPosition);
+            yield return null;
             Assert.That(instruments.DetectorStrength, Is.GreaterThan(far), "The detector reacts more strongly up close.");
             Assert.That(coin.Pinpointed, Is.True);
-            Assert.That(interactor.CurrentPrompt, Does.StartWith("Kaz"));
             interactor.Interact();
             yield return null;
-            Assert.That(World.Expedition.DigProgress(coin.BuriedId), Is.EqualTo(1));
-            Assert.That(coin.Content.activeSelf, Is.False);
-            interactor.Interact();
-            yield return null;
-            Assert.That(coin.Excavated, Is.True);
-            Assert.That(coin.Content.activeSelf, Is.True, "The hidden loot appears.");
-            Assert.That(World.Expedition.TryDig(coin.BuriedId, 1, out bool again), Is.EqualTo(ExpeditionResult.AlreadyDone));
-            Assert.That(again, Is.False);
+            Assert.That(World.Expedition.DigProgress(coin.LegacyBuriedId), Is.Zero);
+            Assert.That(coin.IsExposed, Is.False);
+            Teleport(coin.DetectorPosition + new Vector3(4f, 3f, 0f));
+            var vacuum = player.GetComponent<ExcavationTool>().Vacuum;
+            Vector3 aim = coin.DetectorPosition;
+            for (int i = 0; i < 150 && !coin.IsExposed; i++)
+            {
+                coin.Site.Dig(aim, vacuum);
+                coin.Site.RebuildAll();
+            }
+            Assert.That(coin.IsExposed, Is.True);
 
-            SalvageObject revealed = coin.Content.GetComponent<SalvageObject>();
-            yield return Collect(revealed.SalvageId);
+            FaceFromAbove(coin.GetComponent<Collider>().bounds.center);
+            yield return null;
+            interactor.Interact();
+            interactor.Interact();
+            yield return null;
+            Assert.That(World.Authority.Get(id).Status, Is.EqualTo(SalvageStatus.Collected));
             Assert.That(inventory.State.Bag.Count("item.gold_coin"), Is.EqualTo(1));
             InScene<SaveManager>().Single().SaveOnExit();
 
             yield return Load();
-            coin = Buried("buried.cache.old_coin");
-            Assert.That(coin.Excavated, Is.True, "Digs are saved.");
-            Assert.That(World.Authority.Get(revealed.SalvageId).IsGone, Is.True, "Dug loot is not restored after pickup.");
+            Assert.That(PhysicalDig(id).gameObject.activeSelf, Is.False);
+            Assert.That(World.Authority.Get(id).IsGone, Is.True, "Dug loot is not restored after pickup.");
             Assert.That(inventory.State.Bag.Count("item.gold_coin"), Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator ChestStraddlingCutAndTransitionSettlesOnItsFootprintAndReloadsAboveIt()
+        {
+            yield return Load();
+            const string id = "salvage.treasure_chest.01";
+            var chest = Item(id);
+            var body = chest.GetComponent<Collider>();
+            var ground = InScene<Seabed>().Single();
+            var tool = player.GetComponent<ExcavationTool>();
+            Vector3 center = new(-92f + Mathf.Min(0.30f, body.bounds.extents.x * 0.65f), 0f, -42f);
+            for (int i = 0; i < 150; i++)
+                tool.HomeSite.Dig(center, tool.Vacuum);
+            tool.HomeSite.RebuildAll();
+            Assert.That(ground.TryGetSeabedHeight(center, out float cutY), Is.True);
+            Vector3 stripPoint = center - Vector3.right * (body.bounds.extents.x * 0.95f);
+            Assert.That(stripPoint.x, Is.LessThan(-92f));
+            Assert.That(ground.TryGetSeabedHeight(stripPoint, out float stripY), Is.True);
+            Assert.That(stripY, Is.GreaterThan(cutY + 0.12f));
+
+            Vector3 offset = chest.transform.position - body.bounds.center;
+            center.y = stripY + 1f;
+            chest.RestorePosition(center + offset);
+            yield return Seconds(2f);
+            Assert.That(body.bounds.min.y, Is.GreaterThanOrEqualTo(stripY - 0.03f));
+            float supportedBottom = body.bounds.min.y;
+
+            var saves = InScene<SaveManager>().Single();
+            saves.SaveOnExit();
+            string path = Path.Combine(saveRoot, saves.WorldId, SaveFileStore.MainFile);
+            SaveData snapshot = SaveData.ParseJson(File.ReadAllText(path));
+            SalvagePositionSaveData saved = snapshot.salvagePositions.Single(item => item.id == id);
+            saved.y -= supportedBottom - cutY; // A legacy centre-ray settlement penetrated the strip.
+            File.WriteAllText(path, JsonUtility.ToJson(snapshot));
+            yield return Load();
+            Assert.That(InScene<SaveManager>().Single().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(Item(id).GetComponent<Collider>().bounds.min.y, Is.EqualTo(supportedBottom).Within(0.04f));
+        }
+
+        [UnityTest]
+        public IEnumerator LegacyCacheWorkSurvivesMigrationAndRecoveredLootStaysGone()
+        {
+            yield return Load();
+            const string ringId = "salvage.cache.ancient_ring", coinId = "salvage.cache.old_coin";
+            const string chestId = "salvage.cache.small_chest", ceramicId = "salvage.cache.ceramic";
+            const string soldId = "salvage.treasure_chest.02";
+            var chestDrop = new Vector3(-86f, 0f, -41f);
+            Assert.That(InScene<Seabed>().Single().TryGetSeabedHeight(chestDrop, out float dropGround), Is.True);
+            chestDrop.y = dropGround + 0.3f;
+            float originalTop = PhysicalDig(ringId).GetComponent<Collider>().bounds.max.y;
+            var saves = InScene<SaveManager>().Single();
+            saves.SaveOnExit();
+            string directory = Path.Combine(saveRoot, saves.WorldId);
+            string path = Path.Combine(directory, SaveFileStore.MainFile);
+            SaveData old = SaveData.ParseJson(File.ReadAllText(path));
+            old.schemaVersion = 3;
+            old.excavationRegions = null;
+            old.playerStates[0].sediment = null;
+            const long balance = 175;
+            old.economy.balance = balance;
+            var diver = old.playerStates.Single();
+            diver.equipment = new[] { "item.saddle" };
+            diver.bag = new[] { new ItemAmount("item.gold_coin", 1) };
+            var manta = old.creatureStates.Single(item => item.creatureId == "creature.manta.traversal");
+            manta.ownerId = diver.stablePlayerId;
+            manta.equipped = new[] { "item.saddle" };
+            old.exploration.signals = new[] { "signal.lagoon_wreck" };
+            old.exploration.locations = new[] { "location.crystal_cave" };
+            old.exploration.journalEntries = new[] { "journal.crystal_cave" };
+            old.expedition.pois = old.expedition.pois.Where(item => item.poiId != "poi.buried_cache")
+                .Append(new PoiSaveData { poiId = "poi.buried_cache", status = (int)PoiStatus.Discovered }).ToArray();
+            old.expedition.digs = new[]
+            {
+                new DigSaveData { buriedId = "buried.cache.ancient_ring", progress = 1 },
+                new DigSaveData { buriedId = "buried.cache.old_coin", progress = 2 },
+                new DigSaveData { buriedId = "buried.cache.small_chest", progress = 6 },
+                new DigSaveData { buriedId = "buried.cache.ceramic", progress = 4 },
+            };
+            old.recoveredSalvage = new[] { coinId, soldId }; // inventory pickup and a sold load
+            old.salvagePositions = new[]
+            {
+                new SalvagePositionSaveData { id = chestId, x = chestDrop.x, y = chestDrop.y, z = chestDrop.z }
+            };
+            Assert.That(old.economy.cargo, Is.Empty);
+            string legacyJson = Regex.Replace(JsonUtility.ToJson(old), "\"sediment\":(?:null|\\{[^{}]*\\}),", "");
+            legacyJson = Regex.Replace(legacyJson,
+                ",\"(?:excavationRegions|sediment|removedGrams|sampleSpacingMm)\":(?:null|\\[\\]|\\{[^{}]*\\}|0)", "");
+            Assert.That(legacyJson, Does.Not.Contain("\"sediment\"").And.Not.Contain("\"excavationRegions\""));
+            File.WriteAllText(path, legacyJson);
+
+            yield return Load();
+            saves = InScene<SaveManager>().Single();
+            Assert.That(saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            var ring = PhysicalDig(ringId);
+            Assert.That(World.Expedition.DigProgress(ring.LegacyBuriedId), Is.EqualTo(1));
+            Assert.That(ring.GetComponent<Collider>().bounds.max.y - originalTop,
+                Is.EqualTo(ring.Site.Profile.LootDepth(ExcavationLoot.Ring) / 3f).Within(0.002f));
+            Assert.That(ring.IsExposed, Is.False);
+            Assert.That(PhysicalDig(ceramicId).IsExposed, Is.True);
+            foreach (string id in old.recoveredSalvage)
+            {
+                Assert.That(Item(id).gameObject.activeSelf, Is.False);
+                Assert.That(World.Authority.Get(id).IsGone, Is.True);
+            }
+            Assert.That(ring.Site.Stock.Grams, Is.Zero);
+            yield return Seconds(0.4f);
+            AssertLegacyProgress();
+            Vector3 migratedChestPosition = Item(chestId).transform.position;
+            saves.SaveOnExit();
+            Assert.That(File.ReadAllText(Path.Combine(directory, SaveFileStore.OlderSchemaFile(3))), Is.EqualTo(legacyJson));
+
+            yield return Load();
+            Assert.That(World.Expedition.DigProgress("buried.cache.ancient_ring"), Is.EqualTo(1));
+            Assert.That(PhysicalDig(ceramicId).IsExposed, Is.True);
+            Assert.That(PhysicalDig(coinId).gameObject.activeSelf, Is.False);
+            Assert.That(Item(soldId).gameObject.activeSelf, Is.False);
+            Assert.That(InScene<SaveManager>().Single().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            AssertLegacyProgress();
+            Assert.That(Vector3.Distance(Item(chestId).transform.position, migratedChestPosition), Is.LessThan(0.05f));
+
+            void AssertLegacyProgress()
+            {
+                Assert.That(World.Economy.Balance, Is.EqualTo(balance));
+                Assert.That(World.Economy.Cargo, Is.Empty);
+                Assert.That(inventory.State.Equipment, Does.Contain("item.saddle"));
+                Assert.That(inventory.State.Bag.Count("item.gold_coin"), Is.EqualTo(1));
+                var bonded = InScene<MantaCreature>().Single().State;
+                Assert.That(bonded.IsBonded, Is.True);
+                Assert.That(bonded.Equipped, Does.Contain("item.saddle"));
+                var discovery = inventory.GetComponent<PlayerExploration>().Discovery;
+                Assert.That(discovery.Signals, Does.Contain("signal.lagoon_wreck"));
+                Assert.That(discovery.Locations, Does.Contain("location.crystal_cave"));
+                Assert.That(discovery.JournalEntries, Does.Contain("journal.crystal_cave"));
+                Assert.That(World.Expedition.Status("poi.buried_cache"), Is.EqualTo(PoiStatus.Discovered));
+                Assert.That(World.Authority.TryCollect(carrier.PlayerId, coinId), Is.Not.EqualTo(SalvageResult.Success));
+                Assert.That(World.Authority.TryDeliver(soldId), Is.False);
+                var movedChest = PhysicalDig(chestId);
+                Assert.That(movedChest.IsExposed && movedChest.gameObject.activeSelf, Is.True);
+                Assert.That(World.Expedition.DigProgress(movedChest.LegacyBuriedId), Is.EqualTo(6));
+                Assert.That(World.Authority.Get(chestId).Status, Is.EqualTo(SalvageStatus.InWorld));
+                Vector3 placed = movedChest.transform.position;
+                Assert.That(new Vector2(placed.x, placed.z), Is.EqualTo(new Vector2(chestDrop.x, chestDrop.z)));
+                Assert.That(placed.y, Is.EqualTo(dropGround).Within(0.15f));
+            }
         }
 
         [UnityTest]
@@ -777,11 +985,11 @@ namespace Atlantis.Tests.PlayMode
             yield return FaceCollider(log.GetComponent<Collider>(), Hull("poi.merchant_wreck").forward);
             interactor.Interact();
             yield return null;
-            BuriedSalvage chestDig = Buried("buried.cache.small_chest");
-            yield return FaceCollider(chestDig.GetComponent<Collider>());
-            interactor.Interact();
-            yield return null;
-            Assert.That(World.Expedition.DigProgress(chestDig.BuriedId), Is.EqualTo(1));
+            var chestDig = PhysicalDig("salvage.cache.small_chest");
+            Vector3 digPoint = chestDig.DetectorPosition;
+            Assert.That(chestDig.Site.Dig(digPoint, player.GetComponent<ExcavationTool>().Shovel).Result,
+                Is.EqualTo(DigResult.Dug));
+            Assert.That(chestDig.Site.TryGroundHeight(digPoint, out float dugY), Is.True);
 
             SalvageObject chest = Item("salvage.treasure_chest.01");
             yield return Face(chest);
@@ -798,7 +1006,8 @@ namespace Atlantis.Tests.PlayMode
             yield return Load();
             Assert.That(World.Expedition.HasClue("clue.captains_log"), Is.True);
             Assert.That(World.Expedition.Status("poi.research_vessel"), Is.EqualTo(PoiStatus.Located));
-            Assert.That(World.Expedition.DigProgress("buried.cache.small_chest"), Is.EqualTo(1));
+            Assert.That(PhysicalDig("salvage.cache.small_chest").Site.TryGroundHeight(digPoint, out float restoredY), Is.True);
+            Assert.That(restoredY, Is.EqualTo(dugY));
             yield return Seconds(2f);
             Assert.That(Vector3.Distance(Item("salvage.treasure_chest.01").transform.position, dropped), Is.LessThan(1f),
                 "A dropped load stays where it was left.");
@@ -968,10 +1177,10 @@ namespace Atlantis.Tests.PlayMode
             yield return null;
             Assert.That(World.Expedition.FoundClues.Count, Is.EqualTo(3));
 
-            BuriedSalvage coinDig = Buried("buried.cache.old_coin");
-            yield return FaceCollider(coinDig.GetComponent<Collider>());
-            interactor.Interact();
-            yield return null;
+            var coinDig = PhysicalDig("salvage.cache.old_coin");
+            Vector3 digPoint = coinDig.DetectorPosition;
+            Assert.That(coinDig.Site.Dig(digPoint, player.GetComponent<ExcavationTool>().Vacuum).Result,
+                Is.EqualTo(DigResult.Dug));
             yield return DeliverByHand(Item("salvage.treasure_chest.02"));
             Assert.That(World.Goals.AllDone, Is.True, "Every operation goal was reached through play.");
             long balance = World.Economy.Balance;
@@ -985,7 +1194,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(carrier.LiftCapacityKg, Is.EqualTo(100f));
             Assert.That(World.Expedition.FoundClues.Count, Is.EqualTo(3));
             Assert.That(World.Expedition.Status("poi.merchant_wreck"), Is.GreaterThanOrEqualTo(PoiStatus.Discovered));
-            Assert.That(World.Expedition.DigProgress("buried.cache.old_coin"), Is.EqualTo(1));
+            Assert.That(PhysicalDig("salvage.cache.old_coin").DetectorPosition.y, Is.LessThan(digPoint.y));
             Assert.That(World.Authority.Get("salvage.wreck.gold_coin.01").IsGone, Is.True);
             Assert.That(World.Authority.Get("salvage.heavy_metal.01").IsGone, Is.True);
             Assert.That(World.Goals.AllDone, Is.True);
@@ -998,6 +1207,16 @@ namespace Atlantis.Tests.PlayMode
         private PointOfInterest Point(string id) => InScene<PointOfInterest>().Single(point => point.Id == id);
 
         private BuriedSalvage Buried(string id) => InScene<BuriedSalvage>().Single(buried => buried.BuriedId == id);
+
+        private BuriedExcavationObject PhysicalDig(string id) => Item(id).GetComponent<BuriedExcavationObject>();
+
+        private void FaceFromAbove(Vector3 point)
+        {
+            Vector3 lookFrom = new(0f, 1.85f, -0.38f);
+            Teleport(point + lookFrom - (view.transform.position - player.transform.position));
+            look.SetView(0f, Mathf.Atan2(lookFrom.y, -lookFrom.z) * Mathf.Rad2Deg);
+            Physics.SyncTransforms();
+        }
 
         private CluePickup Clue(string id) => InScene<CluePickup>().Single(pickup => pickup.Clue.id == id);
 

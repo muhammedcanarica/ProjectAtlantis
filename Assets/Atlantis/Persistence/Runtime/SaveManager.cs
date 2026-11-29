@@ -44,8 +44,10 @@ namespace Atlantis.Persistence
         private SharkCreature[] sharks;
         private PlanPickup[] pickups;
         private SaveFileStore store;
-        // A scene without an excavation region writes back the block it loaded, so no dug ground is lost.
-        private ExcavationSaveData carriedExcavation;
+        private ExcavationSite[] excavationSites;
+        private SedimentStock sedimentStock;
+        private ExcavationSaveData[] absentRegions = Array.Empty<ExcavationSaveData>();
+        private SedimentSaveData loadedSediment;
         private bool pending;
         private bool reportSuccess;
         private int attemptedFrame = -1;
@@ -304,6 +306,10 @@ namespace Atlantis.Persistence
                 initialCheckpoint = vitals.CheckpointPosition;
                 checkpoints = InScene<RefillZone>().Select(zone => zone.RespawnPoint.position)
                     .Append(initialCheckpoint).ToArray();
+                excavationSites = InScene<ExcavationSite>().Where(site => site.gameObject.activeInHierarchy).ToArray();
+                sedimentStock = inventory.GetComponent<ExcavationTool>()?.Stock;
+                if (excavationSites.Any(site => site.State == null || sedimentStock == null || site.Stock != sedimentStock))
+                    throw new InvalidDataException("All active excavation regions must use the local player's sediment stock.");
                 SaveValidator validator = MakeValidator();
                 store = new SaveFileStore(worldDirectory, save => JsonUtility.ToJson(save),
                     SaveData.ParseJson, save => validator.Validate(save).Count == 0);
@@ -332,7 +338,7 @@ namespace Atlantis.Persistence
                         inventory.Report("Kayıt bozuk — korundu, yeni oyun");
                         break;
                 }
-                GameViewCapture.TryStart(this, args, root, input?.ProfileSite);
+                GameViewCapture.TryStart(this, args, root, inventory.GetComponent<ExcavationTool>()?.HomeSite);
             }
             catch (Exception error) when (IsSaveError(error))
             {
@@ -537,8 +543,11 @@ namespace Atlantis.Persistence
                 SpawnPoints = Ids(InScene<SalvageSpawnPoint>().Select(point => point.PointId)),
                 PointsOfInterest = Ids(InScene<PointOfInterest>().Select(point => point.Id)),
                 Clues = Ids(InScene<PointOfInterest>().Where(point => point.Clue != null).Select(point => point.Clue.id)),
-                Digs = Ids(InScene<BuriedSalvage>().Select(buried => buried.BuriedId)),
-                IsExcavationValid = ExcavationSite.Find() is ExcavationSite site ? site.IsValidSave : null,
+                Digs = Ids(InScene<BuriedSalvage>().Select(buried => buried.BuriedId)
+                    .Concat(InScene<BuriedExcavationObject>().Select(item => item.LegacyBuriedId)
+                        .Where(id => !string.IsNullOrEmpty(id)))),
+                IsExcavationValid = data => Array.Find(excavationSites, site => site.RegionId == data.regionId)
+                    ?.IsValidSave(data, shared: true) ?? true,
                 IsPlayerProgressionValid = (save, player) =>
                 {
                     int capacity = startingBagCapacity;
@@ -579,6 +588,8 @@ namespace Atlantis.Persistence
         private SaveData Capture()
         {
             InventoryState state = inventory.State;
+            var regions = excavationSites.Select(site => site.Capture(shared: true))
+                .Concat(absentRegions).OrderBy(region => region.regionId, StringComparer.Ordinal).ToArray();
             return new SaveData
             {
                 schemaVersion = SaveData.CurrentSchema,
@@ -592,7 +603,7 @@ namespace Atlantis.Persistence
                 expedition = SalvageWorld.Find()?.Expedition.ToSaveData(),
                 salvagePositions = SalvageWorld.Find()?.CapturePositions() ?? Array.Empty<SalvagePositionSaveData>(),
                 goals = SalvageWorld.Find()?.Goals.ToSaveData() ?? Array.Empty<string>(),
-                excavation = ExcavationSite.Find() is ExcavationSite site ? site.Capture() : carriedExcavation,
+                excavationRegions = regions,
                 campBank = Amounts(state.Bank.Items),
                 nodeStates = nodes.Select(node => new NodeSaveData { nodeId = node.NodeId, stock = node.Stock }).ToArray(),
                 playerStates = new[]
@@ -600,6 +611,12 @@ namespace Atlantis.Persistence
                     new PlayerSaveData
                     {
                         stablePlayerId = LocalPlayerId,
+                        sediment = new SedimentSaveData
+                        {
+                            carriedGrams = sedimentStock?.Grams ?? loadedSediment?.carriedGrams ?? 0,
+                            depositedGrams = sedimentStock?.DepositedGrams ?? loadedSediment?.depositedGrams ?? 0,
+                            dispersedGrams = sedimentStock?.DispersedGrams ?? loadedSediment?.dispersedGrams ?? 0
+                        },
                         checkpoint = ToSavePosition(vitals.CheckpointPosition),
                         bag = Amounts(state.Bag.Items),
                         atRisk = Amounts(state.AtRisk),
@@ -645,14 +662,10 @@ namespace Atlantis.Persistence
             PlayerSaveData player = save.playerStates[0];
             inventory.RestoreInventory(InventoryState.FromSaveData(player, save.campBank));
             exploration.LoadSaveData(save.exploration);
-            // Ground first: buried objects and dropped loads are placed on the restored surface.
-            if (ExcavationSite.Find() is ExcavationSite site)
-                site.Restore(save.excavation);
-            else
-                carriedExcavation = save.excavation;
-            // Unknown ids are ignored, so an older or edited save can never duplicate or resurrect salvage.
-            // A save without an economy block predates P3 and is migrated without paying anything out.
-            SalvageWorld.Find()?.RestoreSave(save.recoveredSalvage, save.economy, save.expedition, save.salvagePositions,
+            RestoreExcavation(save, player.sediment);
+            var recovered = (save.recoveredSalvage ?? Array.Empty<string>())
+                .Union(save.economy?.cargo?.Select(item => item.id) ?? Enumerable.Empty<string>());
+            SalvageWorld.Find()?.RestoreSave(recovered, save.economy, save.expedition, save.salvagePositions,
                 save.goals);
             Vector3 checkpoint = ResolveCheckpoint(player.checkpoint);
             vitals.RestoreCheckpoint(checkpoint, player.oxygenCapacity, player.safeDepth);
@@ -683,6 +696,34 @@ namespace Atlantis.Persistence
                 RestoreLegacyTutorial(save);
             if (exploration.Discovery.HasFinding("finding.first_tablet") && exploration.Tutorial.Complete("tablet"))
                 RequestSave();
+        }
+
+        private void RestoreExcavation(SaveData save, SedimentSaveData sediment)
+        {
+            loadedSediment = sediment;
+            sedimentStock?.Restore(sediment?.carriedGrams ?? 0, sediment?.depositedGrams ?? 0,
+                sediment?.dispersedGrams ?? 0);
+            var regions = (save.excavationRegions ?? Array.Empty<ExcavationSaveData>()).ToDictionary(region => region.regionId);
+            foreach (ExcavationSite site in excavationSites)
+                if (regions.Remove(site.RegionId, out ExcavationSaveData data))
+                    site.Restore(data, shared: true, publish: false);
+            absentRegions = regions.Values.ToArray();
+
+            var digs = (save.expedition?.digs ?? Array.Empty<DigSaveData>()).ToDictionary(dig => dig.buriedId, dig => dig.progress);
+            var moved = Ids((save.salvagePositions ?? Array.Empty<SalvagePositionSaveData>()).Select(item => item.id));
+            foreach (var item in InScene<BuriedExcavationObject>())
+                if (!string.IsNullOrEmpty(item.LegacyBuriedId))
+                {
+                    digs.TryGetValue(item.LegacyBuriedId, out int progress);
+                    string id = item.GetComponent<SalvageObject>().SalvageId;
+                    item.ApplyLegacyDig(progress, moved.Contains(id) && !item.Site.IsExposed(id));
+                }
+            Physics.SyncTransforms();
+            // Publish every surface before any legacy placement or saved dropped load uses the restored ground.
+            foreach (ExcavationSite site in excavationSites)
+                site.RebuildAll(notify: false);
+            foreach (ExcavationSite site in excavationSites)
+                site.RefreshPublishedWorld();
         }
 
         private void RestoreLegacyTutorial(SaveData save)

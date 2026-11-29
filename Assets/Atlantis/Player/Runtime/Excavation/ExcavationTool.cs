@@ -54,8 +54,14 @@ namespace Atlantis.Player
         private double nextUse = double.NegativeInfinity;
         private Gamepad rumblingPad;
         private ExcavationProbe probe;
+        private ExcavationSite targetSite;
+        private SedimentStock sharedStock;
 
-        public ExcavationSite Site => site;
+        public ExcavationSite HomeSite => site;
+        public ExcavationSite Site => targetSite != null ? targetSite : site;
+        public SedimentStock Stock => sharedStock;
+        internal SedimentStock GetSharedStock(long capacityGrams) =>
+            sharedStock ??= new SedimentStock(site != null ? site.ConfiguredCapacityGrams : capacityGrams);
         public ExcavationToolDefinition Shovel => shovel;
         public ExcavationToolDefinition Vacuum => vacuum;
         public ExcavationToolDefinition ActiveTool { get; private set; }
@@ -64,9 +70,10 @@ namespace Atlantis.Player
         public bool HasDigProbe => probe?.DrivesTool == true;
         public bool HasPendingDigProbe => probe?.IsPending == true;
         public int ProbeCaptureSeconds => probe?.CaptureSeconds ?? -1;
+        public Vector3 ProbePoint => probe?.Point ?? default;
         public void SetProbeInitialCapturePending(bool pending) => probe?.SetInitialCapturePending(pending);
-        public float ShovelProgress => ActiveTool?.mode == ExcavationToolMode.Press && site != null
-            ? shovelStroke.Progress(Time.timeAsDouble, site.IntervalSeconds(ActiveTool)) : 1f;
+        public float ShovelProgress => ActiveTool?.mode == ExcavationToolMode.Press && Site != null
+            ? shovelStroke.Progress(Time.timeAsDouble, Site.IntervalSeconds(ActiveTool)) : 1f;
         public bool IsContinuousRunning { get; private set; }
         public bool IsVacuumRunning => ActiveTool?.kind == ExcavationToolKind.Vacuum && IsContinuousRunning;
         public bool IsSuctionActive => ActiveTool?.kind == ExcavationToolKind.Vacuum && IsWorking;
@@ -137,8 +144,9 @@ namespace Atlantis.Player
             shovelStroke.Cancel();
             nextUse = double.NegativeInfinity;
             Target = ExcavationTarget.Outside;
-            if (site != null && site.UsesArcadeMasks)
-                site.ResetDrill();
+            if (Site != null && Site.UsesArcadeMasks)
+                Site.ResetDrill();
+            targetSite = null;
             SetWorking(false);
         }
 
@@ -149,7 +157,7 @@ namespace Atlantis.Player
                 probe.Tick(Time.unscaledDeltaTime);
                 if (probe.Tool != null && site.State != null && view != null)
                 {
-                    Target = FindTarget(out _, out _);
+                    Target = FindTarget(out _, out _, out _);
                     if (site.UsesArcadeMasks || probe.Tool.kind is ExcavationToolKind.Jet or ExcavationToolKind.Drill)
                     {
                         AimPoint = probe.Point;
@@ -167,7 +175,7 @@ namespace Atlantis.Player
             }
 
             if (!input.isActiveAndEnabled || input.HasMenu || vitals.Vitals?.IsDead != false ||
-                ActiveTool == null || site == null || site.State == null || !site.isActiveAndEnabled || view == null)
+                ActiveTool == null || view == null)
             {
                 Stop();
                 return;
@@ -175,19 +183,29 @@ namespace Atlantis.Player
 
             bool press = pressed;
             pressed = false;
+            Target = FindTarget(out Vector3 point, out ExcavationRock rock, out ExcavationSite owner);
+            if (owner != targetSite)
+            {
+                if (targetSite != null)
+                    targetSite.ResetDrill();
+                shovelStroke.Cancel();
+                nextUse = double.NegativeInfinity;
+                targetSite = owner;
+            }
             // Both edges can arrive in one Input System update while the action ends the frame held.
-            if (site.UsesArcadeMasks && ActiveTool.kind == ExcavationToolKind.Drill && input.ReleasedUseToolThisFrame)
+            if (Site != null && Site.UsesArcadeMasks && ActiveTool.kind == ExcavationToolKind.Drill && input.ReleasedUseToolThisFrame)
             {
                 acceptedHold = false;
                 nextUse = double.NegativeInfinity;
-                site.ResetDrill();
+                Site.ResetDrill();
             }
             acceptedHold = input.IsUseToolHeld && (acceptedHold || press);
-            Target = FindTarget(out Vector3 point, out ExcavationRock rock);
             AimPoint = point;
+            if (Site == null)
+                return;
             if (ActiveTool.mode == ExcavationToolMode.Press)
             {
-                if (shovelStroke.Tick(Time.timeAsDouble, site.IntervalSeconds(ActiveTool), press, acceptedHold,
+                if (shovelStroke.Tick(Time.timeAsDouble, Site.IntervalSeconds(ActiveTool), press, acceptedHold,
                     Target == ExcavationTarget.Diggable) && Target == ExcavationTarget.Diggable)
                     ApplyDig(point, null);
             }
@@ -197,6 +215,7 @@ namespace Atlantis.Player
 
         private void UpdateContinuous(Vector3 point, ExcavationRock rock)
         {
+            ExcavationSite site = Site;
             IsContinuousRunning = acceptedHold;
             bool stagedDrill = site.UsesArcadeMasks && ActiveTool.kind == ExcavationToolKind.Drill;
             if (!acceptedHold || Target != ExcavationTarget.Diggable)
@@ -232,6 +251,7 @@ namespace Atlantis.Player
 
         private void ApplyDig(Vector3 point, ExcavationRock rock)
         {
+            ExcavationSite site = Site;
             DigOutcome outcome = rock != null ? site.DrillRock(rock) : site.Dig(point, ActiveTool, view.forward);
             Target = outcome.Result == DigResult.Dug
                 ? Describe(site.Preview(point, ActiveTool, view.forward)) : Describe(outcome.Result);
@@ -239,29 +259,35 @@ namespace Atlantis.Player
                 Dug?.Invoke(ActiveTool, outcome, point);
         }
 
-        private ExcavationTarget FindTarget(out Vector3 point, out ExcavationRock rock)
+        private ExcavationTarget FindTarget(out Vector3 point, out ExcavationRock rock, out ExcavationSite owner)
         {
             point = default;
             rock = null;
+            owner = null;
             // Check the first solid surface before distinguishing distant ground from non-diggable space.
             if (!Physics.Raycast(view.position, view.forward, out RaycastHit hit, Mathf.Infinity,
-                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) || !site.Contains(hit.point))
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
                 return ExcavationTarget.Outside;
 
             Collider collider = hit.collider;
             rock = collider.GetComponentInParent<ExcavationRock>();
-            if (!(collider is MeshCollider && collider.transform.parent == site.transform) &&
-                !(collider.GetComponentInParent<BuriedExcavationObject>() is BuriedExcavationObject buried &&
-                    buried.Site == site) && !(rock != null && rock.transform.IsChildOf(site.transform)))
+            ExcavationSite hitSite = ExcavationSite.OwnerOf(collider);
+            if (hitSite == null && collider.GetComponentInParent<BuriedExcavationObject>() is BuriedExcavationObject buried)
+                hitSite = buried.Site;
+            if (hitSite == null && rock != null)
+                hitSite = rock.GetComponentInParent<ExcavationSite>();
+            if (hitSite == null || hitSite.State == null || !hitSite.isActiveAndEnabled ||
+                hitSite.gameObject.scene != gameObject.scene || !hitSite.Contains(hit.point))
                 return ExcavationTarget.Outside;
 
+            owner = hitSite;
             point = hit.point;
             if (hit.distance > ActiveTool.reach)
                 return ExcavationTarget.TooFar;
             if (rock != null)
-                return site.State.Locked ? ExcavationTarget.Locked :
+                return owner.State.Locked ? ExcavationTarget.Locked :
                     ActiveTool.kind == ExcavationToolKind.Drill ? ExcavationTarget.Diggable : ExcavationTarget.HardLayer;
-            return Describe(site.Preview(point, ActiveTool, view.forward));
+            return Describe(owner.Preview(point, ActiveTool, view.forward));
         }
 
         private static ExcavationTarget Describe(DigResult result) => result switch

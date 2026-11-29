@@ -26,7 +26,7 @@ namespace Atlantis.Player
         private float? settleY;
         private SalvageStatus lastStatus = SalvageStatus.InWorld;
         private GameObject balloon;
-        private readonly RaycastHit[] groundHits = new RaycastHit[16];
+        private RaycastHit[] groundHits = new RaycastHit[16];
 
         public SalvageDefinition Definition => definition;
         public string SalvageId => salvageId;
@@ -34,6 +34,7 @@ namespace Atlantis.Player
         public bool Spawned { get; internal set; }
         public Vector3 HomePosition { get; private set; }
         public float SurfaceRestY => waterSurfaceY - floatDepth;
+        internal Bounds Footprint => body.bounds;
 
         private SalvageRecord Record => SalvageWorld.Find()?.Authority.Get(salvageId);
 
@@ -75,11 +76,19 @@ namespace Atlantis.Player
             transform.position = position;
             settleY = null;
             followVelocity = Vector3.zero;
-            if (Blocked())
+            Seabed seabed = SalvageWorld.Find()?.Seabed;
+            if (Blocked(seabed))
+            {
                 transform.position = HomePosition;
+                Physics.SyncTransforms();
+            }
+            Bounds bounds = body.bounds;
+            float support = ExcavationSupportY(bounds, seabed);
+            if (support > bounds.min.y)
+                transform.position += Vector3.up * (support - bounds.min.y);
         }
 
-        private bool Blocked()
+        private bool Blocked(Seabed seabed)
         {
             Collider body = GetComponent<Collider>();
             if (body == null)
@@ -88,7 +97,8 @@ namespace Atlantis.Player
             Bounds bounds = body.bounds;
             foreach (Collider hit in Physics.OverlapBox(bounds.center, bounds.extents * 0.85f, Quaternion.identity, ~0,
                          QueryTriggerInteraction.Ignore))
-                if (hit != body && !(hit is TerrainCollider) && hit.GetComponent<CharacterController>() == null &&
+                if (hit != body && hit is not TerrainCollider && !IsExcavationGround(hit, seabed) &&
+                    hit.GetComponent<CharacterController>() == null &&
                     hit.GetComponentInParent<SalvageObject>() == null)
                     return true;
             return false;
@@ -98,6 +108,7 @@ namespace Atlantis.Player
 
         // The ground below changed (excavation); the resting height is searched again on the next frame.
         public void ResetGroundRest() => settleY = null;
+        internal void ResetHomeToCurrentPosition() => HomePosition = transform.position;
 
         public void Configure(SalvageDefinition salvage, string id, float surfaceY)
         {
@@ -109,7 +120,7 @@ namespace Atlantis.Player
         public string GetPrompt(PlayerInventory inventory)
         {
             SalvageRecord record = Record;
-            if (record == null || record.IsGone || inventory == null)
+            if (!isActiveAndEnabled || record == null || record.IsGone || inventory == null)
                 return string.Empty;
 
             inventory.TryGetComponent(out SalvageCarrier carrier);
@@ -159,7 +170,7 @@ namespace Atlantis.Player
         {
             SalvageWorld world = SalvageWorld.Find();
             SalvageRecord record = Record;
-            if (world == null || record == null || record.IsGone || inventory == null ||
+            if (!isActiveAndEnabled || world == null || record == null || record.IsGone || inventory == null ||
                 !inventory.TryGetComponent(out SalvageCarrier carrier))
                 return;
 
@@ -324,26 +335,59 @@ namespace Atlantis.Player
         private float GroundRestY()
         {
             Bounds bounds = body.bounds;
-            Vector3 origin = new(bounds.center.x, bounds.center.y + 50f, bounds.center.z);
-            int count = Physics.RaycastNonAlloc(origin, Vector3.down, groundHits, 250f, Physics.DefaultRaycastLayers,
-                QueryTriggerInteraction.Ignore);
+            Seabed seabed = SalvageWorld.Find()?.Seabed;
+            float support = Mathf.Max(CentreSupportY(bounds, seabed), ExcavationSupportY(bounds, seabed));
+            return float.IsNegativeInfinity(support) ? transform.position.y : transform.position.y + support - bounds.min.y;
+        }
+
+        private float CentreSupportY(Bounds bounds, Seabed seabed)
+        {
+            // A bulkhead and its deck can share one mesh. A centre ray reaches the deck when a sweep
+            // would first hit the wall beside the load.
+            Vector3 origin = bounds.center + Vector3.up * 50f;
+            int count;
+            while ((count = Physics.RaycastNonAlloc(origin, Vector3.down, groundHits, 250f, Physics.DefaultRaycastLayers,
+                       QueryTriggerInteraction.Ignore)) == groundHits.Length)
+                Array.Resize(ref groundHits, groundHits.Length * 2);
+
             float best = float.NegativeInfinity;
-            float bottom = bounds.min.y;
+            float limit = bounds.min.y + 0.05f;
             for (int i = 0; i < count; i++)
             {
-                Collider hit = groundHits[i].collider;
-                if (hit == body || hit is CharacterController || hit.GetComponentInParent<SalvageObject>() != null)
-                    continue;
-                // The highest surface at or below the object's current bottom is where it rests.
-                float point = groundHits[i].point.y;
-                if (point <= bottom + 0.05f && point > best)
-                    best = point;
+                RaycastHit contact = groundHits[i];
+                Collider hit = contact.collider;
+                if (contact.point.y <= limit && hit != body && hit is not CharacterController &&
+                    !IsExcavationGround(hit, seabed) && hit.GetComponentInParent<SalvageObject>() == null)
+                    best = Mathf.Max(best, contact.point.y);
             }
-
-            if (float.IsNegativeInfinity(best))
-                return transform.position.y;
-            return transform.position.y - (bottom - best);
+            return best;
         }
+
+        private float ExcavationSupportY(Bounds bounds, Seabed seabed)
+        {
+            // Start above the load so the sweep also finds a cut rim already intersecting its footprint.
+            const float halfThickness = 0.01f;
+            float startY = bounds.max.y + 50f;
+            Vector3 origin = new(bounds.center.x, startY + halfThickness, bounds.center.z);
+            Vector3 halfExtents = new(bounds.extents.x, halfThickness, bounds.extents.z);
+            int count;
+            while ((count = Physics.BoxCastNonAlloc(origin, halfExtents, Vector3.down, groundHits,
+                       Quaternion.identity, 250f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) ==
+                   groundHits.Length)
+                Array.Resize(ref groundHits, groundHits.Length * 2);
+
+            float best = float.NegativeInfinity;
+            for (int i = 0; i < count; i++)
+            {
+                RaycastHit contact = groundHits[i];
+                if (contact.distance > 0f && IsExcavationGround(contact.collider, seabed))
+                    best = Mathf.Max(best, startY - contact.distance);
+            }
+            return best;
+        }
+
+        private static bool IsExcavationGround(Collider collider, Seabed seabed) =>
+            ExcavationSite.OwnerOf(collider) != null || (seabed != null && seabed.IsTransition(collider));
 
         private GameObject CreateBalloon()
         {

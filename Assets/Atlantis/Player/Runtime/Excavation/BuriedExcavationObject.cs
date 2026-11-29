@@ -7,7 +7,7 @@ namespace Atlantis.Player
 {
     [DefaultExecutionOrder(-25)]
     [RequireComponent(typeof(SalvageObject), typeof(Collider))]
-    public sealed class BuriedExcavationObject : MonoBehaviour
+    public sealed class BuriedExcavationObject : MonoBehaviour, IMetalDetectorTarget
     {
         private const float ExposureThreshold = 0.6f;
         private const float CastSkin = 0.015f;
@@ -19,6 +19,8 @@ namespace Atlantis.Player
         [SerializeField, Min(0.1f)] private float liftClearance = 1.5f;
 
         [SerializeField] private ExcavationRock[] coveringRocks;
+        [SerializeField] private string legacyBuriedId;
+        [SerializeField] private int legacyRequiredWork;
 
         private SalvageObject salvage;
         private Collider body;
@@ -27,6 +29,18 @@ namespace Atlantis.Player
         public ExcavationSite Site => site;
         public ExcavationLoot Loot => loot;
         public bool IsExposed { get; private set; }
+        public string LegacyBuriedId => legacyBuriedId;
+        public bool Pinpointed { get; private set; }
+        public bool CanDetect => isActiveAndEnabled && !IsExposed;
+        public Vector3 DetectorPosition
+        {
+            get
+            {
+                Vector3 point = transform.position;
+                return site.TryGroundHeight(point, out float y) ? new Vector3(point.x, y, point.z) : point;
+            }
+        }
+        public void Pinpoint() => Pinpointed = true;
         public event Action<Vector3> Revealed;
 
         internal bool MatchesSavedCovers(HashSet<string> exposed, HashSet<string> broken)
@@ -48,6 +62,28 @@ namespace Atlantis.Player
             coveringRocks = covers;
         }
 
+        public void ConfigureLegacyDig(string id, int work)
+        {
+            legacyBuriedId = id;
+            legacyRequiredWork = work;
+        }
+
+        public static float LegacyDepth(float depth, int progress, int requiredWork) =>
+            depth * (1f - Mathf.Clamp01(progress / (float)Mathf.Max(1, requiredWork)));
+
+        // Keep work points in Expedition. Earned work removes the same fraction of the burial depth.
+        public void ApplyLegacyDig(int progress, bool previouslyMoved)
+        {
+            if (string.IsNullOrEmpty(legacyBuriedId) || (progress <= 0 && !previouslyMoved))
+                return;
+            bool complete = previouslyMoved || progress >= legacyRequiredWork;
+            float rise = authoredDepth - LegacyDepth(authoredDepth, progress, legacyRequiredWork);
+            transform.position += Vector3.up * (complete ? authoredDepth + body.bounds.size.y : rise);
+            salvage.ResetHomeToCurrentPosition();
+            if (complete)
+                site.MarkExposed(salvage.SalvageId);
+        }
+
         private void Awake()
         {
             salvage = GetComponent<SalvageObject>();
@@ -55,6 +91,11 @@ namespace Atlantis.Player
             if (loot != ExcavationLoot.None && site != null && site.Profile != null)
                 transform.position += Vector3.down * (site.Profile.LootDepth(loot) - authoredDepth);
             salvage.enabled = false;
+            if (!string.IsNullOrEmpty(legacyBuriedId) && SalvageWorld.Find() is SalvageWorld world)
+            {
+                world.Expedition.RegisterDig(legacyBuriedId, legacyRequiredWork);
+                world.RegisterDetector(this);
+            }
         }
 
         private void OnEnable()
@@ -72,6 +113,8 @@ namespace Atlantis.Player
             CancelInvoke(nameof(Evaluate));
             Unsubscribe();
         }
+
+        private void OnDestroy() => SalvageWorld.Find()?.UnregisterDetector(this);
 
         private void Evaluate()
         {

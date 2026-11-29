@@ -88,7 +88,10 @@ namespace Atlantis.Core
             if (!ValidEconomy(save.economy))
                 errors.Add("Invalid economy");
 
-            if (IsExcavationValid != null && !IsExcavationValid(save.excavation))
+            if (!ExcavationState.IsEmpty(save.excavation) ||
+                !SedimentSaveData.Balances(save.excavationRegions, player?.sediment) ||
+                (IsExcavationValid != null && save.excavationRegions != null &&
+                    save.excavationRegions.Any(region => !IsExcavationValid(region))))
                 errors.Add("Invalid excavation");
 
             if (!ValidExpedition(save.expedition) || !ValidPositions(save.salvagePositions) ||

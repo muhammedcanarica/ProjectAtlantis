@@ -73,7 +73,8 @@ namespace Atlantis.Player.Editor
             bool created = data == null;
             if (created)
                 data = new TerrainData();
-            data.heightmapResolution = HeightResolution;
+            if (data.heightmapResolution != HeightResolution)
+                data.heightmapResolution = HeightResolution;
             data.alphamapResolution = LayerResolution;
             data.baseMapResolution = 512;
             data.size = new Vector3(2f * HalfTerrainSize, TerrainHeight, 2f * HalfTerrainSize);

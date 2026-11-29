@@ -425,7 +425,7 @@ namespace Atlantis.Player.Editor
             }
         }
 
-        private static void BuildContinuousGear(Transform gear, DiverViewModel viewModel)
+        internal static void BuildContinuousGear(Transform gear, DiverViewModel viewModel)
         {
             Material steel = RequireAsset<Material>(Materials + "Visual_Steel.mat");
             Material rubber = RequireAsset<Material>(Materials + "Visual_Leather.mat");

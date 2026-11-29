@@ -26,7 +26,6 @@ namespace Atlantis.Player
             new(VertexAttribute.Normal, VertexAttributeFormat.Float32, 3),
             new(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2)
         };
-        private static ExcavationSite instance;
 
         [SerializeField] private string regionId = "excavation.test";
         [SerializeField] private int gridVersion = 1;
@@ -41,6 +40,8 @@ namespace Atlantis.Player
         [SerializeField] private ExcavationProfile simpleArcadeProfile;
         [SerializeField] private GameObject simpleArcadeTestPoints;
         [SerializeField] private Rect simpleArcadeHardGround;
+        [SerializeField] private Terrain oceanTerrain;
+        [SerializeField] private Rect oceanUvBounds;
         [FormerlySerializedAs("chunkBudgetPerFrame")]
         [SerializeField, Min(1)] private int digBudgetPerFrame = 2;
         [SerializeField] private Material surfaceMaterial;
@@ -98,6 +99,12 @@ namespace Atlantis.Player
         public ExcavationState State { get; private set; }
         public SedimentStock Stock { get; private set; }
         public string RegionId => regionId;
+        public bool IsOceanPatch => oceanTerrain != null;
+        private bool HasTestProfiles => gameObject.scene.name == DigProfileArgument.SceneName &&
+            balancedProfile != null && arcadeProfile != null;
+        internal long ConfiguredCapacityGrams =>
+            (IsOceanPatch ? simpleArcadeProfile : HasTestProfiles ? ProfileFor(DigProfileArgument.Selected) : null)
+                ?.CapacityGrams ?? sedimentCapacityGrams;
         public int DigBudgetPerFrame { get => digBudgetPerFrame; set => digBudgetPerFrame = Mathf.Max(1, value); }
         // Rebuild cost of the last processed chunk and running totals, for the performance report.
         public double LastRebuildMs { get; private set; }
@@ -126,13 +133,6 @@ namespace Atlantis.Player
 
         public event Action<DigOutcome, Vector3> Dug;
         public event Action ChunksRebuilt;
-
-        public static ExcavationSite Find()
-        {
-            if (instance == null)
-                instance = FindFirstObjectByType<ExcavationSite>();
-            return instance;
-        }
 
         public void Configure(string region, int version, int chunkCountX, int chunkCountZ, int spacing, int density,
             long capacityGrams, Material material, int[] baseMm, int[] floorMm, bool depthShading = false,
@@ -164,6 +164,14 @@ namespace Atlantis.Player
             simpleArcadeHardGround = hardGround;
         }
 
+        public void ConfigureOcean(Terrain terrain, ExcavationProfile profile, Rect hardGround,
+            Rect uvBounds)
+        {
+            oceanTerrain = terrain;
+            oceanUvBounds = uvBounds;
+            ConfigureProfiles(null, null, profile, hardGround: hardGround);
+        }
+
         internal ExcavationState CreateState()
         {
             int[] floors = floorHeightsMm;
@@ -191,6 +199,13 @@ namespace Atlantis.Player
                     if ((legacyHard == null || legacyHard[centre] <= floorHeightsMm[centre]) &&
                         !simpleArcadeHardGround.Contains(point))
                         continue;
+                    bool protectedTile = false;
+                    if (IsOceanPatch)
+                        for (int z = z0; z < z0 + side; z++)
+                        for (int x = x0; x < x0 + side; x++)
+                            protectedTile |= floors[z * width + x] == baseHeightsMm[z * width + x];
+                    if (protectedTile)
+                        continue;
                     for (int z = z0; z < z0 + side; z++)
                     for (int x = x0; x < x0 + side; x++)
                     {
@@ -202,7 +217,7 @@ namespace Atlantis.Player
             }
             var grid = new ExcavationGrid(chunksX, chunksZ, spacingMm, baseHeightsMm, floors, hard);
             return Profile == null ? new ExcavationState(regionId, gridVersion, grid, densityKgPerM3) :
-                new ExcavationState(regionId, UsesArcadeMasks ? ArcadeGridVersion : gridVersion,
+                new ExcavationState(regionId, UsesArcadeMasks && !IsOceanPatch ? ArcadeGridVersion : gridVersion,
                     grid, Profile.DensityKgPerM3, ProfileChoice.ToString(), Profile.SlopePercent);
         }
 
@@ -211,30 +226,24 @@ namespace Atlantis.Player
         {
             if (State != null)
                 return;
-            instance = this;
             try
             {
-                if (gameObject.scene.name == DigProfileArgument.SceneName && balancedProfile != null && arcadeProfile != null)
+                if (IsOceanPatch || HasTestProfiles)
                 {
-                    ProfileChoice = DigProfileArgument.Selected;
-                    Profile = ProfileChoice switch
-                    {
-                        DigProfileChoice.A => balancedProfile,
-                        DigProfileChoice.B => arcadeProfile,
-                        _ => simpleArcadeProfile
-                    };
+                    ProfileChoice = IsOceanPatch ? DigProfileChoice.C : DigProfileArgument.Selected;
+                    Profile = ProfileFor(ProfileChoice);
                     if (Profile == null)
-                        throw new ArgumentException("Regenerate Test_Excavation with Atlantis/Build Test_Excavation Scene.");
+                        throw new ArgumentException("The excavation profile is missing. Regenerate the scene.");
                 }
+                Stock = ResolveStock();
                 State = CreateState();
             }
             catch (ArgumentException error)
             {
-                Debug.LogError($"ExcavationSite has no valid authored surface: {error.Message}", this);
+                Debug.LogError($"ExcavationSite initialization failed: {error.Message}", this);
                 enabled = false;
                 return;
             }
-            Stock = new SedimentStock(Profile != null ? Profile.CapacityGrams : sedimentCapacityGrams);
             if (shadeByDepth && surfaceMaterial != null)
                 CreateDepthMaterial();
             BuildChunkObjects();
@@ -244,12 +253,37 @@ namespace Atlantis.Player
                 simpleArcadeTestPoints.SetActive(true);
         }
 
+        private ExcavationProfile ProfileFor(DigProfileChoice choice) => choice switch
+        {
+            DigProfileChoice.A => balancedProfile,
+            DigProfileChoice.B => arcadeProfile,
+            _ => simpleArcadeProfile
+        };
+
+        private SedimentStock ResolveStock()
+        {
+            // The standalone editor benchmark has no player and never persists its stock.
+            long capacity = ConfiguredCapacityGrams;
+            if (!Application.isPlaying)
+                return new SedimentStock(capacity);
+
+            ExcavationTool owner = null;
+            foreach (var tool in FindObjectsByType<ExcavationTool>(FindObjectsSortMode.None))
+                if (tool.gameObject.scene == gameObject.scene)
+                {
+                    if (owner != null)
+                        throw new ArgumentException("The scene must have one player excavation tool.");
+                    owner = tool;
+                }
+            if (owner == null)
+                throw new ArgumentException("The scene has no player excavation tool to own the sediment stock.");
+            return owner.GetSharedStock(capacity);
+        }
+
         private void OnDisable() => ResetDrill();
 
         private void OnDestroy()
         {
-            if (instance == this)
-                instance = null;
             if (depthMaterial != null)
                 Destroy(depthMaterial);
             if (depthRamp != null)
@@ -271,6 +305,40 @@ namespace Atlantis.Player
 
         public Vector3 ToLocal(Vector3 world) => world - transform.position;
 
+        public static ExcavationSite OwnerOf(Collider collider)
+        {
+            if (collider is not MeshCollider || collider.transform.parent == null ||
+                !collider.transform.parent.TryGetComponent(out ExcavationSite owner) || owner.chunks == null)
+                return null;
+            foreach (Chunk chunk in owner.chunks)
+                if (chunk?.Collider == collider)
+                    return owner;
+            return null;
+        }
+
+        public bool TryPublishedGroundHeight(Ray ray, out float y)
+        {
+            y = default;
+            if (!Contains(ray.origin) || chunks == null)
+                return false;
+            var grid = State.Grid;
+            Vector3 local = ToLocal(ray.origin);
+            float edge = grid.Spacing * ExcavationGrid.ChunkCells;
+            int x = Mathf.Min((int)(local.x / edge), grid.ChunksX - 1);
+            int z = Mathf.Min((int)(local.z / edge), grid.ChunksZ - 1);
+            // Include the neighbouring chunk on exact shared edges where PhysX can reject either face.
+            int firstX = local.x - x * edge < 0.001f ? Mathf.Max(0, x - 1) : x;
+            int firstZ = local.z - z * edge < 0.001f ? Mathf.Max(0, z - 1) : z;
+            for (int cz = z; cz >= firstZ; cz--)
+            for (int cx = x; cx >= firstX; cx--)
+                if (chunks[grid.ChunkIndex(cx, cz)].Collider.Raycast(ray, out RaycastHit hit, Mathf.Infinity))
+                {
+                    y = hit.point.y;
+                    return true;
+                }
+            return false;
+        }
+
         public bool Contains(Vector3 world)
         {
             if (State == null)
@@ -278,6 +346,13 @@ namespace Atlantis.Player
             Vector3 local = ToLocal(world);
             float sizeX = State.Grid.CellsX * State.Grid.Spacing, sizeZ = State.Grid.CellsZ * State.Grid.Spacing;
             return local.x >= 0f && local.z >= 0f && local.x <= sizeX && local.z <= sizeZ;
+        }
+
+        private bool Overlaps(Bounds footprint)
+        {
+            Vector3 min = ToLocal(footprint.min), max = ToLocal(footprint.max);
+            return max.x >= 0f && max.z >= 0f &&
+                min.x <= State.Grid.CellsX * State.Grid.Spacing && min.z <= State.Grid.CellsZ * State.Grid.Spacing;
         }
 
         // Ground height at a world XZ from the authority grid (the same triangles the mesh and collider use).
@@ -543,7 +618,7 @@ namespace Atlantis.Player
                 MaxSandInterpolationMs = Math.Max(MaxSandInterpolationMs, sandMs);
             }
             if (publishing)
-                OnChunksRebuilt();
+                RefreshPublishedWorld();
         }
 
         private void PublishDigs(int budget, double now, float duration)
@@ -554,18 +629,18 @@ namespace Atlantis.Player
                     Rebuild(chunk, grid.Revision(chunk), now, duration);
         }
 
-        private void OnChunksRebuilt()
+        public void RefreshPublishedWorld()
         {
             SalvageWorld world = SalvageWorld.Find();
             if (world != null)
                 foreach (SalvageObject item in world.Objects)
-                    if (item != null && Contains(item.transform.position))
+                    if (item != null && item.isActiveAndEnabled && Overlaps(item.Footprint))
                         item.ResetGroundRest();
             ChunksRebuilt?.Invoke();
         }
 
         // Applies every pending change now (load, tests).
-        public void RebuildAll()
+        public void RebuildAll(bool notify = true)
         {
             if (State == null)
                 return;
@@ -575,19 +650,20 @@ namespace Atlantis.Player
                 AdvanceSand(0d, 0f);
                 UploadSandMeshes();
             }
-            OnChunksRebuilt();
+            if (notify)
+                RefreshPublishedWorld();
         }
 
         // Buried objects uncovered far enough to be taken; persisted so a reload does not bury them again.
         public bool IsExposed(string id) => exposed.Contains(id);
         public void MarkExposed(string id) => exposed.Add(id);
 
-        public ExcavationSaveData Capture() => State?.Capture(Stock, exposed);
+        public ExcavationSaveData Capture(bool shared = false) => State?.Capture(Stock, exposed, shared);
 
-        public bool IsValidSave(ExcavationSaveData data) =>
-            State != null && State.IsValid(data) && MatchesAuthoredRocks(data);
+        public bool IsValidSave(ExcavationSaveData data, bool shared = false) =>
+            State != null && State.IsValid(data, shared) && MatchesAuthoredObjects(data, shared);
 
-        private bool MatchesAuthoredRocks(ExcavationSaveData data)
+        private bool MatchesAuthoredObjects(ExcavationSaveData data, bool validateExposedIds)
         {
             // The core retains mismatched layouts as pending. Authored IDs and HP apply to this layout only.
             if (data == null || data.regionId != State.RegionId || data.gridVersion != State.GridVersion)
@@ -615,19 +691,26 @@ namespace Atlantis.Player
             {
                 var exposedIds = new HashSet<string>(data.exposed, StringComparer.Ordinal);
                 foreach (var item in FindObjectsByType<BuriedExcavationObject>(FindObjectsInactive.Include, FindObjectsSortMode.None))
-                    if (item.Site == this && !item.MatchesSavedCovers(exposedIds, broken))
-                        return false;
+                    if (item.Site == this)
+                    {
+                        if (!item.MatchesSavedCovers(exposedIds, broken))
+                            return false;
+                        if (validateExposedIds)
+                            exposedIds.Remove(item.GetComponent<SalvageObject>().SalvageId);
+                    }
+                if (validateExposedIds && exposedIds.Count > 0)
+                    return false;
             }
             return true;
         }
 
-        public void Restore(ExcavationSaveData data)
+        public void Restore(ExcavationSaveData data, bool shared = false, bool publish = true)
         {
             if (State == null)
                 return;
-            if (!MatchesAuthoredRocks(data))
-                throw new ArgumentException("Excavation save conflicts with authored rock covers.", nameof(data));
-            if (!State.Restore(data, Stock))
+            if (!MatchesAuthoredObjects(data, shared))
+                throw new ArgumentException("Excavation save conflicts with authored rocks or buried loot.", nameof(data));
+            if (!State.Restore(data, Stock, shared))
                 Debug.LogWarning("Excavation save belongs to another region layout; it is kept and digging is locked.", this);
             ResetDrill();
             // Uncovered objects stay takeable even when the dug ground itself could not be applied.
@@ -639,7 +722,8 @@ namespace Atlantis.Player
                         Array.IndexOf(data.brokenRocks ?? Array.Empty<string>(), rock.Id) >= 0))
                         rock.gameObject.SetActive(false);
             }
-            RebuildAll();
+            if (publish)
+                RebuildAll();
         }
 
         private void CreateDepthMaterial()
@@ -739,23 +823,41 @@ namespace Atlantis.Player
                 go.AddComponent<MeshFilter>().sharedMesh = chunk.RenderMesh;
                 MeshRenderer renderer = go.AddComponent<MeshRenderer>();
                 renderer.sharedMaterial = depthMaterial != null ? depthMaterial : surfaceMaterial;
+                if (IsOceanPatch)
+                    renderer.shadowCastingMode = ShadowCastingMode.Off;
                 chunks[grid.ChunkIndex(cx, cz)] = chunk;
             }
         }
 
-        private static void InitializeSandMesh(Chunk chunk, ExcavationGrid grid, int ox, int oz, ushort[] indices)
+        private void InitializeSandMesh(Chunk chunk, ExcavationGrid grid, int ox, int oz, ushort[] indices)
         {
             const int n = SamplesPerChunkSide;
             chunk.SandVertices = new SandVertex[n * n];
             int minMm = int.MaxValue, maxMm = int.MinValue;
+            TerrainData terrainData = IsOceanPatch ? oceanTerrain.terrainData : null;
+            Vector3 terrainOrigin = IsOceanPatch ? oceanTerrain.transform.position : default;
+            Vector3 terrainSize = terrainData != null ? terrainData.size : default;
             for (int z = 0; z < n; z++)
             for (int x = 0; x < n; x++)
             {
                 int vertex = z * n + x;
-                chunk.SandVertices[vertex].Position = chunk.Samples[vertex];
-                chunk.SandVertices[vertex].Normal = Vector3.up;
-                minMm = Math.Min(minMm, grid.FloorMm(ox + x, oz + z));
-                maxMm = Math.Max(maxMm, grid.BaseMm(ox + x, oz + z));
+                int gx = ox + x, gz = oz + z;
+                ref SandVertex render = ref chunk.SandVertices[vertex];
+                render.Position = chunk.Samples[vertex];
+                render.Normal = Vector3.up;
+                if (terrainData != null)
+                {
+                    Vector3 world = transform.position + new Vector3(gx * grid.Spacing, 0f, gz * grid.Spacing);
+                    render.DepthUv = new Vector2((world.x - oceanUvBounds.xMin) / oceanUvBounds.width,
+                        (world.z - oceanUvBounds.yMin) / oceanUvBounds.height);
+                    if (gx == 0 || gz == 0 || gx == grid.CellsX || gz == grid.CellsZ)
+                    {
+                        Vector3 local = world - terrainOrigin;
+                        render.Normal = terrainData.GetInterpolatedNormal(local.x / terrainSize.x, local.z / terrainSize.z);
+                    }
+                }
+                minMm = Math.Min(minMm, grid.FloorMm(gx, gz));
+                maxMm = Math.Max(maxMm, grid.BaseMm(gx, gz));
             }
             chunk.RenderMesh.SetVertexBufferParams(n * n, SandLayout);
             chunk.RenderMesh.SetVertexBufferData(chunk.SandVertices, 0, 0, chunk.SandVertices.Length);
@@ -942,6 +1044,7 @@ namespace Atlantis.Player
         private int UploadSandMeshes()
         {
             ExcavationGrid grid = State.Grid;
+            bool ocean = IsOceanPatch;
             const int n = SamplesPerChunkSide;
             int stride = grid.SamplesX;
             float inverseSpacing = 1f / grid.Spacing;
@@ -966,10 +1069,13 @@ namespace Atlantis.Player
                         float height = sand[sample].Height;
                         ref SandVertex render = ref chunk.SandVertices[vertex];
                         render.Position.y = height;
+                        // The pinned ocean edge keeps its authored Terrain normal across all publishes.
+                        if (ocean && (gx == 0 || gz == 0 || gx == grid.CellsX || gz == grid.CellsZ))
+                            continue;
                         // Central differences in the region's shared visual heightfield, one-sided at its perimeter.
                         render.Normal = new Vector3((sand[west].Height - sand[east].Height) * xScale,
                             1f, (sand[southRow + gx].Height - sand[northRow + gx].Height) * zScale).normalized;
-                        if (depthMaterial != null)
+                        if (!ocean && depthMaterial != null)
                             render.DepthUv = new Vector2(
                                 Mathf.Clamp01((grid.BaseMm(gx, gz) - height * 1000f) / 32f), 0.5f);
                     }

@@ -28,6 +28,8 @@ namespace Atlantis.Presentation
         private string[] arguments;
         private Camera view;
         private ExcavationTool digTool;
+        private ExcavationSite measuredSite;
+        private double meshMsAtStart, colliderMsAtStart;
         private bool samplingFinished;
         private double quitDeadline;
         private PlayerVitals monitoredPlayer;
@@ -140,8 +142,10 @@ namespace Atlantis.Presentation
                 Abort("A main camera is required.");
                 return;
             }
+            var playerTool = view.GetComponentInParent<ExcavationTool>();
+            measuredSite = playerTool?.HomeSite;
             if (Array.IndexOf(arguments, "-atlantisDigProbe") >= 0)
-                digTool = view.GetComponentInParent<ExcavationTool>() ?? FindFirstObjectByType<ExcavationTool>();
+                digTool = playerTool;
 
             monitoredPlayer = view.GetComponentInParent<PlayerVitals>();
             if (monitoredPlayer != null)
@@ -292,7 +296,14 @@ namespace Atlantis.Presentation
                 return;
 
             if (gcAtStart < 0)
+            {
                 gcAtStart = GC.CollectionCount(0);
+                if (measuredSite != null)
+                {
+                    meshMsAtStart = MeshWorkMs(measuredSite);
+                    colliderMsAtStart = measuredSite.TotalColliderMs;
+                }
+            }
             if (count == frameTimes.Length)
                 Array.Resize(ref frameTimes, frameTimes.Length * 2);
             if (Time.unscaledDeltaTime > 0.05f)
@@ -328,11 +339,16 @@ namespace Atlantis.Presentation
             string times = timingCount > 0
                 ? $" cpuMs={cpuTotal / timingCount:0.00} gpuMs={(gpuCount > 0 ? (gpuTotal / gpuCount).ToString("0.00") : "n/a")}"
                 : " cpuMs=n/a gpuMs=n/a";
-            Debug.Log($"[FrameRateProbe] {Screen.width}x{Screen.height} frames={count} avgFps={average:0.0} onePercentLowFps={low:0.0}{render}{times}{gc} slowFrames50ms={slowFrames} startupStallMs={startupStall * 1000f:0} gcCollections={GC.CollectionCount(0) - gcAtStart} p99FrameMs={p99FrameMs.ToString("0.00", CultureInfo.InvariantCulture)}");
+            string excavation = measuredSite != null ? FormattableString.Invariant(
+                $" meshMsTotal={Math.Max(0, MeshWorkMs(measuredSite) - meshMsAtStart):F3} colliderMsTotal={Math.Max(0, measuredSite.TotalColliderMs - colliderMsAtStart):F3}") : string.Empty;
+            Debug.Log($"[FrameRateProbe] {Screen.width}x{Screen.height} frames={count} avgFps={average:0.0} onePercentLowFps={low:0.0}{render}{times}{gc}{excavation} managedHeapBytes={GC.GetTotalMemory(false)} slowFrames50ms={slowFrames} startupStallMs={startupStall * 1000f:0} gcCollections={GC.CollectionCount(0) - gcAtStart} p99FrameMs={p99FrameMs.ToString("0.00", CultureInfo.InvariantCulture)}");
             samplingFinished = true;
             quitDeadline = Time.realtimeSinceStartupAsDouble + DigReportWaitSeconds;
             QuitAfterDigReport();
         }
+
+        private static double MeshWorkMs(ExcavationSite site) =>
+            site.TotalRebuildMs - site.TotalColliderMs + site.TotalSandInterpolationMs;
 
         private void QuitAfterDigReport()
         {

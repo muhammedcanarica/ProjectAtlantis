@@ -10,6 +10,7 @@ namespace Atlantis.Player
         [SerializeField, Min(0f)] private float warningDistance = 12f;
         [SerializeField, Min(0f)] private float returnDelay = 1.5f;
         [SerializeField] private Terrain terrain;
+        [SerializeField] private Seabed seabed;
 
         private PlayerVitals vitals;
         private PlayerInventory inventory;
@@ -37,12 +38,15 @@ namespace Atlantis.Player
         public bool CanPlaceRecoveryBag(Vector3 point, float radius) =>
             Contains(point, radius) && HasTerrainClearance(point, radius);
 
+        public void ConfigureSeabed(Seabed ground) => seabed = ground;
+
         public bool HasTerrainClearance(Vector3 point, float clearance)
         {
-            // Inside an excavation region the dug surface is the ground, not the terrain under it.
-            ExcavationSite site = ExcavationSite.Find();
-            if (site != null && site.TryGroundHeight(point, out float ground))
-                return point.y - clearance > ground;
+            if (seabed != null)
+                return seabed.TryGetSeabedHeight(point, out float ground) && point.y - clearance > ground;
+            var site = GetComponent<ExcavationTool>()?.HomeSite;
+            if (site != null && site.TryGroundHeight(point, out float testGround))
+                return point.y - clearance > testGround;
             return terrain == null || point.y - clearance > terrain.transform.position.y + terrain.SampleHeight(point);
         }
 

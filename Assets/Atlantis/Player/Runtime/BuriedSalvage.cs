@@ -4,10 +4,18 @@ using UnityEngine;
 
 namespace Atlantis.Player
 {
+    public interface IMetalDetectorTarget
+    {
+        Vector3 DetectorPosition { get; }
+        bool CanDetect { get; }
+        bool Pinpointed { get; }
+        void Pinpoint();
+    }
+
     // A sand mound hiding salvage or a clue. The metal detector pinpoints it; each dig action adds the team's dig
     // power. The excavation completes once (saved), then the hidden content is revealed in place.
     [RequireComponent(typeof(Collider))]
-    public sealed class BuriedSalvage : MonoBehaviour, IInteractable
+    public sealed class BuriedSalvage : MonoBehaviour, IInteractable, IMetalDetectorTarget
     {
         [SerializeField] private string buriedId;
         [SerializeField] private string label = "Gömülü nesne";
@@ -29,6 +37,8 @@ namespace Atlantis.Player
         public GameObject Content => content;
         public bool Pinpointed { get; private set; }
         public bool Excavated => expedition != null && expedition.IsExcavated(buriedId);
+        public Vector3 DetectorPosition => transform.position;
+        public bool CanDetect => isActiveAndEnabled && !Excavated;
 
         public void Configure(string id, string name, int work, GameObject hidden)
         {
@@ -61,6 +71,7 @@ namespace Atlantis.Player
         {
             if (expedition != null)
                 expedition.Changed -= Refresh;
+            SalvageWorld.Find()?.UnregisterDetector(this);
         }
 
         // Called by a diver's metal detector when it is close enough to mark the exact spot.

@@ -209,7 +209,7 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator ArcadeV2SaveStaysPendingAndLocksDiggingInV3()
+        public IEnumerator OlderArcadeLayoutStaysPendingAndKeepsItsSedimentInSchemaFour()
         {
             saveRoot = Path.Combine(Path.GetTempPath(), "Atlantis-excavation-" + Guid.NewGuid().ToString("N"));
             SaveManager.TestSaveRoot = saveRoot;
@@ -224,10 +224,11 @@ namespace Atlantis.Tests.PlayMode
             SaveManager manager = Find<SaveManager>();
             manager.SaveOnExit();
             string path = Path.Combine(saveRoot, manager.WorldId, SaveFileStore.MainFile);
-            SaveData v2 = SaveData.ParseJson(File.ReadAllText(path));
-            v2.excavation.gridVersion = 2;
-            Assert.That(v2.excavation.sedimentGrams, Is.Positive);
-            File.WriteAllText(path, JsonUtility.ToJson(v2));
+            SaveData pending = SaveData.ParseJson(File.ReadAllText(path));
+            pending.excavationRegions.Single().gridVersion = 2;
+            long carried = pending.playerStates[0].sediment.carriedGrams;
+            Assert.That(carried, Is.Positive);
+            File.WriteAllText(path, JsonUtility.ToJson(pending));
 
             LogAssert.Expect(LogType.Warning, "Excavation save belongs to another region layout; it is kept and digging is locked.");
             yield return LoadScene();
@@ -237,11 +238,12 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(site.State.Locked, Is.True);
             Assert.That(HeightAt(point), Is.EqualTo(cleanHeight));
             Assert.That(RayHeight(point, out _), Is.EqualTo(cleanHeight).Within(0.001f));
-            Assert.That(site.Stock.Grams, Is.Zero);
+            Assert.That(site.Stock.Grams, Is.EqualTo(carried));
             Assert.That(site.Dig(point, tool.Shovel).Result, Is.EqualTo(DigResult.Locked));
             manager.SaveOnExit();
             SaveData rewrote = SaveData.ParseJson(File.ReadAllText(path));
-            Assert.That(JsonUtility.ToJson(rewrote.excavation), Is.EqualTo(JsonUtility.ToJson(v2.excavation)));
+            Assert.That(JsonUtility.ToJson(rewrote.excavationRegions.Single()),
+                Is.EqualTo(JsonUtility.ToJson(pending.excavationRegions.Single())));
         }
 
         [UnityTest]
@@ -1189,8 +1191,8 @@ namespace Atlantis.Tests.PlayMode
             string savePath = Path.Combine(saveRoot, WorldId, SaveFileStore.MainFile);
             Assert.That(File.Exists(savePath), Is.True, "The rock/exposure save was not written.");
             SaveData saved = SaveData.ParseJson(File.ReadAllText(savePath));
-            Assert.That(saved.excavation.brokenRocks, Is.EquivalentTo(rocks.Select(rock => rock.Id)));
-            Assert.That(saved.excavation.exposed, Does.Contain(loot.GetComponent<SalvageObject>().SalvageId));
+            Assert.That(saved.excavationRegions.Single().brokenRocks, Is.EquivalentTo(rocks.Select(rock => rock.Id)));
+            Assert.That(saved.excavationRegions.Single().exposed, Does.Contain(loot.GetComponent<SalvageObject>().SalvageId));
             yield return LoadScene();
             Assert.That(Find<SaveManager>().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
             Assert.That(CoinCovers(), Is.Empty);
@@ -1379,7 +1381,17 @@ namespace Atlantis.Tests.PlayMode
             site.RebuildAll();
             float lower = HeightAt(body.bounds.center);
             Assert.That(lower, Is.LessThan(ground.y - 0.1f));
-            yield return WaitFor(() => Mathf.Abs(body.bounds.min.y - lower) < 0.025f,
+            yield return new WaitForSeconds(0.5f);
+            Assert.That(body.bounds.min.y, Is.EqualTo(ground.y).Within(0.025f),
+                "The uncut rim supports the chest over the narrow pit.");
+
+            const float fullCutDepth = 0.18f;
+            Vector3 local = site.ToLocal(body.bounds.center);
+            float halfWidth = Mathf.Max(body.bounds.extents.x, body.bounds.extents.z) + 2f * site.State.Grid.Spacing;
+            var cut = new DigBrush(local.x, local.z, halfWidth, fullCutDepth, disperses: true, mask: DigMask.Strip);
+            Assert.That(site.State.Dig(site.State.NextCommandId, cut, site.Stock).Result, Is.EqualTo(DigResult.Dug));
+            site.RebuildAll();
+            yield return WaitFor(() => Mathf.Abs(body.bounds.min.y - (ground.y - fullCutDepth)) < 0.025f,
                 "The dropped chest did not settle on the new excavation surface.");
         }
 
@@ -1419,6 +1431,9 @@ namespace Atlantis.Tests.PlayMode
                 float legacyHeight = oldGrid.SampleHeight(local.x, local.z);
                 Assert.That(legacyHeight, Is.LessThanOrEqualTo(-0.30f));
                 Assert.That(stock.Grams, Is.Positive);
+                fixture.schemaVersion = 3;
+                fixture.excavationRegions = null;
+                fixture.playerStates[0].sediment = null;
                 fixture.excavation = oldState.Capture(stock, null);
                 string json = Regex.Replace(JsonUtility.ToJson(fixture),
                     ",\"(?:brokenRocks|damagedRocks|dispersedGrams)\":(?:null|\\[\\]|0)", "");
@@ -1509,7 +1524,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(manager.SaveSequence, Is.GreaterThan(sequence));
             string savePath = Path.Combine(saveRoot, WorldId, SaveFileStore.MainFile);
             SaveData snapshot = SaveData.ParseJson(File.ReadAllText(savePath));
-            Assert.That(snapshot.excavation.exposed, Does.Contain(chest.SalvageId));
+            Assert.That(snapshot.excavationRegions.Single().exposed, Does.Contain(chest.SalvageId));
             yield return LoadScene();
 
             Assert.That(Find<SaveManager>().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));

@@ -22,7 +22,7 @@ namespace Atlantis.Player.Editor
         internal static readonly Vector2 VesselCenter = new(80f, -35f);
         internal static readonly Vector2 RuinCenter = new(-80f, 60f);
 
-        internal static void Build(Transform reef, Transform lootArea, Terrain terrain, GameContent content, Shader lit,
+        internal static Transform Build(Transform reef, Transform lootArea, Terrain terrain, GameContent content, Shader lit,
             Dictionary<string, SalvageDefinition> salvage)
         {
             if (!AssetDatabase.IsValidFolder(ExpeditionFolder))
@@ -96,22 +96,6 @@ namespace Atlantis.Player.Editor
             buried.SetParent(reef, false);
             buried.position = Ground3(terrain, CacheCenter);
             Point(buried, cache, null, 14f);
-            var finds = new (string kind, string id, Vector2 offset, int work)[]
-            {
-                ("ScrapMetal", "buried.cache.rusty_metal", new(-5f, 2f), 3),
-                ("GoldCoin", "buried.cache.old_coin", new(3f, 4f), 2),
-                ("AncientRing", "buried.cache.ancient_ring", new(-2f, -4f), 3),
-                ("SmallChest", "buried.cache.small_chest", new(5f, -3f), 6),
-                ("AncientCeramic", "buried.cache.ceramic", new(0f, 7f), 4),
-            };
-            foreach (var find in finds)
-            {
-                Vector2 xz = CacheCenter + find.offset;
-                GameObject item = Salvage(buried, terrain, salvage[find.kind], find.kind,
-                    find.id.Replace("buried.", "salvage."), xz);
-                Buried(buried, terrain, find.id, salvage[find.kind].displayName, find.work, xz, item);
-            }
-
             Transform research = Ship(reef, terrain, "Kayıp araştırma gemisi", ResearchVesselSite.HullModel, VesselCenter,
                 ResearchVesselSite.Yaw, ResearchVesselSite.Scale, out Transform researchHull);
             ResearchVesselSite.Dress(research, researchHull, terrain);
@@ -128,6 +112,41 @@ namespace Atlantis.Player.Editor
             Buried(ruins, terrain, "buried.ruin.ceramic", "Antik seramik", 4, RuinCenter + new Vector2(4f, -3f), ceramic);
 
             SeabedDetails.Build(reef, terrain);
+            return buried;
+        }
+
+        internal static BuriedExcavationObject[] BuildCacheLoot(Transform cache, Terrain terrain,
+            Dictionary<string, SalvageDefinition> salvage, ExcavationSite patch)
+        {
+            var profile = AssetDatabase.LoadAssetAtPath<ExcavationProfile>(
+                "Assets/Atlantis/Content/Data/Excavation/Profile_C_SimpleArcade.asset");
+            var finds = new (string kind, string id, Vector2 offset, int work, ExcavationLoot loot)[]
+            {
+                ("ScrapMetal", "buried.cache.rusty_metal", new(-5f, 2f), 3, ExcavationLoot.Coin),
+                ("GoldCoin", "buried.cache.old_coin", new(3f, 4f), 2, ExcavationLoot.Coin),
+                ("AncientRing", "buried.cache.ancient_ring", new(-2f, -4f), 3, ExcavationLoot.Ring),
+                ("SmallChest", "buried.cache.small_chest", new(5f, -3f), 6, ExcavationLoot.Chest),
+                ("AncientCeramic", "buried.cache.ceramic", new(0f, 7f), 4, ExcavationLoot.Ceramic),
+            };
+            var items = new BuriedExcavationObject[finds.Length];
+            for (int i = 0; i < finds.Length; i++)
+            {
+                var find = finds[i];
+                Vector2 xz = CacheCenter + find.offset;
+                GameObject item = Salvage(cache, terrain, salvage[find.kind], find.kind,
+                    find.id.Replace("buried.", "salvage."), xz);
+                item.SetActive(true);
+                Physics.SyncTransforms();
+                Collider body = item.GetComponent<Collider>();
+                float depth = profile.LootDepth(find.loot);
+                float surface = SalvageTestAreaBuilder.Ground(terrain, xz);
+                item.transform.position += Vector3.up * (surface - depth - body.bounds.max.y);
+                var buried = item.AddComponent<BuriedExcavationObject>();
+                buried.Configure(patch, find.loot, depth);
+                buried.ConfigureLegacyDig(find.id, find.work);
+                items[i] = buried;
+            }
+            return items;
         }
 
         private static void EnsureRingItem(GameContent content)

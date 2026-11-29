@@ -17,6 +17,107 @@ namespace Atlantis.Tests.EditMode
         private const string World = "Assets/Atlantis/Content/World/";
         private const string Scenes = "Assets/Atlantis/Scenes/";
 
+        [Test]
+        public void WestCacheHoleUsesWholeTerrainCellsAndItsPatchBorderIsPinned()
+        {
+            var data = new TerrainData { heightmapResolution = 1025, size = new Vector3(2000f, 165f, 2000f) };
+            var floor = Terrain.CreateTerrainGameObject(data);
+            try
+            {
+                floor.transform.position = new Vector3(-1000f, -155f, -1000f);
+                Terrain terrain = floor.GetComponent<Terrain>();
+                var cells = CoralGardensExcavationBuilder.HoleCells;
+                Rect hole = CoralGardensExcavationBuilder.HoleBounds(terrain, cells);
+                Rect patch = CoralGardensExcavationBuilder.Patch;
+                Assert.That(hole.width / cells.width, Is.EqualTo(1.953125f));
+                Assert.That(hole.min, Is.EqualTo(new Vector2(-93.75f, -48.828125f)));
+                Assert.That(hole.Contains(patch.min) && hole.Contains(patch.max), Is.True);
+                Assert.That(patch.size, Is.EqualTo(new Vector2(16f, 16f)));
+                var heights = new float[2, 2] { { 0.77f, 0.78f }, { 0.78f, 0.79f } };
+                data.SetHeights(cells.x, cells.y, heights);
+                CoralGardensExcavationBuilder.CreateHeights(terrain, new[]
+                {
+                    new Bounds(new Vector3(-86f, -22f, -42f), new Vector3(2f, 2f, 2f))
+                }, out int[] surface, out int[] baseFloor);
+                const int side = CoralGardensExcavationBuilder.Cells;
+                for (int z = 0; z <= side; z++)
+                for (int x = 0; x <= side; x++)
+                {
+                    int index = z * (side + 1) + x;
+                    Vector3 point = new(patch.xMin + x * 0.125f, 0f, patch.yMin + z * 0.125f);
+                    if (x == 0 || x == side || z == 0 || z == side)
+                    {
+                        Assert.That(surface[index] / 1000f, Is.EqualTo(terrain.SampleHeight(point) - 155f).Within(0.00051f));
+                        Assert.That(baseFloor[index], Is.EqualTo(surface[index]));
+                    }
+                    if (Mathf.Abs(point.x + 86f) <= 1f && Mathf.Abs(point.z + 42f) <= 1f)
+                        Assert.That(baseFloor[index], Is.EqualTo(surface[index]));
+                }
+                Assert.That(baseFloor[32 * (side + 1) + 32], Is.LessThan(surface[32 * (side + 1) + 32]));
+            }
+            finally
+            {
+                Object.DestroyImmediate(floor);
+                Object.DestroyImmediate(data);
+            }
+        }
+
+        [Test]
+        public void MovingHoleClosesOnlyItsOldCellsAndRegenerationIsIdempotent()
+        {
+            var data = new TerrainData { heightmapResolution = 33 };
+            try
+            {
+                var oldHole = new RectInt(3, 5, 3, 4);
+                var newHole = new RectInt(5, 7, 2, 3);
+                data.SetHoles(20, 20, new[,] { { false } });
+                CoralGardensExcavationBuilder.WriteHole(data, default, oldHole);
+                CoralGardensExcavationBuilder.WriteHole(data, oldHole, newHole);
+                var mask = data.GetHoles(0, 0, 32, 32);
+                CoralGardensExcavationBuilder.WriteHole(data, newHole, newHole);
+                CollectionAssert.AreEqual(mask, data.GetHoles(0, 0, 32, 32));
+                Assert.That(data.IsHole(3, 5), Is.False);
+                Assert.That(data.IsHole(5, 7), Is.True);
+                Assert.That(data.IsHole(20, 20), Is.True);
+            }
+            finally
+            {
+                Object.DestroyImmediate(data);
+            }
+        }
+
+        [Test]
+        public void SeabedUsesTheStripInsideItsHoleAndTerrainOutside()
+        {
+            var data = new TerrainData { heightmapResolution = 33, size = new Vector3(20f, 10f, 20f) };
+            GameObject terrain = Terrain.CreateTerrainGameObject(data);
+            GameObject patchRoot = new("Unpublished patch");
+            GameObject strip = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            try
+            {
+                strip.transform.position = new Vector3(5f, -2f, 5f);
+                var ground = terrain.AddComponent<Seabed>();
+                ground.Configure(terrain.GetComponent<Terrain>(), new Seabed.Region
+                {
+                    patch = patchRoot.AddComponent<ExcavationSite>(),
+                    transition = strip.GetComponent<MeshCollider>(),
+                    hole = new Rect(3f, 3f, 4f, 4f)
+                });
+                Physics.SyncTransforms();
+                Assert.That(ground.TryGetSeabedHeight(new Vector3(5f, 1f, 5f), out float inHole), Is.True);
+                Assert.That(inHole, Is.EqualTo(-2f).Within(0.001f));
+                Assert.That(ground.TryGetSeabedHeight(new Vector3(8f, 1f, 8f), out float outside), Is.True);
+                Assert.That(outside, Is.EqualTo(0f).Within(0.001f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(strip);
+                Object.DestroyImmediate(patchRoot);
+                Object.DestroyImmediate(terrain);
+                Object.DestroyImmediate(data);
+            }
+        }
+
         [TestCase("Sand")]
         [TestCase("Stone")]
         [TestCase("Reef")]

@@ -33,7 +33,7 @@ namespace Atlantis.Player
         public float SonarRange => Upgrade(UpgradeStat.SonarRange, 40f);
         public float DetectorRange => Upgrade(UpgradeStat.DetectorRange, 8f);
         public float PinpointDistance => Mathf.Max(2.5f, DetectorRange * 0.2f);
-        public BuriedSalvage DetectorTarget { get; private set; }
+        public IMetalDetectorTarget DetectorTarget { get; private set; }
         public float DetectorStrength { get; private set; }
 
         // Set by a bonded companion whose own sonar takes the shared sonar key while it is close.
@@ -165,11 +165,11 @@ namespace Atlantis.Player
 
             float range = DetectorRange;
             float best = range;
-            foreach (BuriedSalvage buried in world.BuriedSites)
+            foreach (var buried in world.DetectorTargets)
             {
-                if (!buried.isActiveAndEnabled || buried.Excavated)
+                if (!buried.CanDetect)
                     continue;
-                float distance = Vector3.Distance(transform.position, buried.transform.position);
+                float distance = Vector3.Distance(transform.position, buried.DetectorPosition);
                 if (distance > best)
                     continue;
                 best = distance;

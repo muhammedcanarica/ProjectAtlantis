@@ -95,9 +95,11 @@ namespace Atlantis.Player.Editor
             player.AddComponent<SalvageCarrier>();
             player.AddComponent<DiverInstruments>().Configure(Placeholder("SonarPulse"));
             var salvage = SalvageTestAreaBuilder.Build(reef, terrain, content, refillMarker);
-            ExpeditionAreaBuilder.Build(reef, salvage.Area, terrain, content, lit, salvage.Definitions);
+            Transform cache = ExpeditionAreaBuilder.Build(reef, salvage.Area, terrain, content, lit, salvage.Definitions);
             DressCamp(reef, terrain);
-            AddPlayerVisuals(player, salvage.Area);
+            ExcavationSite patch = CoralGardensExcavationBuilder.Build(reef, terrain, player, salvage.Area, boundary, lit);
+            var buried = ExpeditionAreaBuilder.BuildCacheLoot(cache, terrain, salvage.Definitions, patch);
+            AddPlayerVisuals(player, salvage.Area, buried);
 
             var saveManager = new GameObject("Save Manager").AddComponent<SaveManager>();
             using var serializedSave = new SerializedObject(saveManager);
@@ -161,7 +163,7 @@ namespace Atlantis.Player.Editor
         }
 
         // Purely visual player parts: target highlight, event effects and the first-person gear.
-        private static void AddPlayerVisuals(GameObject player, Transform salvageArea)
+        private static void AddPlayerVisuals(GameObject player, Transform salvageArea, BuriedExcavationObject[] buried)
         {
             player.AddComponent<Atlantis.Presentation.InteractionHighlight>();
             player.AddComponent<Atlantis.Presentation.AmbientAudio>();
@@ -180,10 +182,17 @@ namespace Atlantis.Player.Editor
                     renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 return tool;
             }
-            gear.gameObject.AddComponent<Atlantis.Presentation.DiverViewModel>().Configure(
+            var viewModel = gear.gameObject.AddComponent<Atlantis.Presentation.DiverViewModel>();
+            viewModel.Configure(
                 Tool("Gear_Sonar", new Vector3(-20f, -10f, 0f)), Tool("Gear_Detector", new Vector3(-15f, -5f, 0f)),
                 Tool("Gear_Shovel", new Vector3(10f, -15f, 0f)), Tool("Gear_SandPump", new Vector3(5f, -10f, 0f)),
                 Tool("Gear_FoldedBalloon", new Vector3(0f, 20f, 10f)));
+            TestExcavationSceneBuilder.BuildContinuousGear(gear, viewModel);
+            const string materials = "Assets/Atlantis/Content/Models/Materials/";
+            player.AddComponent<Atlantis.Presentation.ExcavationEffects>().Configure(buried, viewModel,
+                AssetDatabase.LoadAssetAtPath<Material>(materials + "Fx_Sand.mat"),
+                AssetDatabase.LoadAssetAtPath<Material>(materials + "Fx_Bubble.mat"),
+                AssetDatabase.LoadAssetAtPath<Mesh>(ModelKit.ModelFolder + "/Meshes/Wreck_ImpactRock.asset"));
         }
 
         private static void BuildContents(Transform reef, Terrain terrain, GameContent content, CreatureDefinition manta,

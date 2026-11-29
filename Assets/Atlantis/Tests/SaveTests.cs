@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Atlantis.Core;
 using NUnit.Framework;
 using UnityEngine;
@@ -176,11 +177,12 @@ namespace Atlantis.Tests.EditMode
             Assert.That(File.ReadAllText(path), Is.EqualTo(future));
         }
 
-        [Test]
-        public void VersionTwoSaveMigratesThroughTheRealReaderAndKeepsAnUntouchedCopy()
+        [TestCase(2)]
+        [TestCase(3)]
+        public void SaveWithoutExcavationMigratesAndKeepsAnUntouchedCopy(int version)
         {
             string legacy = JsonUtility.ToJson(Snapshot())
-                .Replace($"\"schemaVersion\":{SaveData.CurrentSchema}", "\"schemaVersion\":2");
+                .Replace($"\"schemaVersion\":{SaveData.CurrentSchema}", $"\"schemaVersion\":{version}");
             legacy = System.Text.RegularExpressions.Regex.Replace(legacy, ",\"excavation\":\\{.*?\"exposed\":\\[[^\\]]*\\]\\}", "");
             Assert.That(legacy, Does.Not.Contain("\"excavation\""));
             Directory.CreateDirectory(directory);
@@ -191,15 +193,115 @@ namespace Atlantis.Tests.EditMode
             Assert.That(store.Load(out SaveData loaded), Is.EqualTo(SaveLoadResult.LoadedMain));
             Assert.That(loaded.schemaVersion, Is.EqualTo(SaveData.CurrentSchema));
             Assert.That(loaded.excavation, Is.Null);
+            Assert.That(loaded.excavationRegions, Is.Null.Or.Empty);
             store.Write(loaded);
             store.Write(loaded);
             store.Write(loaded);
 
-            string copy = Path.Combine(directory, SaveFileStore.OlderSchemaFile(2));
-            Assert.That(File.ReadAllText(copy), Is.EqualTo(legacy), "the v2 file is kept byte for byte");
+            string copy = Path.Combine(directory, SaveFileStore.OlderSchemaFile(version));
+            Assert.That(File.ReadAllText(copy), Is.EqualTo(legacy), "the older file is kept byte for byte");
             Assert.That(SaveData.ParseJson(File.ReadAllText(main)).schemaVersion, Is.EqualTo(SaveData.CurrentSchema));
             Assert.That(SaveData.ParseJson(File.ReadAllText(Path.Combine(directory, SaveFileStore.BackupFile))).schemaVersion,
                 Is.EqualTo(SaveData.CurrentSchema));
+        }
+
+        [Test]
+        public void VersionThreeSingleBlockMigratesToRegionAndPlayerSediment()
+        {
+            var legacy = Snapshot();
+            legacy.schemaVersion = 3;
+            var state = Region("test.legacy");
+            var stock = new SedimentStock(2_000_000);
+            var brush = new DigBrush(2f, 2f, 0.5f, 0.15f);
+            Assert.That(state.Dig(1, brush, stock).Result, Is.EqualTo(DigResult.Dug));
+            long deposited = stock.DepositAll();
+            Assert.That(state.Dig(2, brush, stock).Result, Is.EqualTo(DigResult.Dug));
+            legacy.excavation = state.Capture(stock, new[] { "salvage.legacy" });
+            var migrated = SaveData.Migrate(SaveData.ParseJson(JsonUtility.ToJson(legacy)));
+            var region = migrated.excavationRegions[0];
+            Assert.That(migrated.schemaVersion, Is.EqualTo(4));
+            Assert.That(region.regionId, Is.EqualTo("test.legacy"));
+            Assert.That(region.exposed, Is.EqualTo(new[] { "salvage.legacy" }));
+            Assert.That(migrated.playerStates[0].sediment.carriedGrams, Is.EqualTo(stock.Grams));
+            Assert.That(migrated.playerStates[0].sediment.depositedGrams, Is.EqualTo(deposited));
+            Assert.That(state.IsValid(region, shared: true), Is.True);
+            Assert.That(Validator().Validate(migrated), Is.Empty);
+        }
+
+        [TestCase("sedimentGrams")]
+        [TestCase("depositedGrams")]
+        public void VersionThreePendingRegionWithMissingBalanceUsesValidBackup(string missingField)
+        {
+            var legacy = Snapshot();
+            legacy.schemaVersion = 3;
+            legacy.saveSequence = 2;
+            var oldRegion = Region("pending.region");
+            var stock = new SedimentStock(2_000_000);
+            var brush = new DigBrush(2f, 2f, 0.5f, 0.15f);
+            Assert.That(oldRegion.Dig(1, brush, stock).Result, Is.EqualTo(DigResult.Dug));
+            long deposited = stock.DepositAll();
+            Assert.That(oldRegion.Dig(2, brush, stock).Result, Is.EqualTo(DigResult.Dug));
+            legacy.excavation = oldRegion.Capture(stock, null);
+            string field = $",\"{missingField}\":{(missingField == "sedimentGrams" ? stock.Grams : deposited)}";
+            string valid = JsonUtility.ToJson(legacy);
+            Assert.That(valid, Does.Contain(field));
+            string main = valid.Replace(field, "");
+            legacy.saveSequence = 1;
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, SaveFileStore.MainFile), main);
+            File.WriteAllText(Path.Combine(directory, SaveFileStore.BackupFile), JsonUtility.ToJson(legacy));
+
+            var current = Region("pending.region", revision: 2);
+            SaveValidator validator = Validator();
+            validator.IsExcavationValid = region => current.IsValid(region, shared: true);
+            var store = new SaveFileStore(directory, save => JsonUtility.ToJson(save), SaveData.ParseJson,
+                save => validator.Validate(save).Count == 0);
+            Assert.That(store.Load(out SaveData loaded), Is.EqualTo(SaveLoadResult.LoadedBackup));
+            Assert.That(loaded.playerStates[0].sediment.carriedGrams, Is.EqualTo(stock.Grams));
+            Assert.That(loaded.playerStates[0].sediment.depositedGrams, Is.EqualTo(deposited));
+        }
+
+        [Test]
+        public void TwoRegionsShareCapacityAndPendingLayoutKeepsExactMass()
+        {
+            var west = Region("west");
+            var east = Region("east");
+            var stock = new SedimentStock(1700);
+            var scoop = new DigBrush(4f, 2f, 0.6f, 0.2f);
+            Assert.That(west.Dig(1, scoop, stock).Result, Is.EqualTo(DigResult.Dug));
+            long afterWest = stock.Grams;
+            east.Dig(1, scoop, stock);
+            Assert.That(stock.Grams, Is.GreaterThanOrEqualTo(afterWest).And.LessThanOrEqualTo(1700));
+            long deposited = stock.DepositAll();
+            Assert.That(east.Dig(2, new DigBrush(3f, 2f, 0.5f, 0.16f, disperses: true), stock).Result,
+                Is.EqualTo(DigResult.Dug));
+            Assert.That(east.Dig(3, new DigBrush(2f, 2f, 0.5f, 0.16f), stock).Result, Is.EqualTo(DigResult.Dug));
+            var regions = new[] { west.Capture(stock, null, shared: true), east.Capture(stock, null, shared: true) };
+            var sediment = new SedimentSaveData
+            {
+                carriedGrams = stock.Grams, depositedGrams = deposited, dispersedGrams = stock.DispersedGrams
+            };
+            Assert.That(SedimentSaveData.Balances(regions, sediment), Is.True);
+            var movedWest = Region("west", revision: 2);
+            var sameEast = Region("east");
+            Assert.That(movedWest.Restore(regions[0], stock, shared: true), Is.False);
+            Assert.That(sameEast.Restore(regions[1], stock, shared: true), Is.True);
+            Assert.That(movedWest.Locked, Is.True);
+            Assert.That(sameEast.Locked, Is.False);
+            Assert.That(movedWest.Capture(stock, null, shared: true), Is.SameAs(regions[0]));
+            sediment.carriedGrams++;
+            Assert.That(SedimentSaveData.Balances(regions, sediment), Is.False);
+            sediment.carriedGrams--;
+            regions[0].removedGrams++;
+            sediment.depositedGrams++;
+            Assert.That(SedimentSaveData.Balances(regions, sediment), Is.False, "Pending mass is checked against its deltas.");
+        }
+
+        private static ExcavationState Region(string id, int revision = 1)
+        {
+            int count = 65 * 33;
+            var floors = Enumerable.Repeat(-1000, count).ToArray();
+            return new ExcavationState(id, revision, new ExcavationGrid(2, 1, 125, new int[count], floors), 1000, slopePercent: 0);
         }
 
         [Test]

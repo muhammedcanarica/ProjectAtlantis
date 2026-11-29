@@ -40,7 +40,7 @@ namespace Atlantis.Presentation
                 return;
 
             SedimentStock stock = site.Stock;
-            bool collects = active.CollectsSediment;
+            bool collects = tool.HomeSite != null && tool.HomeSite.IsOceanPatch || active.CollectsSediment;
             long grams = collects ? stock.Grams : site.State.DispersedGrams;
             long capacity = collects ? stock.CapacityGrams : 0L;
             if (displayedTool != active || displayedGamepad != input.UsesGamepad)

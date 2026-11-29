@@ -38,8 +38,9 @@ namespace Atlantis.Player
         public bool IsMapOpen => Menu == PlayerMenu.Map;
         public bool HasMenu => Menu != PlayerMenu.None;
         public int SelectedRow => miniGamePaused ? pauseRow : selectedRow;
-        public ExcavationSite ProfileSite => excavation != null && excavation.Site != null && excavation.Site.Profile != null
-            ? excavation.Site : null;
+        public ExcavationSite ProfileSite => gameObject.scene.name == DigProfileArgument.SceneName &&
+            excavation != null && excavation.HomeSite != null && excavation.HomeSite.Profile != null
+                ? excavation.HomeSite : null;
         public int PauseOptionCount => ProfilePauseOption + (ProfileSite != null ? 1 : 0);
         public string ProfileSwitchSaveWarning { get; set; }
         public bool AwaitingProfileSwitchConfirmation

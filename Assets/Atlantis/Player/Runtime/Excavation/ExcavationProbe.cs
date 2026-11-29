@@ -47,7 +47,8 @@ namespace Atlantis.Player
             this.site = site;
             this.definition = definition;
             this.mode = mode;
-            arcadeProgress = site.UsesArcadeMasks && mode is "shovel" or "vacuum" or "jet" or "drill";
+            arcadeProgress = site.UsesArcadeMasks && (mode is "shovel" or "vacuum" or "jet" or "drill" ||
+                (site.IsOceanPatch && capture && mode is "sweep" or "progress"));
             arcadeSweep = site.UsesArcadeMasks && mode == "sweep";
             captureProgress = arcadeProgress && capture;
             this.duration = captureProgress ? ArcadeMarks[^1] : duration;
@@ -55,7 +56,8 @@ namespace Atlantis.Player
             if (arcadeProgress || arcadeSweep)
                 interval = Math.Round(interval, 5);
             nextUse = mode == "shovel" ? interval * ExcavationTool.ShovelBiteProgress : 0;
-            Point = site.transform.position + ExcavationTool.ProbeOffset(definition.kind, site.UsesArcadeMasks);
+            Point = GroundPoint(mode == "sweep" && site.IsOceanPatch ? new Vector3(5f, 0f, 5f) :
+                ToolOffset(definition.kind));
         }
 
         private ExcavationProbe(ExcavationSite site, ExcavationToolDefinition[] tools, bool discovery)
@@ -105,14 +107,17 @@ namespace Atlantis.Player
                 return null;
 
             string mode = dig + 1 < args.Length ? args[dig + 1] : string.Empty;
+            bool capture = SceneArgument.RequestsCaptureMarks(args);
             if (mode == "discovery" && site.Profile != null && tools.Length >= 2)
                 return new ExcavationProbe(site, tools, discovery: true);
-            if ((mode == "compare" || (mode == "progress" && site.UsesArcadeMasks)) && tools.Length == 4)
+            if ((mode == "compare" || (mode == "progress" && site.UsesArcadeMasks && (!site.IsOceanPatch || !capture))) &&
+                tools.Length == 4)
                 return new ExcavationProbe(site, tools, discovery: false);
             ExcavationToolKind? kind = mode switch
             {
                 "single" or "shovel" => ExcavationToolKind.Shovel,
                 "sweep" or "vacuum" => ExcavationToolKind.Vacuum,
+                "progress" when capture && site.IsOceanPatch => ExcavationToolKind.Vacuum,
                 "jet" => ExcavationToolKind.Jet,
                 "drill" => ExcavationToolKind.Drill,
                 _ => null
@@ -131,7 +136,7 @@ namespace Atlantis.Player
             if (fps >= 0 && fps + 1 < args.Length && double.TryParse(args[fps + 1], NumberStyles.Float,
                     CultureInfo.InvariantCulture, out double seconds) && seconds > 0 && seconds <= 600)
                 duration = seconds;
-            return new ExcavationProbe(site, tool, mode, duration, SceneArgument.RequestsCaptureMarks(args));
+            return new ExcavationProbe(site, tool, mode, duration, capture);
         }
 
         public void Tick(float delta)
@@ -170,7 +175,7 @@ namespace Atlantis.Player
                     return;
                 }
 
-                if (mode is "shovel" or "vacuum" or "jet" or "drill")
+                if (arcadeProgress || mode is "shovel" or "vacuum" or "jet" or "drill")
                 {
                     ExcavationGrid grid = site.State.Grid;
                     startingHeights = new int[grid.SamplesX * grid.SamplesZ];
@@ -227,7 +232,7 @@ namespace Atlantis.Player
         {
             Vector3 offset = mode == "sweep"
                 ? SweepOffset(seconds)
-                : ExcavationTool.ProbeOffset(definition.kind, site.UsesArcadeMasks);
+                : ToolOffset(definition.kind);
             Vector3 point = GroundPoint(offset);
             Point = point;
             attempts++;
@@ -266,10 +271,28 @@ namespace Atlantis.Player
 
         private Vector3 SweepOffset(float seconds)
         {
+            if (site.IsOceanPatch)
+            {
+                float diagonalOcean = Mathf.Lerp(0.6f, 9.4f, seconds / (float)duration);
+                return new Vector3(diagonalOcean, 0f, diagonalOcean);
+            }
             if (!arcadeSweep)
                 return new Vector3(12f + Mathf.PingPong(seconds, 8f), 0f, 8.16f);
             float diagonal = (seconds / (float)duration - 0.5f) * (6f * 0.70710678f);
             return new Vector3(16f + diagonal, 0f, 8f + diagonal);
+        }
+
+        private Vector3 ToolOffset(ExcavationToolKind kind)
+        {
+            if (!site.IsOceanPatch)
+                return ExcavationTool.ProbeOffset(kind, site.UsesArcadeMasks);
+            return kind switch
+            {
+                ExcavationToolKind.Shovel => new Vector3(3.25f, 0f, 3.25f),
+                ExcavationToolKind.Vacuum => new Vector3(6.25f, 0f, 7.25f),
+                ExcavationToolKind.Jet => new Vector3(9.25f, 0f, 8.25f),
+                _ => new Vector3(13.25f, 0f, 10.25f)
+            };
         }
 
         private Vector3 GroundPoint(Vector3 offset)
@@ -322,7 +345,7 @@ namespace Atlantis.Player
             {
                 ExcavationState state = site.CreateState();
                 var stock = new SedimentStock(site.Stock.CapacityGrams);
-                Vector3 point = ExcavationTool.ProbeOffset(tool.kind, arcade: true);
+                Vector3 point = ToolOffset(tool.kind);
                 DigBrush brush = site.Brush(tool, point.x, point.z, Vector3.forward);
                 double cadence = Math.Round(site.IntervalSeconds(tool), 5);
                 double bite = tool.mode == ExcavationToolMode.Press ? cadence * ExcavationTool.ShovelBiteProgress : 0;

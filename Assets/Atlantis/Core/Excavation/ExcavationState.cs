@@ -66,11 +66,13 @@ namespace Atlantis.Core
         public long Grams { get; private set; }
         public long CapacityGrams { get; set; }
         public long DepositedGrams { get; private set; }
+        public long DispersedGrams { get; private set; }
         public long Free => Math.Max(0, CapacityGrams - Grams);
 
         public SedimentStock(long capacityGrams) => CapacityGrams = Math.Max(0, capacityGrams);
 
         internal void Add(long grams) => Grams += grams;
+        internal void Disperse(long grams) => DispersedGrams += grams;
 
         public long DepositAll()
         {
@@ -80,10 +82,11 @@ namespace Atlantis.Core
             return moved;
         }
 
-        public void Restore(long grams, long deposited)
+        public void Restore(long grams, long deposited, long dispersed = 0)
         {
             Grams = Math.Max(0, grams);
             DepositedGrams = Math.Max(0, deposited);
+            DispersedGrams = Math.Max(0, dispersed);
         }
     }
 
@@ -91,7 +94,7 @@ namespace Atlantis.Core
     public sealed class ExcavationState
     {
         // grams = cornerDropSum[mm] × spacing[mm]² × density[kg/m³] / 6e6; the remainder carries between digs.
-        private const long GramDenominator = 6_000_000;
+        internal const long GramDenominator = 6_000_000;
         public const int LegacyDensityKgPerM3 = 1600;
         public const int HardTileSizeMm = 500;
         public const float HardTileSize = HardTileSizeMm / 1000f;
@@ -252,7 +255,10 @@ namespace Atlantis.Core
             long dug = numerator / GramDenominator;
             Remainder = numerator % GramDenominator;
             if (brush.Disperses)
+            {
                 DispersedGrams += dug;
+                stock.Disperse(dug);
+            }
             else
                 stock.Add(dug);
             return new DigOutcome(DigResult.Dug, dug, changes.Count, volumeLitres);
@@ -552,7 +558,7 @@ namespace Atlantis.Core
         // Grams that a given total height change would hold; used by tests and the HUD.
         public long GramsForCornerSum(long cornerSum) => cornerSum * GramFactor / GramDenominator;
 
-        public ExcavationSaveData Capture(SedimentStock stock, IEnumerable<string> exposed)
+        public ExcavationSaveData Capture(SedimentStock stock, IEnumerable<string> exposed, bool shared = false)
         {
             if (Locked && pending != null)
                 return pending;
@@ -594,11 +600,15 @@ namespace Atlantis.Core
                 gridVersion = GridVersion,
                 profileId = ProfileId,
                 densityKgPerM3 = DensityKgPerM3,
+                sampleSpacingMm = shared ? Grid.SpacingMm : 0,
                 lastCommandId = LastCommandId,
                 remainder = Remainder,
-                sedimentGrams = stock?.Grams ?? 0,
-                depositedGrams = stock?.DepositedGrams ?? 0,
+                sedimentGrams = shared ? 0 : stock?.Grams ?? 0,
+                depositedGrams = shared ? 0 : stock?.DepositedGrams ?? 0,
                 dispersedGrams = DispersedGrams,
+                removedGrams = shared ? GramsForCornerSum(Grid.CornerDropSum(0, 0, Grid.CellsX, Grid.CellsZ,
+                    i => Grid.BaseMm(i % Grid.SamplesX, i / Grid.SamplesX) -
+                        Grid.HeightMm(i % Grid.SamplesX, i / Grid.SamplesX))) : 0,
                 vacuumRemainders = fractions?.ToArray(),
                 brokenRocks = new List<string>(brokenRocks).ToArray(),
                 damagedRocks = partial.ToArray(),
@@ -607,7 +617,7 @@ namespace Atlantis.Core
             };
         }
 
-        public bool IsValid(ExcavationSaveData data)
+        public bool IsValid(ExcavationSaveData data, bool shared = false)
         {
             if (IsEmpty(data))
                 return true;
@@ -615,6 +625,13 @@ namespace Atlantis.Core
                 Array.IndexOf(data.exposed, null) >= 0 || data.remainder < 0 || data.remainder >= GramDenominator ||
                 data.lastCommandId < 0 || data.lastCommandId == long.MaxValue || data.sedimentGrams < 0 ||
                 data.depositedGrams < 0 || data.dispersedGrams < 0 || !ValidRocks(data))
+                return false;
+            if (shared && (data.sedimentGrams != 0 || data.depositedGrams != 0 ||
+                data.removedGrams < data.dispersedGrams))
+                return false;
+            if (shared && (data.regionId != RegionId || data.gridVersion != GridVersion))
+                return true; // The original layout is needed to validate and apply its geometry.
+            if (shared && data.sampleSpacingMm != 0 && data.sampleSpacingMm != Grid.SpacingMm)
                 return false;
             int savedDensity = data.densityKgPerM3 == 0 && string.IsNullOrEmpty(data.profileId)
                 ? LegacyDensityKgPerM3 : data.densityKgPerM3;
@@ -678,6 +695,8 @@ namespace Atlantis.Core
                 return false;
             }
             long grams = dug / GramDenominator;
+            if (shared)
+                return data.remainder == dug % GramDenominator && data.removedGrams == grams;
             return data.remainder == dug % GramDenominator && data.sedimentGrams <= grams &&
                 data.depositedGrams <= grams - data.sedimentGrams &&
                 data.dispersedGrams == grams - data.sedimentGrams - data.depositedGrams;
@@ -726,18 +745,19 @@ namespace Atlantis.Core
         public static bool IsEmpty(ExcavationSaveData data) =>
             data == null || (string.IsNullOrEmpty(data.regionId) && data.gridVersion == 0 && data.lastCommandId == 0 &&
                 string.IsNullOrEmpty(data.profileId) && data.densityKgPerM3 == 0 &&
-                data.remainder == 0 && data.sedimentGrams == 0 && data.depositedGrams == 0 &&
+                data.remainder == 0 && data.sedimentGrams == 0 && data.depositedGrams == 0 && data.removedGrams == 0 &&
+                data.sampleSpacingMm == 0 &&
                 data.dispersedGrams == 0 && (data.vacuumRemainders == null || data.vacuumRemainders.Length == 0) &&
                 (data.brokenRocks == null || data.brokenRocks.Length == 0) &&
                 (data.damagedRocks == null || data.damagedRocks.Length == 0) &&
                 (data.chunks == null || data.chunks.Length == 0) && (data.exposed == null || data.exposed.Length == 0));
 
         // Returns false when the save belongs to another region layout; it is then kept and digging is locked.
-        public bool Restore(ExcavationSaveData data, SedimentStock stock)
+        public bool Restore(ExcavationSaveData data, SedimentStock stock, bool shared = false)
         {
             if (IsEmpty(data))
                 return true;
-            if (!IsValid(data))
+            if (!IsValid(data, shared))
                 throw new ArgumentException("Invalid excavation save.");
             ResetDrill();
             if (data.regionId != RegionId || data.gridVersion != GridVersion)
@@ -771,8 +791,10 @@ namespace Atlantis.Core
                 foreach (var entry in data.vacuumRemainders)
                     vacuumRemainders[entry.sampleIndex] = entry.fractionMm;
             }
-            stock?.Restore(data.sedimentGrams, data.depositedGrams);
-            Grid.MarkAllDirty();
+            if (!shared)
+                stock?.Restore(data.sedimentGrams, data.depositedGrams, data.dispersedGrams);
+            if (data.chunks.Length > 0)
+                Grid.MarkAllDirty();
             return true;
         }
     }

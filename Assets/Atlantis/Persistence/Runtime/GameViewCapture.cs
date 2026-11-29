@@ -40,7 +40,7 @@ namespace Atlantis.Persistence
             ExcavationTool tool = marks ? camera.GetComponentInParent<ExcavationTool>() : null;
             if (marks && (tool == null || tool.ProbeCaptureSeconds < 0))
             {
-                Debug.LogError($"{Argument} marks requires profile C and a shovel, vacuum, jet or drill dig probe.");
+                Debug.LogError($"{Argument} marks requires a profile C dig probe with timed captures.");
                 return;
             }
 
@@ -78,7 +78,7 @@ namespace Atlantis.Persistence
             CharacterController controller = camera.GetComponentInParent<CharacterController>();
             if (site == null || controller == null || !controller.TryGetComponent(out FirstPersonLook look) ||
                 !controller.TryGetComponent(out PlayerSwimController swim) || !controller.TryGetComponent(out PlayerVitals vitals))
-                throw new ArgumentException($"{FixedArgument} requires the Test_Excavation player and grid.");
+                throw new ArgumentException($"{FixedArgument} requires an excavation player and grid.");
 
             string[] args = Environment.GetCommandLineArgs();
             int dig = Array.IndexOf(args, "-atlantisDigProbe");
@@ -92,6 +92,16 @@ namespace Atlantis.Persistence
             Vector3 target = site.transform.position + ExcavationTool.ProbeOffset(kind, site.UsesArcadeMasks);
             const float pitch = 78f;
             float eyeHeight = site.UsesArcadeMasks ? 2.3f : 1.85f;
+            if (site.IsOceanPatch)
+            {
+                var tool = controller.GetComponent<ExcavationTool>();
+                target = tool != null && tool.HasDigProbe ? tool.ProbePoint :
+                    site.transform.position + new Vector3(8f, 0f, 8f);
+                if (site.TryGroundHeight(target, out float ground))
+                    target.y = ground;
+                if (dig >= 0 && dig + 1 < args.Length && args[dig + 1] == "sweep")
+                    eyeHeight = 9.5f;
+            }
             Vector3 eye = target + Vector3.up * eyeHeight - Vector3.forward * (eyeHeight / Mathf.Tan(pitch * Mathf.Deg2Rad));
             look.SetView(0f, pitch);
             bool controllerEnabled = controller.enabled;

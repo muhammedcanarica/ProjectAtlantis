@@ -9,15 +9,32 @@ namespace Atlantis.Core
     [Serializable, DataContract]
     public sealed class SaveData
     {
-        public const int CurrentSchema = 3;
+        public const int CurrentSchema = 4;
         private static readonly DataContractJsonSerializer HeaderReader = new(typeof(SchemaHeader));
         private static readonly DataContractJsonSerializer SaveReader = new(typeof(SaveData));
+        private static readonly DataContractJsonSerializer LegacyMassReader = new(typeof(LegacyMassHeader));
 
         [DataContract]
         private sealed class SchemaHeader
         {
             [DataMember(IsRequired = true)]
             public int schemaVersion = 0;
+        }
+
+        [DataContract]
+        private sealed class LegacyMassHeader
+        {
+            [DataMember]
+            public LegacyMass excavation = null;
+        }
+
+        [DataContract]
+        private sealed class LegacyMass
+        {
+            [DataMember(IsRequired = true)]
+            public long sedimentGrams = 0;
+            [DataMember(IsRequired = true)]
+            public long depositedGrams = 0;
         }
 
         [DataMember(IsRequired = true)]
@@ -60,8 +77,10 @@ namespace Atlantis.Core
         [DataMember]
         public string[] goals;
         // Optional: absent before schema 3 (D01). Excavated ground and carried sediment.
-        [DataMember]
+        [DataMember(EmitDefaultValue = false)]
         public ExcavationSaveData excavation;
+        [DataMember]
+        public ExcavationSaveData[] excavationRegions;
         public bool MigratedFromVersionOne { get; private set; }
 
         public static SaveData ParseJson(string json)
@@ -75,6 +94,12 @@ namespace Atlantis.Core
                 if (header.schemaVersion > CurrentSchema)
                     return new SaveData { schemaVersion = header.schemaVersion };
 
+                // Schema 3 has no independent carried/deposited ledger if the old layout cannot be applied.
+                if (header.schemaVersion == 3)
+                {
+                    input.Position = 0;
+                    LegacyMassReader.ReadObject(input);
+                }
                 // Required fields distinguish missing values from valid values such as stock 0.
                 input.Position = 0;
                 return (SaveData)SaveReader.ReadObject(input);
@@ -90,12 +115,34 @@ namespace Atlantis.Core
             switch (data?.schemaVersion)
             {
                 case 1:
-                    data.schemaVersion = CurrentSchema;
                     data.tutorial = new TutorialSaveData();
                     data.MigratedFromVersionOne = true;
-                    return data;
+                    goto case 3;
                 case 2:
-                    // Schema 3 only adds the optional excavation block; every older field is kept as is.
+                case 3:
+                    if (!ExcavationState.IsEmpty(data.excavation))
+                    {
+                        var old = data.excavation;
+                        if (data.playerStates?.Length != 1 || data.playerStates[0] == null ||
+                            old.sedimentGrams < 0 || old.depositedGrams < 0 || old.dispersedGrams < 0)
+                            return null;
+                        try
+                        {
+                            old.removedGrams = checked(old.sedimentGrams + old.depositedGrams + old.dispersedGrams);
+                        }
+                        catch (OverflowException)
+                        {
+                            return null;
+                        }
+                        data.playerStates[0].sediment = new SedimentSaveData
+                        {
+                            carriedGrams = old.sedimentGrams, depositedGrams = old.depositedGrams,
+                            dispersedGrams = old.dispersedGrams
+                        };
+                        old.sedimentGrams = old.depositedGrams = 0;
+                        data.excavationRegions = new[] { old };
+                    }
+                    data.excavation = null;
                     data.schemaVersion = CurrentSchema;
                     return data;
                 case CurrentSchema:
@@ -131,6 +178,8 @@ namespace Atlantis.Core
     [Serializable, DataContract]
     public sealed class PlayerSaveData
     {
+        [DataMember]
+        public SedimentSaveData sediment;
         [DataMember(IsRequired = true)]
         public string stablePlayerId;
         [DataMember(IsRequired = true)]
