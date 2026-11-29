@@ -140,11 +140,13 @@ namespace Atlantis.Presentation
 
         private void OnDug(ExcavationToolDefinition definition, DigOutcome outcome, Vector3 point)
         {
+            bool arcade = tool.Site.UsesArcadeMasks;
             if (definition.mode == ExcavationToolMode.Press)
             {
                 speaker.PlayOneShot(ProceduralAudio.Thud, 0.65f);
                 if (AwayFromEye(point))
-                    Burst(point, Mathf.Clamp(outcome.ChangedSamples, 4, 9), new Color(0.82f, 0.66f, 0.41f, 0.48f),
+                    Burst(point, arcade ? 4 : Mathf.Clamp(outcome.ChangedSamples, 4, 9),
+                        new Color(0.82f, 0.66f, 0.41f, arcade ? 0.32f : 0.48f),
                         0.028f, 0.36f, 0.19f);
             }
             else if (AwayFromEye(point))
@@ -152,14 +154,16 @@ namespace Atlantis.Presentation
                 switch (definition.kind)
                 {
                     case ExcavationToolKind.Vacuum:
-                        PullSand(point, definition.radius);
+                        PullSand(point, arcade ? definition.ArcadeRadius : definition.radius);
                         break;
                     case ExcavationToolKind.Jet:
-                        Burst(point, 5, new Color(0.76f, 0.61f, 0.38f, 0.52f), 0.04f, 0.7f, 0.25f,
+                        Burst(point, arcade ? 3 : 5, new Color(0.76f, 0.61f, 0.38f, arcade ? 0.33f : 0.52f),
+                            0.04f, 0.7f, 0.25f,
                             drift: eye.forward * 0.7f);
                         break;
                     case ExcavationToolKind.Drill:
-                        Burst(point, outcome.Result == DigResult.RockHit ? 6 : 4, new Color(0.48f, 0.47f, 0.42f, 0.9f),
+                        Burst(point, arcade ? 12 : outcome.Result == DigResult.RockHit ? 6 : 4,
+                            new Color(0.48f, 0.47f, 0.42f, 0.9f),
                             chipSize, 0.7f, 0.38f, pool: stoneParticles);
                         break;
                 }

@@ -25,10 +25,12 @@ namespace Atlantis.Player
                 return;
             }
 
-            inventory.Report($"Tortu boşaltıldı ({Kilograms(grams)} kg)");
+            string amount = site.UsesArcadeMasks ? $"{Litres(grams, site.State.DensityKgPerM3)} L" : $"{Kilograms(grams)} kg";
+            inventory.Report($"Tortu boşaltıldı ({amount})");
             inventory.RequestSave();
         }
 
         public static string Kilograms(long grams) => (grams / 1000m).ToString("0.0", KilogramsCulture);
+        public static string Litres(long grams, int density) => (grams / (decimal)density).ToString("0.0", KilogramsCulture);
     }
 }

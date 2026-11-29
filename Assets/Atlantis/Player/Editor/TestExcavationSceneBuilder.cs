@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Atlantis.Core;
 using Atlantis.Persistence;
 using Atlantis.Presentation;
@@ -73,17 +74,17 @@ namespace Atlantis.Player.Editor
             ExcavationToolDefinition drill = RequireAsset<ExcavationToolDefinition>(ToolPath + "/Tool_Drill.asset");
             ExcavationProfile balanced = RequireAsset<ExcavationProfile>(ToolPath + "/Profile_A_Balanced.asset");
             ExcavationProfile arcade = RequireAsset<ExcavationProfile>(ToolPath + "/Profile_B_Arcade.asset");
+            ExcavationProfile simpleArcade = RequireAsset<ExcavationProfile>(ToolPath + "/Profile_C_SimpleArcade.asset");
 
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             ExcavationSite site = BuildSeabed(GetOrCreateExcavationSand(sand));
-            site.ConfigureProfiles(balanced, arcade);
             BuildExcavationMarkers(stakes, deepStakes, labelMaterial);
             new GameObject("Salvage World").AddComponent<SalvageWorld>();
             ExcavationRock[] covers = BuildHardGroundRocks(site);
             ExcavationRock hardLayerCover = BuildRock(site, ExcavationTool.HardProbeOffset + Vector3.down * 0.04f,
                 32f, 0.42f, "rock.excavation.hard-layer", 8);
-            BuildCleaningSurface(site);
-            BuriedExcavationObject[] buried =
+            BuildCleaningSurface(site.transform, ExcavationTool.SurfaceProbeOffset);
+            var buried = new List<BuriedExcavationObject>
             {
                 BuildBuriedItem(site, "Buried Small Chest", "SmallChest", ChestId, ChestSpot.x, ChestSpot.y,
                     ExcavationLoot.Chest, balanced, darkWood),
@@ -102,6 +103,8 @@ namespace Atlantis.Player.Editor
                 BuildBuriedItem(site, "Rock Covered Coin", "GoldCoin", "salvage.excavation.rock",
                     26.9f, 4.25f, ExcavationLoot.None, balanced, depthOverride: -0.05f, covers: covers)
             };
+            GameObject testPoints = BuildArcadeTestPoints(site, buried, simpleArcade, stakes, labelMaterial);
+            site.ConfigureProfiles(balanced, arcade, simpleArcade, testPoints, new Rect(26f, 9f, 3f, 3f));
 
             RefillZone refill = TestTraversalSceneBuilder.BuildRefillStation("Oxygen and Checkpoint",
                 new Vector3(0f, -5.75f, -7.5f), blue, isCamp: true);
@@ -109,7 +112,7 @@ namespace Atlantis.Player.Editor
 
             GameObject player = TestTraversalSceneBuilder.SpawnPlayer(playerPrefab, scene, refill.RespawnPoint,
                 refill.RespawnPoint.position);
-            ConfigurePlayer(player, site, buried, shovel, vacuum, jet, drill, particles);
+            ConfigurePlayer(player, site, buried.ToArray(), shovel, vacuum, jet, drill, particles);
 
             using (var manager = new SerializedObject(new GameObject("Save Manager").AddComponent<SaveManager>()))
             {
@@ -233,19 +236,7 @@ namespace Atlantis.Player.Editor
             void Sign(string caption, float x, float z, Color color)
             {
                 Stake(x, z, deep: true);
-                var label = new GameObject(caption);
-                label.transform.SetParent(markers, false);
-                label.transform.localPosition = new Vector3(x, 0.55f, z);
-                TextMesh text = label.AddComponent<TextMesh>();
-                text.text = caption;
-                text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-                text.fontSize = 64;
-                text.characterSize = 0.027f;
-                text.anchor = TextAnchor.MiddleCenter;
-                text.alignment = TextAlignment.Center;
-                text.color = color;
-                label.GetComponent<MeshRenderer>().sharedMaterial = labelMaterial;
-                label.AddComponent<WorldLabel>();
+                BuildSign(markers, caption, new Vector3(x, 0.55f, z), color, labelMaterial);
             }
 
             void Stake(float x, float z, bool deep)
@@ -263,12 +254,56 @@ namespace Atlantis.Player.Editor
             }
         }
 
-        private static void BuildCleaningSurface(ExcavationSite site)
+        private static GameObject BuildArcadeTestPoints(ExcavationSite site, List<BuriedExcavationObject> buried,
+            ExcavationProfile profile, Material stakes, Material labelMaterial)
         {
-            Vector3 aim = ExcavationTool.SurfaceProbeOffset;
+            var points = new GameObject("Basit Arcade Test Points");
+            points.transform.SetParent(site.transform, false);
+            points.SetActive(false);
+            AddPoint(ExcavationToolKind.Shovel, "Kürek", new Color(1f, 0.78f, 0.42f), "GoldCoin", 0.26f);
+            AddPoint(ExcavationToolKind.Vacuum, "Vakum", new Color(0.98f, 0.85f, 0.5f), "GoldCoin", 0.22f);
+            AddPoint(ExcavationToolKind.Jet, "Su jeti", new Color(0.49f, 0.93f, 1f), "AncientRing", 0.036f);
+            AddPoint(ExcavationToolKind.Drill, "Matkap", new Color(1f, 0.64f, 0.45f), "AncientRing", 0.14f);
+            BuildCleaningSurface(points.transform, ExcavationTool.ProbeOffset(ExcavationToolKind.Jet, arcade: true));
+            return points;
+
+            void AddPoint(ExcavationToolKind kind, string label, Color color, string model, float depth)
+            {
+                Vector3 aim = ExcavationTool.ProbeOffset(kind, arcade: true);
+                BuildSign(points.transform, label, aim + new Vector3(0f, 0.48f, 1.25f), color, labelMaterial);
+                foreach (float side in new[] { -0.72f, 0.72f })
+                    CreateBox(points.transform, "Test Point Stake", aim + new Vector3(side, 0.1f, -0.9f),
+                        new Vector3(0.08f, 0.2f, 0.08f), stakes, collidable: false);
+                string id = $"salvage.excavation.arcade.{kind.ToString().ToLowerInvariant()}";
+                BuriedExcavationObject item = BuildBuriedItem(site, label + " Test Loot", model, id, aim.x, aim.z,
+                    ExcavationLoot.None, profile, depthOverride: depth);
+                item.transform.SetParent(points.transform, true);
+                buried.Add(item);
+            }
+        }
+
+        private static void BuildSign(Transform parent, string caption, Vector3 position, Color color, Material material)
+        {
+            var label = new GameObject(caption);
+            label.transform.SetParent(parent, false);
+            label.transform.localPosition = position;
+            TextMesh text = label.AddComponent<TextMesh>();
+            text.text = caption;
+            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            text.fontSize = 64;
+            text.characterSize = 0.027f;
+            text.anchor = TextAnchor.MiddleCenter;
+            text.alignment = TextAlignment.Center;
+            text.color = color;
+            label.GetComponent<MeshRenderer>().sharedMaterial = material;
+            label.AddComponent<WorldLabel>();
+        }
+
+        private static void BuildCleaningSurface(Transform parent, Vector3 aim)
+        {
             for (int i = 0; i < 3; i++)
             {
-                GameObject plank = ModelKit.Place("Decor_Plank", site.transform,
+                GameObject plank = ModelKit.Place("Decor_Plank", parent,
                     new Vector3(aim.x + (i - 1) * 0.32f, 0f, aim.z + 0.54f), new Vector3(0f, 12f, 0f), 1.5f);
                 float top = plank.GetComponent<Renderer>().bounds.max.y;
                 plank.transform.position += Vector3.up * (SiteOrigin.y - 0.022f - top);

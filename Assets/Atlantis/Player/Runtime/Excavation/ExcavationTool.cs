@@ -17,12 +17,26 @@ namespace Atlantis.Player
         public static readonly Vector3 HardProbeOffset = new(25.125f, 0f, 4.25f);
         private const int MaxTicksPerFrame = 4;
 
-        public static Vector3 ProbeOffset(ExcavationToolKind kind) => kind switch
+        public static Vector3 ProbeOffset(ExcavationToolKind kind, bool arcade = false)
         {
-            ExcavationToolKind.Jet => SurfaceProbeOffset,
-            ExcavationToolKind.Drill => HardProbeOffset,
-            _ => FixedProbeOffset
-        };
+            if (arcade)
+            {
+                float x = kind switch
+                {
+                    ExcavationToolKind.Shovel => 7.25f,
+                    ExcavationToolKind.Vacuum => 13.25f,
+                    ExcavationToolKind.Jet => 19.25f,
+                    _ => 27.25f
+                };
+                return new Vector3(x, 0f, 10.25f);
+            }
+            return kind switch
+            {
+                ExcavationToolKind.Jet => SurfaceProbeOffset,
+                ExcavationToolKind.Drill => HardProbeOffset,
+                _ => FixedProbeOffset
+            };
+        }
 
         [SerializeField] private ExcavationSite site;
         [SerializeField] private Transform view;
@@ -48,6 +62,7 @@ namespace Atlantis.Player
         public ExcavationTarget Target { get; private set; }
         public Vector3 AimPoint { get; private set; }
         public bool HasDigProbe => probe?.DrivesTool == true;
+        public int ProbeCaptureSeconds => probe?.CaptureSeconds ?? -1;
         public float ShovelProgress => ActiveTool?.mode == ExcavationToolMode.Press && site != null
             ? shovelStroke.Progress(Time.timeAsDouble, site.IntervalSeconds(ActiveTool)) : 1f;
         public bool IsContinuousRunning { get; private set; }
@@ -120,6 +135,8 @@ namespace Atlantis.Player
             shovelStroke.Cancel();
             nextUse = double.NegativeInfinity;
             Target = ExcavationTarget.Outside;
+            if (site != null && site.UsesArcadeMasks)
+                site.ResetDrill();
             SetWorking(false);
         }
 
@@ -131,13 +148,13 @@ namespace Atlantis.Player
                 if (probe.Tool != null && site.State != null && view != null)
                 {
                     Target = FindTarget(out _, out _);
-                    if (probe.Tool.kind is ExcavationToolKind.Jet or ExcavationToolKind.Drill)
+                    if (site.UsesArcadeMasks || probe.Tool.kind is ExcavationToolKind.Jet or ExcavationToolKind.Drill)
                     {
                         AimPoint = probe.Point;
-                        IsContinuousRunning = probe.Running;
+                        IsContinuousRunning = probe.Running && ActiveTool.mode == ExcavationToolMode.Hold;
                         if (probe.Running)
                             Target = Describe(site.Preview(AimPoint, ActiveTool, Vector3.forward));
-                        SetWorking(probe.Running && (Target == ExcavationTarget.Diggable ||
+                        SetWorking(IsContinuousRunning && (Target == ExcavationTarget.Diggable ||
                             (probe.Tool.kind == ExcavationToolKind.Jet &&
                              Target is ExcavationTarget.Floor or ExcavationTarget.HardLayer)));
                         if (probe.LastDig.Result == DigResult.Dug)
@@ -156,6 +173,13 @@ namespace Atlantis.Player
 
             bool press = pressed;
             pressed = false;
+            // Both edges can arrive in one Input System update while the action ends the frame held.
+            if (site.UsesArcadeMasks && ActiveTool.kind == ExcavationToolKind.Drill && input.ReleasedUseToolThisFrame)
+            {
+                acceptedHold = false;
+                nextUse = double.NegativeInfinity;
+                site.ResetDrill();
+            }
             acceptedHold = input.IsUseToolHeld && (acceptedHold || press);
             Target = FindTarget(out Vector3 point, out ExcavationRock rock);
             AimPoint = point;
@@ -172,14 +196,19 @@ namespace Atlantis.Player
         private void UpdateContinuous(Vector3 point, ExcavationRock rock)
         {
             IsContinuousRunning = acceptedHold;
+            bool stagedDrill = site.UsesArcadeMasks && ActiveTool.kind == ExcavationToolKind.Drill;
             if (!acceptedHold || Target != ExcavationTarget.Diggable)
             {
+                if (stagedDrill)
+                    site.ResetDrill();
                 nextUse = double.NegativeInfinity;
                 SetWorking(acceptedHold && ActiveTool.kind == ExcavationToolKind.Jet &&
                     Target is ExcavationTarget.Floor or ExcavationTarget.HardLayer);
                 return;
             }
 
+            if (stagedDrill && site.TrackDrillTarget(point, ActiveTool, rock))
+                nextUse = double.NegativeInfinity;
             double now = Time.timeAsDouble;
             double interval = Math.Max(0.01, site.IntervalSeconds(ActiveTool));
             if (double.IsNegativeInfinity(nextUse))
@@ -235,7 +264,7 @@ namespace Atlantis.Player
 
         private static ExcavationTarget Describe(DigResult result) => result switch
         {
-            DigResult.Dug or DigResult.RockHit => ExcavationTarget.Diggable,
+            DigResult.Dug or DigResult.RockHit or DigResult.Drilling => ExcavationTarget.Diggable,
             DigResult.Full => ExcavationTarget.Full,
             DigResult.Locked => ExcavationTarget.Locked,
             DigResult.HardLayer => ExcavationTarget.HardLayer,

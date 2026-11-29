@@ -8,6 +8,13 @@ namespace Atlantis.Player
     public static class SceneArgument
     {
         public const string Argument = "-atlantisScene";
+        public const string CaptureArgument = "-atlantisCapture";
+
+        public static bool RequestsCaptureMarks(string[] args)
+        {
+            int capture = Array.IndexOf(args, CaptureArgument);
+            return capture >= 0 && capture + 2 < args.Length && args[capture + 2] == "marks";
+        }
 
         public static string Parse(string[] args)
         {
@@ -28,7 +35,16 @@ namespace Atlantis.Player
                 return;
             }
 
-            string scene = Parse(Environment.GetCommandLineArgs());
+            string[] args = Environment.GetCommandLineArgs();
+            if (RequestsCaptureMarks(args) && Array.IndexOf(args, "-atlantisFpsProbe") >= 0)
+            {
+                Debug.LogError($"{CaptureArgument} marks and -atlantisFpsProbe require separate runs.");
+                StopInitialScene();
+                Application.Quit(1);
+                return;
+            }
+
+            string scene = Parse(args);
             if (scene == null || SceneManager.GetActiveScene().name == scene)
                 return;
             if (scene.Length == 0 || !Application.CanStreamedLevelBeLoaded(scene))
@@ -51,7 +67,7 @@ namespace Atlantis.Player
         }
     }
 
-    public enum DigProfileChoice { A, B }
+    public enum DigProfileChoice { A, B, C }
 
     public static class DigProfileArgument
     {
@@ -59,12 +75,12 @@ namespace Atlantis.Player
         public const string SceneName = "Test_Excavation";
         public const string LegacyWorldId = "world.test_excavation";
 
-        public static DigProfileChoice Selected { get; private set; } = DigProfileChoice.B;
+        public static DigProfileChoice Selected { get; private set; } = DigProfileChoice.C;
         internal static bool IsValid { get; private set; }
 
         public static bool TryParse(string[] args, out DigProfileChoice choice)
         {
-            choice = DigProfileChoice.B;
+            choice = DigProfileChoice.C;
             if (Array.Exists(args, arg => arg != null && arg.StartsWith(Argument + "=", StringComparison.Ordinal)))
                 return false;
             int index = Array.IndexOf(args, Argument);
@@ -72,15 +88,23 @@ namespace Atlantis.Player
                 return true;
             if (index + 1 >= args.Length || Array.LastIndexOf(args, Argument) != index)
                 return false;
-            if (args[index + 1] == "A")
+            switch (args[index + 1])
             {
-                choice = DigProfileChoice.A;
-                return true;
+                case "A": choice = DigProfileChoice.A; return true;
+                case "B": choice = DigProfileChoice.B; return true;
+                case "C": return true;
+                default: return false;
             }
-            return args[index + 1] == "B";
         }
 
-        public static string WorldId(DigProfileChoice choice) => LegacyWorldId + (choice == DigProfileChoice.A ? ".a" : ".b");
+        public static string WorldId(DigProfileChoice choice) => LegacyWorldId + "." + choice.ToString().ToLowerInvariant();
+
+        public static DigProfileChoice Next(DigProfileChoice choice) => choice switch
+        {
+            DigProfileChoice.A => DigProfileChoice.B,
+            DigProfileChoice.B => DigProfileChoice.C,
+            _ => DigProfileChoice.A
+        };
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void ReadCommandLine()
@@ -88,7 +112,7 @@ namespace Atlantis.Player
             IsValid = TryParse(Environment.GetCommandLineArgs(), out DigProfileChoice choice);
             Selected = choice;
             if (!IsValid)
-                Debug.LogError($"{Argument} requires A or B. Quitting.");
+                Debug.LogError($"{Argument} requires A, B or C. Quitting.");
         }
 
         public static void Select(DigProfileChoice choice) => Selected = choice;

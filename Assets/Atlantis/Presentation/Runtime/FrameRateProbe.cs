@@ -82,6 +82,8 @@ namespace Atlantis.Presentation
 
         public static float ParseSeconds(string[] args)
         {
+            if (SceneArgument.RequestsCaptureMarks(args))
+                return 0f;
             for (int i = 0; i + 1 < args.Length; i++)
             {
                 if (args[i] == "-atlantisFpsProbe" &&

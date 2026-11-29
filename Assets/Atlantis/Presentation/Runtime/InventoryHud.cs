@@ -428,7 +428,7 @@ namespace Atlantis.Presentation
             }
             if (profileSite != null)
             {
-                string other = profileSite.ProfileChoice == DigProfileChoice.A ? "B" : "A";
+                DigProfileChoice other = DigProfileArgument.Next(profileSite.ProfileChoice);
                 string profileOption = input.AwaitingProfileSwitchConfirmation
                     ? $"Kazı profili {profileSite.ProfileChoice} → {other} · İlerlemeyi bırak ve geç"
                     : $"Kazı profili {profileSite.ProfileChoice} · {profileSite.Profile.DisplayName} → {other}";

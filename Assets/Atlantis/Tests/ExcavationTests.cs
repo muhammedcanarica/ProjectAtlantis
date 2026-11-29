@@ -211,13 +211,214 @@ namespace Atlantis.Tests.EditMode
         }
 
         [Test]
-        public void DefaultProfileIsBAndAIsStillSelectable()
+        public void DefaultProfileIsCAndEachProfileHasItsOwnSaveWorld()
         {
             Assert.That(DigProfileArgument.TryParse(System.Array.Empty<string>(), out var defaultChoice), Is.True);
-            Assert.That(defaultChoice, Is.EqualTo(DigProfileChoice.B));
+            Assert.That(defaultChoice, Is.EqualTo(DigProfileChoice.C));
+            Assert.That(LoadProfile("C_SimpleArcade").SlopePercent, Is.Zero);
             Assert.That(DigProfileArgument.TryParse(new[] { DigProfileArgument.Argument, "A" }, out var explicitChoice), Is.True);
             Assert.That(explicitChoice, Is.EqualTo(DigProfileChoice.A));
             Assert.That(DigProfileArgument.WorldId(explicitChoice), Is.EqualTo("world.test_excavation.a"));
+            CollectionAssert.AreEqual(new[] { "world.test_excavation.a", "world.test_excavation.b", "world.test_excavation.c" },
+                new[] { DigProfileChoice.A, DigProfileChoice.B, DigProfileChoice.C }.Select(DigProfileArgument.WorldId));
+        }
+
+        [TestCase("Shovel", null, -18)]
+        [TestCase("Shovel", -25, -25)]
+        [TestCase("Vacuum", null, -18)]
+        [TestCase("Vacuum", -25, -25)]
+        [TestCase("Jet", null, -18)]
+        [TestCase("Jet", -25, -25)]
+        public void ArcadeMasksAreLowerOnlyAndStopAtTheFloorOrHardTop(string name, int? hardTop, int expected)
+        {
+            var profile = LoadProfile("C_SimpleArcade");
+            var state = Make(1, 1, floorMm: hardTop.HasValue ? -300 : -18, spacing: 125, profile: profile, hardTop: hardTop);
+            var stock = new SedimentStock(profile.CapacityGrams);
+            var brush = LoadTool(name).ArcadeBrush(2f, 2f);
+            int height = 0;
+            for (int i = 0; i < 30; i++)
+            {
+                state.Dig(state.NextCommandId, brush, stock);
+                int next = state.Grid.HeightMm(16, 16);
+                Assert.That(next, Is.InRange(expected, height));
+                height = next;
+            }
+            Assert.That(height, Is.EqualTo(expected));
+            Assert.That(state.Grid.HeightMm(0, 0), Is.Zero);
+            Assert.That(state.Dig(state.NextCommandId, brush, stock).Result,
+                Is.EqualTo(hardTop.HasValue ? DigResult.HardLayer : DigResult.NothingToDig));
+            AssertMassConserved(state, stock.Grams + state.DispersedGrams);
+        }
+
+        [Test]
+        public void ArcadeVacuumMovesAtLeastFiveTimesTheShovelVolumeOverTenSeconds()
+        {
+            var profile = LoadProfile("C_SimpleArcade");
+            double shovel = Hold("Shovel");
+            double vacuum = Hold("Vacuum");
+            Assert.That(vacuum, Is.GreaterThanOrEqualTo(shovel * 5));
+            Assert.That(vacuum / 10d, Is.InRange(150d, 300d));
+            Assert.That(profile.CapacityGrams / (double)profile.DensityKgPerM3, Is.GreaterThanOrEqualTo(60 * 300d));
+
+            double Hold(string name)
+            {
+                var state = Make(1, 1, floorMm: -600, spacing: 125, profile: profile);
+                var stock = new SedimentStock(profile.CapacityGrams);
+                var tool = LoadTool(name);
+                var brush = tool.ArcadeBrush(2.25f, 2.25f);
+                double cadence = System.Math.Round(tool.ArcadeIntervalSeconds, 5);
+                double bite = tool.mode == ExcavationToolMode.Press ? cadence * ShovelStroke.BiteProgress : 0d;
+                double litres = 0;
+                for (int use = 0; bite + use * cadence < 10d; use++)
+                    litres += state.Dig(state.NextCommandId, brush, stock).VolumeLitres;
+                AssertMassConserved(state, stock.Grams);
+                return litres;
+            }
+        }
+
+        [Test]
+        public void ArcadeJetStampsAFlatDirectionalStripAndNeverDeepensPastItsLayer()
+        {
+            var profile = LoadProfile("C_SimpleArcade");
+            var state = Make(1, 1, spacing: 125, profile: profile);
+            var stock = new SedimentStock(0);
+            float diagonal = Mathf.Sqrt(0.5f);
+            DigBrush strip = LoadTool("Jet").ArcadeBrush(2f, 2f, diagonal, diagonal);
+
+            Assert.That(state.Dig(1, strip, stock).Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(state.Grid.HeightMm(16, 16), Is.EqualTo(-30));
+            Assert.That(state.Grid.HeightMm(23, 20), Is.EqualTo(-30));
+            Assert.That(state.Grid.HeightMm(21, 11), Is.Zero);
+            Assert.That(state.Dig(2, strip, stock).Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(state.Dig(3, strip, stock).Result, Is.EqualTo(DigResult.NothingToDig));
+            Assert.That(state.Grid.HeightMm(16, 16), Is.EqualTo(-40));
+            Assert.That(state.Grid.HeightMm(23, 20), Is.EqualTo(-40));
+            Assert.That(stock.Grams, Is.Zero);
+            AssertMassConserved(state, state.DispersedGrams);
+        }
+
+        [Test]
+        public void ArcadeDrillRequiresConsecutiveUniqueTicksAndDropsOneWholeTile()
+        {
+            var profile = LoadProfile("C_SimpleArcade");
+            var state = Make(2, 2, floorMm: -profile.HardBandDepthMm, spacing: 125, profile: profile, hardTop: 0);
+            var stock = new SedimentStock(0);
+            var drill = LoadTool("Drill");
+            DigBrush tile = drill.ArcadeBrush(4.25f, 4.25f);
+            int stageTicks = drill.ArcadeTicksPerStage;
+
+            for (int hit = 0; hit < stageTicks; hit++)
+                Assert.That(Tick(tile).Result, Is.EqualTo(DigResult.Drilling));
+            Assert.That(state.DrillStage, Is.EqualTo(1));
+            Assert.That(state.DrillTile(state.LastCommandId, tile, stock, stageTicks).Result, Is.EqualTo(DigResult.Duplicate));
+            Assert.That(state.DrillStage, Is.EqualTo(1));
+            state.ResetDrill();
+            Assert.That(state.DrillStage, Is.Zero);
+            Assert.That(Tick(drill.ArcadeBrush(3.75f, 4.25f)).Result, Is.EqualTo(DigResult.Drilling));
+
+            for (int hit = 1; hit < stageTicks * 3; hit++)
+            {
+                Assert.That(Tick(tile).Result, Is.EqualTo(DigResult.Drilling));
+                Assert.That(state.DrillStage, Is.EqualTo(hit / stageTicks));
+                Assert.That(state.Grid.HeightMm(34, 34), Is.Zero);
+                Assert.That(state.DispersedGrams, Is.Zero);
+            }
+            DigOutcome broken = Tick(tile);
+            Assert.That(broken.Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(broken.ChangedSamples, Is.EqualTo(16));
+            Assert.That(broken.VolumeLitres, Is.EqualTo(75d));
+            Assert.That(state.DrillStage, Is.Zero);
+            for (int z = 32; z < 36; z++)
+            for (int x = 32; x < 36; x++)
+                Assert.That(state.Grid.HeightMm(x, z), Is.EqualTo(-300));
+            Assert.That(state.Grid.HeightMm(31, 34), Is.Zero);
+            Assert.That(state.Grid.HeightMm(36, 34), Is.Zero);
+            Assert.That(Tick(tile).Result, Is.EqualTo(DigResult.NothingToDig));
+            AssertMassConserved(state, state.DispersedGrams);
+
+            DigOutcome Tick(DigBrush target) => state.DrillTile(state.NextCommandId, target, stock, stageTicks);
+        }
+
+        [Test]
+        public void ArcadeDrillRejectsAOneColumnHardTileBeforeAdvancingCracks()
+        {
+            const int n = ExcavationGrid.ChunkCells + 1;
+            var floor = Enumerable.Repeat(-300, n * n).ToArray();
+            var hard = (int[])floor.Clone();
+            for (int z = 16; z < 20; z++)
+                hard[z * n + 16] = 0;
+            var grid = new ExcavationGrid(1, 1, 125, new int[n * n], floor, hard);
+            var state = new ExcavationState("region.test", 3, grid, 1000, "C", 0);
+            var drill = LoadTool("Drill");
+            var tile = drill.ArcadeBrush(2.25f, 2.25f);
+
+            Assert.That(state.DrillTile(1, tile, new SedimentStock(0), drill.ArcadeTicksPerStage).Result,
+                Is.EqualTo(DigResult.NothingToDig));
+            Assert.That(state.DrillStage, Is.Zero);
+            Assert.That(state.LastCommandId, Is.Zero);
+        }
+
+        [TestCase(0)]
+        [TestCase(150)]
+        public void ArcadeSaveRejectsAPartiallyLoweredHardTileWithExactAccounting(int editedDrop)
+        {
+            var profile = LoadProfile("C_SimpleArcade");
+            var state = Make(1, 1, floorMm: -300, spacing: 125, profile: profile, profileId: "C", hardTop: 0);
+            var stock = new SedimentStock(0);
+            var drill = LoadTool("Drill");
+            var tile = drill.ArcadeBrush(2.25f, 2.25f);
+            for (int i = 0; i < drill.ArcadeTicksPerStage * 3; i++)
+                state.DrillTile(state.NextCommandId, tile, stock, drill.ArcadeTicksPerStage);
+            var save = state.Capture(stock, null);
+            Assert.That(state.IsValid(save), Is.True);
+            Assert.That(save.dispersedGrams, Is.EqualTo(75_000));
+
+            int sample = 18 * (ExcavationGrid.ChunkCells + 1) + 18;
+            Assert.That(save.chunks[0].dropMm[sample], Is.EqualTo(300));
+            save.chunks[0].dropMm[sample] = editedDrop;
+            long numerator = save.dispersedGrams * 6_000_000 + save.remainder -
+                6L * (300 - editedDrop) * 125 * 125 * profile.DensityKgPerM3;
+            save.dispersedGrams = numerator / 6_000_000;
+            save.remainder = numerator % 6_000_000;
+            Assert.That(state.IsValid(save), Is.False);
+            Assert.Throws<System.ArgumentException>(() => state.Restore(save, stock));
+        }
+
+        [TestCase("A_Balanced", "A")]
+        [TestCase("B_Arcade", "B")]
+        public void ArcadeCapacityClipsAndSaveRoundTripKeepsProfilesIsolated(string legacyAsset, string legacyId)
+        {
+            var arcade = LoadProfile("C_SimpleArcade");
+            var legacy = LoadProfile(legacyAsset);
+            var state = Make(1, 1, spacing: 125, profile: arcade, profileId: "C");
+            var stock = new SedimentStock(2_000);
+            var brush = LoadTool("Vacuum").ArcadeBrush(2f, 2f);
+            Assert.That(state.Dig(1, brush, stock).Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(stock.Grams, Is.EqualTo(2_000));
+            Assert.That(state.Dig(1, brush, stock).Result, Is.EqualTo(DigResult.Duplicate));
+            Assert.That(state.Dig(2, brush, stock).Result, Is.EqualTo(DigResult.Full));
+            stock.DepositAll();
+            state.Dig(2, LoadTool("Jet").ArcadeBrush(2f, 2f), stock);
+            AssertMassConserved(state, stock.Grams + stock.DepositedGrams + state.DispersedGrams);
+
+            ExcavationSaveData data = JsonUtility.FromJson<ExcavationSaveData>(JsonUtility.ToJson(state.Capture(stock, new[] { "coin" })));
+            var reloaded = Make(1, 1, spacing: 125, profile: arcade, profileId: "C");
+            var reloadedStock = new SedimentStock(2_000);
+            Assert.That(reloaded.IsValid(data), Is.True);
+            Assert.That(reloaded.Restore(data, reloadedStock), Is.True);
+            Assert.That(reloaded.Grid.HeightMm(16, 16), Is.EqualTo(state.Grid.HeightMm(16, 16)));
+            Assert.That(reloaded.DispersedGrams, Is.EqualTo(state.DispersedGrams));
+            Assert.That(reloaded.Remainder, Is.EqualTo(state.Remainder));
+            Assert.That(reloadedStock.DepositedGrams, Is.EqualTo(stock.DepositedGrams));
+
+            var other = Make(1, 1, spacing: 125, profile: legacy, profileId: legacyId);
+            var otherStock = new SedimentStock(legacy.CapacityGrams);
+            Assert.That(other.IsValid(data), Is.False);
+            Assert.Throws<System.ArgumentException>(() => other.Restore(data, otherStock));
+            other.Dig(1, legacy.Brush(ExcavationToolMode.Press, 2f, 2f), otherStock);
+            Assert.That(reloaded.IsValid(other.Capture(otherStock, null)), Is.False);
+            data.dispersedGrams++;
+            Assert.That(reloaded.IsValid(data), Is.False);
         }
 
         [TestCase("A_Balanced")]

@@ -65,6 +65,7 @@ namespace Atlantis.Player
         public float VerticalInput => swim.VerticalInput;
         public bool IsUseToolHeld => isActiveAndEnabled && !HasMenu && menuChangeFrame != Time.frameCount &&
             useTool?.IsPressed() == true;
+        internal bool ReleasedUseToolThisFrame => useTool?.WasReleasedThisFrame() == true;
         public Gamepad ToolGamepad => useTool?.activeControl?.device as Gamepad;
 
         public event Action CommandPressed;

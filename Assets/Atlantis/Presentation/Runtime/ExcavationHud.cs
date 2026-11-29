@@ -54,9 +54,12 @@ namespace Atlantis.Presentation
             {
                 displayedGrams = grams;
                 displayedCapacity = capacity;
+                string unit = site.UsesArcadeMasks ? "L" : "kg";
+                string Format(long value) => site.UsesArcadeMasks
+                    ? SedimentDepositZone.Litres(value, site.State.DensityKgPerM3) : SedimentDepositZone.Kilograms(value);
                 amount = collects
-                    ? $"Tortu {SedimentDepositZone.Kilograms(grams)} / {SedimentDepositZone.Kilograms(capacity)} kg"
-                    : $"Dağıtılan tortu {SedimentDepositZone.Kilograms(grams)} kg";
+                    ? $"Tortu {Format(grams)} / {Format(capacity)} {unit}"
+                    : $"Dağıtılan tortu {Format(grams)} {unit}";
             }
             float scale = HudStyle.Scale;
             float margin = 16f * scale;
@@ -68,7 +71,7 @@ namespace Atlantis.Presentation
                 return;
 
             GUIStyle label = HudStyle.Label;
-            string target = TargetText(tool.Target);
+            string target = site.VisibleDrillStage > 0 ? $"Çatlak {site.VisibleDrillStage}/2" : TargetText(tool.Target);
             string title = ShowDigHint ? usage : active.displayName;
             float usageHeight = MeasureRow(title);
             float targetHeight = MeasureRow(target);

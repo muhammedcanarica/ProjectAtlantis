@@ -10,7 +10,7 @@ namespace Atlantis.Persistence
 {
     internal static class GameViewCapture
     {
-        public const string Argument = "-atlantisCapture";
+        public const string Argument = SceneArgument.CaptureArgument;
         private const string FixedArgument = "-atlantisCaptureFixed";
 
         public static void TryStart(MonoBehaviour owner, string[] args, string root, ExcavationSite site)
@@ -18,13 +18,16 @@ namespace Atlantis.Persistence
             int index = Array.IndexOf(args, Argument);
             if (index < 0)
                 return;
-            if (index + 3 >= args.Length || Array.LastIndexOf(args, Argument) != index ||
-                !IsDirectoryName(args[index + 1]) ||
-                !int.TryParse(args[index + 2], NumberStyles.None, CultureInfo.InvariantCulture, out int fps) || fps < 1 || fps > 60 ||
-                !double.TryParse(args[index + 3], NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) ||
-                !(seconds > 0 && seconds <= 600))
+            bool marks = SceneArgument.RequestsCaptureMarks(args);
+            int fps = 0;
+            double seconds = 0;
+            if (index + 1 >= args.Length || Array.LastIndexOf(args, Argument) != index ||
+                !IsDirectoryName(args[index + 1]) || (!marks && (index + 3 >= args.Length ||
+                !int.TryParse(args[index + 2], NumberStyles.None, CultureInfo.InvariantCulture, out fps) || fps < 1 || fps > 60 ||
+                !double.TryParse(args[index + 3], NumberStyles.Float, CultureInfo.InvariantCulture, out seconds) ||
+                !(seconds > 0 && seconds <= 600))))
             {
-                Debug.LogError($"{Argument} expects a directory name, integer fps (1–60) and seconds (0–600].");
+                Debug.LogError($"{Argument} expects a directory name followed by 'marks' or by fps (1–60) and seconds (0–600].");
                 return;
             }
 
@@ -34,6 +37,12 @@ namespace Atlantis.Persistence
                 Debug.LogError($"{Argument} requires the main camera.");
                 return;
             }
+            ExcavationTool tool = marks ? camera.GetComponentInParent<ExcavationTool>() : null;
+            if (marks && (tool == null || tool.ProbeCaptureSeconds < 0))
+            {
+                Debug.LogError($"{Argument} marks requires profile C and a shovel, vacuum, jet or drill dig probe.");
+                return;
+            }
 
             try
             {
@@ -41,6 +50,11 @@ namespace Atlantis.Persistence
                 if (!SaveManager.IsDirectDirectoryPath(directory))
                     throw new IOException("Capture directory must stay inside the save root and cannot use links.");
                 Directory.CreateDirectory(directory);
+                if (marks)
+                {
+                    owner.StartCoroutine(CaptureMarks(directory, tool, FixPose(camera, site, freezePlayer: true)));
+                    return;
+                }
                 Action releasePose = null;
                 if (Array.IndexOf(args, FixedArgument) >= 0 && Array.IndexOf(args, "-atlantisFpsAt") < 0)
                     releasePose = FixPose(camera, site, Array.IndexOf(args, "-atlantisFpsProbe") < 0);
@@ -70,12 +84,14 @@ namespace Atlantis.Persistence
             int dig = Array.IndexOf(args, "-atlantisDigProbe");
             ExcavationToolKind kind = dig >= 0 && dig + 1 < args.Length ? args[dig + 1] switch
             {
+                "vacuum" => ExcavationToolKind.Vacuum,
                 "jet" => ExcavationToolKind.Jet,
                 "drill" => ExcavationToolKind.Drill,
                 _ => ExcavationToolKind.Shovel
             } : ExcavationToolKind.Shovel;
-            Vector3 target = site.transform.position + ExcavationTool.ProbeOffset(kind);
-            const float pitch = 78f, eyeHeight = 1.85f;
+            Vector3 target = site.transform.position + ExcavationTool.ProbeOffset(kind, site.UsesArcadeMasks);
+            const float pitch = 78f;
+            float eyeHeight = site.UsesArcadeMasks ? 2.3f : 1.85f;
             Vector3 eye = target + Vector3.up * eyeHeight - Vector3.forward * (eyeHeight / Mathf.Tan(pitch * Mathf.Deg2Rad));
             look.SetView(0f, pitch);
             bool controllerEnabled = controller.enabled;
@@ -94,6 +110,33 @@ namespace Atlantis.Persistence
                 if (swim != null) swim.enabled = swimEnabled;
                 if (vitals != null) vitals.FreezeVitals = wasFrozen;
             };
+        }
+
+        private static IEnumerator CaptureMarks(string directory, ExcavationTool tool, Action releasePose)
+        {
+            var endOfFrame = new WaitForEndOfFrame();
+            int last = -1, written = 0;
+            try
+            {
+                while (tool != null && last < 20)
+                {
+                    yield return endOfFrame;
+                    if (tool == null || (!tool.HasDigProbe && tool.ProbeCaptureSeconds == last))
+                        break;
+                    int mark = tool.ProbeCaptureSeconds;
+                    if (mark <= last)
+                        continue;
+                    if (!TryWriteFrame(Path.Combine(directory, $"{tool.ActiveTool.kind.ToString().ToLowerInvariant()}_{mark:D2}s.png")))
+                        yield break;
+                    last = mark;
+                    written++;
+                }
+                Debug.Log($"[GameViewCapture] marks={written}/5 directory={directory}");
+            }
+            finally
+            {
+                releasePose?.Invoke();
+            }
         }
 
         private static IEnumerator Capture(string directory, int fps, double seconds, Action releasePose)

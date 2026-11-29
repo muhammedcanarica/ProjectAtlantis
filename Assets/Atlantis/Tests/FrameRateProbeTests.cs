@@ -64,6 +64,16 @@ namespace Atlantis.Tests.EditMode
             Assert.That(FrameRateProbe.ParseSeconds(new[] { "-atlantisFpsProbe" }), Is.Zero);
         }
 
+        [TestCase("5")]
+        [TestCase("30")]
+        public void CaptureMarksRequireASeparateRunFromTheFpsProbe(string seconds)
+        {
+            Assert.That(FrameRateProbe.ParseSeconds(new[] { "-atlantisFpsProbe", seconds,
+                "-atlantisCapture", "vacuum", "marks" }), Is.Zero);
+            Assert.That(FrameRateProbe.ParseSeconds(new[] { "-atlantisFpsProbe", seconds,
+                "-atlantisCapture", "vacuum", "1", "5" }), Is.GreaterThan(0f));
+        }
+
         [Test]
         public void OnePercentLowAveragesTheSlowestFrames()
         {

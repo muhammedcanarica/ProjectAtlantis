@@ -50,8 +50,8 @@ namespace Atlantis.Tests.PlayMode
             if (actions.devices.HasValue)
                 previousDevices = actions.devices.Value.ToArray();
             inputSettings.Apply();
-            keyboard = InputSystem.AddDevice<Keyboard>();
-            mouse = InputSystem.AddDevice<Mouse>();
+            keyboard = inputSettings.AddDevice<Keyboard>();
+            mouse = inputSettings.AddDevice<Mouse>();
             actions.devices = new InputDevice[] { keyboard, mouse };
 
             SaveManager.TestSaveRoot = string.Empty;
@@ -505,7 +505,7 @@ namespace Atlantis.Tests.PlayMode
             ReadOnlyArray<InputDevice>? previous = null;
             if (actions.devices.HasValue)
                 previous = actions.devices.Value.ToArray();
-            Gamepad gamepad = InputSystem.AddDevice<Gamepad>();
+            Gamepad gamepad = inputSettings.AddDevice<Gamepad>();
             try
             {
                 actions.devices = new InputDevice[] { gamepad };
@@ -581,7 +581,7 @@ namespace Atlantis.Tests.PlayMode
             ReadOnlyArray<InputDevice>? previous = null;
             if (actions.devices.HasValue)
                 previous = actions.devices.Value.ToArray();
-            Gamepad gamepad = InputSystem.AddDevice<Gamepad>();
+            Gamepad gamepad = inputSettings.AddDevice<Gamepad>();
             try
             {
                 actions.devices = new InputDevice[] { keyboard, mouse, gamepad };

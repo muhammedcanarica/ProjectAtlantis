@@ -401,7 +401,7 @@ namespace Atlantis.Persistence
 
             switchingProfile = true;
             input.CloseMenu(PlayerMenu.Pause);
-            DigProfileArgument.Select(site.ProfileChoice == DigProfileChoice.A ? DigProfileChoice.B : DigProfileChoice.A);
+            DigProfileArgument.Select(DigProfileArgument.Next(site.ProfileChoice));
             SceneManager.LoadScene(scene);
         }
 

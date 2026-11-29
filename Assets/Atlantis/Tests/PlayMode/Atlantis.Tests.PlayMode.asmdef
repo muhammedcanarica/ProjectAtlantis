@@ -14,6 +14,7 @@
         "UnityEditor.TestRunner"
     ],
     "includePlatforms": [],
+    "allowUnsafeCode": true,
     "overrideReferences": true,
     "precompiledReferences": [
         "nunit.framework.dll"

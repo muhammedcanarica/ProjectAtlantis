@@ -74,8 +74,8 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(source, Is.Not.Null, ActionsPath);
             actions = Object.Instantiate(source);
             inputSettings.Apply();
-            keyboard = InputSystem.AddDevice<Keyboard>();
-            mouse = InputSystem.AddDevice<Mouse>();
+            keyboard = inputSettings.AddDevice<Keyboard>();
+            mouse = inputSettings.AddDevice<Mouse>();
             actions.devices = new InputDevice[] { keyboard, mouse };
 
             home = CreateObject("Home", Start).transform;

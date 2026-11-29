@@ -14,6 +14,8 @@ namespace Atlantis.Player
     [DefaultExecutionOrder(-50)]
     public sealed class ExcavationSite : MonoBehaviour
     {
+        // C's tile-aligned hard band changes the authored layout. Earlier C data stays pending.
+        private const int ArcadeGridVersion = 3;
         private static ExcavationSite instance;
 
         [SerializeField] private string regionId = "excavation.test";
@@ -26,6 +28,9 @@ namespace Atlantis.Player
         [SerializeField, Min(0)] private long sedimentCapacityGrams = 60_000;
         [SerializeField] private ExcavationProfile balancedProfile;
         [SerializeField] private ExcavationProfile arcadeProfile;
+        [SerializeField] private ExcavationProfile simpleArcadeProfile;
+        [SerializeField] private GameObject simpleArcadeTestPoints;
+        [SerializeField] private Rect simpleArcadeHardGround;
         [FormerlySerializedAs("chunkBudgetPerFrame")]
         [SerializeField, Min(1)] private int digBudgetPerFrame = 2;
         [SerializeField] private Material surfaceMaterial;
@@ -41,10 +46,16 @@ namespace Atlantis.Player
         private int[] triangles;
         private Material depthMaterial;
         private Texture2D depthRamp;
+        private LineRenderer drillCrack;
+        private Material crackMaterial;
+        private Vector2? activeDrillCentre;
+        private ExcavationRock activeDrillRock;
         private readonly Stopwatch watch = new();
 
         public ExcavationProfile Profile { get; private set; }
         public DigProfileChoice ProfileChoice { get; private set; }
+        public bool UsesArcadeMasks => Profile != null && ProfileChoice == DigProfileChoice.C;
+        public int VisibleDrillStage { get; private set; }
 
         private sealed class Chunk
         {
@@ -104,19 +115,56 @@ namespace Atlantis.Player
 
         private void Awake() => Initialize();
 
-        public void ConfigureProfiles(ExcavationProfile balanced, ExcavationProfile arcade)
+        public void ConfigureProfiles(ExcavationProfile balanced, ExcavationProfile arcade,
+            ExcavationProfile simpleArcade = null, GameObject testPoints = null, Rect hardGround = default)
         {
             balancedProfile = balanced;
             arcadeProfile = arcade;
+            simpleArcadeProfile = simpleArcade;
+            simpleArcadeTestPoints = testPoints;
+            simpleArcadeHardGround = hardGround;
         }
 
         internal ExcavationState CreateState()
         {
-            var grid = new ExcavationGrid(chunksX, chunksZ, spacingMm, baseHeightsMm, floorHeightsMm,
-                hardTopsMm?.Length > 0 ? hardTopsMm : null);
+            int[] floors = floorHeightsMm;
+            int[] hard = hardTopsMm?.Length > 0 ? hardTopsMm : null;
+            if (UsesArcadeMasks)
+            {
+                int cellsX = chunksX * ExcavationGrid.ChunkCells, cellsZ = chunksZ * ExcavationGrid.ChunkCells;
+                int width = cellsX + 1, count = width * (cellsZ + 1);
+                if (floors?.Length != count || baseHeightsMm?.Length != count || (hard != null && hard.Length != count))
+                    throw new ArgumentException("One base and floor height per arcade sample are required.");
+                if (spacingMm <= 0 || ExcavationState.HardTileSizeMm % spacingMm != 0)
+                    throw new ArgumentException("Arcade grid spacing must divide the hard tile size.");
+
+                int[] legacyHard = hard;
+                floors = (int[])floors.Clone();
+                hard = (int[])floors.Clone();
+                int side = ExcavationState.HardTileSizeMm / spacingMm;
+                float spacing = spacingMm / 1000f;
+                // Classify the tile by its centre, then author its entire half-open footprint.
+                for (int z0 = side; z0 + side <= cellsZ; z0 += side)
+                for (int x0 = side; x0 + side <= cellsX; x0 += side)
+                {
+                    int centre = (z0 + side / 2) * width + x0 + side / 2;
+                    var point = new Vector2((x0 + side * 0.5f) * spacing, (z0 + side * 0.5f) * spacing);
+                    if ((legacyHard == null || legacyHard[centre] <= floorHeightsMm[centre]) &&
+                        !simpleArcadeHardGround.Contains(point))
+                        continue;
+                    for (int z = z0; z < z0 + side; z++)
+                    for (int x = x0; x < x0 + side; x++)
+                    {
+                        int i = z * width + x;
+                        hard[i] = baseHeightsMm[i];
+                        floors[i] = Mathf.Max(floors[i], hard[i] - Profile.HardBandDepthMm);
+                    }
+                }
+            }
+            var grid = new ExcavationGrid(chunksX, chunksZ, spacingMm, baseHeightsMm, floors, hard);
             return Profile == null ? new ExcavationState(regionId, gridVersion, grid, densityKgPerM3) :
-                new ExcavationState(regionId, gridVersion, grid, Profile.DensityKgPerM3, ProfileChoice.ToString(),
-                    Profile.SlopePercent);
+                new ExcavationState(regionId, UsesArcadeMasks ? ArcadeGridVersion : gridVersion,
+                    grid, Profile.DensityKgPerM3, ProfileChoice.ToString(), Profile.SlopePercent);
         }
 
         // Also called by editor tools (benchmark) where Awake does not run.
@@ -130,7 +178,14 @@ namespace Atlantis.Player
                 if (gameObject.scene.name == DigProfileArgument.SceneName && balancedProfile != null && arcadeProfile != null)
                 {
                     ProfileChoice = DigProfileArgument.Selected;
-                    Profile = ProfileChoice == DigProfileChoice.A ? balancedProfile : arcadeProfile;
+                    Profile = ProfileChoice switch
+                    {
+                        DigProfileChoice.A => balancedProfile,
+                        DigProfileChoice.B => arcadeProfile,
+                        _ => simpleArcadeProfile
+                    };
+                    if (Profile == null)
+                        throw new ArgumentException("Regenerate Test_Excavation with Atlantis/Build Test_Excavation Scene.");
                 }
                 State = CreateState();
             }
@@ -146,7 +201,11 @@ namespace Atlantis.Player
             BuildChunkObjects();
             State.Grid.MarkAllDirty();
             RebuildAll();
+            if (UsesArcadeMasks && simpleArcadeTestPoints != null)
+                simpleArcadeTestPoints.SetActive(true);
         }
+
+        private void OnDisable() => ResetDrill();
 
         private void OnDestroy()
         {
@@ -156,6 +215,8 @@ namespace Atlantis.Player
                 Destroy(depthMaterial);
             if (depthRamp != null)
                 Destroy(depthRamp);
+            if (crackMaterial != null)
+                Destroy(crackMaterial);
             if (chunks == null)
                 return;
             // Detach before destroying: a MeshCollider must never outlive its mesh (seen as a release-build
@@ -206,7 +267,19 @@ namespace Atlantis.Player
                 return new DigOutcome(DigResult.Locked);
             DigBrush brush = BrushAt(world, definition, direction);
             if (brush.Disperses && ProtectsSalvage(brush))
+            {
+                if (brush.Mask == DigMask.HardTile)
+                    ResetDrill();
                 return new DigOutcome(DigResult.Protected);
+            }
+            if (brush.Mask == DigMask.HardTile)
+            {
+                DigOutcome hit = State.DrillTile(State.NextCommandId, brush, Stock, definition.ArcadeTicksPerStage);
+                ShowDrillStage(State.DrillStage, brush.X, brush.Z, brush.Radius, null);
+                if (hit.Result == DigResult.Dug)
+                    Dug?.Invoke(hit, world);
+                return hit;
+            }
             return Dig(world, brush, 0);
         }
 
@@ -250,7 +323,10 @@ namespace Atlantis.Player
                     (bounds.extents.x * absX + bounds.extents.z * absZ + margin));
                 float across = Mathf.Max(0f, Mathf.Abs(x * axisZ - z * axisX) -
                     (bounds.extents.x * absZ + bounds.extents.z * absX + margin)) / brush.Aspect;
-                if (along * along + across * across <= brush.Radius * brush.Radius)
+                bool overlaps = brush.Mask is DigMask.Strip or DigMask.HardTile
+                    ? along <= brush.Radius && across <= brush.Radius
+                    : along * along + across * across <= brush.Radius * brush.Radius;
+                if (overlaps)
                     return true;
             }
             return false;
@@ -258,17 +334,39 @@ namespace Atlantis.Player
 
         internal DigBrush Brush(ExcavationToolDefinition definition, float x, float z, Vector3 direction = default)
         {
-            if (Profile != null && definition.CollectsSediment)
+            if (!UsesArcadeMasks && Profile != null && definition.CollectsSediment)
                 return Profile.Brush(definition.mode, x, z);
             var axis = new Vector2(direction.x, direction.z).normalized;
             if (axis == Vector2.zero)
                 axis = Vector2.up;
-            return definition.Brush(x, z, State.DensityKgPerM3, axis.x, axis.y);
+            return UsesArcadeMasks ? definition.ArcadeBrush(x, z, axis.x, axis.y) :
+                definition.Brush(x, z, State.DensityKgPerM3, axis.x, axis.y);
         }
 
         public float IntervalSeconds(ExcavationToolDefinition definition) =>
-            Profile != null && definition.CollectsSediment ? Profile.Balance(definition.mode).intervalSeconds :
+            UsesArcadeMasks ? definition.ArcadeIntervalSeconds :
+                Profile != null && definition.CollectsSediment ? Profile.Balance(definition.mode).intervalSeconds :
                 definition.intervalSeconds;
+
+        internal bool TrackDrillTarget(Vector3 world, ExcavationToolDefinition definition, ExcavationRock rock)
+        {
+            DigBrush brush = BrushAt(world, definition, default);
+            Vector2? centre = rock == null ? new Vector2(brush.X, brush.Z) : null;
+            if (activeDrillCentre == centre && activeDrillRock == rock)
+                return false;
+            ResetDrill();
+            activeDrillCentre = centre;
+            activeDrillRock = rock;
+            return true;
+        }
+
+        internal void ResetDrill()
+        {
+            State?.ResetDrill();
+            activeDrillCentre = null;
+            activeDrillRock = null;
+            ShowDrillStage(0, 0f, 0f, 0f, null);
+        }
 
         internal DigOutcome DrillRock(ExcavationRock rock)
         {
@@ -276,10 +374,60 @@ namespace Atlantis.Player
                 return new DigOutcome(State.Locked ? DigResult.Locked : DigResult.NothingToDig);
             if (State.IsRockBroken(rock.Id))
             {
+                ResetDrill();
                 rock.gameObject.SetActive(false);
                 ChunksRebuilt?.Invoke();
             }
+            else if (UsesArcadeMasks)
+            {
+                Bounds bounds = rock.GetComponent<Collider>().bounds;
+                Vector3 centre = ToLocal(bounds.center);
+                int stage = State.HitsOnRock(rock.Id) * 3 / rock.HitPoints;
+                ShowDrillStage(stage, centre.x, centre.z, Mathf.Min(bounds.extents.x, bounds.extents.z),
+                    bounds.max.y - transform.position.y);
+                return new DigOutcome(DigResult.Drilling);
+            }
             return new DigOutcome(DigResult.RockHit);
+        }
+
+        private static readonly Vector2[] CrackPoints =
+        {
+            new(-0.85f, -0.42f), new(-0.32f, -0.32f), new(0.02f, 0.12f), new(0.72f, 0.68f),
+            new(0.02f, 0.12f), new(0.43f, -0.28f), new(0.83f, -0.65f)
+        };
+
+        private void ShowDrillStage(int stage, float x, float z, float radius, float? rockTop)
+        {
+            VisibleDrillStage = stage;
+            if (stage == 0 || surfaceMaterial == null)
+            {
+                if (drillCrack != null)
+                    drillCrack.enabled = false;
+                return;
+            }
+
+            if (drillCrack == null)
+            {
+                var overlay = new GameObject("Excavation Drill Crack");
+                overlay.transform.SetParent(transform, false);
+                drillCrack = overlay.AddComponent<LineRenderer>();
+                drillCrack.useWorldSpace = false;
+                drillCrack.generateLightingData = true;
+                drillCrack.receiveShadows = false;
+                drillCrack.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                crackMaterial = new Material(surfaceMaterial);
+                drillCrack.sharedMaterial = crackMaterial;
+            }
+            crackMaterial.color = stage == 1 ? new Color(0.16f, 0.08f, 0.04f) : new Color(0.65f, 0.28f, 0.08f);
+            drillCrack.widthMultiplier = stage == 1 ? 0.024f : 0.038f;
+            drillCrack.positionCount = stage == 1 ? 4 : CrackPoints.Length;
+            for (int i = 0; i < drillCrack.positionCount; i++)
+            {
+                float px = x + CrackPoints[i].x * radius, pz = z + CrackPoints[i].y * radius;
+                float y = rockTop ?? State.Grid.SampleHeight(px, pz);
+                drillCrack.SetPosition(i, new Vector3(px, y + 0.012f, pz));
+            }
+            drillCrack.enabled = true;
         }
 
         private DigOutcome Dig(Vector3 world, DigBrush brush, long commandId)
@@ -413,6 +561,7 @@ namespace Atlantis.Player
                 throw new ArgumentException("Excavation save conflicts with authored rock covers.", nameof(data));
             if (!State.Restore(data, Stock))
                 Debug.LogWarning("Excavation save belongs to another region layout; it is kept and digging is locked.", this);
+            ResetDrill();
             // Uncovered objects stay takeable even when the dug ground itself could not be applied.
             if (!ExcavationState.IsEmpty(data))
             {
@@ -433,10 +582,11 @@ namespace Atlantis.Player
             {
                 name = "Excavation Depth Tint",
                 wrapMode = TextureWrapMode.Clamp,
-                filterMode = FilterMode.Bilinear
+                filterMode = UsesArcadeMasks ? FilterMode.Point : FilterMode.Bilinear
             };
+            Color disturbed = UsesArcadeMasks ? new Color(0.66f, 0.56f, 0.45f) : new Color(0.84f, 0.79f, 0.72f);
             for (int i = 0; i < rampSize; i++)
-                depthRamp.SetPixel(i, 0, Color.Lerp(Color.white, new Color(0.84f, 0.79f, 0.72f),
+                depthRamp.SetPixel(i, 0, Color.Lerp(Color.white, disturbed,
                     i / (float)(rampSize - 1)));
             depthRamp.Apply(false, true);
             depthMaterial = new Material(surfaceMaterial) { mainTexture = depthRamp };
@@ -515,8 +665,8 @@ namespace Atlantis.Player
                 chunk.Samples[k].y = height / 1000f;
                 if (chunk.SampleDepthUv != null)
                 {
-                    // Keep the shallow rim the same colour as the undisturbed sand.
-                    float tint = Mathf.Clamp01((grid.BaseMm(gx, gz) - height - 12f) / 420f);
+                    int drop = grid.BaseMm(gx, gz) - height;
+                    float tint = Mathf.Clamp01(UsesArcadeMasks ? drop / 32f : (drop - 12f) / 420f);
                     chunk.SampleDepthUv[k] = new Vector2(tint, 0.5f);
                 }
             }

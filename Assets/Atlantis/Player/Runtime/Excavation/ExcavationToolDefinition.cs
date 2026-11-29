@@ -1,3 +1,4 @@
+using System;
 using Atlantis.Core;
 using UnityEngine;
 using UnityEngine.Serialization;
@@ -10,6 +11,17 @@ namespace Atlantis.Player
     [CreateAssetMenu(menuName = "Atlantis/Excavation Tool", fileName = "ExcavationTool")]
     public sealed class ExcavationToolDefinition : ScriptableObject
     {
+        [Serializable]
+        private struct ArcadeMask
+        {
+            [Min(0.01f)] public float radius;
+            [Min(0f)] public float depth;
+            [Min(0.01f)] public float intervalSeconds;
+            [Min(0)] public int surfaceLimitMm;
+            [Range(0.1f, 1f)] public float aspect;
+            [Min(1)] public int ticksPerStage;
+        }
+
         public string id;
         public string displayName;
         public ExcavationToolMode mode;
@@ -27,8 +39,32 @@ namespace Atlantis.Player
         [Range(0.1f, 1f)] public float footprintAspect = 1f;
         [Min(0f)] public float forwardOffset;
         [Min(0)] public int surfaceLimitMm;
+        [SerializeField] private ArcadeMask arcade;
 
         public bool CollectsSediment => kind is ExcavationToolKind.Shovel or ExcavationToolKind.Vacuum;
+        public float ArcadeRadius => arcade.radius;
+        public float ArcadeIntervalSeconds => arcade.intervalSeconds;
+        public int ArcadeTicksPerStage => arcade.ticksPerStage;
+
+        public DigBrush ArcadeBrush(float x, float z, float axisX = 0f, float axisZ = 1f)
+        {
+            if (kind == ExcavationToolKind.Drill)
+            {
+                const float size = ExcavationState.HardTileSize;
+                x = (Mathf.Floor(x / size) + 0.5f) * size;
+                z = (Mathf.Floor(z / size) + 0.5f) * size;
+                return new DigBrush(x, z, size * 0.5f, 0f, disperses: true, cutsHardLayer: true, mask: DigMask.HardTile);
+            }
+
+            DigMask mask = kind switch
+            {
+                ExcavationToolKind.Shovel => DigMask.Scoop,
+                ExcavationToolKind.Vacuum => DigMask.Disc,
+                _ => DigMask.Strip
+            };
+            return new DigBrush(x, z, arcade.radius, arcade.depth, disperses: !CollectsSediment,
+                axisX: axisX, axisZ: axisZ, aspect: arcade.aspect, surfaceLimitMm: arcade.surfaceLimitMm, mask: mask);
+        }
 
         public DigBrush Brush(float x, float z, int density = ExcavationState.LegacyDensityKgPerM3,
             float axisX = 0f, float axisZ = 1f)

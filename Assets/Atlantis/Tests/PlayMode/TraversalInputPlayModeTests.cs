@@ -1035,14 +1035,15 @@ namespace Atlantis.Tests.PlayMode
 
                 Time.timeScale = 1f;
                 Time.captureDeltaTime = previousCaptureDeltaTime;
+                Cursor.lockState = previousCursorLock;
+                Cursor.visible = previousCursorVisibility;
+                // Restore global input state before filesystem cleanup, which can throw on a locked file.
+                inputSettings.Restore();
+                SaveManager.TestSaveRoot = null;
+
                 if (saveRoot != null && Directory.Exists(saveRoot))
                     Directory.Delete(saveRoot, recursive: true);
                 saveRoot = null;
-
-                Cursor.lockState = previousCursorLock;
-                Cursor.visible = previousCursorVisibility;
-                inputSettings.Restore();
-                SaveManager.TestSaveRoot = null;
             }
         }
     }

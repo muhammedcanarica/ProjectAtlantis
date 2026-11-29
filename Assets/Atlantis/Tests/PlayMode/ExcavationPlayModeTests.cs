@@ -69,10 +69,10 @@ namespace Atlantis.Tests.PlayMode
             if (actions.devices.HasValue)
                 previousDevices = actions.devices.Value.ToArray();
             inputSettings.Apply();
-            keyboard = InputSystem.AddDevice<Keyboard>();
-            mouse = InputSystem.AddDevice<Mouse>();
+            keyboard = inputSettings.AddDevice<Keyboard>();
+            mouse = inputSettings.AddDevice<Mouse>();
             InputSystem.RegisterLayout<ExcavationTestGamepad>();
-            gamepad = InputSystem.AddDevice<ExcavationTestGamepad>();
+            gamepad = inputSettings.AddDevice<ExcavationTestGamepad>();
             actions.devices = new InputDevice[] { keyboard, mouse, gamepad };
 
             SaveManager.TestSaveRoot = string.Empty;
@@ -138,15 +138,17 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [Test]
-        public void ProfileArgumentDefaultsToBAndRejectsInvalidInput()
+        public void ProfileArgumentDefaultsToCAndRejectsInvalidInput()
         {
             string flag = DigProfileArgument.Argument;
             Assert.That(DigProfileArgument.TryParse(Array.Empty<string>(), out DigProfileChoice choice), Is.True);
-            Assert.That(choice, Is.EqualTo(DigProfileChoice.B));
+            Assert.That(choice, Is.EqualTo(DigProfileChoice.C));
             Assert.That(DigProfileArgument.TryParse(new[] { flag, "A" }, out choice), Is.True);
             Assert.That(choice, Is.EqualTo(DigProfileChoice.A));
             Assert.That(DigProfileArgument.TryParse(new[] { flag, "B" }, out choice), Is.True);
             Assert.That(choice, Is.EqualTo(DigProfileChoice.B));
+            Assert.That(DigProfileArgument.TryParse(new[] { flag, "C" }, out choice), Is.True);
+            Assert.That(choice, Is.EqualTo(DigProfileChoice.C));
             Assert.That(DigProfileArgument.TryParse(new[] { flag, "invalid" }, out _), Is.False);
             Assert.That(DigProfileArgument.TryParse(new[] { flag }, out _), Is.False);
             Assert.That(DigProfileArgument.TryParse(new[] { flag, "B", flag, "A" }, out _), Is.False);
@@ -173,6 +175,13 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(cleanHeight, Is.GreaterThan(dugHeight));
 
             yield return SwitchProfile(Find<ExcavationTool>().GetComponent<PlayerInputReader>());
+            ExcavationSite simpleArcade = Find<ExcavationSite>();
+            Assert.That(simpleArcade.ProfileChoice, Is.EqualTo(DigProfileChoice.C));
+            Assert.That(Find<SaveManager>().WorldId, Is.EqualTo("world.test_excavation.c"));
+            Assert.That(simpleArcade.Stock.Grams, Is.Zero);
+            Assert.That(simpleArcade.Dig(point, Find<ExcavationTool>().Shovel).Result, Is.EqualTo(DigResult.Dug));
+
+            yield return SwitchProfile(Find<ExcavationTool>().GetComponent<PlayerInputReader>());
             Assert.That(Find<SaveManager>().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
             Assert.That(Find<SaveManager>().WorldId, Is.EqualTo(WorldId));
             ExcavationSite balanced = Find<ExcavationSite>();
@@ -180,6 +189,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(balanced.TryGroundHeight(point, out float restoredHeight), Is.True);
             Assert.That(restoredHeight, Is.EqualTo(dugHeight));
             Assert.That(File.Exists(Path.Combine(saveRoot, "world.test_excavation.b", SaveFileStore.MainFile)), Is.True);
+            Assert.That(File.Exists(Path.Combine(saveRoot, "world.test_excavation.c", SaveFileStore.MainFile)), Is.True);
             Assert.That(File.Exists(Path.Combine(saveRoot, DigProfileArgument.LegacyWorldId, SaveFileStore.MainFile)), Is.False);
         }
 
@@ -230,6 +240,166 @@ namespace Atlantis.Tests.PlayMode
                 AssertFirstExposure(ExcavationLoot.Coin, 10, 20, mode);
                 AssertFirstExposure(ExcavationLoot.Chest, 30, 60, mode);
             }
+        }
+
+        [UnityTest]
+        public IEnumerator ArcadeHoldsUncoverStarterLootWithShovelVacuumAndJet()
+        {
+            DigProfileArgument.Select(DigProfileChoice.C);
+            yield return LoadScene();
+            foreach (var kind in new[] { ExcavationToolKind.Shovel, ExcavationToolKind.Vacuum, ExcavationToolKind.Jet })
+            {
+                yield return SelectTool(kind);
+                Vector3 point = site.transform.position + ExcavationTool.ProbeOffset(kind, arcade: true);
+                string id = $"salvage.excavation.arcade.{kind.ToString().ToLowerInvariant()}";
+                var item = BuriedItems().Single(candidate => candidate.GetComponent<SalvageObject>().SalvageId == id);
+                Quaternion rotation = item.transform.rotation;
+                Assert.That(item.IsExposed, Is.False);
+                AimAtGround(point);
+                long before = site.State.LastCommandId;
+                TriggerDown(true);
+                yield return WaitFor(() => item.IsExposed, $"{kind} did not uncover its starter loot.", 8f);
+                Assert.That(HeightAt(point), Is.LessThan(point.y));
+                Assert.That(site.State.LastCommandId, Is.GreaterThanOrEqualTo(before + 2));
+                if (kind == ExcavationToolKind.Jet)
+                {
+                    Assert.That(point.y - HeightAt(point), Is.EqualTo(0.04f).Within(0.001f));
+                    Assert.That(item.transform.rotation, Is.EqualTo(rotation));
+                    Assert.That(Find<SalvageWorld>().Authority.Get(id).Status, Is.EqualTo(SalvageStatus.InWorld));
+                }
+                TriggerDown(false);
+                yield return null;
+                Assert.That(tool.IsContinuousRunning, Is.False);
+            }
+            Assert.That(site.Stock.DepositedGrams, Is.Zero);
+        }
+
+        [UnityTest]
+        public IEnumerator ArcadeDrillShowsCracksResetsOnReleaseAndBreaksBeforeExposingLoot()
+        {
+            DigProfileArgument.Select(DigProfileChoice.C);
+            yield return LoadScene();
+            yield return SelectTool(ExcavationToolKind.Drill);
+            Vector3 point = site.transform.position + ExcavationTool.ProbeOffset(ExcavationToolKind.Drill, arcade: true);
+            var item = BuriedItems().Single(candidate =>
+                candidate.GetComponent<SalvageObject>().SalvageId == "salvage.excavation.arcade.drill");
+            Quaternion rotation = item.transform.rotation;
+            AimAtGround(point);
+            TriggerDown(true);
+            yield return WaitFor(() => site.VisibleDrillStage == 1, "The first crack did not appear.");
+            var crack = site.GetComponentInChildren<LineRenderer>();
+            Assert.That(crack.enabled, Is.True);
+            int firstCrackPoints = crack.positionCount;
+            Assert.That(HeightAt(point), Is.EqualTo(point.y).Within(0.001f));
+            Assert.That(item.IsExposed, Is.False);
+            yield return WaitFor(() => site.VisibleDrillStage == 2, "The second crack did not appear.");
+            Assert.That(crack.positionCount, Is.GreaterThan(firstCrackPoints));
+            TriggerDown(false);
+            yield return null;
+            Assert.That(crack.enabled, Is.False);
+            Assert.That(site.VisibleDrillStage, Is.Zero);
+            long commandAfterRelease = site.State.LastCommandId;
+            yield return new WaitForSeconds(0.5f);
+            Assert.That(site.State.LastCommandId, Is.EqualTo(commandAfterRelease));
+            Assert.That(site.State.DispersedGrams, Is.Zero);
+
+            TriggerDown(true);
+            yield return WaitFor(() => site.VisibleDrillStage == 1, "A new hold must start the tile stroke over.");
+            yield return WaitFor(() => item.IsExposed, "The broken tile must expose the artifact.");
+            Assert.That(crack.enabled, Is.False);
+            Assert.That(point.y - HeightAt(point), Is.EqualTo(0.3f).Within(0.001f));
+            Assert.That(site.State.DispersedGrams, Is.EqualTo(75_000));
+            yield return WaitFor(() => tool.Target == ExcavationTarget.Protected, "The exposed artifact must be protected.");
+            Assert.That(item.transform.rotation, Is.EqualTo(rotation));
+            Assert.That(Find<SalvageWorld>().Authority.Get("salvage.excavation.arcade.drill").Status,
+                Is.EqualTo(SalvageStatus.InWorld));
+            TriggerDown(false);
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator ArcadeHardBandEndsBetweenWholeTiles()
+        {
+            DigProfileArgument.Select(DigProfileChoice.C);
+            yield return LoadScene();
+            yield return SelectTool(ExcavationToolKind.Drill);
+            Vector3 outside = At(29.25f, 4.25f);
+            Assert.That(site.Dig(outside, tool.ActiveTool).Result, Is.EqualTo(DigResult.NothingToDig));
+            Assert.That(site.State.DrillStage, Is.Zero);
+            Assert.That(site.State.LastCommandId, Is.Zero);
+
+            Vector3 inside = At(28.75f, 4.25f);
+            for (int i = 1; i < tool.ActiveTool.ArcadeTicksPerStage * 3; i++)
+                Assert.That(site.Dig(inside, tool.ActiveTool).Result, Is.EqualTo(DigResult.Drilling));
+            DigOutcome broken = site.Dig(inside, tool.ActiveTool);
+            Assert.That(broken.ChangedSamples, Is.EqualTo(16));
+            Assert.That(broken.VolumeLitres, Is.EqualTo(75d));
+            Assert.That(HeightAt(outside), Is.EqualTo(outside.y).Within(0.001f));
+        }
+
+        [UnityTest]
+        public IEnumerator ArcadeDrillRestartsWhenReleaseAndPressArriveInTheSameFrame()
+        {
+            DigProfileArgument.Select(DigProfileChoice.C);
+            yield return LoadScene();
+            yield return SelectTool(ExcavationToolKind.Drill);
+            Vector3 point = site.transform.position + ExcavationTool.ProbeOffset(ExcavationToolKind.Drill, arcade: true);
+            AimAtGround(point);
+            TriggerDown(true);
+            yield return WaitFor(() => site.VisibleDrillStage == 2, "The second crack did not appear.");
+
+            TriggerDown(false);
+            TriggerDown(true);
+            yield return null;
+            Assert.That(input.IsUseToolHeld, Is.True);
+            Assert.That(site.VisibleDrillStage, Is.Zero);
+            yield return WaitFor(() => site.VisibleDrillStage == 1, "The re-press must start a fresh drill stroke.");
+            Assert.That(HeightAt(point), Is.EqualTo(point.y).Within(0.001f));
+            TriggerDown(false);
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator SyntheticInputSyncPreservesHeldKeyboardAndTrigger()
+        {
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+            TriggerDown(true);
+            yield return null;
+            Assert.That(keyboard.wKey.isPressed && gamepad.rightTrigger.isPressed, Is.True);
+
+            Assert.That(InputSystem.TrySyncDevice(keyboard), Is.True);
+            Assert.That(InputSystem.TrySyncDevice(gamepad), Is.True);
+            yield return null;
+            Assert.That(keyboard.wKey.isPressed && gamepad.rightTrigger.isPressed, Is.True);
+
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            TriggerDown(false);
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator ArcadeRockKeepsItsHitsAndOnlyShowsCracksDuringContact()
+        {
+            DigProfileArgument.Select(DigProfileChoice.C);
+            yield return LoadScene();
+            yield return SelectTool(ExcavationToolKind.Drill);
+            ExcavationRock cover = HardLayerCover();
+            Bounds bounds = cover.GetComponent<Collider>().bounds;
+            AimAtGround(new Vector3(bounds.center.x, bounds.max.y, bounds.center.z));
+            TriggerDown(true);
+            yield return WaitFor(() => site.VisibleDrillStage == 1, "The first rock crack did not appear.");
+            int hits = site.State.HitsOnRock(cover.Id);
+            TriggerDown(false);
+            yield return null;
+            Assert.That(site.VisibleDrillStage, Is.Zero);
+            Assert.That(site.State.HitsOnRock(cover.Id), Is.EqualTo(hits));
+            TriggerDown(true);
+            yield return WaitFor(() => site.VisibleDrillStage == 2, "The second rock crack did not appear.");
+            yield return WaitFor(() => !cover.gameObject.activeSelf, "A fully drilled cover must break.");
+            Assert.That(site.VisibleDrillStage, Is.Zero);
+            Assert.That(site.State.IsRockBroken(cover.Id), Is.True);
+            TriggerDown(false);
+            yield return null;
         }
 
         private void AssertFirstExposure(ExcavationLoot kind, double earliest, double latest, ExcavationToolMode mode)
@@ -337,16 +507,31 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator FourChunkJunctionPublishesMatchingRenderAndColliderEdgesEveryFrame()
+        public IEnumerator ArcadeVacuumPublishesRenderAndColliderAcrossFourChunksTogether()
+        {
+            DigProfileArgument.Select(DigProfileChoice.C);
+            yield return LoadScene();
+            yield return SelectTool(ExcavationToolKind.Vacuum);
+            yield return AssertFourChunkJunction(tool.ActiveTool, stamps: 20);
+            Vector3 junction = At(16f, 8f);
+            Assert.That(HeightAt(junction), Is.EqualTo(junction.y - 0.04f).Within(0.001f));
+        }
+
+        [UnityTest]
+        public IEnumerator FourChunkJunctionPublishesMatchingRenderAndColliderEdgesEveryFrame() =>
+            AssertFourChunkJunction(tool.Shovel, stamps: 1);
+
+        private IEnumerator AssertFourChunkJunction(ExcavationToolDefinition definition, int stamps)
         {
             site.DigBudgetPerFrame = 1;
             Vector3 junction = At(16f, 8f);
             MeshCollider sw = GetChunk(11), se = GetChunk(12), nw = GetChunk(19), ne = GetChunk(20);
             MeshCollider eastOfNe = GetChunk(21);
-            Assert.That(site.Dig(At(2f, 2f), tool.Shovel).Result, Is.EqualTo(DigResult.Dug));
-            Assert.That(site.Dig(junction, tool.Shovel).Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(site.Dig(At(2f, 2f), definition).Result, Is.EqualTo(DigResult.Dug));
+            for (int i = 0; i < stamps; i++)
+                Assert.That(site.Dig(junction, definition).Result, Is.EqualTo(DigResult.Dug));
             // The second cut overlaps the pending corner cut and also extends into another chunk.
-            Assert.That(site.Dig(At(19.875f, 9f), tool.Shovel).Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(site.Dig(At(19.875f, 9f), definition).Result, Is.EqualTo(DigResult.Dug));
 
             bool sawLoweredRenderBorder = false;
             for (int frame = 0; frame < 5; frame++)

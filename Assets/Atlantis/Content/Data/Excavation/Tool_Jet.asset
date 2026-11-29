@@ -26,3 +26,10 @@ MonoBehaviour:
   footprintAspect: 0.55
   forwardOffset: 0.38
   surfaceLimitMm: 85
+  arcade:
+    radius: 1
+    depth: 0.03
+    intervalSeconds: 0.08
+    surfaceLimitMm: 40
+    aspect: 0.4
+    ticksPerStage: 0

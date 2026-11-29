@@ -22,3 +22,10 @@ MonoBehaviour:
   reach: 3
   price: 0
   kind: 0
+  arcade:
+    radius: 0.225
+    depth: 0.18
+    intervalSeconds: 0.8
+    surfaceLimitMm: 0
+    aspect: 1
+    ticksPerStage: 0

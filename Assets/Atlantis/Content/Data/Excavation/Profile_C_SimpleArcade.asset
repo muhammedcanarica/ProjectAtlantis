@@ -1,0 +1,24 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9f62472c995449b1a1d74d10625a1484, type: 3}
+  m_Name: Profile_C_SimpleArcade
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.ExcavationProfile
+  displayName: Basit Arcade
+  densityKgPerM3: 1000
+  capacityKg: 20000
+  slopePercent: 0
+  radiusGrowthPerMetre: 0
+  coinDepth: 0.22
+  chestDepth: 0.24
+  ceramicDepth: 0.3
+  ringDepth: 0.36
+  hardBandDepthMm: 300
