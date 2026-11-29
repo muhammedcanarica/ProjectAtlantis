@@ -257,3 +257,8 @@ Reviewer `reviewer-533f61` (Codex, salt okunur), iki tur; dosya değiştirmedi.
 | 2 | Kritik 0. Önemli 3: hacimde yatay alan, emekli kimliklerin sonraki kayıtlarda korunması, `worldId` değişikliğinin sahne ve test kapsamı. | Tümü işlendi. |
 
 Kalan kritik bulgu yok. Unity, build ve migration testleri incelemede NOT_RUN; belgedeki test sonuçları Claude'un D00 koşusudur (§01).
+
+## Yol haritası güncellemesi (29.11.2026, öneri; kullanıcı onayı bekliyor)
+- D01 kazı serisi kullanıcı geri bildirimiyle beş tur ilerledi: D01.1 ince ızgara, D01.2 iki profil, D01.3 dört ekipman, D01.4 sade Arcade profil C, D01.5 yumuşak kum (TDD §13–§17). Profil C tercih edilen temel; D01 serisinin kabulü kullanıcı testine bağlı.
+- Kullanıcı isteğiyle sıradaki teknik adım **D02.0 — Coral Gardens kazı entegrasyonu** (plan: `docs/ATL-D02.0_Entegrasyon_Plani.md`). Bu, §05 sıra 8'deki "eski tümseklerin yeni kazıya bağlanması" işinin teknik ön hazırlığını öne alır; tümseklerin dönüşümü ayrı onayla kalır.
+- Ad çakışması: §08'deki "D02 Tortu ekonomisi" ile D02.0 karışmaması için ekonomi adımının adı kullanıcıyla netleştirilmeli (öneri: D02.0 entegrasyon, ardından tortu ekonomisi D02.1+).

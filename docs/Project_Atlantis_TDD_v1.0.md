@@ -305,3 +305,25 @@ Vakum ilk saniyede küreğin ~13 katı hacim ve ~31 katı alan. Keşif: sikke 1,
 Doğrulama: EditMode 284/284, PlayMode 181/181 (odak değişimleriyle), Traversal 11/11 son düzeltme sonrası; `Builds/ATL-D01.4` build ve izole smoke PASS (C, B, Coral Gardens, hatalı profil exit 1), gerçek kayıtlar değişmedi. Görüntüler `Builds/Reports/D01.4` (aynı kadraj; kürek/vakum 0/1/5/10/20 sn, su 0/1/5, matkap 0/1).
 
 İnceleme (Codex `reviewer-241daa`, 2 tur): tur 1 kritik 0, önemli 3 (C eğim ayarı etkisiz → kasıtlı kapalı; yarım matkap karoları; yarım karoyu kabul eden kayıt) düzeltildi. Tur 2 kritik 0, önemli 1 (teardown sırası) düzeltildi; küçük açık: Traversal'ın kendi cihazları senkron korumasının dışında, profil değişim testi C grid sürümünü sabitlemiyor.
+
+## 17 | D01.5: yumuşak kum (29.11.2026)
+D01.4 geri bildirimi: profil C tercih edilen temel. Kürek 3/5, vakum 4/5, su 2/5, matkap 2/5, çeşitlilik 2/5, hız 3/5, zemin 2/5, ses/efekt 3/5, HUD/kontrol 3/5, keşif 3/5. "Kum keskin biçimde kaldırılıyor; performansı bozmadan pürüzsüz ve doğal kazı." D01.5 uygulandı; kullanıcı denemeden kabul sayılmaz. Değişiklikler yalnız profil C'de; A/B (faset, grid 2) aynı.
+
+| Konu | Karar / sonuç |
+|---|---|
+| Fırça | Yumuşak kum maskelerine smoothstep kenar bandı: kürek 250 mm (lokma kenarında ortalanmış), vakum 375 mm (tam derinlikli 1,4 m diskin dışında), su 250 mm. Merkez derinlikleri aynı (kürek 180 mm/darbe, vakum 2 mm/tick, su 30 mm/tick, 40 mm sınır). Eğim sınırı geri gelmedi. Matkap karo davranışı değişmedi. |
+| Alt-mm birikim | Bant dışındaki çok küçük istekler her tick'te sıfıra yuvarlanıyordu; artık her örnek kendi kesirli kalanını taşır ve kaydeder (`ExcavationSaveData`). Muhasebe yalnız uygulanan tamsayı düşüşleri sayar; dönüşümlü nişanda bile birikim 1 mm içinde. |
+| Normaller | C render mesh'i indeksli, merkezi fark normalleri paylaşılan ızgaradan (komşu chunk örnekleri dahil): geometrik ve ışık dikişi yok. Collider ayrı indeksli mesh. |
+| Akıcı oturma | Yalnız görsel: yayımda render yükseklikleri 110 ms'de yeniye yaklaşır (profil değeri, 0 kapatır). Collider her yayında son yüksekliklerle bir kez pişer; render ≥ collider, en çok 180 mm fark. Yalnız kirli dikdörtgen ve normal bağımlılıkları yeniden hesaplanır; chunk başına tek ara bellek yüklemesi. Matkap karosu anında düşer. |
+| Mesh başlatma | `MeshCollider`, render mesh atanmadan önce kendi dolu mesh'iyle eklenir (aksi halde başlatılmamış ara belleği okuyup NaN köşe hatası veriyordu). |
+| Ölçüm araçları | `sweep` probu (vakum 6 m, dört chunk köşesinden), FPS probunda `p99FrameMs`, FPS probu etkin kazı probu raporlayana dek (en çok 5 sn) çıkışı erteler; capture marks 0 sn karesini bekler. Testlerdeki build koşuları oyun sesi kapalı yapılır (süreç başına Windows ses oturumu susturma). |
+
+Build ölçümü (1080p, C, sabit nokta; 1 / 10 / 20 sn): kürek 31 / 179 / 197 L (D01.4: 19 / 84 / 84), alan 0,33–0,46 m²; vakum 317 / 3.175 / 4.607 L, 7,9–9,8 m² (D01.4: 251 / 2.506 / 3.446 L, 6,3–6,8 m²); su 80 / 93 L, 2,0–2,3 m², 4 cm; matkap 1,1 sn'de karo, 75 L. Sweep: 317 L/sn, render geçişi ort. 0,18 ms / en çok 0,55 ms kare başına (ilk sürümde 7,47 ms), collider pişirme ort. 0,62 ms / en çok 1,04 ms, en kötü yenileme karesi 4,05 ms (4 chunk).
+
+Performans (aynı oturumda dönüşümlü, 1080p): D01.4 boşta 640–698 / vakum 675–702 FPS; D01.5 boşta 663–681 / vakum 600–635 FPS, p99 ≤ 4,2 ms. Vakumda ~%10 maliyet (daha fazla kesim ve geçiş), 60 FPS hedefinin çok üstünde. Not: aynı gün başka bir ölçüm penceresinde makine Unity Editor ve tarayıcı yükü altında 24–60 FPS'e düştü (D01.4 de aynı); o koşular karşılaştırmada kullanılmadı.
+
+Doğrulama: EditMode 291/291, PlayMode 185/185, `Builds/ATL-D01.5` build PASS, izole smoke (C, Coral Gardens, hatalı profil exit 1) PASS, kullanıcının D01.2/D01.3/D01.4 test kayıtları (A, B, C) uyarısız yüklenir, gerçek kayıtlar değişmedi. Görüntüler `Builds/Reports/D01.5` (dört alet, 0/1/5/10/20 sn; D01.4 karşılığı `Builds/Reports/D01.4`).
+
+İnceleme (Codex `reviewer-411238`): tur 1 kritik 0, önemli 2 (vakum bandının dış kısmı hiç kesmiyordu; FPS probu sweep raporundan önce çıkabiliyordu) düzeltildi. Tur 2 kritik 0, önemli 1 (dönüşümlü nişanda yuvarlama yanlılığı) → örnek başına kalan ile düzeltildi; ayrıca lead'in bulduğu NaN collider gerilemesi düzeltildi. Tur 3 kritik 0, önemli 1 (kapasite kırpılan vakum tick'inde kalanın iki kez harcanması) ve küçük 1 (A/B kayıtlarında kalan kabulü) düzeltildi; son yamadan sonra EditMode 295/295, PlayMode 185/185, build ve smoke PASS. Üç inceleme turu doldu, son yama reviewer'a geri gönderilmedi.
+
+Açık: kullanıcı denemesi; tepeden bakışta yumuşak çukurun derinlik algısı zayıf ve vakum kenarında grid kaynaklı hafif basamak görünebilir; D02.0 Coral Gardens entegrasyon planı `docs/ATL-D02.0_Entegrasyon_Plani.md` (uygulama başlamadı).
