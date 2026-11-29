@@ -53,7 +53,7 @@ namespace Atlantis.Tests.PlayMode
             if (actions.devices.HasValue)
                 previousDevices = actions.devices.Value.ToArray();
             inputSettings.Apply();
-            keyboard = InputSystem.AddDevice<Keyboard>();
+            keyboard = inputSettings.AddDevice<Keyboard>();
             actions.devices = new InputDevice[] { keyboard };
 
             SaveManager.TestSaveRoot = string.Empty;
@@ -457,7 +457,7 @@ namespace Atlantis.Tests.PlayMode
         [UnityTest]
         public IEnumerator P08GamepadOnlyCompletesBothExpeditionsAcrossReload()
         {
-            gamepad = InputSystem.AddDevice<Gamepad>();
+            gamepad = inputSettings.AddDevice<Gamepad>();
             actions.devices = new InputDevice[] { gamepad };
             yield return CompleteTwoExpeditions(useGamepad: true);
         }
@@ -465,7 +465,7 @@ namespace Atlantis.Tests.PlayMode
         [UnityTest]
         public IEnumerator P08KeyboardAndMouseCompleteBothExpeditionsAcrossReload()
         {
-            mouse = InputSystem.AddDevice<Mouse>();
+            mouse = inputSettings.AddDevice<Mouse>();
             actions.devices = new InputDevice[] { keyboard, mouse };
             yield return CompleteTwoExpeditions(useGamepad: false);
         }
@@ -473,8 +473,8 @@ namespace Atlantis.Tests.PlayMode
         [UnityTest]
         public IEnumerator P08SwitchesPromptsAndRestoresFocusAfterBackAndPause()
         {
-            gamepad = InputSystem.AddDevice<Gamepad>();
-            mouse = InputSystem.AddDevice<Mouse>();
+            gamepad = inputSettings.AddDevice<Gamepad>();
+            mouse = inputSettings.AddDevice<Mouse>();
             actions.devices = new InputDevice[] { keyboard, gamepad, mouse };
 
             yield return TapControl(false, Key.Tab, GamepadButton.West);
@@ -511,7 +511,7 @@ namespace Atlantis.Tests.PlayMode
         [UnityTest]
         public IEnumerator P08StartPausesMantaBondingAndContinueResumesTheSameSession()
         {
-            gamepad = InputSystem.AddDevice<Gamepad>();
+            gamepad = inputSettings.AddDevice<Gamepad>();
             actions.devices = new InputDevice[] { gamepad };
             MantaCreature manta = FindTraversal<MantaCreature>().Single();
             yield return UseTarget(true, manta.GetComponent<Collider>(), manta);
@@ -539,7 +539,7 @@ namespace Atlantis.Tests.PlayMode
         [UnityTest]
         public IEnumerator P08RightStickScrollsOverflowingJournalAndInventory()
         {
-            gamepad = InputSystem.AddDevice<Gamepad>();
+            gamepad = inputSettings.AddDevice<Gamepad>();
             actions.devices = new InputDevice[] { gamepad };
             var inventory = reader.GetComponent<PlayerInventory>();
             var exploration = reader.GetComponent<PlayerExploration>();

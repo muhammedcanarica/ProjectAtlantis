@@ -18,6 +18,7 @@ namespace Atlantis.Presentation
 
         private ExcavationTool tool;
         private AudioSource speaker, motor, suction, waterLoop, drillLoop;
+        private AudioClip shovelContact, revealSound;
         private ParticleSystem particles, suctionParticles, waterParticles, stoneParticles;
         private readonly ParticleSystem.Particle[] liveSand = new ParticleSystem.Particle[SuctionParticleCap];
         private Light revealFlash;
@@ -43,6 +44,9 @@ namespace Atlantis.Presentation
             audio.transform.SetParent(transform, false);
             speaker = audio.AddComponent<AudioSource>();
             speaker.playOnAwake = false;
+            // Prepare the one-shot clips along with the particle pools before the first accepted dig.
+            shovelContact = ProceduralAudio.Thud;
+            revealSound = ProceduralAudio.Reveal;
             motor = CreateLoop(audio, ProceduralAudio.ExcavationMotor);
             suction = CreateLoop(audio, ProceduralAudio.ExcavationSuction);
             waterLoop = CreateLoop(audio, ProceduralAudio.ExcavationJet);
@@ -143,7 +147,7 @@ namespace Atlantis.Presentation
             bool arcade = tool.Site.UsesArcadeMasks;
             if (definition.mode == ExcavationToolMode.Press)
             {
-                speaker.PlayOneShot(ProceduralAudio.Thud, 0.65f);
+                speaker.PlayOneShot(shovelContact, 0.65f);
                 if (AwayFromEye(point))
                     Burst(point, arcade ? 4 : Mathf.Clamp(outcome.ChangedSamples, 4, 9),
                         new Color(0.82f, 0.66f, 0.41f, arcade ? 0.32f : 0.48f),
@@ -178,7 +182,7 @@ namespace Atlantis.Presentation
             revealFlash.enabled = true;
             CancelInvoke(nameof(StopRevealFlash));
             Invoke(nameof(StopRevealFlash), 0.22f);
-            speaker.PlayOneShot(ProceduralAudio.Reveal, 0.58f);
+            speaker.PlayOneShot(revealSound, 0.58f);
         }
 
         private void StopRevealFlash() => revealFlash.enabled = false;

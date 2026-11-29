@@ -88,5 +88,20 @@ namespace Atlantis.Tests.EditMode
             Assert.That(average, Is.EqualTo(200f / 2.06f).Within(0.01f));
             Assert.That(low, Is.EqualTo(25f).Within(0.01f)); // slowest 2 frames average 0.04 s
         }
+
+        [Test]
+        public void P99FrameMillisecondsUsesNearestRankAndOnlyRecordedSamples()
+        {
+            var times = new float[110];
+            for (int i = 0; i < 100; i++)
+                times[i] = 0.01f;
+            times[0] = 0.05f;
+            times[1] = 0.016f;
+
+            FrameRateProbe.Summarize(times, 100, out float p99);
+            Assert.That(p99, Is.EqualTo(16f).Within(0.001f));
+            FrameRateProbe.Summarize(times, 1, out p99);
+            Assert.That(p99, Is.EqualTo(50f).Within(0.001f));
+        }
     }
 }

@@ -7,11 +7,12 @@ using UnityEngine.SceneManagement;
 
 namespace Atlantis.Presentation
 {
-    // Opt-in standalone measurement: -atlantisFpsProbe <seconds> logs average FPS and 1% low, then quits.
+    // Opt-in standalone measurement: -atlantisFpsProbe <seconds> logs average FPS, 1% low and p99 frame time.
     [DefaultExecutionOrder(400)]
     public sealed class FrameRateProbe : MonoBehaviour
     {
         private const float WarmUpSeconds = 3f;
+        private const double DigReportWaitSeconds = 5d;
         private const string PoseArgument = "-atlantisFpsAt";
         private const float MaximumHeightAboveWater = 2f;
         private const float PositionTolerance = 0.01f;
@@ -26,6 +27,9 @@ namespace Atlantis.Presentation
         private double drawCallTotal, batchTotal, gcAllocatedTotal;
         private string[] arguments;
         private Camera view;
+        private ExcavationTool digTool;
+        private bool samplingFinished;
+        private double quitDeadline;
         private PlayerVitals monitoredPlayer;
         private bool originallyFrozen;
         private PlayerInputReader playerInput;
@@ -136,6 +140,8 @@ namespace Atlantis.Presentation
                 Abort("A main camera is required.");
                 return;
             }
+            if (Array.IndexOf(arguments, "-atlantisDigProbe") >= 0)
+                digTool = view.GetComponentInParent<ExcavationTool>() ?? FindFirstObjectByType<ExcavationTool>();
 
             monitoredPlayer = view.GetComponentInParent<PlayerVitals>();
             if (monitoredPlayer != null)
@@ -226,8 +232,12 @@ namespace Atlantis.Presentation
         }
 
         // Average = frames / time; 1% low = inverse of the mean of the slowest 1% frame times (TDD §09).
-        public static (float average, float onePercentLow) Summarize(float[] times, int count)
+        public static (float average, float onePercentLow) Summarize(float[] times, int count) =>
+            Summarize(times, count, out _);
+
+        public static (float average, float onePercentLow) Summarize(float[] times, int count, out float p99FrameMs)
         {
+            p99FrameMs = 0f;
             if (count <= 0)
                 return (0f, 0f);
 
@@ -238,6 +248,8 @@ namespace Atlantis.Presentation
             var sorted = new float[count];
             Array.Copy(times, sorted, count);
             Array.Sort(sorted);
+            // Nearest rank: ceil(0.99 * count), using a zero-based index.
+            p99FrameMs = sorted[count - count / 100 - 1] * 1000f;
             int slowest = Math.Max(1, count / 100);
             double slowTotal = 0;
             for (int i = count - slowest; i < count; i++)
@@ -255,6 +267,11 @@ namespace Atlantis.Presentation
         {
             if (arguments == null)
                 return;
+            if (samplingFinished)
+            {
+                QuitAfterDigReport();
+                return;
+            }
 
             if (view == null || !view.isActiveAndEnabled || Camera.main != view ||
                 !IsStationary(initialCameraPosition, initialCameraRotation, view.transform.position, view.transform.rotation))
@@ -276,35 +293,34 @@ namespace Atlantis.Presentation
 
             if (gcAtStart < 0)
                 gcAtStart = GC.CollectionCount(0);
-            if (count < frameTimes.Length)
+            if (count == frameTimes.Length)
+                Array.Resize(ref frameTimes, frameTimes.Length * 2);
+            if (Time.unscaledDeltaTime > 0.05f)
             {
-                if (Time.unscaledDeltaTime > 0.05f)
-                {
-                    slowFrames++;
-                    Debug.Log($"[FrameRateProbe] slow frame {Time.unscaledDeltaTime * 1000f:0} ms at {elapsed - WarmUpSeconds:0.00} s");
-                }
-                frameTimes[count++] = Time.unscaledDeltaTime;
-                FrameTimingManager.CaptureFrameTimings();
-                if (FrameTimingManager.GetLatestTimings(1, timing) == 1 && timing[0].cpuFrameTime > 0)
-                {
-                    cpuTotal += timing[0].cpuFrameTime;
-                    timingCount++;
-                    // Some drivers report an occasional bogus GPU sample; only plausible values are averaged.
-                    if (timing[0].gpuFrameTime > 0 && timing[0].gpuFrameTime < 1000)
-                    {
-                        gpuTotal += timing[0].gpuFrameTime;
-                        gpuCount++;
-                    }
-                }
-                drawCallTotal += drawCalls.Valid ? drawCalls.LastValue : 0;
-                batchTotal += batches.Valid ? batches.LastValue : 0;
-                gcAllocatedTotal += gcAllocated.Valid ? gcAllocated.LastValue : 0;
+                slowFrames++;
+                Debug.Log($"[FrameRateProbe] slow frame {Time.unscaledDeltaTime * 1000f:0} ms at {elapsed - WarmUpSeconds:0.00} s");
             }
+            frameTimes[count++] = Time.unscaledDeltaTime;
+            FrameTimingManager.CaptureFrameTimings();
+            if (FrameTimingManager.GetLatestTimings(1, timing) == 1 && timing[0].cpuFrameTime > 0)
+            {
+                cpuTotal += timing[0].cpuFrameTime;
+                timingCount++;
+                // Some drivers report an occasional bogus GPU sample; only plausible values are averaged.
+                if (timing[0].gpuFrameTime > 0 && timing[0].gpuFrameTime < 1000)
+                {
+                    gpuTotal += timing[0].gpuFrameTime;
+                    gpuCount++;
+                }
+            }
+            drawCallTotal += drawCalls.Valid ? drawCalls.LastValue : 0;
+            batchTotal += batches.Valid ? batches.LastValue : 0;
+            gcAllocatedTotal += gcAllocated.Valid ? gcAllocated.LastValue : 0;
 
-            if (elapsed < WarmUpSeconds + duration && count < frameTimes.Length)
+            if (elapsed < WarmUpSeconds + duration)
                 return;
 
-            var (average, low) = Summarize(frameTimes, count);
+            var (average, low) = Summarize(frameTimes, count, out float p99FrameMs);
             string render = drawCalls.Valid && drawCallTotal > 0
                 ? $" drawCalls={drawCallTotal / count:0} batches={batchTotal / count:0}"
                 : " drawCalls=n/a";
@@ -312,12 +328,29 @@ namespace Atlantis.Presentation
             string times = timingCount > 0
                 ? $" cpuMs={cpuTotal / timingCount:0.00} gpuMs={(gpuCount > 0 ? (gpuTotal / gpuCount).ToString("0.00") : "n/a")}"
                 : " cpuMs=n/a gpuMs=n/a";
-            Debug.Log($"[FrameRateProbe] {Screen.width}x{Screen.height} frames={count} avgFps={average:0.0} onePercentLowFps={low:0.0}{render}{times}{gc} slowFrames50ms={slowFrames} startupStallMs={startupStall * 1000f:0} gcCollections={GC.CollectionCount(0) - gcAtStart}");
+            Debug.Log($"[FrameRateProbe] {Screen.width}x{Screen.height} frames={count} avgFps={average:0.0} onePercentLowFps={low:0.0}{render}{times}{gc} slowFrames50ms={slowFrames} startupStallMs={startupStall * 1000f:0} gcCollections={GC.CollectionCount(0) - gcAtStart} p99FrameMs={p99FrameMs.ToString("0.00", CultureInfo.InvariantCulture)}");
+            samplingFinished = true;
+            quitDeadline = Time.realtimeSinceStartupAsDouble + DigReportWaitSeconds;
+            QuitAfterDigReport();
+        }
+
+        private void QuitAfterDigReport()
+        {
+            if (digTool != null && digTool.HasPendingDigProbe)
+            {
+                if (Time.realtimeSinceStartupAsDouble < quitDeadline)
+                    return;
+                Debug.LogWarning("[FrameRateProbe] Timed out waiting for the dig probe report.");
+            }
             enabled = false;
             Application.Quit();
         }
 
-        private void PlayerRelocated() => Abort("The player returned to a checkpoint during the measurement.");
+        private void PlayerRelocated()
+        {
+            if (!samplingFinished)
+                Abort("The player returned to a checkpoint during the measurement.");
+        }
 
         private void Abort(string reason)
         {

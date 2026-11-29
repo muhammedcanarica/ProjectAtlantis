@@ -24,6 +24,7 @@ MonoBehaviour:
   kind: 1
   arcade:
     radius: 1.4
+    falloffWidth: 0.375
     depth: 0.002
     intervalSeconds: 0.05
     surfaceLimitMm: 550

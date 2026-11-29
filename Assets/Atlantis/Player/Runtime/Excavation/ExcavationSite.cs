@@ -1,21 +1,31 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Atlantis.Core;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.Serialization;
 using Debug = UnityEngine.Debug;
 
 namespace Atlantis.Player
 {
     // One diggable region rendered as chunk meshes with matching MeshColliders. The transform is the
-    // region's minimum corner; heights are local Y. The visual mesh and the collider of a chunk are always
-    // rebuilt together from the same grid snapshot, so both show the same revision.
+    // region's minimum corner; heights are local Y. Colliders publish the final grid snapshot atomically.
+    // Profile C settles the sand above that snapshot using a shared visual height per sample.
     [DefaultExecutionOrder(-50)]
     public sealed class ExcavationSite : MonoBehaviour
     {
         // C's tile-aligned hard band changes the authored layout. Earlier C data stays pending.
         private const int ArcadeGridVersion = 3;
+        private const float MaxSandGap = 0.18f; // One full shovel bite, even when several digs publish together.
+        private const int SamplesPerChunkSide = ExcavationGrid.ChunkCells + 1;
+        private static readonly VertexAttributeDescriptor[] SandLayout =
+        {
+            new(VertexAttribute.Position, VertexAttributeFormat.Float32, 3),
+            new(VertexAttribute.Normal, VertexAttributeFormat.Float32, 3),
+            new(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2)
+        };
         private static ExcavationSite instance;
 
         [SerializeField] private string regionId = "excavation.test";
@@ -44,6 +54,8 @@ namespace Atlantis.Player
         private readonly HashSet<string> exposed = new();
         private readonly List<int> rebuildBatch = new(4);
         private int[] triangles;
+        private SandSample[] sand;
+        private List<int> settlingSamples, renderUpdates;
         private Material depthMaterial;
         private Texture2D depthRamp;
         private LineRenderer drillCrack;
@@ -61,9 +73,26 @@ namespace Atlantis.Player
         {
             public Mesh CollisionMesh, RenderMesh;
             public MeshCollider Collider;
-            public Vector3[] Samples, FaceVertices, FaceNormals;
-            public Vector2[] SampleDepthUv, FaceDepthUv;
+            public Vector3[] Samples, RenderVertices, RenderNormals;
+            public Vector2[] SampleDepthUv, RenderDepthUv;
+            public SandVertex[] SandVertices;
             public int BuiltRevision = -1;
+            public int RenderMinX = SamplesPerChunkSide, RenderMinZ = SamplesPerChunkSide;
+            public int RenderMaxX, RenderMaxZ;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SandVertex
+        {
+            public Vector3 Position, Normal;
+            public Vector2 DepthUv;
+        }
+
+        private struct SandSample
+        {
+            public float Height, Start, Target;
+            public double Started;
+            public bool Settling;
         }
 
         public ExcavationState State { get; private set; }
@@ -78,11 +107,21 @@ namespace Atlantis.Player
         public double MaxFrameRebuildMs { get; private set; }
         public int MaxChunksPerFrame { get; private set; }
         public bool HasPendingRebuilds => State != null && State.Grid.DirtyCount > 0;
+        public bool IsSandSettling => settlingSamples?.Count > 0;
+        public int ColliderCookCount { get; private set; }
+        public double TotalColliderMs { get; private set; }
+        public double MaxColliderMs { get; private set; }
+        public int SandInterpolationFrames { get; private set; }
+        public double TotalSandInterpolationMs { get; private set; }
+        public double MaxSandInterpolationMs { get; private set; }
+        public int MaxSandVerticesPerFrame { get; private set; }
 
         internal void ResetRebuildTimings()
         {
             LastRebuildMs = TotalRebuildMs = MaxRebuildMs = MaxFrameRebuildMs = 0;
             RebuildCount = MaxChunksPerFrame = 0;
+            ColliderCookCount = SandInterpolationFrames = MaxSandVerticesPerFrame = 0;
+            TotalColliderMs = MaxColliderMs = TotalSandInterpolationMs = MaxSandInterpolationMs = 0;
         }
 
         public event Action<DigOutcome, Vector3> Dug;
@@ -322,10 +361,10 @@ namespace Atlantis.Player
                 float along = Mathf.Max(0f, Mathf.Abs(x * axisX + z * axisZ) -
                     (bounds.extents.x * absX + bounds.extents.z * absZ + margin));
                 float across = Mathf.Max(0f, Mathf.Abs(x * axisZ - z * axisX) -
-                    (bounds.extents.x * absZ + bounds.extents.z * absX + margin)) / brush.Aspect;
+                    (bounds.extents.x * absZ + bounds.extents.z * absX + margin));
                 bool overlaps = brush.Mask is DigMask.Strip or DigMask.HardTile
-                    ? along <= brush.Radius && across <= brush.Radius
-                    : along * along + across * across <= brush.Radius * brush.Radius;
+                    ? along <= brush.OuterRadius && across <= brush.OuterHalfWidth
+                    : along * along + (across / brush.Aspect) * (across / brush.Aspect) <= brush.OuterRadius * brush.OuterRadius;
                 if (overlaps)
                     return true;
             }
@@ -436,7 +475,7 @@ namespace Atlantis.Player
                 return new DigOutcome(DigResult.NothingToDig);
             long id = commandId > 0 ? commandId : State.NextCommandId;
             DigOutcome outcome = State.Dig(id, brush, Stock);
-            if (outcome.Result == DigResult.Dug)
+            if (outcome.Result == DigResult.Dug && outcome.ChangedSamples > 0)
                 Dug?.Invoke(outcome, world);
             return outcome;
         }
@@ -473,22 +512,46 @@ namespace Atlantis.Player
 
         private void LateUpdate()
         {
-            if (State == null || State.Grid.DirtyCount == 0)
+            bool publishing = HasPendingRebuilds, settling = IsSandSettling;
+            if (!publishing && !settling)
                 return;
-            int chunksBefore = RebuildCount;
-            double msBefore = TotalRebuildMs;
-            PublishDigs(digBudgetPerFrame);
-            MaxChunksPerFrame = Math.Max(MaxChunksPerFrame, RebuildCount - chunksBefore);
-            MaxFrameRebuildMs = Math.Max(MaxFrameRebuildMs, TotalRebuildMs - msBefore);
-            OnChunksRebuilt();
+
+            double now = Time.unscaledTimeAsDouble;
+            float duration = UsesArcadeMasks ? Profile.SandTransitionSeconds : 0f;
+            long start = Stopwatch.GetTimestamp();
+            if (settling)
+                AdvanceSand(now, duration);
+            double sandMs = ElapsedMs(start);
+
+            if (publishing)
+            {
+                int chunksBefore = RebuildCount;
+                double msBefore = TotalRebuildMs;
+                PublishDigs(digBudgetPerFrame, now, duration);
+                MaxChunksPerFrame = Math.Max(MaxChunksPerFrame, RebuildCount - chunksBefore);
+                MaxFrameRebuildMs = Math.Max(MaxFrameRebuildMs, TotalRebuildMs - msBefore);
+            }
+
+            start = Stopwatch.GetTimestamp();
+            if (renderUpdates?.Count > 0)
+                MaxSandVerticesPerFrame = Math.Max(MaxSandVerticesPerFrame, UploadSandMeshes());
+            if (settling || IsSandSettling)
+            {
+                sandMs += ElapsedMs(start);
+                SandInterpolationFrames++;
+                TotalSandInterpolationMs += sandMs;
+                MaxSandInterpolationMs = Math.Max(MaxSandInterpolationMs, sandMs);
+            }
+            if (publishing)
+                OnChunksRebuilt();
         }
 
-        private void PublishDigs(int budget)
+        private void PublishDigs(int budget, double now, float duration)
         {
             ExcavationGrid grid = State.Grid;
             while (budget-- > 0 && grid.TryTakeDirtyBatch(rebuildBatch))
                 foreach (int chunk in rebuildBatch)
-                    Rebuild(chunk, grid.Revision(chunk));
+                    Rebuild(chunk, grid.Revision(chunk), now, duration);
         }
 
         private void OnChunksRebuilt()
@@ -506,7 +569,12 @@ namespace Atlantis.Player
         {
             if (State == null)
                 return;
-            PublishDigs(int.MaxValue);
+            PublishDigs(int.MaxValue, 0d, 0f);
+            if (sand != null)
+            {
+                AdvanceSand(0d, 0f);
+                UploadSandMeshes();
+            }
             OnChunksRebuilt();
         }
 
@@ -594,7 +662,7 @@ namespace Atlantis.Player
 
         private void BuildChunkObjects()
         {
-            const int n = ExcavationGrid.ChunkCells + 1;
+            const int n = SamplesPerChunkSide;
             triangles = new int[ExcavationGrid.ChunkCells * ExcavationGrid.ChunkCells * 6];
             int t = 0;
             for (int j = 0; j < ExcavationGrid.ChunkCells; j++)
@@ -605,13 +673,28 @@ namespace Atlantis.Player
                 triangles[t++] = a; triangles[t++] = c; triangles[t++] = d;
                 triangles[t++] = a; triangles[t++] = d; triangles[t++] = b;
             }
-            // The renderer has three private vertices per face. The collider keeps the shared grid indices.
-            var renderIndices = new int[triangles.Length];
-            for (int i = 0; i < renderIndices.Length; i++)
-                renderIndices[i] = i;
-
             ExcavationGrid grid = State.Grid;
+            bool smooth = UsesArcadeMasks;
             chunks = new Chunk[grid.ChunksX * grid.ChunksZ];
+            int[] renderIndices = null;
+            ushort[] sandIndices = null;
+            if (smooth)
+            {
+                sand = new SandSample[grid.SamplesX * grid.SamplesZ];
+                settlingSamples = new List<int>(sand.Length);
+                renderUpdates = new List<int>(chunks.Length);
+                rebuildBatch.Capacity = chunks.Length;
+                sandIndices = new ushort[triangles.Length];
+                for (int i = 0; i < sandIndices.Length; i++)
+                    sandIndices[i] = (ushort)triangles[i];
+            }
+            else
+            {
+                // Faceted profiles have three private render vertices per face.
+                renderIndices = new int[triangles.Length];
+                for (int i = 0; i < renderIndices.Length; i++)
+                    renderIndices[i] = i;
+            }
             for (int cz = 0; cz < grid.ChunksZ; cz++)
             for (int cx = 0; cx < grid.ChunksX; cx++)
             {
@@ -620,42 +703,87 @@ namespace Atlantis.Player
                 go.transform.localPosition = new Vector3(cx * ExcavationGrid.ChunkCells * grid.Spacing, 0f,
                     cz * ExcavationGrid.ChunkCells * grid.Spacing);
                 go.isStatic = false;
+                int ox = cx * ExcavationGrid.ChunkCells, oz = cz * ExcavationGrid.ChunkCells;
                 // Not MarkDynamic: dynamic vertex buffers on D3D12 led to a driver crash on quit after digging.
                 var chunk = new Chunk
                 {
                     CollisionMesh = new Mesh { name = go.name + " Collision" },
                     RenderMesh = new Mesh { name = go.name + " Surface" },
                     Samples = new Vector3[n * n],
-                    FaceVertices = new Vector3[triangles.Length],
-                    FaceNormals = new Vector3[triangles.Length],
-                    SampleDepthUv = depthMaterial != null ? new Vector2[n * n] : null,
-                    FaceDepthUv = depthMaterial != null ? new Vector2[triangles.Length] : null
                 };
                 for (int z = 0; z < n; z++)
                 for (int x = 0; x < n; x++)
-                    chunk.Samples[z * n + x] = new Vector3(x * grid.Spacing, 0f, z * grid.Spacing);
-                for (int i = 0; i < triangles.Length; i++)
-                    chunk.FaceVertices[i] = chunk.Samples[triangles[i]];
-                chunk.CollisionMesh.vertices = chunk.Samples;
+                    chunk.Samples[z * n + x] = new Vector3(x * grid.Spacing,
+                        grid.HeightMm(ox + x, oz + z) / 1000f, z * grid.Spacing);
+                chunk.CollisionMesh.SetVertices(chunk.Samples);
                 chunk.CollisionMesh.triangles = triangles;
-                chunk.RenderMesh.vertices = chunk.FaceVertices;
-                chunk.RenderMesh.triangles = renderIndices;
+                if (smooth)
+                    InitializeSandMesh(chunk, grid, ox, oz, sandIndices);
+                else
+                {
+                    chunk.RenderVertices = new Vector3[triangles.Length];
+                    chunk.RenderNormals = new Vector3[triangles.Length];
+                    if (depthMaterial != null)
+                    {
+                        chunk.SampleDepthUv = new Vector2[n * n];
+                        chunk.RenderDepthUv = new Vector2[triangles.Length];
+                    }
+                    for (int i = 0; i < triangles.Length; i++)
+                        chunk.RenderVertices[i] = chunk.Samples[triangles[i]];
+                    chunk.RenderMesh.vertices = chunk.RenderVertices;
+                    chunk.RenderMesh.triangles = renderIndices;
+                }
+                // MeshCollider takes an existing MeshFilter's mesh on creation. Add it first and let
+                // the initial publish assign the separate collision mesh explicitly.
+                chunk.Collider = go.AddComponent<MeshCollider>();
                 go.AddComponent<MeshFilter>().sharedMesh = chunk.RenderMesh;
                 MeshRenderer renderer = go.AddComponent<MeshRenderer>();
                 renderer.sharedMaterial = depthMaterial != null ? depthMaterial : surfaceMaterial;
-                chunk.Collider = go.AddComponent<MeshCollider>();
                 chunks[grid.ChunkIndex(cx, cz)] = chunk;
             }
         }
 
-        private void Rebuild(int index, int revision)
+        private static void InitializeSandMesh(Chunk chunk, ExcavationGrid grid, int ox, int oz, ushort[] indices)
+        {
+            const int n = SamplesPerChunkSide;
+            chunk.SandVertices = new SandVertex[n * n];
+            int minMm = int.MaxValue, maxMm = int.MinValue;
+            for (int z = 0; z < n; z++)
+            for (int x = 0; x < n; x++)
+            {
+                int vertex = z * n + x;
+                chunk.SandVertices[vertex].Position = chunk.Samples[vertex];
+                chunk.SandVertices[vertex].Normal = Vector3.up;
+                minMm = Math.Min(minMm, grid.FloorMm(ox + x, oz + z));
+                maxMm = Math.Max(maxMm, grid.BaseMm(ox + x, oz + z));
+            }
+            chunk.RenderMesh.SetVertexBufferParams(n * n, SandLayout);
+            chunk.RenderMesh.SetVertexBufferData(chunk.SandVertices, 0, 0, chunk.SandVertices.Length);
+            chunk.RenderMesh.SetIndexBufferParams(indices.Length, IndexFormat.UInt16);
+            chunk.RenderMesh.SetIndexBufferData(indices, 0, 0, indices.Length);
+            // Each transition stays inside the authored floor/base envelope. Set it once for render culling.
+            float edge = ExcavationGrid.ChunkCells * grid.Spacing;
+            var bounds = new Bounds();
+            bounds.SetMinMax(new Vector3(0f, minMm / 1000f, 0f), new Vector3(edge, maxMm / 1000f, edge));
+            chunk.RenderMesh.subMeshCount = 1;
+            chunk.RenderMesh.SetSubMesh(0, new SubMeshDescriptor(0, indices.Length)
+            {
+                bounds = bounds,
+                vertexCount = n * n
+            }, MeshUpdateFlags.DontRecalculateBounds);
+            chunk.RenderMesh.bounds = bounds;
+        }
+
+        private void Rebuild(int index, int revision, double now, float duration)
         {
             watch.Restart();
             ExcavationGrid grid = State.Grid;
-            const int n = ExcavationGrid.ChunkCells + 1;
+            const int n = SamplesPerChunkSide;
             int cx = index % grid.ChunksX, cz = index / grid.ChunksX;
             int ox = cx * ExcavationGrid.ChunkCells, oz = cz * ExcavationGrid.ChunkCells;
             Chunk chunk = chunks[index];
+            if (sand != null && chunk.BuiltRevision < 0)
+                QueueSandMesh(index, 0, 0, n - 1, n - 1);
             for (int z = 0; z < n; z++)
             for (int x = 0; x < n; x++)
             {
@@ -663,41 +791,29 @@ namespace Atlantis.Player
                 int k = z * n + x;
                 int height = grid.HeightMm(gx, gz);
                 chunk.Samples[k].y = height / 1000f;
+                if (sand != null)
+                    RetargetSand(gx, gz, chunk.Samples[k].y, now, duration);
                 if (chunk.SampleDepthUv != null)
                 {
                     int drop = grid.BaseMm(gx, gz) - height;
-                    float tint = Mathf.Clamp01(UsesArcadeMasks ? drop / 32f : (drop - 12f) / 420f);
+                    float tint = Mathf.Clamp01((drop - 12f) / 420f);
                     chunk.SampleDepthUv[k] = new Vector2(tint, 0.5f);
                 }
             }
 
-            for (int i = 0; i < triangles.Length; i += 3)
-            {
-                int a = triangles[i], b = triangles[i + 1], c = triangles[i + 2];
-                Vector3 v0 = chunk.Samples[a], v1 = chunk.Samples[b], v2 = chunk.Samples[c];
-                chunk.FaceVertices[i] = v0;
-                chunk.FaceVertices[i + 1] = v1;
-                chunk.FaceVertices[i + 2] = v2;
-                chunk.FaceNormals[i] = chunk.FaceNormals[i + 1] = chunk.FaceNormals[i + 2] =
-                    Vector3.Cross(v1 - v0, v2 - v0).normalized;
-                if (chunk.FaceDepthUv != null)
-                {
-                    chunk.FaceDepthUv[i] = chunk.SampleDepthUv[a];
-                    chunk.FaceDepthUv[i + 1] = chunk.SampleDepthUv[b];
-                    chunk.FaceDepthUv[i + 2] = chunk.SampleDepthUv[c];
-                }
-            }
-
-            chunk.CollisionMesh.vertices = chunk.Samples;
-            chunk.CollisionMesh.RecalculateBounds();
-            chunk.RenderMesh.vertices = chunk.FaceVertices;
-            chunk.RenderMesh.normals = chunk.FaceNormals;
-            if (chunk.FaceDepthUv != null)
-                chunk.RenderMesh.uv = chunk.FaceDepthUv;
-            chunk.RenderMesh.bounds = chunk.CollisionMesh.bounds;
-            // Reassigning forces PhysX to cook the new shape now, in the same frame as the visual change.
+            long colliderStart = Stopwatch.GetTimestamp();
+            // Detach before editing the buffer, then bind the final shape once.
             chunk.Collider.sharedMesh = null;
+            chunk.CollisionMesh.SetVertices(chunk.Samples);
+            chunk.CollisionMesh.RecalculateBounds();
             chunk.Collider.sharedMesh = chunk.CollisionMesh;
+            ColliderCookCount++;
+            double colliderMs = ElapsedMs(colliderStart);
+            TotalColliderMs += colliderMs;
+            MaxColliderMs = Math.Max(MaxColliderMs, colliderMs);
+            if (sand == null)
+                UploadFacetedMesh(chunk);
+
             chunk.BuiltRevision = revision;
             watch.Stop();
             LastRebuildMs = watch.Elapsed.TotalMilliseconds;
@@ -705,5 +821,172 @@ namespace Atlantis.Player
             MaxRebuildMs = Math.Max(MaxRebuildMs, LastRebuildMs);
             RebuildCount++;
         }
+
+        private void UploadFacetedMesh(Chunk chunk)
+        {
+            for (int i = 0; i < triangles.Length; i += 3)
+            {
+                int a = triangles[i], b = triangles[i + 1], c = triangles[i + 2];
+                Vector3 v0 = chunk.Samples[a], v1 = chunk.Samples[b], v2 = chunk.Samples[c];
+                chunk.RenderVertices[i] = v0;
+                chunk.RenderVertices[i + 1] = v1;
+                chunk.RenderVertices[i + 2] = v2;
+                chunk.RenderNormals[i] = chunk.RenderNormals[i + 1] = chunk.RenderNormals[i + 2] =
+                    Vector3.Cross(v1 - v0, v2 - v0).normalized;
+                if (chunk.RenderDepthUv != null)
+                {
+                    chunk.RenderDepthUv[i] = chunk.SampleDepthUv[a];
+                    chunk.RenderDepthUv[i + 1] = chunk.SampleDepthUv[b];
+                    chunk.RenderDepthUv[i + 2] = chunk.SampleDepthUv[c];
+                }
+            }
+
+            chunk.RenderMesh.vertices = chunk.RenderVertices;
+            chunk.RenderMesh.normals = chunk.RenderNormals;
+            if (chunk.RenderDepthUv != null)
+                chunk.RenderMesh.uv = chunk.RenderDepthUv;
+            chunk.RenderMesh.bounds = chunk.CollisionMesh.bounds;
+        }
+
+        private void RetargetSand(int x, int z, float height, double now, float duration)
+        {
+            ExcavationGrid grid = State.Grid;
+            int index = grid.Index(x, z);
+            ref SandSample sample = ref sand[index];
+            if (sample.Target == height)
+                return;
+
+            sample.Target = height;
+            if (duration <= 0f || height >= sample.Height || grid.HardTopMm(x, z) > grid.FloorMm(x, z))
+            {
+                // Load, raised heights and hard tile breaks take effect immediately.
+                SetSandHeight(x, z, ref sample, height);
+                return;
+            }
+
+            sample.Start = Mathf.Min(sample.Height, height + MaxSandGap);
+            sample.Started = now;
+            SetSandHeight(x, z, ref sample, sample.Start);
+            if (!sample.Settling)
+            {
+                sample.Settling = true;
+                settlingSamples.Add(index);
+            }
+        }
+
+        private void AdvanceSand(double now, float duration)
+        {
+            int stride = State.Grid.SamplesX;
+            for (int i = settlingSamples.Count - 1; i >= 0; i--)
+            {
+                int index = settlingSamples[i];
+                ref SandSample sample = ref sand[index];
+                float t = duration > 0f && sample.Height != sample.Target
+                    ? Mathf.Clamp01((float)((now - sample.Started) / duration)) : 1f;
+                float height = t < 1f ? Mathf.SmoothStep(sample.Start, sample.Target, t) : sample.Target;
+                SetSandHeight(index % stride, index / stride, ref sample, height);
+                if (t >= 1f)
+                {
+                    sample.Settling = false;
+                    int last = settlingSamples.Count - 1;
+                    settlingSamples[i] = settlingSamples[last];
+                    settlingSamples.RemoveAt(last);
+                }
+            }
+        }
+
+        private void SetSandHeight(int x, int z, ref SandSample sample, float height)
+        {
+            if (sample.Height == height)
+                return;
+            sample.Height = height;
+
+            // Owners of this sample and of the four normals that read it (one sample across an edge).
+            const int side = ExcavationGrid.ChunkCells;
+            ExcavationGrid grid = State.Grid;
+            int x0 = Math.Max(0, (x - 1) / side), x1 = Math.Min(grid.ChunksX - 1, x / side);
+            int z0 = Math.Max(0, (z - 1) / side), z1 = Math.Min(grid.ChunksZ - 1, z / side);
+            int nx0 = Math.Max(0, (x - 2) / side), nx1 = Math.Min(grid.ChunksX - 1, (x + 1) / side);
+            int nz0 = Math.Max(0, (z - 2) / side), nz1 = Math.Min(grid.ChunksZ - 1, (z + 1) / side);
+            for (int cz = z0; cz <= z1; cz++)
+            for (int cx = nx0; cx <= nx1; cx++)
+                TouchSandMesh(grid, cx, cz, x, z);
+            for (int cx = x0; cx <= x1; cx++)
+            {
+                if (nz0 < z0)
+                    TouchSandMesh(grid, cx, nz0, x, z);
+                if (nz1 > z1)
+                    TouchSandMesh(grid, cx, nz1, x, z);
+            }
+        }
+
+        private void TouchSandMesh(ExcavationGrid grid, int cx, int cz, int x, int z)
+        {
+            const int side = ExcavationGrid.ChunkCells;
+            int localX = x - cx * side, localZ = z - cz * side;
+            QueueSandMesh(grid.ChunkIndex(cx, cz), Math.Max(0, localX - 1), Math.Max(0, localZ - 1),
+                Math.Min(side, localX + 1), Math.Min(side, localZ + 1));
+        }
+
+        private void QueueSandMesh(int index, int x0, int z0, int x1, int z1)
+        {
+            Chunk chunk = chunks[index];
+            if (chunk.RenderMinX == SamplesPerChunkSide)
+                renderUpdates.Add(index);
+            chunk.RenderMinX = Math.Min(chunk.RenderMinX, x0);
+            chunk.RenderMinZ = Math.Min(chunk.RenderMinZ, z0);
+            chunk.RenderMaxX = Math.Max(chunk.RenderMaxX, x1);
+            chunk.RenderMaxZ = Math.Max(chunk.RenderMaxZ, z1);
+        }
+
+        private int UploadSandMeshes()
+        {
+            ExcavationGrid grid = State.Grid;
+            const int n = SamplesPerChunkSide;
+            int stride = grid.SamplesX;
+            float inverseSpacing = 1f / grid.Spacing;
+            int verticesRecomputed = 0;
+            foreach (int index in renderUpdates)
+            {
+                Chunk chunk = chunks[index];
+                int ox = index % grid.ChunksX * ExcavationGrid.ChunkCells;
+                int oz = index / grid.ChunksX * ExcavationGrid.ChunkCells;
+                for (int z = chunk.RenderMinZ; z <= chunk.RenderMaxZ; z++)
+                {
+                    int gz = oz + z, row = gz * stride;
+                    int northRow = gz == grid.CellsZ ? row : row + stride;
+                    int southRow = gz == 0 ? row : row - stride;
+                    float zScale = gz == 0 || gz == grid.CellsZ ? inverseSpacing : inverseSpacing * 0.5f;
+                    for (int x = chunk.RenderMinX; x <= chunk.RenderMaxX; x++)
+                    {
+                        int gx = ox + x, sample = row + gx, vertex = z * n + x;
+                        int west = gx == 0 ? sample : sample - 1;
+                        int east = gx == grid.CellsX ? sample : sample + 1;
+                        float xScale = gx == 0 || gx == grid.CellsX ? inverseSpacing : inverseSpacing * 0.5f;
+                        float height = sand[sample].Height;
+                        ref SandVertex render = ref chunk.SandVertices[vertex];
+                        render.Position.y = height;
+                        // Central differences in the region's shared visual heightfield, one-sided at its perimeter.
+                        render.Normal = new Vector3((sand[west].Height - sand[east].Height) * xScale,
+                            1f, (sand[southRow + gx].Height - sand[northRow + gx].Height) * zScale).normalized;
+                        if (depthMaterial != null)
+                            render.DepthUv = new Vector2(
+                                Mathf.Clamp01((grid.BaseMm(gx, gz) - height * 1000f) / 32f), 0.5f);
+                    }
+                }
+                verticesRecomputed += (chunk.RenderMaxZ - chunk.RenderMinZ + 1) * (chunk.RenderMaxX - chunk.RenderMinX + 1);
+                // One upload per chunk. Unchanged vertices between covered rows already hold current values.
+                int first = chunk.RenderMinZ * n + chunk.RenderMinX;
+                int last = chunk.RenderMaxZ * n + chunk.RenderMaxX;
+                chunk.RenderMesh.SetVertexBufferData(chunk.SandVertices, first, first, last - first + 1,
+                    flags: MeshUpdateFlags.DontNotifyMeshUsers);
+                chunk.RenderMinX = chunk.RenderMinZ = n;
+                chunk.RenderMaxX = chunk.RenderMaxZ = 0;
+            }
+            renderUpdates.Clear();
+            return verticesRecomputed;
+        }
+
+        private static double ElapsedMs(long started) => (Stopwatch.GetTimestamp() - started) * (1000d / Stopwatch.Frequency);
     }
 }

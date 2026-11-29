@@ -116,6 +116,9 @@ namespace Atlantis.Persistence
         {
             var endOfFrame = new WaitForEndOfFrame();
             int last = -1, written = 0;
+            bool wasRunningInBackground = Application.runInBackground;
+            Application.runInBackground = true;
+            tool.SetProbeInitialCapturePending(true);
             try
             {
                 while (tool != null && last < 20)
@@ -128,13 +131,20 @@ namespace Atlantis.Persistence
                         continue;
                     if (!TryWriteFrame(Path.Combine(directory, $"{tool.ActiveTool.kind.ToString().ToLowerInvariant()}_{mark:D2}s.png")))
                         yield break;
+                    if (mark == 0)
+                        tool.SetProbeInitialCapturePending(false);
                     last = mark;
                     written++;
                 }
                 Debug.Log($"[GameViewCapture] marks={written}/5 directory={directory}");
+                if (last == 20 && tool != null && tool.HasPendingDigProbe)
+                    yield return null; // Give the probe an Update after the last mark's terrain publish.
             }
             finally
             {
+                if (tool != null)
+                    tool.SetProbeInitialCapturePending(false);
+                Application.runInBackground = wasRunningInBackground;
                 releasePose?.Invoke();
             }
         }

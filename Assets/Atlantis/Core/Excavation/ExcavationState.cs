@@ -16,10 +16,16 @@ namespace Atlantis.Core
         public readonly float AxisX, AxisZ, Aspect;
         public readonly int SurfaceLimitMm;
         public readonly DigMask Mask;
+        public readonly float FalloffWidth;
+
+        // Scoop and strip feather across the nominal edge. The vacuum keeps its entire original disc.
+        public float OuterRadius => Radius + (Mask == DigMask.Disc ? FalloffWidth : FalloffWidth * 0.5f);
+        public float OuterHalfWidth => Mask == DigMask.Strip ? Radius * Aspect + FalloffWidth * 0.5f : OuterRadius * Aspect;
 
         public DigBrush(float x, float z, float radius, float depth, double targetGrams = 0,
             float radiusGrowthPerMetre = 0f, bool disperses = false, bool cutsHardLayer = false,
-            float axisX = 0f, float axisZ = 1f, float aspect = 1f, int surfaceLimitMm = 0, DigMask mask = DigMask.Legacy)
+            float axisX = 0f, float axisZ = 1f, float aspect = 1f, int surfaceLimitMm = 0, DigMask mask = DigMask.Legacy,
+            float falloffWidth = 0f)
         {
             X = x;
             Z = z;
@@ -34,6 +40,7 @@ namespace Atlantis.Core
             Aspect = aspect;
             SurfaceLimitMm = surfaceLimitMm;
             Mask = mask;
+            FalloffWidth = mask is DigMask.Scoop or DigMask.Disc or DigMask.Strip ? Math.Max(0f, falloffWidth) : 0f;
         }
     }
 
@@ -90,12 +97,14 @@ namespace Atlantis.Core
         public const float HardTileSize = HardTileSizeMm / 1000f;
 
         private readonly (int index, float weight, int drop)[] samples;
-        // A grid-aligned 1.4 m vacuum disc covers 401 samples at 125 mm spacing.
-        private readonly List<(int index, int heightMm)> changes = new(401);
+        // Reserve for the 1.4 m vacuum disc plus its rim at 125 mm spacing.
+        private readonly List<(int index, int heightMm)> changes = new(640);
         private readonly HashSet<string> brokenRocks = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> damagedRocks = new(StringComparer.Ordinal);
         private int sampleCount;
         private bool blockedByHardLayer;
+        private bool fractionalVacuum;
+        private double[] vacuumRemainders, plannedVacuumRemainders;
         private ExcavationSaveData pending;
         private readonly int maxSlopeStepMm, maxDiagonalSlopeStepMm;
         private int drillTileX, drillTileZ, drillTicks;
@@ -130,6 +139,11 @@ namespace Atlantis.Core
                 maxDiagonalSlopeStepMm = Math.Max(1, (int)Math.Floor(slopeStepMm * Math.Sqrt(2)));
             }
             samples = new (int, float, int)[grid.SamplesX * grid.SamplesZ];
+            if (ProfileId == "C")
+            {
+                vacuumRemainders = new double[samples.Length];
+                plannedVacuumRemainders = new double[samples.Length];
+            }
         }
 
         private long GramFactor => (long)Grid.SpacingMm * Grid.SpacingMm * DensityKgPerM3;
@@ -226,11 +240,14 @@ namespace Atlantis.Core
             {
                 int drop = ScaledDrop(i, scale);
                 int index = samples[i].index;
+                if (fractionalVacuum)
+                    vacuumRemainders[index] = plannedVacuumRemainders[i];
                 if (drop > 0)
                     changes.Add((index, Grid.HeightMm(index % Grid.SamplesX, index / Grid.SamplesX) - drop));
             }
             LastCommandId = commandId;
-            Grid.Lower(changes);
+            if (changes.Count > 0)
+                Grid.Lower(changes);
             double volumeLitres = (numerator - Remainder) / (double)GramDenominator / DensityKgPerM3;
             long dug = numerator / GramDenominator;
             Remainder = numerator % GramDenominator;
@@ -258,6 +275,7 @@ namespace Atlantis.Core
                     brush.RadiusGrowthPerMetre;
             sampleCount = 0;
             blockedByHardLayer = false;
+            fractionalVacuum = ProfileId == "C" && !byMass && brush.Mask == DigMask.Disc && brush.FalloffWidth > 0f;
             if (brush.Mask == DigMask.HardTile)
                 PlanHardTile(brush);
             else
@@ -270,7 +288,13 @@ namespace Atlantis.Core
             }
             numerator = Numerator(scale);
             if (numerator == Remainder)
+            {
+                // An eligible vacuum tick can round to zero when only the rim has room.
+                // Keep that fraction without lowering any samples or accounting for any sediment.
+                if (fractionalVacuum && sampleCount > 0)
+                    return brush.Disperses || HasDigCapacity(stock) ? DigResult.Dug : DigResult.Full;
                 return blockedByHardLayer ? DigResult.HardLayer : DigResult.NothingToDig;
+            }
             if (brush.Disperses)
                 return DigResult.Dug;
             if (stock.Free <= 0)
@@ -311,6 +335,10 @@ namespace Atlantis.Core
                         drop++;
                         usedMm++;
                     }
+                    // A fully applied cut consumes its planned fraction. For a smaller cut the accepted
+                    // depth is the applied whole millimetres, so its previous fraction stays available.
+                    if (fractionalVacuum && (drop == 0 || drop < samples[sample].drop))
+                        plannedVacuumRemainders[sample] = vacuumRemainders[samples[sample].index];
                     samples[sample].drop = drop;
                 }
                 scale = 1d;
@@ -322,10 +350,13 @@ namespace Atlantis.Core
         private void GetBounds(DigBrush brush, float radius, out int x0, out int z0, out int x1, out int z1)
         {
             float spacing = Grid.Spacing;
+            float growth = radius - brush.Radius;
+            float outer = brush.OuterRadius + growth;
+            float halfWidth = brush.OuterHalfWidth + growth * brush.Aspect;
             float extentX = brush.Mask == DigMask.Strip
-                ? radius * (Math.Abs(brush.AxisX) + brush.Aspect * Math.Abs(brush.AxisZ)) : radius;
+                ? outer * Math.Abs(brush.AxisX) + halfWidth * Math.Abs(brush.AxisZ) : outer;
             float extentZ = brush.Mask == DigMask.Strip
-                ? radius * (Math.Abs(brush.AxisZ) + brush.Aspect * Math.Abs(brush.AxisX)) : radius;
+                ? outer * Math.Abs(brush.AxisZ) + halfWidth * Math.Abs(brush.AxisX) : outer;
             x0 = Math.Max(0, (int)Math.Floor((brush.X - extentX) / spacing));
             z0 = Math.Max(0, (int)Math.Floor((brush.Z - extentZ) / spacing));
             x1 = Math.Min(Grid.CellsX, (int)Math.Ceiling((brush.X + extentX) / spacing));
@@ -335,6 +366,15 @@ namespace Atlantis.Core
         private float Falloff(DigBrush brush, float radius, int x, int z)
         {
             float dx = x * Grid.Spacing - brush.X, dz = z * Grid.Spacing - brush.Z;
+            float width = brush.FalloffWidth;
+            if (width > 0f && brush.Mask == DigMask.Strip)
+            {
+                float along = Math.Abs(dx * brush.AxisX + dz * brush.AxisZ);
+                float across = Math.Abs(dx * brush.AxisZ - dz * brush.AxisX);
+                float growth = radius - brush.Radius;
+                return SoftEdge((brush.OuterRadius + growth - along) / width) *
+                    SoftEdge((brush.OuterHalfWidth + growth * brush.Aspect - across) / width);
+            }
             if (brush.Aspect < 1f || brush.Mask == DigMask.Strip)
             {
                 float across = (dx * brush.AxisZ - dz * brush.AxisX) / brush.Aspect;
@@ -344,13 +384,28 @@ namespace Atlantis.Core
             if (brush.Mask == DigMask.Strip)
                 return Math.Abs(dx) <= radius && Math.Abs(dz) <= radius ? 1f : 0f;
 
-            float falloff = 1f - (dx * dx + dz * dz) / (radius * radius);
+            float distanceSquared = dx * dx + dz * dz;
+            if (width > 0f && brush.Mask is DigMask.Scoop or DigMask.Disc)
+            {
+                float outer = brush.OuterRadius + (radius - brush.Radius);
+                float inner = Math.Max(0f, outer - width);
+                if (distanceSquared <= inner * inner)
+                    return 1f;
+                return distanceSquared >= outer * outer ? 0f : SoftEdge((outer - (float)Math.Sqrt(distanceSquared)) / width);
+            }
+            float falloff = 1f - distanceSquared / (radius * radius);
             return brush.Mask switch
             {
                 DigMask.Scoop => (float)Math.Sqrt(Math.Max(0f, falloff)),
                 DigMask.Disc => falloff >= 0f ? 1f : 0f,
                 _ => Math.Max(0f, falloff)
             };
+        }
+
+        private static float SoftEdge(float t)
+        {
+            t = Math.Clamp(t, 0f, 1f);
+            return t * t * (3f - 2f * t);
         }
 
         private int CutLimit(DigBrush brush, int x, int z, bool limitSlope)
@@ -375,12 +430,24 @@ namespace Atlantis.Core
             for (int z = z0; z <= z1; z++)
             for (int x = x0; x <= x1; x++)
             {
-                int requested = (int)Math.Round(brush.Depth * Falloff(brush, radius, x, z) * 1000f);
-                if (requested <= 0)
+                float depthMm = brush.Depth * Falloff(brush, radius, x, z) * 1000f;
+                if (depthMm <= 0f)
                     continue;
-                int drop = Math.Min(requested, CutLimit(brush, x, z, brush.Mask == DigMask.Legacy && brush.Disperses));
-                if (drop > 0)
-                    samples[sampleCount++] = (Grid.Index(x, z), 0f, drop);
+                int index = Grid.Index(x, z);
+                double totalMm = depthMm;
+                if (fractionalVacuum)
+                    totalMm += vacuumRemainders[index];
+                int requested = fractionalVacuum ? (int)Math.Floor(totalMm + 0.5d) : (int)Math.Round(depthMm);
+                if (requested <= 0 && !fractionalVacuum)
+                    continue;
+
+                int room = CutLimit(brush, x, z, brush.Mask == DigMask.Legacy && brush.Disperses);
+                if (room <= 0)
+                    continue;
+                int drop = Math.Min(requested, room);
+                if (fractionalVacuum)
+                    plannedVacuumRemainders[sampleCount] = drop == room ? 0d : totalMm - requested;
+                samples[sampleCount++] = (index, 0f, drop);
             }
         }
 
@@ -513,6 +580,14 @@ namespace Atlantis.Core
             var partial = new List<ExcavationRockSaveData>();
             foreach (var rock in damagedRocks)
                 partial.Add(new ExcavationRockSaveData { id = rock.Key, hits = rock.Value });
+            List<ExcavationVacuumRemainderSaveData> fractions = null;
+            if (vacuumRemainders != null)
+                for (int i = 0; i < vacuumRemainders.Length; i++)
+                    if (vacuumRemainders[i] != 0d)
+                    {
+                        fractions ??= new List<ExcavationVacuumRemainderSaveData>();
+                        fractions.Add(new ExcavationVacuumRemainderSaveData { sampleIndex = i, fractionMm = vacuumRemainders[i] });
+                    }
             return new ExcavationSaveData
             {
                 regionId = RegionId,
@@ -524,6 +599,7 @@ namespace Atlantis.Core
                 sedimentGrams = stock?.Grams ?? 0,
                 depositedGrams = stock?.DepositedGrams ?? 0,
                 dispersedGrams = DispersedGrams,
+                vacuumRemainders = fractions?.ToArray(),
                 brokenRocks = new List<string>(brokenRocks).ToArray(),
                 damagedRocks = partial.ToArray(),
                 chunks = chunks.ToArray(),
@@ -544,8 +620,22 @@ namespace Atlantis.Core
                 ? LegacyDensityKgPerM3 : data.densityKgPerM3;
             if ((data.profileId ?? string.Empty) != ProfileId || savedDensity != DensityKgPerM3)
                 return false;
+            if (ProfileId != "C" && data.vacuumRemainders?.Length > 0)
+                return false;
             if (data.regionId != RegionId || data.gridVersion != GridVersion)
                 return true; // kept as is and locked, never applied
+            int previousSample = -1;
+            if (data.vacuumRemainders != null)
+                foreach (var entry in data.vacuumRemainders)
+                {
+                    if (data.lastCommandId == 0 || entry.sampleIndex <= previousSample || entry.sampleIndex >= samples.Length ||
+                        !(entry.fractionMm >= -0.5d && entry.fractionMm < 0.5d))
+                        return false;
+                    int x = entry.sampleIndex % Grid.SamplesX, z = entry.sampleIndex / Grid.SamplesX;
+                    if (Grid.BaseMm(x, z) <= Grid.FloorMm(x, z))
+                        return false;
+                    previousSample = entry.sampleIndex;
+                }
             int n = ExcavationGrid.ChunkCells + 1;
             var seen = new HashSet<int>();
             var drops = new int[Grid.SamplesX * Grid.SamplesZ];
@@ -637,7 +727,8 @@ namespace Atlantis.Core
             data == null || (string.IsNullOrEmpty(data.regionId) && data.gridVersion == 0 && data.lastCommandId == 0 &&
                 string.IsNullOrEmpty(data.profileId) && data.densityKgPerM3 == 0 &&
                 data.remainder == 0 && data.sedimentGrams == 0 && data.depositedGrams == 0 &&
-                data.dispersedGrams == 0 && (data.brokenRocks == null || data.brokenRocks.Length == 0) &&
+                data.dispersedGrams == 0 && (data.vacuumRemainders == null || data.vacuumRemainders.Length == 0) &&
+                (data.brokenRocks == null || data.brokenRocks.Length == 0) &&
                 (data.damagedRocks == null || data.damagedRocks.Length == 0) &&
                 (data.chunks == null || data.chunks.Length == 0) && (data.exposed == null || data.exposed.Length == 0));
 
@@ -673,6 +764,13 @@ namespace Atlantis.Core
             LastCommandId = data.lastCommandId;
             Remainder = data.remainder;
             DispersedGrams = data.dispersedGrams;
+            if (vacuumRemainders != null)
+                Array.Clear(vacuumRemainders, 0, vacuumRemainders.Length);
+            if (data.vacuumRemainders?.Length > 0)
+            {
+                foreach (var entry in data.vacuumRemainders)
+                    vacuumRemainders[entry.sampleIndex] = entry.fractionMm;
+            }
             stock?.Restore(data.sedimentGrams, data.depositedGrams);
             Grid.MarkAllDirty();
             return true;

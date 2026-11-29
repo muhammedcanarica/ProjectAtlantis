@@ -22,8 +22,10 @@ namespace Atlantis.Player
         [SerializeField] private string displayName;
         [SerializeField, Min(1)] private int densityKgPerM3;
         [SerializeField, Min(1)] private int capacityKg;
-        [Tooltip("Slope limit for legacy brushes. Set to zero for Basit Arcade's sharp mask edges.")]
+        [Tooltip("Slope limit for legacy brushes. Basit Arcade does not use a slope limit.")]
         [SerializeField, Min(0)] private int slopePercent;
+        [Tooltip("Seconds to settle the sand render mesh after a Basit Arcade dig. Zero makes it immediate.")]
+        [SerializeField, Min(0f)] private float sandTransitionSeconds;
         [SerializeField, Min(0f)] private float radiusGrowthPerMetre;
         [SerializeField] private ToolBalance shovel;
         [SerializeField] private ToolBalance vacuum;
@@ -37,6 +39,7 @@ namespace Atlantis.Player
         public int DensityKgPerM3 => densityKgPerM3;
         public long CapacityGrams => capacityKg * 1000L;
         public int SlopePercent => slopePercent;
+        public float SandTransitionSeconds => sandTransitionSeconds;
         public int HardBandDepthMm => hardBandDepthMm;
 
         public ToolBalance Balance(ExcavationToolMode mode) => mode == ExcavationToolMode.Press ? shovel : vacuum;

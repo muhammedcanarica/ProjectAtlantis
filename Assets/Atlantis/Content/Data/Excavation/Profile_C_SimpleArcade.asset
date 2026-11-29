@@ -16,6 +16,7 @@ MonoBehaviour:
   densityKgPerM3: 1000
   capacityKg: 20000
   slopePercent: 0
+  sandTransitionSeconds: 0.11
   radiusGrowthPerMetre: 0
   coinDepth: 0.22
   chestDepth: 0.24

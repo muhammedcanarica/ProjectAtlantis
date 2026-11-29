@@ -62,7 +62,9 @@ namespace Atlantis.Player
         public ExcavationTarget Target { get; private set; }
         public Vector3 AimPoint { get; private set; }
         public bool HasDigProbe => probe?.DrivesTool == true;
+        public bool HasPendingDigProbe => probe?.IsPending == true;
         public int ProbeCaptureSeconds => probe?.CaptureSeconds ?? -1;
+        public void SetProbeInitialCapturePending(bool pending) => probe?.SetInitialCapturePending(pending);
         public float ShovelProgress => ActiveTool?.mode == ExcavationToolMode.Press && site != null
             ? shovelStroke.Progress(Time.timeAsDouble, site.IntervalSeconds(ActiveTool)) : 1f;
         public bool IsContinuousRunning { get; private set; }
@@ -144,7 +146,7 @@ namespace Atlantis.Player
         {
             if (probe != null)
             {
-                probe.Tick();
+                probe.Tick(Time.unscaledDeltaTime);
                 if (probe.Tool != null && site.State != null && view != null)
                 {
                     Target = FindTarget(out _, out _);
@@ -233,7 +235,7 @@ namespace Atlantis.Player
             DigOutcome outcome = rock != null ? site.DrillRock(rock) : site.Dig(point, ActiveTool, view.forward);
             Target = outcome.Result == DigResult.Dug
                 ? Describe(site.Preview(point, ActiveTool, view.forward)) : Describe(outcome.Result);
-            if (outcome.Result is DigResult.Dug or DigResult.RockHit)
+            if (outcome.Result == DigResult.RockHit || (outcome.Result == DigResult.Dug && outcome.ChangedSamples > 0))
                 Dug?.Invoke(ActiveTool, outcome, point);
         }
 

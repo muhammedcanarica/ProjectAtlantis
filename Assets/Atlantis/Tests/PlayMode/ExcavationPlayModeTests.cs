@@ -4,6 +4,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using Atlantis.Core;
 using Atlantis.Persistence;
@@ -161,6 +162,7 @@ namespace Atlantis.Tests.PlayMode
             SaveManager.TestSaveRoot = saveRoot;
             yield return LoadScene();
             Assert.That(Find<SaveManager>().WorldId, Is.EqualTo(WorldId));
+            Assert.That(site.State.GridVersion, Is.EqualTo(2));
             Vector3 point = At(8.375f, 8.375f);
             Assert.That(site.Dig(point, tool.Shovel).Result, Is.EqualTo(DigResult.Dug));
             float dugHeight = HeightAt(point);
@@ -169,6 +171,7 @@ namespace Atlantis.Tests.PlayMode
             yield return SwitchProfile(input);
             ExcavationSite arcade = Find<ExcavationSite>();
             Assert.That(arcade.ProfileChoice, Is.EqualTo(DigProfileChoice.B));
+            Assert.That(arcade.State.GridVersion, Is.EqualTo(2));
             Assert.That(Find<SaveManager>().WorldId, Is.EqualTo("world.test_excavation.b"));
             Assert.That(arcade.Stock.Grams, Is.Zero);
             Assert.That(arcade.TryGroundHeight(point, out float cleanHeight), Is.True);
@@ -177,9 +180,12 @@ namespace Atlantis.Tests.PlayMode
             yield return SwitchProfile(Find<ExcavationTool>().GetComponent<PlayerInputReader>());
             ExcavationSite simpleArcade = Find<ExcavationSite>();
             Assert.That(simpleArcade.ProfileChoice, Is.EqualTo(DigProfileChoice.C));
+            Assert.That(simpleArcade.State.GridVersion, Is.EqualTo(3));
             Assert.That(Find<SaveManager>().WorldId, Is.EqualTo("world.test_excavation.c"));
             Assert.That(simpleArcade.Stock.Grams, Is.Zero);
             Assert.That(simpleArcade.Dig(point, Find<ExcavationTool>().Shovel).Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(simpleArcade.TryGroundHeight(point, out float arcadeHeight), Is.True);
+            long arcadeGrams = simpleArcade.Stock.Grams;
 
             yield return SwitchProfile(Find<ExcavationTool>().GetComponent<PlayerInputReader>());
             Assert.That(Find<SaveManager>().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
@@ -191,6 +197,51 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(File.Exists(Path.Combine(saveRoot, "world.test_excavation.b", SaveFileStore.MainFile)), Is.True);
             Assert.That(File.Exists(Path.Combine(saveRoot, "world.test_excavation.c", SaveFileStore.MainFile)), Is.True);
             Assert.That(File.Exists(Path.Combine(saveRoot, DigProfileArgument.LegacyWorldId, SaveFileStore.MainFile)), Is.False);
+
+            DigProfileArgument.Select(DigProfileChoice.C);
+            yield return LoadScene();
+            Assert.That(Find<SaveManager>().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(site.State.Locked, Is.False);
+            Assert.That(site.Stock.Grams, Is.EqualTo(arcadeGrams));
+            Assert.That(HeightAt(point), Is.EqualTo(arcadeHeight));
+            Assert.That(RayHeight(point, out _), Is.EqualTo(arcadeHeight).Within(0.001f));
+            Assert.That(site.IsSandSettling, Is.False, "Loading a C v3 save publishes it immediately.");
+        }
+
+        [UnityTest]
+        public IEnumerator ArcadeV2SaveStaysPendingAndLocksDiggingInV3()
+        {
+            saveRoot = Path.Combine(Path.GetTempPath(), "Atlantis-excavation-" + Guid.NewGuid().ToString("N"));
+            SaveManager.TestSaveRoot = saveRoot;
+            DigProfileArgument.Select(DigProfileChoice.C);
+            yield return LoadScene();
+
+            Vector3 point = At(8.375f, 8.375f);
+            float cleanHeight = HeightAt(point);
+            // Use the old scoop on the shared soft layout, with no v3 hard-tile cuts in the fixture.
+            var oldScoop = new DigBrush(8.375f, 8.375f, 0.225f, 0.18f, mask: DigMask.Scoop);
+            Assert.That(site.State.Dig(site.State.NextCommandId, oldScoop, site.Stock).Result, Is.EqualTo(DigResult.Dug));
+            SaveManager manager = Find<SaveManager>();
+            manager.SaveOnExit();
+            string path = Path.Combine(saveRoot, manager.WorldId, SaveFileStore.MainFile);
+            SaveData v2 = SaveData.ParseJson(File.ReadAllText(path));
+            v2.excavation.gridVersion = 2;
+            Assert.That(v2.excavation.sedimentGrams, Is.Positive);
+            File.WriteAllText(path, JsonUtility.ToJson(v2));
+
+            LogAssert.Expect(LogType.Warning, "Excavation save belongs to another region layout; it is kept and digging is locked.");
+            yield return LoadScene();
+            manager = Find<SaveManager>();
+            Assert.That(manager.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(site.State.GridVersion, Is.EqualTo(3));
+            Assert.That(site.State.Locked, Is.True);
+            Assert.That(HeightAt(point), Is.EqualTo(cleanHeight));
+            Assert.That(RayHeight(point, out _), Is.EqualTo(cleanHeight).Within(0.001f));
+            Assert.That(site.Stock.Grams, Is.Zero);
+            Assert.That(site.Dig(point, tool.Shovel).Result, Is.EqualTo(DigResult.Locked));
+            manager.SaveOnExit();
+            SaveData rewrote = SaveData.ParseJson(File.ReadAllText(path));
+            Assert.That(JsonUtility.ToJson(rewrote.excavation), Is.EqualTo(JsonUtility.ToJson(v2.excavation)));
         }
 
         [UnityTest]
@@ -309,6 +360,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(crack.enabled, Is.False);
             Assert.That(point.y - HeightAt(point), Is.EqualTo(0.3f).Within(0.001f));
             Assert.That(site.State.DispersedGrams, Is.EqualTo(75_000));
+            Assert.That(site.IsSandSettling, Is.False, "Hard tiles drop immediately.");
             yield return WaitFor(() => tool.Target == ExcavationTarget.Protected, "The exposed artifact must be protected.");
             Assert.That(item.transform.rotation, Is.EqualTo(rotation));
             Assert.That(Find<SalvageWorld>().Authority.Get("salvage.excavation.arcade.drill").Status,
@@ -518,6 +570,132 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator ArcadeChunkMeshesStayFiniteAndSeparateAcrossSceneLoads()
+        {
+            DigProfileArgument.Select(DigProfileChoice.C);
+            for (int load = 0; load < 3; load++)
+            {
+                yield return LoadScene();
+                ExcavationGrid grid = site.State.Grid;
+                const int cells = ExcavationGrid.ChunkCells, side = cells + 1;
+                for (int index = 0; index < grid.ChunksX * grid.ChunksZ; index++)
+                {
+                    MeshCollider collider = GetChunk(index);
+                    Mesh physics = collider.sharedMesh, render = collider.GetComponent<MeshFilter>().sharedMesh;
+                    Assert.That(physics, Is.Not.Null);
+                    Assert.That(render, Is.Not.Null);
+                    Assert.That(physics, Is.Not.SameAs(render));
+                    Assert.That(physics.name, Does.EndWith(" Collision"));
+                    Assert.That(physics.vertexCount, Is.EqualTo(side * side));
+                    Assert.That(render.vertexCount, Is.EqualTo(side * side));
+                    Vector3[] collisionVertices = physics.vertices, renderVertices = render.vertices;
+                    int ox = index % grid.ChunksX * cells, oz = index / grid.ChunksX * cells;
+                    for (int z = 0; z < side; z++)
+                    for (int x = 0; x < side; x++)
+                    {
+                        var expected = new Vector3(x * grid.Spacing, grid.HeightMm(ox + x, oz + z) / 1000f,
+                            z * grid.Spacing);
+                        int vertex = z * side + x;
+                        // Exact authored positions at startup also reject NaNs, infinities and stray vertices.
+                        if (!collisionVertices[vertex].Equals(expected) || !renderVertices[vertex].Equals(expected))
+                            Assert.Fail($"Load {load}, chunk {index}, vertex {vertex}: expected {expected}, " +
+                                $"collision {collisionVertices[vertex]}, render {renderVertices[vertex]}.");
+                    }
+                }
+                LogAssert.NoUnexpectedReceived();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ArcadeVacuumMarksWaitForFrameZeroAndAdvancePastSlowWarmupFrames()
+        {
+            DigProfileArgument.Select(DigProfileChoice.C);
+            yield return LoadScene();
+            Type probeType = typeof(ExcavationTool).Assembly.GetType("Atlantis.Player.ExcavationProbe", throwOnError: true);
+            object probe = Activator.CreateInstance(probeType, BindingFlags.NonPublic | BindingFlags.Instance, null,
+                new object[] { site, tool.Vacuum, "vacuum", 20d, true }, null);
+            MethodInfo tick = probeType.GetMethod("Tick");
+            PropertyInfo capture = probeType.GetProperty("CaptureSeconds");
+            PropertyInfo pending = probeType.GetProperty("IsPending");
+            MethodInfo hold = probeType.GetMethod("SetInitialCapturePending");
+            hold.Invoke(probe, new object[] { true });
+            tick.Invoke(probe, new object[] { 8f });
+            Assert.That(capture.GetValue(probe), Is.EqualTo(0));
+            Assert.That(site.State.LastCommandId, Is.Zero);
+            hold.Invoke(probe, new object[] { false });
+            var marks = new List<int>();
+            for (int frame = 0; frame < 50 && (bool)pending.GetValue(probe); frame++)
+            {
+                tick.Invoke(probe, new object[] { 0.5f });
+                int mark = (int)capture.GetValue(probe);
+                if (marks.Count == 0 || marks[^1] != mark)
+                    marks.Add(mark);
+                yield return null;
+            }
+            CollectionAssert.AreEqual(new[] { 0, 1, 5, 10, 20 }, marks);
+            Assert.That(pending.GetValue(probe), Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator ArcadeSandRetargetsAndUpdatesNeighbourNormalsWithoutRecookingTheirCollider()
+        {
+            DigProfileArgument.Select(DigProfileChoice.C);
+            yield return LoadScene();
+            MeshCollider west = GetChunk(19), east = GetChunk(20);
+            Mesh westRender = west.GetComponent<MeshFilter>().sharedMesh;
+            Mesh eastRender = east.GetComponent<MeshFilter>().sharedMesh;
+            const int side = ExcavationGrid.ChunkCells + 1;
+            const int row = 16 * side, centre = row + 29, seam = row + side - 1;
+            Vector3 point = At(15.625f, 10f);
+            int initialCooks = site.ColliderCookCount;
+            float initialHeight = westRender.vertices[centre].y;
+
+            // The scoop reaches one sample from the border, leaving the east collider unchanged.
+            Assert.That(site.Dig(point, tool.Shovel).Result, Is.EqualTo(DigResult.Dug));
+            yield return null;
+            Assert.That(site.ColliderCookCount - initialCooks, Is.EqualTo(1));
+            Assert.That(site.HasPendingRebuilds, Is.False);
+            Assert.That(site.IsSandSettling, Is.True);
+            Assert.That(west.sharedMesh.vertices[centre].y, Is.EqualTo(initialHeight - 0.18f).Within(0.00001f));
+            float beforeRetarget = westRender.vertices[centre].y;
+            Assert.That(beforeRetarget, Is.GreaterThan(west.sharedMesh.vertices[centre].y));
+
+            // A small overlapping cut extends the same transition from its current height.
+            Assert.That(site.Dig(point, 0.11f, 0.002f).Result, Is.EqualTo(DigResult.Dug));
+            double deadline = Time.unscaledTimeAsDouble + site.Profile.SandTransitionSeconds + 2f / 60f;
+            yield return null;
+            float finalHeight = west.sharedMesh.vertices[centre].y;
+            Assert.That(finalHeight, Is.EqualTo(initialHeight - 0.182f).Within(0.00001f));
+            Assert.That(westRender.vertices[centre].y, Is.InRange(finalHeight, beforeRetarget));
+            Assert.That(site.ColliderCookCount - initialCooks, Is.EqualTo(2));
+            while (site.IsSandSettling && Time.unscaledTimeAsDouble <= deadline)
+            {
+                float renderHeight = westRender.vertices[centre].y;
+                Assert.That(renderHeight - finalHeight, Is.InRange(-0.00001f, 0.18001f));
+                Assert.That(Vector3.Distance(westRender.normals[seam], eastRender.normals[row]), Is.LessThan(0.00001f));
+                Assert.That(site.HasPendingRebuilds, Is.False);
+                yield return null;
+            }
+            Assert.That(site.IsSandSettling, Is.False);
+            Assert.That(site.HasPendingRebuilds, Is.False);
+            Assert.That(site.ColliderCookCount - initialCooks, Is.EqualTo(2), "Interpolation must never recook a collider.");
+            Assert.That(site.MaxSandVerticesPerFrame, Is.InRange(1, side * side - 1),
+                "A small scoop and its border normals should update fewer vertices than one whole chunk.");
+            CollectionAssert.AreEqual(west.sharedMesh.vertices, westRender.vertices);
+            CollectionAssert.AreEqual(east.sharedMesh.vertices, eastRender.vertices);
+            Vector3 borderNormal = eastRender.normals[row];
+            Assert.That(Vector3.Distance(westRender.normals[seam], borderNormal), Is.LessThan(0.00001f));
+            float westHeight = west.sharedMesh.vertices[seam - 1].y;
+            float eastHeight = east.sharedMesh.vertices[row + 1].y;
+            Vector3 expected = new Vector3((westHeight - eastHeight) / (2f * site.State.Grid.Spacing), 1f, 0f).normalized;
+            Assert.That(Vector3.Distance(borderNormal, expected), Is.LessThan(0.00001f));
+            Assert.That(Mathf.Abs(borderNormal.x), Is.GreaterThan(0.01f));
+            yield return null;
+            Assert.That(site.ColliderCookCount - initialCooks, Is.EqualTo(2));
+            Assert.That(site.HasPendingRebuilds, Is.False);
+        }
+
+        [UnityTest]
         public IEnumerator FourChunkJunctionPublishesMatchingRenderAndColliderEdgesEveryFrame() =>
             AssertFourChunkJunction(tool.Shovel, stamps: 1);
 
@@ -534,19 +712,21 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(site.Dig(At(19.875f, 9f), definition).Result, Is.EqualTo(DigResult.Dug));
 
             bool sawLoweredRenderBorder = false;
-            for (int frame = 0; frame < 5; frame++)
+            double deadline = Time.unscaledTimeAsDouble + 1d;
+            do
             {
                 AssertEdge(sw, se, east: true);
                 AssertEdge(nw, ne, east: true);
                 AssertEdge(sw, nw, east: false);
                 AssertEdge(se, ne, east: false);
                 AssertEdge(ne, eastOfNe, east: true);
-                if (!site.HasPendingRebuilds)
+                if (!site.HasPendingRebuilds && !site.IsSandSettling)
                     break;
                 yield return null;
-            }
+            } while (Time.unscaledTimeAsDouble <= deadline);
 
             Assert.That(site.HasPendingRebuilds, Is.False);
+            Assert.That(site.IsSandSettling, Is.False);
             Assert.That(HeightAt(junction), Is.LessThan(junction.y));
             Assert.That(VertexY(ne, 0, 0), Is.EqualTo(HeightAt(junction)).Within(0.001f));
             Assert.That(sawLoweredRenderBorder, Is.True, "A rebuilt, lowered render edge was compared.");
@@ -562,16 +742,24 @@ namespace Atlantis.Tests.PlayMode
                 Mesh meshB = b.sharedMesh;
                 var renderA = RenderEdge(a, start, normal, tangent);
                 var renderB = RenderEdge(b, start, normal, tangent);
+                Vector3[] normalsA = site.UsesArcadeMasks ? a.GetComponent<MeshFilter>().sharedMesh.normals : null;
+                Vector3[] normalsB = site.UsesArcadeMasks ? b.GetComponent<MeshFilter>().sharedMesh.normals : null;
                 Assert.That(renderA.Count, Is.EqualTo(cells + 1));
                 Assert.That(renderB.Count, Is.EqualTo(cells + 1));
                 Vector3[] verticesA = meshA.vertices, verticesB = meshB.vertices;
                 for (int i = 0; i <= cells; i++)
                 {
-                    float yA = verticesA[east ? i * (cells + 1) + cells : cells * (cells + 1) + i].y;
-                    float yB = verticesB[east ? i * (cells + 1) : i].y;
+                    int ia = east ? i * (cells + 1) + cells : cells * (cells + 1) + i;
+                    int ib = east ? i * (cells + 1) : i;
+                    float yA = verticesA[ia].y, yB = verticesB[ib].y;
                     Assert.That(yA, Is.EqualTo(yB).Within(0.00001f));
                     Assert.That(renderA[i], Is.EqualTo(renderB[i]).Within(0.00001f));
-                    Assert.That(renderB[i], Is.EqualTo(start.y + yB).Within(0.00001f));
+                    if (site.UsesArcadeMasks)
+                        Assert.That(Vector3.Distance(normalsA[ia], normalsB[ib]), Is.LessThan(0.00001f));
+                    if (site.IsSandSettling)
+                        Assert.That(renderB[i] - (start.y + yB), Is.InRange(-0.00001f, 0.18001f));
+                    else
+                        Assert.That(renderB[i], Is.EqualTo(start.y + yB).Within(0.00001f));
                     sawLoweredRenderBorder |= renderB[i] < start.y;
                     if (i == 0 || i == cells)
                         continue;

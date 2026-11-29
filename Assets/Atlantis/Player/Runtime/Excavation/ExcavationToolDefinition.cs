@@ -15,6 +15,8 @@ namespace Atlantis.Player
         private struct ArcadeMask
         {
             [Min(0.01f)] public float radius;
+            [Tooltip("Width of the smooth edge band in metres. The vacuum band starts outside its core.")]
+            [Min(0f)] public float falloffWidth;
             [Min(0f)] public float depth;
             [Min(0.01f)] public float intervalSeconds;
             [Min(0)] public int surfaceLimitMm;
@@ -63,7 +65,8 @@ namespace Atlantis.Player
                 _ => DigMask.Strip
             };
             return new DigBrush(x, z, arcade.radius, arcade.depth, disperses: !CollectsSediment,
-                axisX: axisX, axisZ: axisZ, aspect: arcade.aspect, surfaceLimitMm: arcade.surfaceLimitMm, mask: mask);
+                axisX: axisX, axisZ: axisZ, aspect: arcade.aspect, surfaceLimitMm: arcade.surfaceLimitMm, mask: mask,
+                falloffWidth: arcade.falloffWidth);
         }
 
         public DigBrush Brush(float x, float z, int density = ExcavationState.LegacyDensityKgPerM3,
