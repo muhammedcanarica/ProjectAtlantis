@@ -327,3 +327,34 @@ Doğrulama: EditMode 291/291, PlayMode 185/185, `Builds/ATL-D01.5` build PASS, i
 İnceleme (Codex `reviewer-411238`): tur 1 kritik 0, önemli 2 (vakum bandının dış kısmı hiç kesmiyordu; FPS probu sweep raporundan önce çıkabiliyordu) düzeltildi. Tur 2 kritik 0, önemli 1 (dönüşümlü nişanda yuvarlama yanlılığı) → örnek başına kalan ile düzeltildi; ayrıca lead'in bulduğu NaN collider gerilemesi düzeltildi. Tur 3 kritik 0, önemli 1 (kapasite kırpılan vakum tick'inde kalanın iki kez harcanması) ve küçük 1 (A/B kayıtlarında kalan kabulü) düzeltildi; son yamadan sonra EditMode 295/295, PlayMode 185/185, build ve smoke PASS. Üç inceleme turu doldu, son yama reviewer'a geri gönderilmedi.
 
 Açık: kullanıcı denemesi; tepeden bakışta yumuşak çukurun derinlik algısı zayıf ve vakum kenarında grid kaynaklı hafif basamak görünebilir; D02.0 Coral Gardens entegrasyon planı `docs/ATL-D02.0_Entegrasyon_Plani.md` (uygulama başlamadı).
+
+## 18 | D02.0: okyanus entegrasyonu — Kumlu Gömü Alanı (29.11.2026)
+D01 kapandı (kullanıcı: pürüzsüzlük 4/5, kürek 3/5, vakum 3/5, hız 4/5, görsel tatmin 4/5; ekipman kalitesi D03'te). D01.1–D01.5 push edildi (`7bf050d`). D02.0 teknik entegrasyon, kayıt ve performansla sınırlı; mineral ekonomisi D02.1. Kullanıcı denemeden kabul sayılmaz. Plan: `docs/ATL-D02.0_Entegrasyon_Plani.md`.
+
+| Konu | Karar / sonuç |
+|---|---|
+| Yama | `excavation.coral_gardens.west_cache`, yerleşim revizyonu 1. 16 × 16 m profil C yaması, X [-92, -76], Z [-47, -31], 4 × 4 chunk (4 m, 125 mm örnek). Terrain korunur; delik hücreleri `(464, 487, 10, 10)` (1,953125 m). Delik kenarını yama kenarına bağlayan kendi collider'ı olan kazılamaz geçiş şeridi; yama sınır halkası Terrain yüksekliğine sabit, şerit Terrain normal ve katman rengini kullanır. Kurucu `CoralGardensExcavationBuilder` tekrarlanabilir; yama taşınırsa eski hücreleri kapatır. |
+| Zemin sorgusu | Tek `Seabed` sorgusu: yayımlanmış yama collider'ı → şerit → Terrain. `WorldBoundary`, kurtarma çantası, yük oturması ve FPS probu bunu kullanır. Aletler yama sahibini ilk katı vuruştan çözer; yalnız kayıtlı chunk collider'ları kazı zemini sayılır. |
+| Korunan yapılar | Yamaya taşan katı yapı ayak izlerinin altında taban yüzeye sabitlenir (bir örnek pay); mevcut yük destek koruması sürer. |
+| Yük oturması | Kazı zemininde (chunk + şerit) ayak izi taraması; güverte, raf, kaya ve Terrain'de eski filtreli merkez ışını. Dar kesimde kenar sandığı tutar, tüm ayak izi kazılınca sandık iner; batık bölmesi yanında bırakılan sandık güvertede kalır. |
+| Ortak tortu | Oyuncu düzeyinde tek stok (`playerStates[0].sediment`: taşınan, boşaltılan, dağıtılan). Bütün yamalar başlangıçta bu stoku bağlar; tutarsız bağlama kaydı reddeder. Gemiye geçici tortu boşaltma noktası (dış güverte kenarı). |
+| Şema 4 | `excavationRegions` (bölge kimliği, yerleşim revizyonu, chunk deltaları, açılma, bölge kütle defteri). İlk şema 4 yazımında `world.v3.json` saklanır. Uyuşmayan bölge bekletilir ve yalnız o bölge kilitlenir. Şema 3 tek blok listeye taşınır; bloksuz kayıt temiz yamayla açılır; şema 3 bloğunda `sedimentGrams`/`depositedGrams` zorunlu (eksikse yedekten yüklenir). Yükleme sırası: deltalar → collider yayımı → açılma → `SalvageWorld`. |
+| Eski ganimet | Önbellekteki beş ganimet `salvageId`'lerini koruyarak fiziksel gömülü nesne olur, metal dedektörüyle bulunur. Eski E-tümsekleri emekli edilir; kimlikleri kayıt doğrulamasında geçerli kalır. Kısmi iş puanı kalan gömülme derinliğini `1 − tamamlanan/gereken` oranında azaltır; tamamlanmış tümsekte ganimet açık kalır; alınmış/satılmış ganimet geri gelmez, taşınmış eski sandık kayıtlı yerinde kalır. |
+
+Ölçüm (build, 1080p, oyun sesi kapalı, aynı oturumda D01.5 ile dönüşümlü, iki geçiş):
+
+| Nokta | D01.5 (öncesi) | D02.0 (sonrası) |
+|---|---|---|
+| Başlangıç | 520–605 FPS, p99 2,5–3,6 ms, 663 draw call | 522–537 FPS, p99 3,3–3,8 ms, 671 |
+| Kumlu Gömü Alanı | 462–479 FPS, p99 3,9–4,0 ms, 512 | 436–444 FPS, p99 3,8–3,9 ms, 570 |
+| Batık çevresi | 431–439 FPS, p99 4,0 ms, 978 | 431–435 FPS, p99 3,9 ms, 984 |
+
+Okyanusta kazı: vakum 317 L/sn, 10 sn'de 3.175 L / 9,6 m²; sürekli vakum 494 FPS, p99 3,4 ms; yama içi sınır boyunca vakum 482 FPS, p99 4,2 ms, collider ort. 0,51 ms / en çok 1,14 ms, en kötü yenileme karesi 2,9 ms (4 chunk), render geçişi en çok 0,40 ms/kare; yönetilen yığın ~8,4 MB (öncesiyle aynı düzey). Kürek okyanusta 110 cm tabana iner. Kumlu alanda ~%6 FPS ve +58 draw call maliyeti; 60 FPS hedefinin çok üstünde. CPU/GPU ve GC/kare ölçülmedi (Development build alınmadı); p99 ve yönetilen yığın raporlandı.
+
+Migration doğrulaması (gerçek kaydın kopyası, şema 3 → 4): `world.v3.json` gerçek orijinalle birebir aynı; bakiye 25, 4 yükseltme, canlılar, keşifler, ipuçları, POI durumları, kurtarılmış 8 eşya ve iki kısmi kazı korundu (yalnız liste sırası farklı); ikinci açılış `LoadedMain`. Gerçek kayıtlar değişmedi.
+
+Doğrulama: EditMode 303/303, PlayMode 192/192 (yeni: yama ışınları ve kapsül geçişi, dört alet + gemi boşaltma, ikinci yama ve yapı sabitleme, eski önbellek migration'ı, dedektör + tek ganimet, bölme yanı güverte, dar/tam kesim oturma), `Builds/ATL-D02.0` build, izole smoke (okyanus, Test_Excavation, hatalı sahne exit 1). Görüntüler `Builds/Reports/D02.0` (dört alet, okyanus, 0/1/5/10/20 sn).
+
+İnceleme (Codex `reviewer-b7ffec`, 3 tur): tur 1 kritik 0, önemli 4 (eksik alanlı şema 3 kaydının yedeğe düşmemesi, çukur kenarına gömülen sandık, ortak stoka bağlanmayan ikinci yama, mesh dekorun kazı zemini sanılması) düzeltildi. Tur 2 kritik 0, önemli 2 (ayak izi taramasının her sahnede uygulanması, batık bölmesinin güverteyi gizlemesi) düzeltildi. Tur 3 kritik/önemli 0; küçük açık: sonradan etkinleşen yama kaydı bozabilir (şu an yok), kurucu sahne kaydı başarısız olursa delik/şerit varlıkları sahneden önce yazılmış kalır.
+
+Açık: kullanıcı denemesi; yamanın uzak LOD/basemap geçişinde görsel dikiş ve yakın açıda kenar görüntüsü gerçek oyunda kontrol edilmeli (otomatik görüntüler yakın ve tepeden); su altı sis/kostik çukur kontrastını düşürüyor.

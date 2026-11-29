@@ -261,4 +261,4 @@ Kalan kritik bulgu yok. Unity, build ve migration testleri incelemede NOT_RUN; b
 ## Yol haritası güncellemesi (29.11.2026, öneri; kullanıcı onayı bekliyor)
 - D01 kazı serisi kullanıcı geri bildirimiyle beş tur ilerledi: D01.1 ince ızgara, D01.2 iki profil, D01.3 dört ekipman, D01.4 sade Arcade profil C, D01.5 yumuşak kum (TDD §13–§17). Profil C tercih edilen temel; D01 serisinin kabulü kullanıcı testine bağlı.
 - Kullanıcı isteğiyle sıradaki teknik adım **D02.0 — Coral Gardens kazı entegrasyonu** (plan: `docs/ATL-D02.0_Entegrasyon_Plani.md`). Bu, §05 sıra 8'deki "eski tümseklerin yeni kazıya bağlanması" işinin teknik ön hazırlığını öne alır; tümseklerin dönüşümü ayrı onayla kalır.
-- Ad çakışması: §08'deki "D02 Tortu ekonomisi" ile D02.0 karışmaması için ekonomi adımının adı kullanıcıyla netleştirilmeli (öneri: D02.0 entegrasyon, ardından tortu ekonomisi D02.1+).
+- Ad kararı (kullanıcı, 29.11.2026): D02.0 okyanus entegrasyonu, D02.1 mineral ekonomisi (§08'deki "D02 Tortu ekonomisi" D02.1 olarak okunur). D01 serisi kabul edildi ve push edildi (`7bf050d`); ekipman kalitesi D03'te yeniden ele alınacak. D02.0 uygulandı (TDD §18), kullanıcı kabulü bekleniyor.
