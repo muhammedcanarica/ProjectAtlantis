@@ -21,4 +21,5 @@ MonoBehaviour:
   requiredLiftKg: 650
   methods: 8
   isStoryItem: 0
+  isMetal: 1
   inventoryItemId: 

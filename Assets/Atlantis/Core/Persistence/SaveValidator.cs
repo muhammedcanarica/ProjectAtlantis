@@ -22,11 +22,15 @@ namespace Atlantis.Core
         public Func<SavePosition, bool> IsCheckpoint { get; set; }
         public Func<SaveData, PlayerSaveData, bool> IsPlayerProgressionValid { get; set; }
         public ISet<string> SalvageDefinitions { get; set; }
+        public ISet<string> InventoryOnlySalvageIds { get; set; }
         public IReadOnlyDictionary<string, int> UpgradeMaxLevels { get; set; }
         public ISet<string> SpawnPoints { get; set; }
         public ISet<string> PointsOfInterest { get; set; }
         public ISet<string> Clues { get; set; }
         public ISet<string> Digs { get; set; }
+        public IReadOnlyDictionary<string, float> CutBarrierDurations { get; set; }
+        public IReadOnlyDictionary<string, string> SalvageBarriers { get; set; }
+        public IReadOnlyDictionary<string, float> BalloonLiftRequirements { get; set; }
         // Null when the scene has no excavation region; the block is then carried over unchanged.
         public Func<ExcavationSaveData, bool> IsExcavationValid { get; set; }
         public ISet<string> SedimentOutputs { get; set; }
@@ -98,6 +102,9 @@ namespace Atlantis.Core
                     save.excavationRegions.Any(region => !IsExcavationValid(region))))
                 errors.Add("Invalid excavation");
 
+            if (!EquipmentRules.ValidBarriers(save.cutBarriers, CutBarrierDurations) || !ValidBarrierLoot(save))
+                errors.Add("Invalid cut barriers");
+
             if (!ValidExpedition(save.expedition) || !ValidPositions(save.salvagePositions) ||
                 (save.goals != null && !ValidIds(save.goals, new HashSet<string>(OperationGoals.Steps))))
                 errors.Add("Invalid expedition");
@@ -109,6 +116,20 @@ namespace Atlantis.Core
                 errors.Add("Invalid tutorial progression");
 
             return errors;
+        }
+
+        private bool ValidBarrierLoot(SaveData save)
+        {
+            if (SalvageBarriers == null || SalvageBarriers.Count == 0)
+                return true;
+
+            var opened = new HashSet<string>((save.cutBarriers ?? Array.Empty<CutBarrierSaveData>())
+                .Where(barrier => barrier.opened).Select(barrier => barrier.id), StringComparer.Ordinal);
+            return (save.recoveredSalvage == null || save.recoveredSalvage.All(CanRecover)) &&
+                (save.economy?.cargo == null || save.economy.cargo.All(entry => CanRecover(entry?.id)));
+
+            bool CanRecover(string id) => id == null || !SalvageBarriers.TryGetValue(id, out string barrierId) ||
+                opened.Contains(barrierId);
         }
 
         private bool ValidProcessing(SaveData save)
@@ -160,7 +181,8 @@ namespace Atlantis.Core
             return economy.balance >= 0 && economy.cargo != null && economy.upgrades != null &&
                 economy.spawnPoints != null &&
                 Unique(economy.cargo.Select(entry => entry?.id)) &&
-                economy.cargo.All(entry => entry.value >= 0 && SalvageDefinitions?.Contains(entry.definitionId) == true) &&
+                economy.cargo.All(entry => entry.value >= 0 && SalvageDefinitions?.Contains(entry.definitionId) == true &&
+                    InventoryOnlySalvageIds?.Contains(entry.id) != true) &&
                 Unique(economy.upgrades.Select(level => level?.upgradeId)) &&
                 economy.upgrades.All(level => UpgradeMaxLevels != null &&
                     UpgradeMaxLevels.TryGetValue(level.upgradeId, out int max) && level.level >= 1 && level.level <= max) &&
@@ -183,10 +205,12 @@ namespace Atlantis.Core
         }
 
         // Positions are only applied to known fixed salvage; here they must be finite and inside the world.
-        private static bool ValidPositions(SalvagePositionSaveData[] positions) =>
+        private bool ValidPositions(SalvagePositionSaveData[] positions) =>
             positions == null || (Unique(positions.Select(point => point?.id)) &&
                 positions.All(point => float.IsFinite(point.x) && float.IsFinite(point.y) && float.IsFinite(point.z) &&
                     point.floating >= 0 && point.floating <= 2 && float.IsFinite(point.balloonKg) && point.balloonKg >= 0f &&
+                    (point.floating == 0 || (point.balloonKg > 0f && BalloonLiftRequirements != null &&
+                        BalloonLiftRequirements.TryGetValue(point.id, out float lift) && point.balloonKg >= lift)) &&
                     Math.Abs(point.x) < 5000f && Math.Abs(point.y) < 5000f && Math.Abs(point.z) < 5000f));
 
         private bool ValidAmounts(ItemAmount[] items, int capacity) =>

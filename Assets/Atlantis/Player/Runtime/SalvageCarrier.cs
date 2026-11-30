@@ -147,6 +147,8 @@ namespace Atlantis.Player
             SalvageWorld world = SalvageWorld.Find();
             if (world == null || item == null)
                 return SalvageResult.UnknownObject;
+            if (item.AccessBlocked)
+                return SalvageResult.Unavailable;
 
             SalvageResult result = world.Authority.TryGrab(PlayerId, item.SalvageId, liftCapacityKg);
             if (result == SalvageResult.Success)
@@ -164,6 +166,8 @@ namespace Atlantis.Player
             SalvageWorld world = SalvageWorld.Find();
             if (world == null || item == null)
                 return SalvageResult.UnknownObject;
+            if (item.AccessBlocked)
+                return SalvageResult.Unavailable;
             if (BalloonCapacityKg <= 0f)
                 return SalvageResult.InsufficientCapacity;
 

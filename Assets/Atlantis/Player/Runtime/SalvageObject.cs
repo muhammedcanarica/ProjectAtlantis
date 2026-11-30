@@ -7,6 +7,8 @@ namespace Atlantis.Player
     [RequireComponent(typeof(Collider))]
     public sealed class SalvageObject : MonoBehaviour, IInteractable
     {
+        private const float TowGroundClearance = 0.035f;
+
         [SerializeField] private SalvageDefinition definition;
         [SerializeField] private string salvageId;
         [SerializeField] private float waterSurfaceY;
@@ -16,10 +18,14 @@ namespace Atlantis.Player
         [SerializeField, Min(0.01f)] private float followSmoothTime = 0.2f;
         [Tooltip("Visual lift bag shown while the load hangs on a balloon; a plain sphere is used when empty.")]
         [SerializeField] private GameObject balloonPrefab;
+        [SerializeField] private bool towable;
+        [SerializeField] private CuttableBarrier accessBarrier;
 
         // Visual hook: a load let go by its carriers has settled on the seabed.
         public static event Action<SalvageObject> Landed;
         private bool droppedFromHands;
+        internal bool PulledByMagnet { get; set; }
+        internal bool TowedPositionChanged { get; set; }
 
         private Collider body;
         private Vector3 followVelocity;
@@ -34,6 +40,9 @@ namespace Atlantis.Player
         public bool Spawned { get; internal set; }
         public Vector3 HomePosition { get; private set; }
         public float SurfaceRestY => waterSurfaceY - floatDepth;
+        public bool Towable => towable && definition != null && definition.weightClass >= SalvageWeightClass.Heavy;
+        public CuttableBarrier AccessBarrier => accessBarrier;
+        public bool AccessBlocked => accessBarrier != null && !accessBarrier.Opened;
         internal Bounds Footprint => body.bounds;
 
         private SalvageRecord Record => SalvageWorld.Find()?.Authority.Get(salvageId);
@@ -65,6 +74,12 @@ namespace Atlantis.Player
                 enabled = false;
                 return;
             }
+            if (Towable)
+            {
+                Physics.SyncTransforms();
+                if (TryTowPosition(transform.position, body.bounds, world.Seabed, out Vector3 corrected))
+                    transform.position = corrected;
+            }
             HomePosition = transform.position;
             world.Register(this);
         }
@@ -73,10 +88,21 @@ namespace Atlantis.Player
         // geometry (e.g. an older save from before a wreck got its interior) falls back to the home position.
         public void RestorePosition(Vector3 position)
         {
-            transform.position = position;
             settleY = null;
             followVelocity = Vector3.zero;
             Seabed seabed = SalvageWorld.Find()?.Seabed;
+            if (Towable)
+            {
+                TowedPositionChanged = true;
+                Physics.SyncTransforms();
+                Bounds current = body.bounds;
+                if (TryTowPosition(position, current, seabed, out Vector3 corrected) ||
+                    TryTowPosition(HomePosition, current, seabed, out corrected))
+                    transform.position = corrected;
+                return;
+            }
+
+            transform.position = position;
             if (Blocked(seabed))
             {
                 transform.position = HomePosition;
@@ -117,11 +143,16 @@ namespace Atlantis.Player
             waterSurfaceY = surfaceY;
         }
 
+        public void SetTowable() => towable = true;
+        public void SealBehind(CuttableBarrier barrier) => accessBarrier = barrier;
+
         public string GetPrompt(PlayerInventory inventory)
         {
             SalvageRecord record = Record;
-            if (!isActiveAndEnabled || record == null || record.IsGone || inventory == null)
+            if (!isActiveAndEnabled || AccessBlocked || record == null || record.IsGone || inventory == null)
                 return string.Empty;
+            if (record.TowOwner != null)
+                return "Vinç halatı bağlı";
 
             inventory.TryGetComponent(out SalvageCarrier carrier);
             return ActionText(record, carrier, definition);
@@ -170,7 +201,7 @@ namespace Atlantis.Player
         {
             SalvageWorld world = SalvageWorld.Find();
             SalvageRecord record = Record;
-            if (!isActiveAndEnabled || world == null || record == null || record.IsGone || inventory == null ||
+            if (!isActiveAndEnabled || AccessBlocked || world == null || record == null || record.IsGone || inventory == null ||
                 !inventory.TryGetComponent(out SalvageCarrier carrier))
                 return;
 
@@ -196,7 +227,7 @@ namespace Atlantis.Player
             carrier.Report(Feedback(result, record, carrier));
         }
 
-        private SalvageResult Collect(SalvageWorld world, SalvageCarrier carrier, PlayerInventory inventory)
+        internal SalvageResult Collect(SalvageWorld world, SalvageCarrier carrier, PlayerInventory inventory)
         {
             InventoryState state = inventory.State;
             if (string.IsNullOrEmpty(definition.inventoryItemId) || state.Bag.Total >= state.Bag.Capacity)
@@ -279,7 +310,8 @@ namespace Atlantis.Player
                     transform.position = new Vector3(transform.position.x, bob, transform.position.z);
                     break;
                 default:
-                    Settle(dt);
+                    if (record.TowOwner == null && !PulledByMagnet)
+                        Settle(dt);
                     break;
             }
         }
@@ -322,14 +354,38 @@ namespace Atlantis.Player
 
         private void Settle(float dt)
         {
+            if (Towable && settleY == null)
+                PrepareTowRest();
             settleY ??= GroundRestY();
-            float y = Mathf.MoveTowards(transform.position.y, settleY.Value, sinkSpeed * dt);
-            transform.position = new Vector3(transform.position.x, y, transform.position.z);
+            Vector3 position = transform.position;
+            float y = Mathf.MoveTowards(position.y, settleY.Value, sinkSpeed * dt);
+            if (Towable && y < position.y)
+                y = SweepTowDescent(position.y, y);
+            transform.position = new Vector3(position.x, y, position.z);
             if (droppedFromHands && Mathf.Approximately(y, settleY.Value))
             {
                 droppedFromHands = false;
                 Landed?.Invoke(this);
             }
+        }
+
+        private float SweepTowDescent(float currentY, float nextY)
+        {
+            // Start below any overhang above the load, even when it shares the deck's collider.
+            Physics.SyncTransforms();
+            Bounds bounds = body.bounds;
+            float travel = currentY - nextY;
+            int count = SweepDown(bounds.center, bounds.extents, travel + TowGroundClearance);
+            float closest = float.PositiveInfinity;
+            for (int i = 0; i < count; i++)
+                if (IsSolidSupport(groundHits[i].collider))
+                    closest = Mathf.Min(closest, groundHits[i].distance);
+
+            if (float.IsPositiveInfinity(closest))
+                return nextY;
+            float landingY = currentY - Mathf.Clamp(closest - TowGroundClearance, 0f, travel);
+            settleY = landingY;
+            return landingY;
         }
 
         private float GroundRestY()
@@ -338,6 +394,50 @@ namespace Atlantis.Player
             Seabed seabed = SalvageWorld.Find()?.Seabed;
             float support = Mathf.Max(CentreSupportY(bounds, seabed), ExcavationSupportY(bounds, seabed));
             return float.IsNegativeInfinity(support) ? transform.position.y : transform.position.y + support - bounds.min.y;
+        }
+
+        private void PrepareTowRest()
+        {
+            Physics.SyncTransforms();
+            Bounds current = body.bounds;
+            Seabed seabed = SalvageWorld.Find()?.Seabed;
+            float support = TowSupportY(current, seabed, includePlatforms: true);
+            if (!float.IsNegativeInfinity(support))
+            {
+                Vector3 shift = Vector3.up * (support - current.min.y);
+                Bounds resting = current;
+                resting.center += shift;
+                if (TowPoseClear(resting))
+                {
+                    settleY = transform.position.y + shift.y;
+                    if (shift.y > 0f)
+                        transform.position += shift;
+                    return;
+                }
+            }
+
+            if (!TowPoseClear(current) && TryTowPosition(HomePosition, current, seabed, out Vector3 fallback))
+                transform.position = fallback;
+            settleY = transform.position.y;
+        }
+
+        private bool TryTowPosition(Vector3 position, Bounds bounds, Seabed seabed, out Vector3 corrected)
+        {
+            bounds.center += position - transform.position;
+            // Test the lifted pose before touching the Transform (it may hit a wreck overhang).
+            Vector3 lift = Vector3.up * Mathf.Max(0f, TowSupportY(bounds, seabed) - bounds.min.y);
+            bounds.center += lift;
+            corrected = position + lift;
+            return TowPoseClear(bounds);
+        }
+
+        private bool TowPoseClear(Bounds bounds)
+        {
+            foreach (Collider hit in Physics.OverlapBox(bounds.center, bounds.extents, Quaternion.identity,
+                         Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                if (IsSolidSupport(hit))
+                    return false;
+            return true;
         }
 
         private float CentreSupportY(Bounds bounds, Seabed seabed)
@@ -363,28 +463,51 @@ namespace Atlantis.Player
             return best;
         }
 
-        private float ExcavationSupportY(Bounds bounds, Seabed seabed)
+        private float ExcavationSupportY(Bounds bounds, Seabed seabed) =>
+            FootprintSupportY(bounds, seabed, includeTerrain: false, includePlatforms: false);
+
+        internal float TowSupportY(Bounds bounds, Seabed seabed, bool includePlatforms = false) =>
+            FootprintSupportY(bounds, seabed, includeTerrain: true, includePlatforms: includePlatforms) + TowGroundClearance;
+
+        private float FootprintSupportY(Bounds bounds, Seabed seabed, bool includeTerrain, bool includePlatforms)
         {
             // Start above the load so the sweep also finds a cut rim already intersecting its footprint.
             const float halfThickness = 0.01f;
             float startY = bounds.max.y + 50f;
+            if (includeTerrain)
+                startY = Mathf.Max(startY, waterSurfaceY + 50f);
+            float distance = includeTerrain ? Mathf.Max(250f, startY - bounds.min.y + 50f) : 250f;
             Vector3 origin = new(bounds.center.x, startY + halfThickness, bounds.center.z);
             Vector3 halfExtents = new(bounds.extents.x, halfThickness, bounds.extents.z);
-            int count;
-            while ((count = Physics.BoxCastNonAlloc(origin, halfExtents, Vector3.down, groundHits,
-                       Quaternion.identity, 250f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) ==
-                   groundHits.Length)
-                Array.Resize(ref groundHits, groundHits.Length * 2);
+            int count = SweepDown(origin, halfExtents, distance);
 
             float best = float.NegativeInfinity;
             for (int i = 0; i < count; i++)
             {
                 RaycastHit contact = groundHits[i];
-                if (contact.distance > 0f && IsExcavationGround(contact.collider, seabed))
-                    best = Mathf.Max(best, startY - contact.distance);
+                if (contact.distance <= 0f)
+                    continue;
+                Collider hit = contact.collider;
+                float y = startY - contact.distance;
+                if (IsExcavationGround(hit, seabed) || (includeTerrain && hit is TerrainCollider) ||
+                    (includePlatforms && y <= bounds.min.y + 0.05f && IsSolidSupport(hit)))
+                    best = Mathf.Max(best, y);
             }
             return best;
         }
+
+        private int SweepDown(Vector3 origin, Vector3 halfExtents, float distance)
+        {
+            int count;
+            while ((count = Physics.BoxCastNonAlloc(origin, halfExtents, Vector3.down, groundHits,
+                       Quaternion.identity, distance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) ==
+                   groundHits.Length)
+                Array.Resize(ref groundHits, groundHits.Length * 2);
+            return count;
+        }
+
+        private bool IsSolidSupport(Collider hit) => !hit.transform.IsChildOf(transform) &&
+            hit is not CharacterController && hit.GetComponentInParent<SalvageObject>() == null;
 
         private static bool IsExcavationGround(Collider collider, Seabed seabed) =>
             ExcavationSite.OwnerOf(collider) != null || (seabed != null && seabed.IsTransition(collider));

@@ -46,7 +46,7 @@ namespace Atlantis.Persistence
 
             try
             {
-                string captures = GameViewCapture.PrepareSedimentMarks(args, root);
+                string captures = GameViewCapture.PrepareMarks(args, root);
                 int fpsIndex = Array.IndexOf(args, "-atlantisFpsProbe");
                 bool fps = fpsIndex >= 0 && fpsIndex + 1 < args.Length &&
                     float.TryParse(args[fpsIndex + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out float seconds) &&

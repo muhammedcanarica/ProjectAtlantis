@@ -22,6 +22,7 @@ namespace Atlantis.Player
         private PlayerVitals vitals;
         private PlayerExploration exploration;
         private ExcavationTool excavation;
+        private DiverEquipment equipment;
         private Action onClose;
         private Action<int> onSubmit;
         private int rowCount;
@@ -66,6 +67,8 @@ namespace Atlantis.Player
         public float VerticalInput => swim.VerticalInput;
         public bool IsUseToolHeld => isActiveAndEnabled && !HasMenu && menuChangeFrame != Time.frameCount &&
             useTool?.IsPressed() == true;
+        public bool CanUseResourceShortcut => isActiveAndEnabled && !HasMenu && useTool != null &&
+            (equipment == null || equipment.Selected == DiverTool.Excavation);
         internal bool ReleasedUseToolThisFrame => useTool?.WasReleasedThisFrame() == true;
         public Gamepad ToolGamepad => useTool?.activeControl?.device as Gamepad;
 
@@ -104,6 +107,7 @@ namespace Atlantis.Player
             TryGetComponent(out vitals);
             TryGetComponent(out exploration);
             TryGetComponent(out excavation);
+            TryGetComponent(out equipment);
             if (vitals != null)
             {
                 vitals.Died += CloseAllMenus;
@@ -261,7 +265,8 @@ namespace Atlantis.Player
             else if (Pressed(useTool))
             {
                 SetCursorLocked(true);
-                interactor?.UseTool();
+                if (CanUseResourceShortcut)
+                    interactor?.UseTool();
                 if (!HasMenu)
                     UseToolPressed?.Invoke();
             }

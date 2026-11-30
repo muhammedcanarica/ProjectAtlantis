@@ -18,6 +18,11 @@ namespace Atlantis.Presentation
         private long displayedGrams = -1, displayedCapacity = -1;
         private string usage, amount;
         private PlayerVitals vitals;
+        private DiverEquipment equipment;
+        private DiverInstruments instruments;
+        private (DiverTool Tool, bool Gamepad) displayedEquipment;
+        private (DiverTool Tool, int Value) displayedEquipmentStatus;
+        private string equipmentTitle, equipmentStatus;
         [SerializeField] private BoatSedimentProcessor sedimentProcessor;
         private long displayedBoatGrams = -1;
         private string boatAmount;
@@ -33,6 +38,8 @@ namespace Atlantis.Presentation
             tool = GetComponent<ExcavationTool>();
             input = GetComponent<PlayerInputReader>();
             vitals = GetComponent<PlayerVitals>();
+            equipment = GetComponent<DiverEquipment>();
+            instruments = GetComponent<DiverInstruments>();
         }
 
         private void OnGUI()
@@ -78,8 +85,20 @@ namespace Atlantis.Presentation
                 return;
 
             GUIStyle label = HudStyle.Label;
-            string target = site.VisibleDrillStage > 0 ? $"Çatlak {site.VisibleDrillStage}/2" : TargetText(tool.Target);
+            string target = site.VisibleDrillStage switch
+            {
+                1 => "Çatlak 1/2",
+                2 => "Çatlak 2/2",
+                _ => TargetText(tool.Target)
+            };
             string title = ShowDigHint ? usage : active.displayName;
+            float equipmentProgress = -1f;
+            if (equipment != null && equipment.Selected != DiverTool.Excavation)
+            {
+                equipmentProgress = UpdateEquipmentText(equipment.Selected);
+                title = equipmentTitle;
+                target = equipmentStatus;
+            }
             float usageHeight = MeasureRow(title);
             float targetHeight = MeasureRow(target);
             float amountHeight = MeasureRow(amount);
@@ -103,6 +122,8 @@ namespace Atlantis.Presentation
             }
             float height = panel.padding.vertical + usageHeight + targetHeight + amountHeight +
                 barHeight + (collects ? 3f : 2f) * gap;
+            if (equipmentProgress >= 0f)
+                height += 8f * scale + gap;
             if (boatHeight > 0f) height += boatHeight + gap;
             if (manualHeight > 0f) height += manualHeight + gap;
             if (sluiceHeight > 0f) height += sluiceHeight + gap;
@@ -113,6 +134,11 @@ namespace Atlantis.Presentation
             float y = panel.padding.top;
             DrawRow(title, usageHeight);
             DrawRow(target, targetHeight);
+            if (equipmentProgress >= 0f)
+            {
+                DrawBar(new Rect(panel.padding.left, y, textWidth, 8f * scale), equipmentProgress);
+                y += 8f * scale + gap;
+            }
             DrawRow(amount, amountHeight);
             if (boatHeight > 0f) DrawRow(boatAmount, boatHeight);
             if (manualHeight > 0f) DrawRow(stationText[0], manualHeight);
@@ -133,6 +159,61 @@ namespace Atlantis.Presentation
                 GUI.Label(new Rect(panel.padding.left, y, textWidth, rowHeight), row, label);
                 y += rowHeight + gap;
             }
+        }
+
+        private float UpdateEquipmentText(DiverTool selected)
+        {
+            var toolKey = (selected, input.UsesGamepad);
+            if (displayedEquipment != toolKey)
+            {
+                displayedEquipment = toolKey;
+                string use = input.Hint("Sol tık", "RT");
+                string cycle = input.Hint("R", "RS");
+                equipmentTitle = selected switch
+                {
+                    DiverTool.Detector => $"Metal dedektörü · {cycle} Alet",
+                    DiverTool.Scanner => $"Zemin tarayıcı · {use} Tara · {cycle} Alet",
+                    DiverTool.Magnet => $"Mıknatıs · {use} Basılı tut · {cycle} Alet",
+                    DiverTool.Cutter => $"Metal kesici · {use} Basılı tut · {cycle} Alet",
+                    _ => $"Vinç · {use} Bağla / bırak · {cycle} Alet"
+                };
+            }
+
+            float fill = -1f;
+            int value = -1;
+            switch (selected)
+            {
+                case DiverTool.Detector:
+                    fill = instruments != null ? instruments.DetectorStrength : 0f;
+                    break;
+                case DiverTool.Scanner:
+                    value = Mathf.CeilToInt(equipment.ScanCooldownRemaining * 10f);
+                    break;
+                case DiverTool.Cutter when equipment.CutTarget != null:
+                    fill = equipment.CutTarget.Progress;
+                    value = Mathf.RoundToInt(fill * 100f);
+                    break;
+                case DiverTool.Winch when equipment.Towed != null:
+                    float length = equipment.RopeLength;
+                    fill = length / EquipmentRules.TowMaxLength;
+                    value = Mathf.RoundToInt(length * 10f);
+                    break;
+            }
+
+            var statusKey = (selected, value);
+            if (displayedEquipmentStatus != statusKey)
+            {
+                displayedEquipmentStatus = statusKey;
+                equipmentStatus = selected switch
+                {
+                    DiverTool.Detector => "Gömülü metal sinyali",
+                    DiverTool.Scanner => value > 0 ? $"Şarj {value * 0.1f:0.0} sn" : "Büyük gömülü nesneler",
+                    DiverTool.Magnet => "Yüzeydeki küçük metal parçalar · 3,8 m",
+                    DiverTool.Cutter => value >= 0 ? $"Kesim %{value}" : "Metal panele nişan al",
+                    _ => value >= 0 ? $"Halat {value * 0.1f:0.0} / {EquipmentRules.TowMaxLength:0} m" : "Ağır yük bağlantısı · 4 m"
+                };
+            }
+            return fill;
         }
 
         private void UpdateStationText(SedimentStation station, string name)

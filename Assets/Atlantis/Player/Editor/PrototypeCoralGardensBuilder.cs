@@ -94,6 +94,7 @@ namespace Atlantis.Player.Editor
             BuildContents(reef, terrain, content, manta, shark, boundary, campMarker, lit);
             player.AddComponent<SalvageCarrier>();
             player.AddComponent<DiverInstruments>().Configure(Placeholder("SonarPulse"));
+            player.AddComponent<DiverEquipment>();
             var salvage = SalvageTestAreaBuilder.Build(reef, terrain, content, refillMarker);
             Transform cache = ExpeditionAreaBuilder.Build(reef, salvage.Area, terrain, content, lit, salvage.Definitions);
             DressCamp(reef, terrain);
@@ -212,11 +213,17 @@ namespace Atlantis.Player.Editor
                 return tool;
             }
             var viewModel = gear.gameObject.AddComponent<Atlantis.Presentation.DiverViewModel>();
+            GameObject pump = Tool("Gear_SandPump", new Vector3(5f, -10f, 0f));
             viewModel.Configure(
                 Tool("Gear_Sonar", new Vector3(-20f, -10f, 0f)), Tool("Gear_Detector", new Vector3(-15f, -5f, 0f)),
-                Tool("Gear_Shovel", new Vector3(10f, -15f, 0f)), Tool("Gear_SandPump", new Vector3(5f, -10f, 0f)),
+                Tool("Gear_Shovel", new Vector3(10f, -15f, 0f)), pump,
                 Tool("Gear_FoldedBalloon", new Vector3(0f, 20f, 10f)));
-            TestExcavationSceneBuilder.BuildContinuousGear(gear, viewModel);
+            TestExcavationSceneBuilder.BuildContinuousGear(gear, viewModel, pump.transform);
+            viewModel.ConfigureEquipment(
+                Tool("Gear_GroundScanner", Vector3.zero), Tool("Gear_Magnet", Vector3.zero),
+                Tool("Gear_Cutter", Vector3.zero), Tool("Gear_Winch", Vector3.zero));
+            player.AddComponent<Atlantis.Presentation.EquipmentEffects>().Configure(viewModel,
+                ModelKit.FxMaterial("EquipmentGlow", Color.white), ModelKit.Material("Rope"));
             const string materials = "Assets/Atlantis/Content/Models/Materials/";
             player.AddComponent<Atlantis.Presentation.ExcavationEffects>().Configure(buried, viewModel,
                 AssetDatabase.LoadAssetAtPath<Material>(materials + "Fx_Sand.mat"),

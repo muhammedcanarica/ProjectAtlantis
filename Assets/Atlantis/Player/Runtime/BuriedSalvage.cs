@@ -39,6 +39,9 @@ namespace Atlantis.Player
         public bool Excavated => expedition != null && expedition.IsExcavated(buriedId);
         public Vector3 DetectorPosition => transform.position;
         public bool CanDetect => isActiveAndEnabled && !Excavated;
+        public SalvageDefinition Definition =>
+            content != null && content.TryGetComponent(out SalvageObject item) ? item.Definition : null;
+        public bool ContainsMetal => Definition != null && Definition.isMetal;
 
         public void Configure(string id, string name, int work, GameObject hidden)
         {
@@ -88,8 +91,8 @@ namespace Atlantis.Player
         {
             if (Excavated || !enabled)
                 return string.Empty;
-            return Pinpointed
-                ? $"Kaz: {label} ({expedition.DigProgress(buriedId)}/{requiredWork})"
+            return Pinpointed || !ContainsMetal
+                ? $"Kum yığınını kaz ({expedition.DigProgress(buriedId)}/{requiredWork})"
                 : "Kum yığını — metal dedektörüyle yerini bul";
         }
 
@@ -98,7 +101,7 @@ namespace Atlantis.Player
             if (!enabled || Excavated || inventory == null || !inventory.TryGetComponent(out PlayerInteractor interactor) ||
                 !interactor.IsInRange(body))
                 return;
-            if (!Pinpointed)
+            if (!Pinpointed && ContainsMetal)
             {
                 inventory.Report("Önce metal dedektörüyle tam yerini bul");
                 return;

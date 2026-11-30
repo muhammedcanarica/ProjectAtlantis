@@ -49,6 +49,479 @@ namespace Atlantis.Tests.PlayMode
 
         private Vector3 Camp => InScene<RefillZone>().Single(zone => zone.IsCamp).RespawnPoint.position;
         private SaveManager Saves => InScene<SaveManager>().Single();
+        private DiverEquipment Gear => vitals.GetComponent<DiverEquipment>();
+
+        [UnityTest]
+        public IEnumerator EquipmentCycleRoutesKeyboardAndGamepadWithoutChangingMenusOrDigging()
+        {
+            yield return Load(Prototype);
+            FreezeForEquipment();
+            var dig = vitals.GetComponent<ExcavationTool>();
+            Assert.That(Gear, Is.Not.Null, "Regenerate Coral Gardens with PrototypeCoralGardensBuilder.Build(false).");
+            for (int cycle = 0; cycle < 9; cycle++)
+            {
+                AssertEquipmentSlot(dig, cycle);
+                yield return Tap(Key.R);
+            }
+            AssertEquipmentSlot(dig, 0);
+
+            Gamepad pad = InputSystem.AddDevice<Gamepad>();
+            actions.devices = new InputDevice[] { keyboard, mouse, pad };
+            try
+            {
+                for (int cycle = 0; cycle < 9; cycle++)
+                {
+                    AssertEquipmentSlot(dig, cycle);
+                    if (Gear.Selected == DiverTool.Scanner)
+                    {
+                        InputSystem.QueueStateEvent(pad, new GamepadState { rightTrigger = 1f });
+                        yield return null;
+                        Assert.That(Gear.ScanCount, Is.EqualTo(1));
+                        Assert.That(dig.IsWorking, Is.False);
+                    }
+                    InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.RightStick));
+                    yield return null;
+                    InputSystem.QueueStateEvent(pad, new GamepadState());
+                    yield return null;
+                }
+                AssertEquipmentSlot(dig, 0);
+                Assert.That(reader.UsesGamepad, Is.True);
+                Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.None));
+                Assert.That(dig.Stock.Grams, Is.Zero);
+            }
+            finally
+            {
+                actions.devices = new InputDevice[] { keyboard, mouse };
+                InputSystem.RemoveDevice(pad);
+            }
+
+            void AssertEquipmentSlot(ExcavationTool tool, int index)
+            {
+                Assert.That(Gear.Selected, Is.EqualTo(index < 4 ? DiverTool.Excavation : (DiverTool)(index - 3)));
+                Assert.That(reader.CanUseResourceShortcut, Is.EqualTo(index < 4));
+                if (index < 4)
+                    Assert.That(tool.ActiveTool.kind, Is.EqualTo((ExcavationToolKind)index));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator DetectorStrengthRisesNearMetalAndScannerMarksBuriedChestWithoutIdentity()
+        {
+            yield return Load(Prototype);
+            FreezeForEquipment();
+            var world = SalvageWorld.Find();
+            var instruments = vitals.GetComponent<DiverInstruments>();
+            var coin = world.FindObject("salvage.cache.old_coin").GetComponent<BuriedExcavationObject>();
+            var chest = world.FindObject("salvage.cache.small_chest").GetComponent<BuriedExcavationObject>();
+            Gear.Select(DiverTool.Detector);
+            Vector3 metal = coin.DetectorPosition;
+            PlaceEye(metal + new Vector3(5f, 1.7f, 0f), metal);
+            yield return null;
+            Assert.That(instruments.DetectorTarget, Is.SameAs(coin));
+            float far = instruments.DetectorStrength;
+            PlaceEye(metal + new Vector3(0f, 1.55f, -0.8f), metal);
+            yield return null;
+            Assert.That(instruments.DetectorStrength, Is.GreaterThan(far));
+            Assert.That(coin.Pinpointed, Is.True);
+            Assert.That(chest.Pinpointed, Is.False);
+
+            Gear.Select(DiverTool.Scanner);
+            Vector3 surface = chest.DetectorPosition;
+            PlaceEye(surface + new Vector3(0f, 1.5f, -2.5f), surface);
+            yield return Click(MouseButton.Left);
+            GroundContact mark = Gear.Contacts.Single(contact =>
+                contact.Position.x == Mathf.Round(surface.x) && contact.Position.z == Mathf.Round(surface.z));
+            Assert.That(mark.Size, Is.EqualTo(ScanSize.Large));
+            Assert.That(mark.Depth, Is.EqualTo(EquipmentRules.Depth(chest.RemainingDepth(surface))));
+            Assert.That(chest.IsExposed, Is.False);
+            Assert.That(Gear.Contacts.Any(contact => contact.Position.x == Mathf.Round(metal.x) &&
+                contact.Position.z == Mathf.Round(metal.z)), Is.False);
+            yield return Click(MouseButton.Left);
+            Assert.That(Gear.ScanCount, Is.EqualTo(1), "The second press is within the cooldown.");
+            BuriedSalvage ceramic = InScene<BuriedSalvage>().Single(item => item.BuriedId == "buried.ruin.ceramic");
+            Assert.That(ceramic.GetPrompt(inventory), Does.Not.Contain(ceramic.Definition.displayName));
+
+            var mound = new GameObject("Legacy Metal Mound");
+            mound.SetActive(false);
+            mound.transform.position = metal + new Vector3(0f, 9f, 0f);
+            mound.AddComponent<BoxCollider>();
+            var hidden = new GameObject("Legacy Metal Salvage");
+            hidden.transform.SetParent(mound.transform, false);
+            hidden.SetActive(false);
+            hidden.AddComponent<BoxCollider>();
+            hidden.AddComponent<SalvageObject>().Configure(coin.Definition, "salvage.test.legacy_metal", 0f);
+            var legacy = mound.AddComponent<BuriedSalvage>();
+            legacy.Configure("buried.test.legacy_metal", "Metal", 1, hidden);
+            mound.SetActive(true);
+            Gear.Select(DiverTool.Detector);
+            PlaceEye(mound.transform.position + new Vector3(0f, 1f, -1f), mound.transform.position);
+            yield return null;
+            Assert.That(instruments.DetectorTarget, Is.SameAs(legacy));
+            Assert.That(legacy.Pinpointed, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator MagnetCollectsExposedScrapOnceAcrossReload()
+        {
+            const string id = "salvage.equipment.scrap.01";
+            yield return Load(Prototype);
+            FreezeForEquipment();
+            var world = SalvageWorld.Find();
+            SalvageObject scrap = world.FindObject(id);
+            Gear.Select(DiverTool.Magnet);
+            Assert.That(Gear.CanMagnetPull(world, scrap), Is.True);
+            Assert.That(Gear.CanMagnetPull(world, world.FindObject("salvage.cache.old_coin")), Is.False);
+            Assert.That(Gear.CanMagnetPull(world, world.FindObject("salvage.equipment.anchor")), Is.False);
+            Vector3 focus = scrap.GetComponent<Collider>().bounds.center;
+            Vector3 eye = focus + new Vector3(0f, 1.05f, 2.7f);
+            PlaceEye(eye, focus);
+            yield return null;
+            long beforeCollection = Saves.SaveSequence;
+            InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
+            for (int i = 0; i < 36 && !world.Authority.Get(id).IsGone; i++)
+                yield return null;
+            InputSystem.QueueStateEvent(mouse, new MouseState());
+            yield return null;
+            Assert.That(world.Authority.Get(id).Status, Is.EqualTo(SalvageStatus.Collected));
+            Assert.That(Gear.CanMagnetPull(world, scrap), Is.False);
+            int scrapCount = inventory.State.Bag.Count("item.scrap");
+            Assert.That(scrapCount, Is.Positive);
+            yield return WaitForEquipmentSave(beforeCollection);
+            yield return Load(Prototype);
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(SalvageWorld.Find().Authority.Get(id).Status, Is.EqualTo(SalvageStatus.Collected));
+            Assert.That(inventory.State.Bag.Count("item.scrap"), Is.EqualTo(scrapCount));
+            Assert.That(Gear.CanMagnetPull(SalvageWorld.Find(), SalvageWorld.Find().FindObject(id)), Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator CutterProgressAndOpenedLockerSurviveReloadWithOneCoin()
+        {
+            const string coinId = "salvage.equipment.grate_coin";
+            yield return Load(Prototype);
+            CuttableBarrier grate = AimAtGrate(out Vector3 eye);
+            SalvageObject coin = SalvageWorld.Find().FindObject(coinId);
+            Assert.That(coin.AccessBlocked, Is.True);
+            InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
+            for (int i = 0; i < 28; i++)
+                yield return null;
+            Assert.That(grate.Seconds, Is.GreaterThan(0f).And.LessThan(grate.CutSeconds));
+            long beforeRelease = Saves.SaveSequence;
+            InputSystem.QueueStateEvent(mouse, new MouseState());
+            yield return WaitForEquipmentSave(beforeRelease);
+            float partial = grate.Seconds;
+            yield return Load(Prototype);
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            grate = AimAtGrate(out eye);
+            Assert.That(grate.Seconds, Is.EqualTo(partial).Within(0.0001f));
+            Assert.That(grate.Opened, Is.False);
+            yield return HoldEquipment(82);
+            Assert.That(grate.Opened, Is.True);
+            coin = SalvageWorld.Find().FindObject(coinId);
+            Assert.That(coin.AccessBlocked, Is.False);
+            PlaceEye(eye, coin.GetComponent<Collider>().bounds.center);
+            yield return null;
+            Assert.That(interactor.Current, Is.SameAs(coin));
+            long beforeCollection = Saves.SaveSequence;
+            yield return Tap(Key.E);
+            yield return Tap(Key.E);
+            string itemId = coin.Definition.inventoryItemId;
+            Assert.That(inventory.State.Bag.Count(itemId), Is.EqualTo(1));
+            yield return WaitForEquipmentSave(beforeCollection);
+            yield return Load(Prototype);
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(InScene<CuttableBarrier>().Single().Opened, Is.True);
+            Assert.That(SalvageWorld.Find().Authority.Get(coinId).Status, Is.EqualTo(SalvageStatus.Collected));
+            Assert.That(inventory.State.Bag.Count(itemId), Is.EqualTo(1));
+
+            CuttableBarrier AimAtGrate(out Vector3 cameraPosition)
+            {
+                FreezeForEquipment();
+                Gear.Select(DiverTool.Cutter);
+                CuttableBarrier barrier = InScene<CuttableBarrier>().Single();
+                Vector3 focus = barrier.transform.position;
+                cameraPosition = focus + barrier.transform.forward * 1.78f + Vector3.up * 0.24f;
+                PlaceEye(cameraPosition, focus);
+                return barrier;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator InvalidGrateLootStateLoadsBackup()
+        {
+            const string coinId = "salvage.equipment.grate_coin";
+            yield return Load(Prototype);
+            SaveAtCamp();
+            string worldPath = Path.Combine(saveRoot, WorldId);
+            string main = Path.Combine(worldPath, SaveFileStore.MainFile);
+            string backup = Path.Combine(worldPath, SaveFileStore.BackupFile);
+            string valid = File.ReadAllText(main);
+            foreach (string fault in new[] { "recovered", "cargo", "floating", "opened grate cargo" })
+            {
+                SaveData invalid = SaveData.ParseJson(valid);
+                if (fault is "cargo" or "opened grate cargo")
+                {
+                    CuttableBarrier barrier = InScene<CuttableBarrier>().Single();
+                    bool opened = fault == "opened grate cargo";
+                    invalid.cutBarriers = new[]
+                    {
+                        new CutBarrierSaveData
+                        {
+                            id = barrier.Id, seconds = opened ? barrier.CutSeconds : barrier.CutSeconds / 2f, opened = opened
+                        }
+                    };
+                    SalvageDefinition definition = SalvageWorld.Find().FindObject(coinId).Definition;
+                    invalid.economy.cargo = new[]
+                    {
+                        new CargoSaveData { id = coinId, definitionId = definition.id, value = definition.baseValue }
+                    };
+                }
+                else if (fault == "recovered")
+                    invalid.recoveredSalvage = new[] { coinId };
+                else
+                    invalid.salvagePositions = new[]
+                    {
+                        new SalvagePositionSaveData { id = coinId, x = -32f, y = -16f, z = -69f, floating = 2, balloonKg = 150f }
+                    };
+                File.WriteAllText(backup, valid);
+                File.WriteAllText(main, JsonUtility.ToJson(invalid));
+
+                yield return Load(Prototype);
+                Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedBackup), fault);
+                Assert.That(InScene<CuttableBarrier>().Single().Opened, Is.False);
+                var world = SalvageWorld.Find();
+                Assert.That(world.Authority.Get(coinId).Status, Is.EqualTo(SalvageStatus.InWorld));
+                Assert.That(world.Economy.Cargo.Any(entry => entry.Id == coinId), Is.False);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator WinchDragsAnchorBreaksAndRestoresPositionBeforeNormalCarryAndBalloon()
+        {
+            const string id = "salvage.equipment.anchor";
+            yield return Load(Prototype);
+            FreezeForEquipment();
+            var world = SalvageWorld.Find();
+            var carrier = vitals.GetComponent<SalvageCarrier>();
+            SalvageObject anchor = world.FindObject(id);
+            Collider body = anchor.GetComponent<Collider>();
+            Vector3 focus = body.bounds.center;
+            Vector3 original = anchor.transform.position;
+            Vector3 eye = focus + new Vector3(0f, 0.8f, -3.25f);
+            Gear.Select(DiverTool.Winch);
+            PlaceEye(eye, focus);
+            yield return Click(MouseButton.Left);
+            Assert.That(Gear.Towed, Is.SameAs(anchor));
+            Assert.That(carrier.TryGrab(anchor), Is.EqualTo(SalvageResult.Unavailable));
+            PlaceEye(eye + Vector3.back * 1.45f, focus);
+            for (int i = 0; i < 24; i++)
+            {
+                Vector3 previous = anchor.transform.position;
+                yield return null;
+                Assert.That(Vector3.Distance(previous, anchor.transform.position), Is.LessThanOrEqualTo(2f * Time.deltaTime + 0.0001f));
+                Assert.That(Physics.OverlapBox(body.bounds.center, body.bounds.extents, Quaternion.identity,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore).OfType<TerrainCollider>(), Is.Empty);
+            }
+            Assert.That(Gear.Towed, Is.SameAs(anchor));
+            Assert.That(Vector3.Distance(anchor.transform.position, original), Is.GreaterThan(0.5f));
+
+            var obstruction = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            obstruction.transform.position = (eye + Vector3.back * 1.45f + Gear.RopeEnd) * 0.5f;
+            obstruction.transform.localScale = Vector3.one * 0.4f;
+            Physics.SyncTransforms();
+            yield return null;
+            Assert.That(Gear.Towed, Is.Null);
+            UnityEngine.Object.Destroy(obstruction);
+            yield return null;
+            PlaceEye(eye + Vector3.back * 1.45f, anchor.GetComponent<Collider>().bounds.center);
+            yield return Click(MouseButton.Left);
+            Assert.That(Gear.Towed, Is.SameAs(anchor));
+            long beforeDetach = Saves.SaveSequence;
+            PlaceEye(eye + Vector3.back * 12f, anchor.transform.position);
+            yield return null;
+            Assert.That(Gear.Towed, Is.Null);
+            Assert.That(world.Authority.Get(id).TowOwner, Is.Null);
+            Vector3 moved = anchor.transform.position;
+            yield return WaitForEquipmentSave(beforeDetach);
+            yield return Load(Prototype);
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            world = SalvageWorld.Find();
+            anchor = world.FindObject(id);
+            Assert.That(anchor.transform.position.z, Is.EqualTo(moved.z).Within(0.05f));
+            Assert.That(world.Authority.Get(id).TowOwner, Is.Null);
+            carrier = vitals.GetComponent<SalvageCarrier>();
+            Assert.That(carrier.TryGrab(anchor), Is.EqualTo(SalvageResult.Success));
+            carrier.Release();
+            SalvageObject cannon = world.FindObject("salvage.wreck.bronze_cannon.01");
+            carrier.GiveBalloon(cannon.Definition.requiredLiftKg);
+            Assert.That(carrier.TryAttachBalloon(cannon), Is.EqualTo(SalvageResult.Success));
+            Assert.That(world.Authority.TryBeginTow(carrier.PlayerId, cannon.SalvageId), Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator TowableAnchorSettlesAndReloadsClearOfEdgeRidgeAndOverhang()
+        {
+            const string id = "salvage.equipment.anchor", fixtureCarrier = "fixture-carrier";
+            const float ridgeHeight = 0.1f;
+            Vector3 tileOrigin = new(-19f, -12f, -83f);
+            Vector3 groundCenter = tileOrigin + new Vector3(2f, 0f, 2f);
+            var tile = new TerrainData { heightmapResolution = 33, size = new Vector3(4f, 1f, 4f) };
+            var heights = new float[33, 33];
+            heights[22, 16] = ridgeHeight; // 0.75 m off center, across the middle of the front edge.
+            tile.SetHeights(0, 0, heights);
+            GameObject terrain = null;
+            try
+            {
+                yield return Load(Prototype, loaded => AddFixture(loaded, false));
+                var world = SalvageWorld.Find();
+                SalvageObject anchor = world.FindObject(id);
+                Bounds bounds = anchor.GetComponent<Collider>().bounds;
+                Assert.That(world.Authority.TryGrab(fixtureCarrier, id, 100f), Is.EqualTo(SalvageResult.Success));
+                anchor.transform.position += groundCenter - bounds.center + Vector3.up * (bounds.extents.y + 0.35f);
+                yield return null;
+                Assert.That(world.Authority.Release(fixtureCarrier), Is.EqualTo(SalvageResult.Success));
+                for (int i = 0; i < 24; i++)
+                {
+                    yield return null;
+                    AssertAboveRidge(anchor);
+                }
+                float settledY = anchor.transform.position.y;
+                Assert.That(anchor.GetComponent<Collider>().bounds.min.y,
+                    Is.EqualTo(groundCenter.y + ridgeHeight + 0.035f).Within(0.01f));
+                SaveAtCamp();
+
+                string main = Path.Combine(saveRoot, WorldId, SaveFileStore.MainFile);
+                SaveData olderPose = SaveData.ParseJson(File.ReadAllText(main));
+                olderPose.salvagePositions.Single(position => position.id == id).y -= 0.115f;
+                File.WriteAllText(main, JsonUtility.ToJson(olderPose));
+                yield return Load(Prototype, loaded => AddFixture(loaded, false));
+                Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+                anchor = SalvageWorld.Find().FindObject(id);
+                AssertAboveRidge(anchor);
+                Assert.That(anchor.transform.position.y, Is.EqualTo(settledY).Within(0.01f));
+
+                File.WriteAllText(main, JsonUtility.ToJson(olderPose));
+                yield return Load(Prototype, loaded => AddFixture(loaded, true));
+                Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+                anchor = SalvageWorld.Find().FindObject(id);
+                Assert.That(Vector3.Distance(anchor.transform.position, anchor.HomePosition), Is.LessThan(0.03f),
+                    "The terrain correction would hit the overhang, so the anchor should return home.");
+            }
+            finally
+            {
+                if (terrain != null)
+                    UnityEngine.Object.Destroy(terrain);
+                UnityEngine.Object.Destroy(tile);
+            }
+
+            void AddFixture(Scene loaded, bool withOverhang)
+            {
+                terrain = Terrain.CreateTerrainGameObject(tile);
+                if (terrain.scene != loaded)
+                    SceneManager.MoveGameObjectToScene(terrain, loaded);
+                terrain.transform.position = tileOrigin;
+                if (withOverhang)
+                {
+                    GameObject roof = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    if (roof.scene != loaded)
+                        SceneManager.MoveGameObjectToScene(roof, loaded);
+                    roof.transform.SetParent(terrain.transform, true);
+                    roof.transform.position = groundCenter + Vector3.up * 0.44f;
+                    roof.transform.localScale = new Vector3(0.6f, 0.12f, 0.6f);
+                }
+                Physics.SyncTransforms();
+            }
+
+            void AssertAboveRidge(SalvageObject item)
+            {
+                Physics.SyncTransforms();
+                Bounds box = item.GetComponent<Collider>().bounds;
+                Assert.That(box.min.y, Is.GreaterThan(groundCenter.y + ridgeHeight));
+                Assert.That(Physics.OverlapBox(box.center, box.extents, Quaternion.identity,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore).OfType<TerrainCollider>(), Is.Empty);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator TowableAnchorStopsOnDeckSharingColliderWithOverhang()
+        {
+            const string id = "salvage.equipment.anchor", fixtureCarrier = "fixture-carrier";
+            yield return Load(Prototype);
+            Vector3 deck = new(-17f, -12f, -81f);
+            const float roofHeight = 1.6f;
+            var hullMesh = new Mesh
+            {
+                vertices = new Vector3[]
+                {
+                    new(-2f, 0f, -2f), new(-2f, 0f, 2f), new(2f, 0f, 2f), new(2f, 0f, -2f),
+                    new(-2f, roofHeight, -2f), new(-2f, roofHeight, 2f), new(2f, roofHeight, 2f), new(2f, roofHeight, -2f)
+                },
+                triangles = new[] { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 }
+            };
+            var hull = new GameObject("Deck and overhang in one collider");
+            hull.transform.position = deck;
+            var collider = hull.AddComponent<MeshCollider>();
+            collider.sharedMesh = hullMesh;
+            try
+            {
+                Physics.SyncTransforms();
+                Assert.That(collider.Raycast(new Ray(deck + Vector3.up * 3f, Vector3.down), out RaycastHit roof, 4f), Is.True);
+                Assert.That(roof.point.y, Is.EqualTo(deck.y + roofHeight).Within(0.01f));
+                Assert.That(collider.Raycast(new Ray(deck + Vector3.up, Vector3.down), out RaycastHit floor, 2f), Is.True);
+                Assert.That(floor.point.y, Is.EqualTo(deck.y).Within(0.01f));
+
+                var world = SalvageWorld.Find();
+                SalvageObject anchor = world.FindObject(id);
+                Collider body = anchor.GetComponent<Collider>();
+                Bounds bounds = body.bounds;
+                Assert.That(world.Authority.TryGrab(fixtureCarrier, id, 100f), Is.EqualTo(SalvageResult.Success));
+                anchor.transform.position += deck - bounds.center + Vector3.up * (bounds.extents.y + 0.55f);
+                yield return null;
+                Assert.That(world.Authority.Release(fixtureCarrier), Is.EqualTo(SalvageResult.Success));
+                for (int i = 0; i < 24; i++)
+                {
+                    yield return null;
+                    Physics.SyncTransforms();
+                    Assert.That(body.bounds.min.y, Is.GreaterThanOrEqualTo(deck.y));
+                }
+                Assert.That(body.bounds.min.y, Is.EqualTo(deck.y + 0.035f).Within(0.01f));
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(hull);
+                UnityEngine.Object.Destroy(hullMesh);
+            }
+        }
+
+        private void FreezeForEquipment()
+        {
+            vitals.FreezeVitals = true;
+            swim.enabled = false;
+        }
+
+        private IEnumerator WaitForEquipmentSave(long before)
+        {
+            for (int i = 0; i < 60 && Saves.SaveSequence <= before; i++)
+                yield return null;
+            Assert.That(Saves.SaveSequence, Is.GreaterThan(before), "The action should save through SaveManager.LateUpdate.");
+        }
+
+        private void PlaceEye(Vector3 eye, Vector3 target)
+        {
+            var view = vitals.GetComponentInChildren<Camera>().transform;
+            Vector3 angles = Quaternion.LookRotation(target - eye).eulerAngles;
+            vitals.GetComponent<FirstPersonLook>().SetView(angles.y, Mathf.DeltaAngle(0f, angles.x));
+            Place(player.transform.position + eye - view.position, player.transform.rotation);
+        }
+
+        private IEnumerator HoldEquipment(int frames)
+        {
+            InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
+            for (int i = 0; i < frames; i++)
+                yield return null;
+            InputSystem.QueueStateEvent(mouse, new MouseState());
+            yield return null;
+        }
 
         [UnityTest]
         public IEnumerator WestCacheRaycastsAndCapsuleCrossTheTerrainStripAndPatch()

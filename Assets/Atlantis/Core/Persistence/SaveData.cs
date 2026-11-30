@@ -82,6 +82,8 @@ namespace Atlantis.Core
         [DataMember]
         public ExcavationSaveData[] excavationRegions;
         [DataMember(EmitDefaultValue = false)]
+        public CutBarrierSaveData[] cutBarriers;
+        [DataMember(EmitDefaultValue = false)]
         public SedimentProcessingSaveData sedimentProcessing;
         public bool MigratedFromVersionOne { get; private set; }
 

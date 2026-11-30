@@ -16,6 +16,7 @@ namespace Atlantis.Player
         [Min(0f)] public float requiredLiftKg;
         public SalvageTransport methods;
         public bool isStoryItem;
+        public bool isMetal;
         [Tooltip("Bag item granted when collected (Inventory method only).")]
         public string inventoryItemId;
 

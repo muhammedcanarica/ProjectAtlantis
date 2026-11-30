@@ -51,8 +51,7 @@ namespace Atlantis.Player.Editor
                 return;
 
             GameObject playerPrefab = RequireAsset<GameObject>(PlayerPath);
-            ModelKit.Prefab("Gear_Shovel");
-            ModelKit.Prefab("Gear_SandPump");
+            VisualModels.BuildEquipmentModels();
             Material sand = RequireAsset<Material>(Materials + "Visual_Sand.mat");
             Material darkWood = RequireAsset<Material>(Materials + "Visual_WoodWreck.mat");
             Material gold = RequireAsset<Material>(Materials + "Visual_Gold.mat");
@@ -412,7 +411,7 @@ namespace Atlantis.Player.Editor
             GameObject shovelModel = PlaceTool("Gear_Shovel", new Vector3(10f, -15f, 0f));
             GameObject pumpModel = PlaceTool("Gear_SandPump", new Vector3(5f, -10f, 0f));
             viewModel.Configure(null, null, shovelModel, pumpModel, null);
-            BuildContinuousGear(gear, viewModel);
+            BuildContinuousGear(gear, viewModel, pumpModel.transform);
             Mesh stone = RequireAsset<Mesh>(ModelKit.ModelFolder + "/Meshes/Wreck_ImpactRock.asset");
             player.AddComponent<ExcavationEffects>().Configure(buried, viewModel, particles,
                 RequireAsset<Material>(Materials + "Fx_Bubble.mat"), stone);
@@ -425,66 +424,24 @@ namespace Atlantis.Player.Editor
             }
         }
 
-        internal static void BuildContinuousGear(Transform gear, DiverViewModel viewModel)
+        internal static void BuildContinuousGear(Transform gear, DiverViewModel viewModel, Transform pump)
         {
-            Material steel = RequireAsset<Material>(Materials + "Visual_Steel.mat");
-            Material rubber = RequireAsset<Material>(Materials + "Visual_Leather.mat");
-            Material blue = RequireAsset<Material>(Materials + "Visual_TankBlue.mat");
-            Material yellow = RequireAsset<Material>(Materials + "Visual_SafetyYellow.mat");
-            Material iron = RequireAsset<Material>(Materials + "Visual_Iron.mat");
+            Transform jet = PlaceViewGear("Gear_WaterJet", gear, Vector3.zero);
+            var outlet = new GameObject("Outlet").transform;
+            outlet.SetParent(jet, false);
+            outlet.localPosition = new Vector3(0f, 0.078f, 0.439f);
+            Transform drill = PlaceViewGear("Gear_Drill", gear, Vector3.zero);
+            Transform bit = PlaceViewGear("Gear_DrillBit", drill, new Vector3(0f, 0.075f, 0.249f));
+            Transform hose = PlaceViewGear("Gear_VacuumHose", pump, new Vector3(0f, 0.102f, 0.185f));
+            viewModel.ConfigureExcavationGear(jet.gameObject, outlet, drill.gameObject, bit, hose);
+        }
 
-            Transform jet = PartRoot("Water Jet", gear, Vector3.zero);
-            Tube(jet, "Pressure body", new Vector3(0f, 0.055f, 0.08f), 0.071f, 0.22f, blue);
-            Tube(jet, "Nozzle", new Vector3(0f, 0.055f, 0.25f), 0.039f, 0.18f, steel);
-            Tube(jet, "Outlet collar", new Vector3(0f, 0.055f, 0.345f), 0.056f, 0.027f, iron);
-            Grip(jet);
-            Tube(jet, "Hose stub", new Vector3(0f, -0.07f, -0.12f), 0.031f, 0.22f, rubber, 117f);
-            Transform outlet = PartRoot("Outlet", jet, new Vector3(0f, 0.055f, 0.36f));
-
-            Transform drill = PartRoot("Hydraulic Drill", gear, Vector3.zero);
-            Tube(drill, "Hydraulic motor", new Vector3(0f, 0.06f, 0.08f), 0.09f, 0.24f, yellow);
-            Tube(drill, "Drive collar", new Vector3(0f, 0.06f, 0.21f), 0.079f, 0.06f, iron);
-            Grip(drill);
-            Transform bit = PartRoot("Drill Bit", drill, new Vector3(0f, 0.06f, 0.235f));
-            Tube(bit, "Bit shaft", new Vector3(0f, 0f, 0.12f), 0.026f, 0.25f, steel);
-            for (int i = 0; i < 4; i++)
-            {
-                GameObject flute = CreateBox(bit, "Cutting flute", Vector3.forward * (0.06f + i * 0.045f),
-                    new Vector3(0.105f, 0.026f, 0.035f), iron, collidable: false);
-                flute.transform.localRotation = Quaternion.Euler(0f, 0f, i * 42f);
-                flute.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
-            }
-            viewModel.ConfigureExcavationGear(jet.gameObject, outlet, drill.gameObject, bit);
-
-            void Grip(Transform parent)
-            {
-                GameObject grip = CreateBox(parent, "Grip", new Vector3(0f, -0.045f, 0.015f),
-                    new Vector3(0.079f, 0.16f, 0.08f), rubber, collidable: false);
-                grip.transform.localRotation = Quaternion.Euler(18f, 0f, 0f);
-                grip.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
-            }
-
-            static Transform PartRoot(string name, Transform parent, Vector3 localPosition)
-            {
-                var part = new GameObject(name).transform;
-                part.SetParent(parent, false);
-                part.localPosition = localPosition;
-                return part;
-            }
-
-            static void Tube(Transform parent, string name, Vector3 position, float radius, float length,
-                Material material, float pitch = 90f)
-            {
-                GameObject part = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                part.name = name;
-                part.transform.SetParent(parent, false);
-                part.transform.SetLocalPositionAndRotation(position, Quaternion.Euler(pitch, 0f, 0f));
-                part.transform.localScale = new Vector3(radius * 2f, length * 0.5f, radius * 2f);
-                var renderer = part.GetComponent<Renderer>();
-                renderer.sharedMaterial = material;
+        internal static Transform PlaceViewGear(string name, Transform parent, Vector3 position)
+        {
+            Transform model = ModelKit.Place(name, parent, position, Vector3.zero).transform;
+            foreach (Renderer renderer in model.GetComponentsInChildren<Renderer>())
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
-                UnityEngine.Object.DestroyImmediate(part.GetComponent<Collider>());
-            }
+            return model;
         }
 
         private static GameObject CreateBox(Transform parent, string name, Vector3 position, Vector3 size, Material material,

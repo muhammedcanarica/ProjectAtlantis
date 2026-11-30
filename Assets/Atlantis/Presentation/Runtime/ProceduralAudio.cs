@@ -9,7 +9,7 @@ namespace Atlantis.Presentation
         private static AudioClip chime, coin, thud, scrape, whoosh, pop, suction, reveal, surface;
         private static AudioClip water, ruins, woodCreak, metalCreak, excavationMotor, excavationSuction;
 
-        private static AudioClip excavationJet, excavationDrill;
+        private static AudioClip excavationJet, excavationDrill, cutter;
         private static AudioClip sieve, sluice, mineral;
 
         // Unity's null check, not ??=: clips are destroyed when play mode ends but the static fields survive.
@@ -26,6 +26,7 @@ namespace Atlantis.Presentation
             ToolLoop("Excavation Water Jet", drill: false);
         public static AudioClip ExcavationDrill => excavationDrill != null ? excavationDrill : excavationDrill =
             ToolLoop("Excavation Hydraulic Drill", drill: true);
+        public static AudioClip Cutter => cutter != null ? cutter : cutter = Noise("Fx Metal Cutter", 0.36f, 2400f, 0.65f);
         public static AudioClip Reveal => reveal != null ? reveal : reveal = Glide("Fx Excavation Reveal", 0.43f, 310f, 810f, 1.5f);
         public static AudioClip Sieve => sieve != null ? sieve : sieve = ProcessingLoop(false);
         public static AudioClip Sluice => sluice != null ? sluice : sluice = ProcessingLoop(true);

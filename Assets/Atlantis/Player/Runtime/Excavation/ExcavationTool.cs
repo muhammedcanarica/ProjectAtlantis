@@ -57,6 +57,8 @@ namespace Atlantis.Player
         private ExcavationProbe probe;
         private ExcavationSite targetSite;
         private SedimentStock sharedStock;
+        private DiverEquipment equipment;
+        private bool probeUse;
 
         public ExcavationSite HomeSite => site;
         public ExcavationSite Site => targetSite != null ? targetSite : site;
@@ -70,6 +72,7 @@ namespace Atlantis.Player
         public ExcavationToolDefinition ActiveTool { get; private set; }
         public ExcavationTarget Target { get; private set; }
         public Vector3 AimPoint { get; private set; }
+        public Vector3 AimNormal { get; private set; } = Vector3.up;
         public bool HasDigProbe => probe?.DrivesTool == true;
         public bool HasPendingDigProbe => probe?.IsPending == true;
         public int ProbeCaptureSeconds => probe?.CaptureSeconds ?? -1;
@@ -99,6 +102,7 @@ namespace Atlantis.Player
         {
             input = GetComponent<PlayerInputReader>();
             vitals = GetComponent<PlayerVitals>();
+            equipment = GetComponent<DiverEquipment>();
             tools = Array.FindAll(new[] { shovel, vacuum, jet, drill }, definition => definition != null);
             ActiveTool = tools.Length == 0 ? null : tools[0];
         }
@@ -130,13 +134,48 @@ namespace Atlantis.Player
 
         public bool SwitchTool()
         {
-            if (!isActiveAndEnabled || input.HasMenu || vitals.Vitals?.IsDead != false || tools.Length < 2 || probe != null)
+            if (!isActiveAndEnabled || input.HasMenu || vitals.Vitals?.IsDead != false ||
+                tools.Length == 0 || (tools.Length == 1 && equipment == null) || probe != null)
                 return false;
 
             Stop();
+            if (equipment != null)
+            {
+                if (equipment.Selected != DiverTool.Excavation && equipment.Selected != DiverTool.Winch)
+                {
+                    equipment.Select((DiverTool)((int)equipment.Selected + 1));
+                    return true;
+                }
+                if (equipment.Selected == DiverTool.Excavation && selectedTool == tools.Length - 1)
+                {
+                    equipment.Select(DiverTool.Detector);
+                    return true;
+                }
+                if (equipment.Selected == DiverTool.Winch)
+                    equipment.Select(DiverTool.Excavation);
+            }
             selectedTool = (selectedTool + 1) % tools.Length;
             ActiveTool = tools[selectedTool];
             return true;
+        }
+
+        public bool SelectForEquipmentProbe(ExcavationToolKind kind)
+        {
+            int index = Array.FindIndex(tools, tool => tool.kind == kind);
+            if (index < 0 || probe != null)
+                return false;
+            Stop();
+            equipment?.Select(DiverTool.Excavation);
+            selectedTool = index;
+            ActiveTool = tools[index];
+            return true;
+        }
+
+        public void SetEquipmentProbeUse(bool held)
+        {
+            if (held && !probeUse)
+                OnToolPressed();
+            probeUse = held;
         }
 
         private void OnToolPressed() => pressed = true;
@@ -177,7 +216,8 @@ namespace Atlantis.Player
                 return;
             }
 
-            if (!input.isActiveAndEnabled || input.HasMenu || vitals.Vitals?.IsDead != false ||
+            if ((!input.isActiveAndEnabled && !probeUse) || input.HasMenu || vitals.Vitals?.IsDead != false ||
+                (equipment != null && equipment.Selected != DiverTool.Excavation) ||
                 ActiveTool == null || view == null)
             {
                 Stop();
@@ -202,7 +242,7 @@ namespace Atlantis.Player
                 nextUse = double.NegativeInfinity;
                 Site.ResetDrill();
             }
-            acceptedHold = input.IsUseToolHeld && (acceptedHold || press);
+            acceptedHold = (probeUse || input.IsUseToolHeld) && (acceptedHold || press);
             AimPoint = point;
             if (Site == null)
                 return;
@@ -265,6 +305,7 @@ namespace Atlantis.Player
         private ExcavationTarget FindTarget(out Vector3 point, out ExcavationRock rock, out ExcavationSite owner)
         {
             point = default;
+            AimNormal = Vector3.up;
             rock = null;
             owner = null;
             // Check the first solid surface before distinguishing distant ground from non-diggable space.
@@ -285,6 +326,7 @@ namespace Atlantis.Player
 
             owner = hitSite;
             point = hit.point;
+            AimNormal = hit.normal;
             if (hit.distance > ActiveTool.reach)
                 return ExcavationTarget.TooFar;
             if (rock != null)

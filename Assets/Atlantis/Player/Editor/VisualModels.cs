@@ -30,8 +30,8 @@ namespace Atlantis.Player.Editor
                 ("Decor_CoralBranch", CoralBranch), ("Decor_CoralBrain", CoralBrain), ("Decor_CoralFan", CoralFan),
                 ("Decor_Seaweed", Seaweed), ("Decor_Shell", Shell), ("Decor_Plank", Plank), ("Decor_Barrel", Barrel),
                 // Diver gear (first-person view models and the lift balloon)
-                ("Gear_Sonar", SonarDevice), ("Gear_Detector", MetalDetector), ("Gear_Shovel", Shovel),
-                ("Gear_SandPump", SandPump), ("Gear_FoldedBalloon", FoldedBalloon), ("Gear_LiftBalloon", LiftBalloon),
+                ("Gear_Sonar", SonarDevice), ("Gear_Detector", MetalDetector),
+                ("Gear_FoldedBalloon", FoldedBalloon), ("Gear_LiftBalloon", LiftBalloon),
                 ("Gear_OxygenTank", OxygenTank), ("Gear_Fins", Fins), ("Gear_CarryHarness", CarryHarness),
                 // Older harvest nodes and dig sites
                 ("Node_ScrapPile", ScrapPile), ("Node_FiberKelp", FiberKelp), ("Node_Crystal", CrystalCluster),
@@ -49,6 +49,7 @@ namespace Atlantis.Player.Editor
                 build(builder);
                 ModelKit.Save(name, builder);
             }
+            BuildEquipmentModels();
 
             // The lift bag carries its own inflate/rope/bubble visual.
             string balloonPath = $"{ModelKit.ModelFolder}/Gear_LiftBalloon.prefab";
@@ -621,16 +622,146 @@ namespace Atlantis.Player.Editor
 
         private static void Shovel(MeshBuilder b)
         {
-            b.Cylinder(TRS(new Vector3(0, 0, -0.2f), new Vector3(80, 0, 0), Vector3.one), 0.015f, 0.015f, 0.45f, 6, "Wood");
-            b.Extrude(TRS(new Vector3(0, 0.07f, 0.32f), new Vector3(80, 0, 0), Vector3.one),
-                new[] { new Vector2(-0.07f, 0f), new Vector2(0.07f, 0f), new Vector2(0.06f, 0.14f), new Vector2(0f, 0.19f), new Vector2(-0.06f, 0.14f) }, 0.01f, "Steel");
+            ToolTube(b, new(0f, 0.035f, 0.055f), 0.023f, 0.56f, "Iron");
+            ToolTube(b, new(0f, 0.035f, 0f), 0.034f, 0.16f, "Rubber");
+            b.Torus(At(0f, 0.035f, -0.26f), 0.075f, 0.017f, 8, 4, "ShopOrange");
+            b.Box(At(0f, 0.035f, -0.314f), new Vector3(0.12f, 0.045f, 0.043f), "Rubber");
+            b.Extrude(At(0f, 0.035f, 0.31f, 96f, 0f, 0f),
+                P(-0.054f, 0f, 0.054f, 0f, 0.116f, 0.055f, 0.103f, 0.212f, 0.065f, 0.261f,
+                    -0.065f, 0.261f, -0.103f, 0.212f, -0.116f, 0.055f), 0.016f, "Steel");
+            b.Box(At(0f, 0.047f, 0.404f, 6f, 0f, 0f), new Vector3(0.045f, 0.024f, 0.168f), "Iron");
+            b.Box(At(0f, 0.009f, 0.549f, 6f, 0f, 0f), new Vector3(0.13f, 0.023f, 0.025f), "Steel");
         }
 
         private static void SandPump(MeshBuilder b)
         {
-            b.Cylinder(TRS(new Vector3(0, 0.05f, -0.1f), new Vector3(85, 0, 0), Vector3.one), 0.05f, 0.05f, 0.3f, 12, "ShopOrange");
-            b.Cylinder(TRS(new Vector3(0, 0.08f, 0.2f), new Vector3(85, 0, 0), Vector3.one), 0.04f, 0.02f, 0.25f, 10, "Steel");
-            b.Torus(TRS(new Vector3(0.07f, 0.02f, -0.12f), new Vector3(0, 0, 90), Vector3.one), 0.08f, 0.012f, 10, 5, "Rubber", 180f);
+            ToolTube(b, new(0f, 0.102f, -0.075f), 0.101f, 0.31f, "ShopOrange");
+            for (int i = 0; i < 5; i++)
+                ToolTube(b, new(0f, 0.102f, -0.19f + i * 0.051f), 0.105f, 0.018f, "Iron");
+            ToolTube(b, new(0f, 0.102f, 0.19f), 0.042f, 0.26f, "Rubber");
+            b.Box(At(0f, 0.102f, 0.36f), new Vector3(0.235f, 0.106f, 0.125f), "Iron");
+            foreach (float x in new[] { -0.114f, 0.114f })
+                b.Box(At(x, 0.102f, 0.423f), new Vector3(0.025f, 0.108f, 0.054f), "ShopOrange");
+            foreach (float y in new[] { 0.055f, 0.151f })
+                b.Box(At(0f, y, 0.423f), new Vector3(0.23f, 0.023f, 0.056f), "Steel");
+            ToolGrip(b, -0.085f);
+            b.Torus(At(0.085f, 0.066f, -0.22f, 0f, 0f, 90f), 0.1f, 0.032f, 10, 6, "Rubber", 235f);
+        }
+
+        internal static void BuildEquipmentModels()
+        {
+            foreach ((string name, Action<MeshBuilder> build) in new (string, Action<MeshBuilder>)[]
+            {
+                ("Gear_Shovel", Shovel), ("Gear_SandPump", SandPump), ("Gear_VacuumHose", VacuumHose),
+                ("Gear_WaterJet", WaterJet),
+                ("Gear_Drill", HydraulicDrill), ("Gear_DrillBit", DrillBit), ("Gear_GroundScanner", GroundScanner),
+                ("Gear_Magnet", Magnet), ("Gear_Cutter", Cutter), ("Gear_Winch", Winch),
+                ("Loot_TowAnchor", TowAnchor)
+            })
+            {
+                var mesh = new MeshBuilder();
+                build(mesh);
+                ModelKit.Save(name, mesh);
+            }
+        }
+
+        private static void VacuumHose(MeshBuilder b)
+        {
+            ToolTube(b, Vector3.zero, 0.051f, 0.24f, "Rubber");
+            for (int i = 0; i < 6; i++)
+                ToolTube(b, new(0f, 0f, -0.094f + i * 0.036f), 0.058f, 0.016f, "Iron");
+        }
+
+        private static void ToolTube(MeshBuilder b, Vector3 position, float radius, float length, string material) =>
+            b.Cylinder(TRS(position, new Vector3(90f, 0f, 0f), Vector3.one), radius, radius, length, 8, material);
+
+        private static void ToolGrip(MeshBuilder b, float z) =>
+            b.Box(At(0f, -0.022f, z, 19f, 0f, 0f), new Vector3(0.074f, 0.17f, 0.082f), "Rubber");
+
+        private static void WaterJet(MeshBuilder b)
+        {
+            b.Box(At(0f, 0.078f, 0.04f), new Vector3(0.119f, 0.108f, 0.264f), "TankBlue");
+            b.Box(At(0f, 0.131f, 0.007f), new Vector3(0.1f, 0.024f, 0.142f), "Iron");
+            ToolGrip(b, -0.025f);
+            b.Box(At(0f, 0.006f, 0.059f, -21f, 0f, 0f), new Vector3(0.03f, 0.074f, 0.022f), "SafetyYellow");
+            b.Torus(At(0f, -0.01f, 0.052f, 0f, 0f, 90f), 0.052f, 0.009f, 8, 4, "Iron");
+            ToolTube(b, new(0f, 0.078f, 0.258f), 0.021f, 0.23f, "Steel");
+            ToolTube(b, new(0f, 0.078f, 0.392f), 0.038f, 0.065f, "TankBlue");
+            ToolTube(b, new(0f, 0.078f, 0.426f), 0.024f, 0.023f, "Rubber");
+            b.Torus(At(0f, -0.145f, -0.112f, 0f, 0f, 90f), 0.099f, 0.019f, 12, 6, "Rubber", 218f);
+        }
+
+        private static void HydraulicDrill(MeshBuilder b)
+        {
+            ToolTube(b, new(0f, 0.075f, 0.054f), 0.101f, 0.302f, "SafetyYellow");
+            ToolTube(b, new(0f, 0.075f, 0.212f), 0.078f, 0.09f, "Iron");
+            ToolGrip(b, -0.091f);
+            b.Box(At(0f, 0.098f, 0.11f), new Vector3(0.34f, 0.037f, 0.045f), "Steel");
+            foreach (float x in new[] { -0.155f, 0.155f })
+                ToolTube(b, new(x, 0.098f, 0.069f), 0.032f, 0.155f, "Rubber");
+            for (int i = 0; i < 4; i++)
+                b.Box(At(0f, 0.167f, -0.056f + i * 0.038f), new Vector3(0.09f, 0.015f, 0.016f), "Iron");
+        }
+
+        private static void DrillBit(MeshBuilder b)
+        {
+            ToolTube(b, new(0f, 0f, 0.111f), 0.027f, 0.22f, "Steel");
+            for (int i = 0; i < 5; i++)
+                b.Box(At(0f, 0f, 0.04f + i * 0.037f, 0f, 0f, i * 40f),
+                    new Vector3(0.101f, 0.025f, 0.035f), "Iron");
+        }
+
+        private static void GroundScanner(MeshBuilder b)
+        {
+            b.Box(At(0f, 0.07f, 0.07f), new Vector3(0.17f, 0.082f, 0.27f), "Iron");
+            b.Box(At(0f, 0.115f, 0.02f), new Vector3(0.137f, 0.012f, 0.12f), "ScreenBlue");
+            b.Box(At(0f, 0.07f, 0.21f), new Vector3(0.22f, 0.061f, 0.043f), "TankBlue");
+            ToolGrip(b, -0.033f);
+        }
+
+        private static void Magnet(MeshBuilder b)
+        {
+            ToolTube(b, new(0f, 0.069f, 0.034f), 0.067f, 0.23f, "ShopOrange");
+            ToolGrip(b, -0.026f);
+            b.Box(At(0f, 0.069f, 0.161f), new Vector3(0.255f, 0.082f, 0.053f), "Iron");
+            foreach (float x in new[] { -0.101f, 0.101f })
+            {
+                b.Box(At(x, 0.069f, 0.233f), new Vector3(0.056f, 0.077f, 0.16f), "Iron");
+                b.Box(At(x, 0.069f, 0.314f), new Vector3(0.057f, 0.078f, 0.038f), "Steel");
+            }
+        }
+
+        private static void Cutter(MeshBuilder b)
+        {
+            ToolTube(b, new(0f, 0.071f, 0.05f), 0.067f, 0.232f, "SafetyYellow");
+            ToolGrip(b, -0.02f);
+            ToolTube(b, new(0f, 0.071f, 0.236f), 0.028f, 0.173f, "Steel");
+            ToolTube(b, new(0f, 0.071f, 0.321f), 0.042f, 0.04f, "Rubber");
+            ToolTube(b, new(0f, 0.071f, 0.357f), 0.017f, 0.056f, "ScreenOrange");
+        }
+
+        private static void Winch(MeshBuilder b)
+        {
+            b.Box(At(0f, 0.052f, 0.064f), new Vector3(0.183f, 0.089f, 0.259f), "TankBlue");
+            ToolGrip(b, -0.064f);
+            b.Cylinder(At(0f, 0.095f, 0.094f, 0f, 0f, 90f), 0.076f, 0.076f, 0.147f, 10, "Rope");
+            foreach (float x in new[] { -0.08f, 0.08f })
+                b.Cylinder(At(x, 0.098f, 0.094f, 0f, 0f, 90f), 0.086f, 0.086f, 0.035f, 10, "Iron");
+            ToolTube(b, new(0f, 0.097f, 0.225f), 0.038f, 0.079f, "Steel");
+        }
+
+        private static void TowAnchor(MeshBuilder b)
+        {
+            b.Box(At(0f, 0.145f, 0f), new Vector3(0.135f, 0.21f, 1.05f), "Iron");
+            b.Box(At(0f, 0.157f, 0.32f), new Vector3(0.79f, 0.13f, 0.115f), "Steel");
+            b.Torus(At(0f, 0.145f, 0.62f), 0.14f, 0.037f, 10, 5, "Iron");
+            foreach (float side in new[] { -1f, 1f })
+            {
+                b.Box(At(side * 0.26f, 0.14f, -0.49f, 0f, side * 20f, 0f),
+                    new Vector3(0.57f, 0.21f, 0.165f), "Iron");
+                b.Extrude(At(side * 0.53f, 0.21f, -0.56f, 88f, 0f, 0f),
+                    P(-0.14f, -0.13f, 0.14f, -0.13f, 0f, 0.2f), 0.11f, "Steel");
+            }
         }
 
         private static void FoldedBalloon(MeshBuilder b)

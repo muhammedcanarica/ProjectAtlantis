@@ -8,7 +8,7 @@ namespace Atlantis.Presentation
     [DefaultExecutionOrder(130)] // Steer toward the intake after DiverViewModel poses the pump in LateUpdate.
     public sealed class ExcavationEffects : MonoBehaviour
     {
-        private const int SuctionParticleCap = 48;
+        private const int SuctionParticleCap = 96;
         [SerializeField] private BuriedExcavationObject[] buriedItems;
         [SerializeField] private DiverViewModel viewModel;
         [SerializeField] private Material sandMaterial;
@@ -19,7 +19,8 @@ namespace Atlantis.Presentation
         private ExcavationTool tool;
         private AudioSource speaker, motor, suction, waterLoop, drillLoop;
         private AudioClip shovelContact, revealSound;
-        private ParticleSystem particles, suctionParticles, waterParticles, stoneParticles;
+        private ParticleSystem particles, suctionParticles, waterParticles, foamParticles, stoneParticles;
+        private LineRenderer jetCore;
         private readonly ParticleSystem.Particle[] liveSand = new ParticleSystem.Particle[SuctionParticleCap];
         private Light revealFlash;
         private Transform eye;
@@ -61,6 +62,11 @@ namespace Atlantis.Presentation
             stream.sharedMaterial = waterMaterial != null ? waterMaterial : sandMaterial;
             stream.renderMode = ParticleSystemRenderMode.Stretch;
             stream.velocityScale = 0.08f;
+            foamParticles = CreateParticles("Water Jet Impact Foam", 48);
+            foamParticles.GetComponent<ParticleSystemRenderer>().sharedMaterial = stream.sharedMaterial;
+            jetCore = DiveLines.Create(transform, "Water Jet Core", stream.sharedMaterial, 3, 0.034f,
+                new Color(0.75f, 0.95f, 1f, 0.8f));
+            jetCore.endWidth = 0.095f;
 
             stoneParticles = CreateParticles("Drill Stone Chips", 42);
             ParticleSystem.MainModule chips = stoneParticles.main;
@@ -166,9 +172,9 @@ namespace Atlantis.Presentation
                             drift: eye.forward * 0.7f);
                         break;
                     case ExcavationToolKind.Drill:
-                        Burst(point, arcade ? 12 : outcome.Result == DigResult.RockHit ? 6 : 4,
-                            new Color(0.48f, 0.47f, 0.42f, 0.9f),
-                            chipSize, 0.7f, 0.38f, pool: stoneParticles);
+                        speaker.PlayOneShot(ProceduralAudio.Thud, 0.55f);
+                        Burst(point, arcade ? 20 : 8, new Color(0.65f, 0.58f, 0.47f, 0.95f),
+                            chipSize, 1.25f, 0.54f, pool: stoneParticles);
                         break;
                 }
             }
@@ -203,8 +209,8 @@ namespace Atlantis.Presentation
             }
 
             load = Mathf.MoveTowards(load, tool.IsSuctionActive ? 1f : 0f, Time.deltaTime * 5f);
-            motor.pitch = Mathf.Lerp(0.82f, 1.15f, load);
-            motor.volume = Mathf.Lerp(0.16f, 0.4f, load);
+            motor.pitch = Mathf.Lerp(0.72f, 1.34f, load);
+            motor.volume = Mathf.Lerp(0.16f, 0.47f, load);
             if (!motor.isPlaying)
                 motor.Play();
             suction.pitch = Mathf.Lerp(0.88f, 1.16f, load);
@@ -259,6 +265,7 @@ namespace Atlantis.Presentation
             suction.Stop();
             waterLoop.Stop();
             drillLoop.Stop();
+            jetCore.enabled = false;
             suctionParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             waterParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         }
@@ -266,7 +273,17 @@ namespace Atlantis.Presentation
         private void SprayWater()
         {
             if (viewModel == null || !viewModel.TryGetJetOutlet(out Vector3 outlet))
+            {
+                jetCore.enabled = false;
                 return;
+            }
+
+            Vector3 contact = tool.AimPoint + tool.AimNormal * 0.025f;
+            Vector3 span = contact - outlet;
+            jetCore.enabled = true;
+            jetCore.SetPosition(0, outlet);
+            jetCore.SetPosition(1, outlet + span * 0.62f + Random.insideUnitSphere * 0.009f);
+            jetCore.SetPosition(2, contact);
 
             waterEmission = Mathf.Min(4f, waterEmission + Time.deltaTime * 62f);
             int count = (int)waterEmission;
@@ -275,7 +292,6 @@ namespace Atlantis.Presentation
             waterEmission -= count;
             if (!waterParticles.isPlaying)
                 waterParticles.Play();
-            Vector3 span = tool.AimPoint - outlet;
             const float travelSpeed = 17f;
             var emit = new ParticleSystem.EmitParams
             {
@@ -290,6 +306,10 @@ namespace Atlantis.Presentation
                 emit.position = outlet + span * (i * 0.065f) + Random.insideUnitSphere * 0.013f;
                 waterParticles.Emit(emit, 1);
             }
+
+            Vector3 streak = Vector3.ProjectOnPlane(span, tool.AimNormal).normalized;
+            Burst(contact, 2, new Color(0.77f, 0.97f, 1f, 0.75f), 0.078f, 0.35f, 0.29f,
+                drift: streak * 1.6f + tool.AimNormal * 0.2f, pool: foamParticles);
         }
 
         private void PullSand(Vector3 point, float radius)
@@ -299,9 +319,9 @@ namespace Atlantis.Presentation
             if (!suctionParticles.isPlaying)
                 suctionParticles.Play();
 
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < 8; i++)
             {
-                float travel = Random.Range(0.09f, 0.16f);
+                float travel = Random.Range(0.12f, 0.23f);
                 Vector2 scatter = Random.insideUnitCircle * radius * 0.65f;
                 Vector3 from = point + new Vector3(scatter.x, 0.035f, scatter.y);
                 if (tool.Site.TryGroundHeight(from, out float height))
@@ -310,8 +330,8 @@ namespace Atlantis.Presentation
                     continue;
                 var emit = new ParticleSystem.EmitParams
                 {
-                    startColor = new Color(0.76f, 0.59f, 0.36f, 0.52f),
-                    startSize = Random.Range(0.015f, 0.027f),
+                    startColor = new Color(0.86f, 0.71f, 0.46f, 0.72f),
+                    startSize = Random.Range(0.018f, 0.037f),
                     startLifetime = travel,
                     position = from,
                     velocity = Vector3.zero

@@ -136,16 +136,18 @@ namespace Atlantis.Tests.EditMode
         }
 
         [Test]
-        public void FloatingLoadsRestoreOnlyWithEnoughBalloon()
+        public void FloatingLoadsRestoreOnlyWithBalloonTransportAndEnoughCapacity()
         {
+            Assert.That(authority.RestoreFloating("chest", 40f, surfaced: true), Is.False);
             Assert.That(authority.RestoreFloating("statue", 150f, surfaced: true), Is.False);
             Assert.That(authority.RestoreFloating("statue", float.PositiveInfinity, surfaced: true), Is.False);
             Assert.That(authority.RestoreFloating("missing", 500f, surfaced: true), Is.False);
             Assert.That(authority.RestoreFloating("statue", 500f, surfaced: false), Is.True);
             Assert.That(authority.Get("statue").Status, Is.EqualTo(SalvageStatus.Lifting));
             Assert.That(authority.RestoreFloating("statue", 500f, surfaced: true), Is.False, "Only a resting load is restored.");
-            Assert.That(authority.RestoreFloating("chest", 40f, surfaced: true), Is.True);
-            Assert.That(authority.TryGrab(Client, "chest", 1f), Is.EqualTo(SalvageResult.Success), "A floating load is towed by anyone.");
+            authority.Register("anchor", 80f, SalvageTransport.Balloon);
+            Assert.That(authority.RestoreFloating("anchor", 150f, surfaced: true), Is.True);
+            Assert.That(authority.TryGrab(Client, "anchor", 1f), Is.EqualTo(SalvageResult.Success), "A floating load is towed by anyone.");
         }
 
         [Test]

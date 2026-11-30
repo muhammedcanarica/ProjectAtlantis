@@ -32,12 +32,14 @@ namespace Atlantis.Player
         public string LegacyBuriedId => legacyBuriedId;
         public bool Pinpointed { get; private set; }
         public bool CanDetect => isActiveAndEnabled && !IsExposed;
+        public SalvageDefinition Definition => salvage != null ? salvage.Definition : null;
+        public float RemainingDepth(Vector3 surface) => Mathf.Max(0f, surface.y - body.bounds.max.y);
         public Vector3 DetectorPosition
         {
             get
             {
                 Vector3 point = transform.position;
-                return site.TryGroundHeight(point, out float y) ? new Vector3(point.x, y, point.z) : point;
+                return site != null && site.TryGroundHeight(point, out float y) ? new Vector3(point.x, y, point.z) : point;
             }
         }
         public void Pinpoint() => Pinpointed = true;
@@ -91,9 +93,10 @@ namespace Atlantis.Player
             if (loot != ExcavationLoot.None && site != null && site.Profile != null)
                 transform.position += Vector3.down * (site.Profile.LootDepth(loot) - authoredDepth);
             salvage.enabled = false;
-            if (!string.IsNullOrEmpty(legacyBuriedId) && SalvageWorld.Find() is SalvageWorld world)
+            if (SalvageWorld.Find() is SalvageWorld world)
             {
-                world.Expedition.RegisterDig(legacyBuriedId, legacyRequiredWork);
+                if (!string.IsNullOrEmpty(legacyBuriedId))
+                    world.Expedition.RegisterDig(legacyBuriedId, legacyRequiredWork);
                 world.RegisterDetector(this);
             }
         }

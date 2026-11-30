@@ -83,8 +83,9 @@ namespace Atlantis.Tests.PlayMode
         public IEnumerator TestAreaIsPlayableWithAllSalvageWithinSafeDepth()
         {
             yield return Load();
+            // Standalone equipment salvage is outside the loot field's POI and completion count.
             SalvageObject[] items = InScene<SalvageObject>()
-                .Where(item => !item.Spawned && item.GetComponentInParent<PointOfInterest>(true).Id == "poi.coral_loot_field")
+                .Where(item => !item.Spawned && item.GetComponentInParent<PointOfInterest>(true)?.Id == "poi.coral_loot_field")
                 .ToArray();
             Assert.That(items.Length, Is.EqualTo(12));
             Assert.That(items.Select(item => item.SalvageId).Distinct().Count(), Is.EqualTo(12));

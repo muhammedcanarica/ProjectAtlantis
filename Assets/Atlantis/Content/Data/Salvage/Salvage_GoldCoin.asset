@@ -22,4 +22,5 @@ MonoBehaviour:
   requiredLiftKg: 0
   methods: 1
   isStoryItem: 0
+  isMetal: 1
   inventoryItemId: item.gold_coin

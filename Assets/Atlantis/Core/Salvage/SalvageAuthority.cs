@@ -31,6 +31,7 @@ namespace Atlantis.Core
         public SalvageTransport Methods { get; }
         public SalvageStatus Status { get; internal set; }
         public float BalloonCapacityKg { get; internal set; }
+        public string TowOwner { get; internal set; }
         public IReadOnlyCollection<string> Carriers => carriers.Keys;
 
         public float CarryCapacityKg
@@ -77,6 +78,24 @@ namespace Atlantis.Core
         public string HeldObject(string playerId) =>
             playerId != null && heldBy.TryGetValue(playerId, out string id) ? id : null;
 
+        public bool TryBeginTow(string playerId, string id)
+        {
+            if (!TryGetAvailable(playerId, id, out SalvageRecord record, out _) ||
+                record.Status != SalvageStatus.InWorld || record.BalloonCapacityKg > 0f ||
+                (record.Methods & SalvageTransport.Inventory) != 0 ||
+                record.TowOwner != null || HeldObject(playerId) != null)
+                return false;
+            record.TowOwner = playerId;
+            return true;
+        }
+
+        public void EndTow(string playerId, string id)
+        {
+            SalvageRecord record = Get(id);
+            if (record != null && record.TowOwner == playerId)
+                record.TowOwner = null;
+        }
+
         public SalvageResult TryCollect(string playerId, string id)
         {
             if (!TryGetAvailable(playerId, id, out SalvageRecord record, out SalvageResult error))
@@ -99,8 +118,8 @@ namespace Atlantis.Core
                 return SalvageResult.AlreadyHolding;
             if (!(playerCapacityKg > 0f) || float.IsInfinity(playerCapacityKg))
                 return SalvageResult.InvalidPlayer;
-            if (record.Status != SalvageStatus.InWorld && record.Status != SalvageStatus.Held &&
-                record.Status != SalvageStatus.Carried && record.Status != SalvageStatus.Surfaced)
+            if (record.TowOwner != null || (record.Status != SalvageStatus.InWorld && record.Status != SalvageStatus.Held &&
+                record.Status != SalvageStatus.Carried && record.Status != SalvageStatus.Surfaced))
                 return SalvageResult.Unavailable;
 
             bool towable = record.Status == SalvageStatus.Surfaced;
@@ -138,6 +157,9 @@ namespace Atlantis.Core
         {
             if (HeldObject(playerId) != null)
                 Release(playerId);
+            foreach (SalvageRecord record in records.Values)
+                if (record.TowOwner == playerId)
+                    record.TowOwner = null;
         }
 
         public SalvageResult TryAttachBalloon(string playerId, string id, float balloonCapacityKg)
@@ -146,7 +168,7 @@ namespace Atlantis.Core
                 return error;
             if ((record.Methods & SalvageTransport.Balloon) == 0)
                 return SalvageResult.WrongMethod;
-            if (record.Status != SalvageStatus.InWorld && record.Status != SalvageStatus.Held)
+            if (record.TowOwner != null || (record.Status != SalvageStatus.InWorld && record.Status != SalvageStatus.Held))
                 return SalvageResult.Unavailable;
             if (!(balloonCapacityKg >= record.RequiredLiftKg) || float.IsInfinity(balloonCapacityKg))
                 return SalvageResult.InsufficientCapacity;
@@ -175,7 +197,8 @@ namespace Atlantis.Core
         public bool RestoreFloating(string id, float balloonCapacityKg, bool surfaced)
         {
             SalvageRecord record = Get(id);
-            if (record == null || record.Status != SalvageStatus.InWorld || float.IsInfinity(balloonCapacityKg) ||
+            if (record == null || (record.Methods & SalvageTransport.Balloon) == 0 ||
+                record.Status != SalvageStatus.InWorld || float.IsInfinity(balloonCapacityKg) ||
                 !(balloonCapacityKg >= record.RequiredLiftKg) || !(balloonCapacityKg > 0f))
                 return false;
 

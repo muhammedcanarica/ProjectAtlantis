@@ -17,6 +17,7 @@ namespace Atlantis.Player
 
         private readonly List<Vector3> hitNormals = new();
         private CharacterController controller;
+        private DiverEquipment equipment;
 
         public Vector2 MoveInput { get; set; }
         public float VerticalInput { get; set; }
@@ -36,6 +37,7 @@ namespace Atlantis.Player
             acceleration = Mathf.Max(MinimumRate, acceleration);
             deceleration = Mathf.Max(MinimumRate, deceleration);
             controller = GetComponent<CharacterController>();
+            equipment = GetComponent<DiverEquipment>();
             // Process small swim steps so they still generate collision callbacks.
             controller.minMoveDistance = 0f;
         }
@@ -56,6 +58,8 @@ namespace Atlantis.Player
                 return;
 
             float speed = (SprintInput ? sprintSpeed : swimSpeed) * Mathf.Clamp01(SpeedMultiplier) * Mathf.Clamp(UpgradeSpeedMultiplier, 1f, 2f);
+            if (equipment != null && equipment.Towed != null)
+                speed = Mathf.Min(speed, DiverEquipment.TowSwimSpeed);
             Vector3 desired = SwimMath.DesiredVelocity(MoveInput, VerticalInput, transform.eulerAngles.y, speed);
             // Use the previous move's contacts before spending any acceleration on blocked directions.
             desired = RemoveInwardVelocity(desired);

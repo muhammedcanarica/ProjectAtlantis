@@ -91,6 +91,7 @@ namespace Atlantis.Player.Editor
             Point(merchant, wreck, log, 16f);
             Loot(merchant, terrain, salvage, "wreck", merchantHull, MerchantWreckSite.Loot);
             ClueItem(merchant, log, merchantHull.TransformPoint(MerchantWreckSite.LogPosition));
+            BuildEquipmentUsePoints(reef, terrain, salvage, merchantHull);
 
             Transform buried = new GameObject("Kumlu gömü alanı").transform;
             buried.SetParent(reef, false);
@@ -113,6 +114,63 @@ namespace Atlantis.Player.Editor
 
             SeabedDetails.Build(reef, terrain);
             return buried;
+        }
+
+        private static void BuildEquipmentUsePoints(Transform reef, Terrain terrain,
+            Dictionary<string, SalvageDefinition> salvage, Transform hull)
+        {
+            var lootArea = new GameObject("Equipment Salvage").transform;
+            lootArea.SetParent(reef, false);
+            Vector2[] scraps = { new(-43f, -65f), new(-44.25f, -65.6f), new(-43.7f, -66.7f) };
+            for (int i = 0; i < scraps.Length; i++)
+                Salvage(lootArea, terrain, salvage["ScrapMetal"], "ScrapMetal",
+                    $"salvage.equipment.scrap.{i + 1:00}", scraps[i]).SetActive(true);
+
+            GameObject anchor = Salvage(lootArea, terrain, salvage["HeavyMetal"], "TowAnchor",
+                "salvage.equipment.anchor", new Vector2(-32f, -69f));
+            anchor.GetComponent<SalvageObject>().SetTowable();
+            anchor.SetActive(true);
+
+            var locker = new GameObject("Sealed Merchant Locker").transform;
+            locker.SetParent(hull, false);
+            locker.localPosition = new Vector3(1.45f, 1.38f, 0.45f);
+            Material steel = ModelKit.Material("Iron");
+            Plate(locker, "Back", new Vector3(0f, 0.48f, -0.43f), new Vector3(1.12f, 0.96f, 0.09f), steel);
+            Plate(locker, "Roof", new Vector3(0f, 0.96f, 0f), new Vector3(1.12f, 0.1f, 0.95f), steel);
+            foreach (float x in new[] { -0.55f, 0.55f })
+                Plate(locker, "Side", new Vector3(x, 0.48f, 0f), new Vector3(0.09f, 0.96f, 0.95f), steel);
+
+            var barrier = new GameObject("Cuttable Grate").AddComponent<CuttableBarrier>();
+            barrier.transform.SetParent(locker, false);
+            barrier.transform.localPosition = new Vector3(0f, 0.49f, 0.46f);
+            var panel = new GameObject("Grate Panel");
+            panel.transform.SetParent(barrier.transform, false);
+            panel.AddComponent<BoxCollider>().size = new Vector3(1.02f, 0.89f, 0.085f);
+            for (int i = -2; i <= 2; i++)
+                Plate(panel.transform, "Grate Bar", new Vector3(i * 0.22f, 0f, 0f), new Vector3(0.08f, 0.89f, 0.09f), steel, false);
+            Material warning = ModelKit.Material("SafetyYellow");
+            foreach (float y in new[] { -0.38f, 0.38f })
+                Plate(panel.transform, "Cut Rail", new Vector3(0f, y, 0.026f), new Vector3(1.02f, 0.11f, 0.09f), warning, false);
+            barrier.Configure("barrier.merchant_hold.grate", panel);
+
+            Vector3 position = locker.TransformPoint(new Vector3(0f, 0.055f, 0.09f));
+            GameObject coin = Salvage(lootArea, terrain, salvage["GoldCoin"], "GoldCoin",
+                "salvage.equipment.grate_coin", new Vector2(position.x, position.z));
+            coin.transform.position = position;
+            coin.GetComponent<SalvageObject>().SealBehind(barrier);
+            coin.SetActive(true);
+
+            static void Plate(Transform parent, string name, Vector3 center, Vector3 size, Material material, bool solid = true)
+            {
+                GameObject part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                part.name = name;
+                part.transform.SetParent(parent, false);
+                part.transform.localPosition = center;
+                part.transform.localScale = size;
+                part.GetComponent<Renderer>().sharedMaterial = material;
+                if (!solid)
+                    UnityEngine.Object.DestroyImmediate(part.GetComponent<Collider>());
+            }
         }
 
         internal static BuriedExcavationObject[] BuildCacheLoot(Transform cache, Terrain terrain,

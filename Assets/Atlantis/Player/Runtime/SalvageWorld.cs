@@ -145,7 +145,8 @@ namespace Atlantis.Player
         // floating (rising or at the surface); a load in a diver's hands is dropped where it is and settles.
         public SalvagePositionSaveData[] CapturePositions() => objects.Values
             .Where(item => item != null && !item.Spawned && Authority.Get(item.SalvageId) is { IsGone: false } record &&
-                (record.BalloonCapacityKg > 0f || (item.transform.position - item.HomePosition).sqrMagnitude > 0.25f))
+                (record.BalloonCapacityKg > 0f || item.TowedPositionChanged ||
+                    (item.transform.position - item.HomePosition).sqrMagnitude > 0.25f))
             .Select(item =>
             {
                 SalvageRecord record = Authority.Get(item.SalvageId);
@@ -183,11 +184,11 @@ namespace Atlantis.Player
             }
 
             foreach (SalvagePositionSaveData saved in positions ?? Array.Empty<SalvagePositionSaveData>())
-                if (FindObject(saved.id) is { Spawned: false } item && !Authority.Get(saved.id).IsGone)
+                if (FindObject(saved.id) is { Spawned: false, AccessBlocked: false } item && !Authority.Get(saved.id).IsGone)
                 {
+                    if (saved.floating > 0 && !Authority.RestoreFloating(saved.id, saved.balloonKg, surfaced: saved.floating == 2))
+                        continue;
                     item.RestorePosition(new Vector3(saved.x, saved.y, saved.z));
-                    if (saved.floating > 0)
-                        Authority.RestoreFloating(saved.id, saved.balloonKg, surfaced: saved.floating == 2);
                 }
 
             if (economy?.spawnPoints != null)

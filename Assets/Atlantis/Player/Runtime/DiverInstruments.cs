@@ -20,6 +20,8 @@ namespace Atlantis.Player
         private PlayerInputReader reader;
         private Transform view;
         private AudioSource speaker;
+        private AudioSource detectorSpeaker;
+        private DiverEquipment equipment;
         private AudioClip ping, beep;
         private float nextScan = float.NegativeInfinity;
         private float nextBeep;
@@ -49,11 +51,15 @@ namespace Atlantis.Player
         {
             inventory = GetComponent<PlayerInventory>();
             reader = GetComponent<PlayerInputReader>();
+            equipment = GetComponent<DiverEquipment>();
             Camera camera = GetComponentInChildren<Camera>();
             view = camera != null ? camera.transform : transform;
             speaker = gameObject.AddComponent<AudioSource>();
             speaker.playOnAwake = false;
             speaker.spatialBlend = 0f;
+            detectorSpeaker = gameObject.AddComponent<AudioSource>();
+            detectorSpeaker.playOnAwake = false;
+            detectorSpeaker.spatialBlend = 0f;
             ping = Tone("Sonar Ping", 0.45f, 880f, 440f);
             beep = Tone("Detector Beep", 0.05f, 1400f, 1400f);
         }
@@ -68,6 +74,8 @@ namespace Atlantis.Player
         {
             if (reader != null)
                 reader.SonarPressed -= ScanFromInput;
+            if (detectorSpeaker != null)
+                detectorSpeaker.Stop();
         }
 
         private void ScanFromInput()
@@ -160,14 +168,21 @@ namespace Atlantis.Player
         {
             DetectorTarget = null;
             DetectorStrength = 0f;
-            if (world == null)
+            if (world == null || reader?.HasMenu == true)
                 return;
 
             float range = DetectorRange;
             float best = range;
-            foreach (var buried in world.DetectorTargets)
+            IReadOnlyList<IMetalDetectorTarget> targets = world.DetectorTargets;
+            for (int i = 0; i < targets.Count; i++)
             {
-                if (!buried.CanDetect)
+                IMetalDetectorTarget buried = targets[i];
+                if (!buried.CanDetect || !(buried switch
+                    {
+                        BuriedSalvage mound => mound.ContainsMetal,
+                        BuriedExcavationObject item => item.Definition != null && item.Definition.isMetal,
+                        _ => false
+                    }))
                     continue;
                 float distance = Vector3.Distance(transform.position, buried.DetectorPosition);
                 if (distance > best)
@@ -182,11 +197,12 @@ namespace Atlantis.Player
             if (best <= PinpointDistance)
                 DetectorTarget.Pinpoint();
             // Beeps speed up as the diver closes in.
-            if (Time.time >= nextBeep)
+            if (Time.time >= nextBeep && (equipment == null ||
+                equipment.Selected is DiverTool.Excavation or DiverTool.Detector))
             {
                 nextBeep = Time.time + Mathf.Lerp(1.1f, 0.12f, DetectorStrength);
-                speaker.pitch = 0.9f + DetectorStrength * 0.5f;
-                speaker.PlayOneShot(beep, 0.25f + DetectorStrength * 0.5f);
+                detectorSpeaker.pitch = 0.75f + DetectorStrength * 0.85f;
+                detectorSpeaker.PlayOneShot(beep, 0.25f + DetectorStrength * 0.5f);
             }
         }
 

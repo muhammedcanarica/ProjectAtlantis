@@ -56,6 +56,8 @@ namespace Atlantis.Tests.EditMode
             Assert.That(SaveManager.ResolveSaveRoot(new[] { "-atlantisDigProbe", "discovery" }, fallback), Is.Null);
             Assert.That(SaveManager.ResolveSaveRoot(new[] { "-atlantisSedimentProbe", "420", "4" }, fallback), Is.Null);
             Assert.That(SaveManager.ResolveSaveRoot(new[] { "-atlantisSedimentProbe=420" }, fallback), Is.Null);
+            Assert.That(SaveManager.ResolveSaveRoot(new[] { "-atlantisEquipmentProbe", "cutter" }, fallback), Is.Null);
+            Assert.That(SaveManager.ResolveSaveRoot(new[] { "-atlantisEquipmentProbe=cutter" }, fallback), Is.Null);
             Assert.That(SaveManager.ResolveSaveRoot(
                 new[] { "-atlantisFpsProbe", "15", "-atlantisSaveRoot", fallback }, fallback), Is.Null);
             Assert.That(SaveManager.ResolveSaveRoot(

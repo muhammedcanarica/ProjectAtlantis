@@ -19,8 +19,9 @@ namespace Atlantis.Persistence
             if (index < 0)
                 return;
             bool marks = SceneArgument.RequestsCaptureMarks(args);
-            if (marks && Array.IndexOf(args, SceneArgument.SedimentProbeArgument) >= 0)
-                return; // The sediment loop writes its own machine-specific poses and marks.
+            if (marks && (Array.IndexOf(args, SceneArgument.SedimentProbeArgument) >= 0 ||
+                Array.IndexOf(args, SceneArgument.EquipmentProbeArgument) >= 0))
+                return;
             int fps = 0;
             double seconds = 0;
             if (index + 1 >= args.Length || Array.LastIndexOf(args, Argument) != index ||
@@ -75,7 +76,7 @@ namespace Atlantis.Persistence
             error is ArgumentException || error is NotSupportedException || error is System.Security.SecurityException ||
             error is UnityException;
 
-        internal static string PrepareSedimentMarks(string[] args, string root)
+        internal static string PrepareMarks(string[] args, string root)
         {
             int index = Array.IndexOf(args, Argument);
             if (!SceneArgument.RequestsCaptureMarks(args))

@@ -45,6 +45,7 @@ namespace Atlantis.Persistence
         private PlanPickup[] pickups;
         private SaveFileStore store;
         private ExcavationSite[] excavationSites;
+        private CuttableBarrier[] cutBarriers;
         private SedimentStock sedimentStock;
         private BoatSedimentProcessor sedimentProcessor;
         private SedimentProcessingSaveData loadedProcessing;
@@ -235,7 +236,9 @@ namespace Atlantis.Persistence
 
         private static bool IsProbeRun(string[] args) => Array.IndexOf(args, FpsProbeArgument) >= 0 ||
             Array.IndexOf(args, "-atlantisDigProbe") >= 0 || Array.IndexOf(args, SedimentLoopProbe.Argument) >= 0 ||
-            Array.Exists(args, arg => arg?.StartsWith(SedimentLoopProbe.Argument + "=", StringComparison.Ordinal) == true);
+            Array.IndexOf(args, SceneArgument.EquipmentProbeArgument) >= 0 ||
+            Array.Exists(args, arg => arg != null && (arg.StartsWith(SedimentLoopProbe.Argument + "=", StringComparison.Ordinal) ||
+                arg.StartsWith(SceneArgument.EquipmentProbeArgument + "=", StringComparison.Ordinal)));
 
         private void Start()
         {
@@ -288,7 +291,8 @@ namespace Atlantis.Persistence
                 {
                     bool probe = IsProbeRun(args);
                     string probeName = Array.IndexOf(args, FpsProbeArgument) >= 0 ? "FPS" :
-                        Array.IndexOf(args, SedimentLoopProbe.Argument) >= 0 ? "Sediment" : "Dig";
+                        Array.IndexOf(args, SedimentLoopProbe.Argument) >= 0 ? "Sediment" :
+                        Array.IndexOf(args, SceneArgument.EquipmentProbeArgument) >= 0 ? "Equipment" : "Dig";
                     ReportSaveDisabled(probe ? "Ölçüm oturumunda kayıt kapalı."
                         : "Geçersiz kayıt dizini. Bu oturumda kayıt kapalı.");
                     if (probe)
@@ -296,9 +300,11 @@ namespace Atlantis.Persistence
                     else
                         Debug.LogWarning($"{SaveRootArgument} requires an absolute directory isolated from the live save tree. Saving is disabled.", this);
                     if (Array.IndexOf(args, GameViewCapture.Argument) >= 0 &&
-                        Array.IndexOf(args, SedimentLoopProbe.Argument) < 0)
+                        Array.IndexOf(args, SedimentLoopProbe.Argument) < 0 &&
+                        Array.IndexOf(args, SceneArgument.EquipmentProbeArgument) < 0)
                         Debug.LogError($"{GameViewCapture.Argument} requires a valid save root.", this);
                     SedimentLoopProbe.TryStart(this, args, inventory, sedimentProcessor, null);
+                    EquipmentProbe.TryStart(this, args, inventory, null);
                     return;
                 }
                 if (!IsValidWorldId(worldId))
@@ -316,6 +322,7 @@ namespace Atlantis.Persistence
                 checkpoints = InScene<RefillZone>().Select(zone => zone.RespawnPoint.position)
                     .Append(initialCheckpoint).ToArray();
                 excavationSites = InScene<ExcavationSite>().Where(site => site.gameObject.activeInHierarchy).ToArray();
+                cutBarriers = InScene<CuttableBarrier>();
                 sedimentStock = excavationTool?.Stock;
                 if (excavationSites.Any(site => site.State == null || sedimentStock == null || site.Stock != sedimentStock))
                     throw new InvalidDataException("All active excavation regions must use the local player's sediment stock.");
@@ -366,6 +373,7 @@ namespace Atlantis.Persistence
                 nextAutosave = WorldClock + AutosaveSeconds;
             }
             SedimentLoopProbe.TryStart(this, args, inventory, sedimentProcessor, store != null ? resolvedRoot : null);
+            EquipmentProbe.TryStart(this, args, inventory, store != null ? resolvedRoot : null);
         }
 
         private void ReportSaveDisabled(string reason)
@@ -530,6 +538,7 @@ namespace Atlantis.Persistence
                 .ToDictionary(creature => creature.Id, creature => creature.EquipmentSlot);
             GameContent content = inventory.Content;
             ItemDefinition[] items = content.items;
+            SalvageObject[] fixedSalvage = InScene<SalvageObject>().Where(item => !item.Spawned).ToArray();
             return new SaveValidator
             {
                 WorldId = worldId,
@@ -551,6 +560,9 @@ namespace Atlantis.Persistence
                 IsCheckpoint = point => checkpoints.Contains(ToVector(point)) || legacyCheckpoints.Contains(ToVector(point)),
                 SalvageDefinitions = Ids((content.salvage ?? Array.Empty<SalvageDefinition>())
                     .Where(salvage => salvage != null).Select(salvage => salvage.id)),
+                InventoryOnlySalvageIds = Ids(fixedSalvage
+                    .Where(item => item.Definition != null && item.Definition.methods == SalvageTransport.Inventory)
+                    .Select(item => item.SalvageId)),
                 UpgradeMaxLevels = (content.upgrades ?? Array.Empty<EquipmentUpgradeDefinition>())
                     .Where(upgrade => upgrade != null).ToDictionary(upgrade => upgrade.id, upgrade => upgrade.MaxLevel),
                 SedimentOutputs = Ids(items.OfType<SedimentMineralDefinition>().Select(item => item.id)),
@@ -562,6 +574,12 @@ namespace Atlantis.Persistence
                 Digs = Ids(InScene<BuriedSalvage>().Select(buried => buried.BuriedId)
                     .Concat(InScene<BuriedExcavationObject>().Select(item => item.LegacyBuriedId)
                         .Where(id => !string.IsNullOrEmpty(id)))),
+                CutBarrierDurations = cutBarriers.ToDictionary(barrier => barrier.Id, barrier => barrier.CutSeconds),
+                SalvageBarriers = fixedSalvage.Where(item => item.AccessBarrier != null)
+                    .ToDictionary(item => item.SalvageId, item => item.AccessBarrier.Id),
+                BalloonLiftRequirements = fixedSalvage.Where(item => item.Definition != null &&
+                    (item.Definition.methods & SalvageTransport.Balloon) != 0)
+                    .ToDictionary(item => item.SalvageId, item => item.Definition.requiredLiftKg),
                 IsExcavationValid = data => Array.Find(excavationSites, site => site.RegionId == data.regionId)
                     ?.IsValidSave(data, shared: true) ?? true,
                 IsPlayerProgressionValid = (save, player) =>
@@ -620,6 +638,7 @@ namespace Atlantis.Persistence
                 salvagePositions = SalvageWorld.Find()?.CapturePositions() ?? Array.Empty<SalvagePositionSaveData>(),
                 goals = SalvageWorld.Find()?.Goals.ToSaveData() ?? Array.Empty<string>(),
                 excavationRegions = regions,
+                cutBarriers = cutBarriers.Select(barrier => barrier.Capture()).Where(data => data != null).ToArray(),
                 sedimentProcessing = sedimentProcessor?.State.Capture() ?? loadedProcessing,
                 campBank = Amounts(state.Bank.Items),
                 nodeStates = nodes.Select(node => new NodeSaveData { nodeId = node.NodeId, stock = node.Stock }).ToArray(),
@@ -681,6 +700,9 @@ namespace Atlantis.Persistence
             inventory.RestoreInventory(InventoryState.FromSaveData(player, save.campBank));
             exploration.LoadSaveData(save.exploration);
             RestoreExcavation(save, player.sediment);
+            var cutProgress = (save.cutBarriers ?? Array.Empty<CutBarrierSaveData>()).ToDictionary(barrier => barrier.id);
+            foreach (CuttableBarrier barrier in cutBarriers)
+                barrier.Restore(cutProgress.TryGetValue(barrier.Id, out CutBarrierSaveData progress) ? progress : null);
             var recovered = (save.recoveredSalvage ?? Array.Empty<string>())
                 .Union(save.economy?.cargo?.Select(item => item.id) ?? Enumerable.Empty<string>());
             SalvageWorld.Find()?.RestoreSave(recovered, save.economy, save.expedition, save.salvagePositions,

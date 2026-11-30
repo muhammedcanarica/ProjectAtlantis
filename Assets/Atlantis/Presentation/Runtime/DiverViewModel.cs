@@ -6,6 +6,7 @@ namespace Atlantis.Presentation
 {
     // First-person gear shows the latest dig or scan, or the detector near buried metal.
     // The folded balloon stays on the other hand while the diver carries one.
+    [DefaultExecutionOrder(-90)]
     public sealed class DiverViewModel : MonoBehaviour
     {
         private const float ScanVisibleSeconds = 2f;
@@ -21,7 +22,8 @@ namespace Atlantis.Presentation
         [SerializeField] private GameObject pump;
         [SerializeField] private GameObject balloon;
         [SerializeField] private GameObject jet, drill;
-        [SerializeField] private Transform jetOutlet, drillBit;
+        [SerializeField] private Transform jetOutlet, drillBit, vacuumHose;
+        [SerializeField] private GameObject scanner, magnet, cutter, winch;
         [SerializeField] private Vector3 toolAnchor = new(0.26f, -0.3f, 0.62f);
         [SerializeField] private Vector3 balloonAnchor = new(-0.3f, -0.34f, 0.6f);
 
@@ -31,6 +33,9 @@ namespace Atlantis.Presentation
         private PlayerInputReader reader;
         private PlayerVitals vitals;
         private ExcavationTool excavation;
+        private DiverEquipment equipment;
+        private Vector3 cameraOffset;
+        private float load;
         private float digStarted = float.NegativeInfinity;
         private float ignoreScansThrough = float.NegativeInfinity;
         private int hiddenFrame = -1;
@@ -53,12 +58,22 @@ namespace Atlantis.Presentation
             balloon = balloonModel;
         }
 
-        public void ConfigureExcavationGear(GameObject jetModel, Transform outlet, GameObject drillModel, Transform bit)
+        public void ConfigureExcavationGear(GameObject jetModel, Transform outlet, GameObject drillModel, Transform bit,
+            Transform hose = null)
         {
             jet = jetModel;
             jetOutlet = outlet;
             drill = drillModel;
             drillBit = bit;
+            vacuumHose = hose;
+        }
+
+        public void ConfigureEquipment(GameObject scanModel, GameObject magnetModel, GameObject cutterModel, GameObject winchModel)
+        {
+            scanner = scanModel;
+            magnet = magnetModel;
+            cutter = cutterModel;
+            winch = winchModel;
         }
 
         private void Awake()
@@ -69,13 +84,14 @@ namespace Atlantis.Presentation
             reader = GetComponentInParent<PlayerInputReader>();
             vitals = GetComponentInParent<PlayerVitals>();
             excavation = GetComponentInParent<ExcavationTool>();
+            equipment = GetComponentInParent<DiverEquipment>();
             sonarRest = RestRotation(sonar);
             detectorRest = RestRotation(detector);
             shovelRest = RestRotation(shovel);
             pumpRest = RestRotation(pump);
             block = new MaterialPropertyBlock();
             SetUpDisplays();
-            foreach (GameObject model in new[] { sonar, detector, shovel, pump, balloon, jet, drill })
+            foreach (GameObject model in new[] { sonar, detector, shovel, pump, balloon, jet, drill, scanner, magnet, cutter, winch })
                 if (model != null)
                     model.SetActive(false);
         }
@@ -96,6 +112,7 @@ namespace Atlantis.Presentation
                 instruments.Scanned -= OnScanned;
             if (vitals != null)
                 vitals.Died -= OnDied;
+            ClearCameraShake();
             OnDied();
         }
 
@@ -147,6 +164,15 @@ namespace Atlantis.Presentation
             }
         }
 
+        private void Update() => ClearCameraShake();
+
+        private void ClearCameraShake()
+        {
+            if (cameraOffset != Vector3.zero && transform.parent != null)
+                transform.parent.localPosition -= cameraOffset;
+            cameraOffset = Vector3.zero;
+        }
+
         private void LateUpdate()
         {
             float now = Time.time;
@@ -156,10 +182,22 @@ namespace Atlantis.Presentation
                 Time.frameCount == hiddenFrame;
             bool scanning = instruments != null && instruments.LastScanTime > ignoreScansThrough && scanAge < ScanVisibleSeconds;
             GameObject tool = null;
-            bool showExcavation = excavation != null && excavation.isActiveAndEnabled && excavation.ActiveTool != null &&
+            DiverTool equipped = equipment != null ? equipment.Selected : DiverTool.Excavation;
+            bool showExcavation = equipped == DiverTool.Excavation && excavation != null &&
+                excavation.isActiveAndEnabled && excavation.ActiveTool != null &&
                 (excavation.IsContinuousRunning || excavation.ShovelProgress < 1f ||
                  (carrier?.Held == null && excavation.Site != null && excavation.Site.Contains(excavation.transform.position)));
-            if (!hidden && showExcavation)
+            if (!hidden && equipped != DiverTool.Excavation)
+                tool = equipped switch
+                {
+                    DiverTool.Detector => detector,
+                    DiverTool.Scanner => scanner,
+                    DiverTool.Magnet => magnet,
+                    DiverTool.Cutter => cutter,
+                    DiverTool.Winch => winch,
+                    _ => null
+                };
+            else if (!hidden && showExcavation)
             {
                 tool = excavation.ActiveTool.kind switch
                 {
@@ -179,6 +217,14 @@ namespace Atlantis.Presentation
 
             if (shown != null)
                 PoseTool(now, digAge, scanAge, showExcavation);
+            float shake = showExcavation && !hidden && excavation.IsWorking ? excavation.ActiveTool.kind switch
+            {
+                ExcavationToolKind.Vacuum => 0.0035f,
+                ExcavationToolKind.Drill => 0.007f,
+                _ => 0f
+            } : 0f;
+            cameraOffset = shake * new Vector3(Mathf.Sin(now * 63f), Mathf.Sin(now * 87f), 0f);
+            transform.parent.localPosition += cameraOffset;
 
             if (balloon != null)
             {
@@ -193,14 +239,19 @@ namespace Atlantis.Presentation
         private void PoseTool(float now, float digAge, float scanAge, bool showExcavation)
         {
             Vector3 offset = IdleSway(now);
+            Vector3 anchor = toolAnchor;
             Quaternion rotation;
             if (shown == shovel)
             {
+                anchor += new Vector3(-0.035f, 0.015f, 0.023f);
                 if (showExcavation)
                 {
-                    ExcavationShovelPose(excavation.ShovelProgress, out Vector3 stroke, out float pitch);
+                    float progress = excavation.ShovelProgress;
+                    ExcavationShovelPose(progress, out Vector3 stroke, out float pitch);
+                    float scoop = Mathf.Sin(Mathf.PI * Mathf.InverseLerp(ExcavationTool.ShovelBiteProgress, 1f, progress));
                     offset += stroke;
-                    rotation = shovelRest * Quaternion.Euler(pitch, 0f, 0f);
+                    offset.x += 0.065f * scoop;
+                    rotation = shovelRest * Quaternion.Euler(pitch, 7f * scoop, -12f * scoop);
                 }
                 else
                 {
@@ -212,6 +263,7 @@ namespace Atlantis.Presentation
             }
             else if (shown == pump)
             {
+                anchor += new Vector3(0.025f, -0.012f, 0.055f);
                 if (showExcavation)
                 {
                     ExcavationPumpPose(now, out Vector3 vibration, out Quaternion tilt);
@@ -228,9 +280,12 @@ namespace Atlantis.Presentation
             else if (shown == jet || shown == drill)
             {
                 bool drilling = shown == drill;
+                anchor += new Vector3(drilling ? 0f : 0.008f, -0.015f, 0.04f);
+                load = Mathf.MoveTowards(load, excavation.IsWorking ? 1f : 0f, Time.deltaTime * 7f);
                 float pulse = excavation.IsWorking ? Mathf.Sin(now * (drilling ? 105f : 48f)) : 0f;
-                offset.z -= (drilling ? 0.018f : 0.006f) * pulse;
-                rotation = Quaternion.Euler(6f + pulse, -8f, 0f);
+                offset += new Vector3(drilling ? pulse * 0.012f : 0f, pulse * 0.004f,
+                    -(drilling ? 0.023f : 0.065f) * load - (drilling ? 0.019f : 0.009f) * pulse);
+                rotation = Quaternion.Euler(3f - 5f * load + pulse, -8f, pulse * 0.8f);
                 if (drilling && drillBit != null && excavation.IsWorking)
                     drillBit.Rotate(0f, 0f, 1440f * Time.deltaTime);
             }
@@ -241,21 +296,28 @@ namespace Atlantis.Presentation
                 rotation = sonarRest * Quaternion.Euler(-12f * kick, 0f, 0f);
                 AnimateSonar(scanAge);
             }
-            else
+            else if (shown == detector)
             {
                 offset.x += Mathf.Sin(now * 2.4f) * 0.027f;
                 rotation = detectorRest * Quaternion.Euler(1.5f * Mathf.Sin(now * 2f), 4f * Mathf.Sin(now * 2.4f), 0f);
                 AnimateDetector(instruments.DetectorStrength);
             }
-            shown.transform.SetLocalPositionAndRotation(toolAnchor + offset, rotation);
+            else
+            {
+                bool working = equipment != null && (equipment.Cutting || equipment.MagnetItem != null || equipment.Towed != null);
+                float recoil = working ? Mathf.Sin(now * 29f) * 0.007f : 0f;
+                offset.z += recoil;
+                rotation = Quaternion.Euler((shown == scanner ? -18f : 5f) + 105f * recoil, -8f, 0f);
+            }
+            shown.transform.SetLocalPositionAndRotation(anchor + offset, rotation);
         }
 
         private static void ExcavationShovelPose(float progress, out Vector3 offset, out float pitch)
         {
-            const float windupEnd = 0.26f, bite = ExcavationTool.ShovelBiteProgress, liftEnd = 0.7f;
-            Vector3 windup = new(0f, 0.06f, -0.1f);
-            Vector3 cut = new(0f, -0.14f, 0.18f);
-            Vector3 lifted = new(0f, 0.11f, 0.07f);
+            const float windupEnd = 0.23f, bite = ExcavationTool.ShovelBiteProgress, liftEnd = 0.72f;
+            Vector3 windup = new(0f, 0.08f, -0.13f);
+            Vector3 cut = new(0f, -0.16f, 0.2f);
+            Vector3 lifted = new(0f, 0.125f, 0.04f);
             if (progress < windupEnd)
                 Blend(0f, windupEnd, Vector3.zero, windup, 0f, -25f, out offset, out pitch);
             else if (progress < bite)
@@ -276,10 +338,19 @@ namespace Atlantis.Presentation
 
         private void ExcavationPumpPose(float time, out Vector3 offset, out Quaternion tilt)
         {
-            float vibration = excavation.IsSuctionActive ? Mathf.Sin(time * 90f) : 0f;
-            offset = new Vector3(vibration * 0.009f, vibration * 0.005f, 0f);
-            tilt = Quaternion.Euler(vibration * 2f, 0f, vibration);
+            load = Mathf.MoveTowards(load, excavation.IsSuctionActive ? 1f : 0f, Time.deltaTime * 5f);
+            float vibration = Mathf.Sin(time * 70f) * load;
+            offset = new Vector3(vibration * 0.012f, vibration * 0.006f, load * 0.033f);
+            tilt = Quaternion.Euler(vibration * 2f + 4f * load, 0f, vibration);
+            if (vacuumHose != null)
+            {
+                float radial = 1f + (0.06f + Mathf.Sin(time * 43f) * 0.06f) * load;
+                vacuumHose.localScale = new Vector3(radial, radial, 1f);
+            }
         }
+
+        internal Vector3 WinchOutlet => winch != null
+            ? winch.transform.TransformPoint(new Vector3(0f, 0.097f, 0.265f)) : transform.position;
 
         internal bool TryGetJetOutlet(out Vector3 position)
         {

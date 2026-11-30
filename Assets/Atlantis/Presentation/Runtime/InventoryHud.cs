@@ -116,14 +116,15 @@ namespace Atlantis.Presentation
             float y = Screen.height - 115f * scale;
             if (!string.IsNullOrEmpty(currentPrompt))
             {
-                string binding = interactor.Current is ResourceNode
+                string binding = interactor.Current is ResourceNode && input?.CanUseResourceShortcut == true
                     ? $"{Hint("E", "A")} {Hint("Sol fare", "RT")}"
                     : Hint("E", "A");
                 GUI.Box(new Rect(x, y, width, 40f * scale),
                     $"{binding} {currentPrompt}", prompt);
             }
             // Dig progress sits right above the prompt while aiming at a pinpointed mound.
-            if (interactor != null && interactor.Current is BuriedSalvage buried && buried.Pinpointed && SalvageWorld.Find() is { } digWorld)
+            if (interactor != null && interactor.Current is BuriedSalvage buried &&
+                (buried.Pinpointed || !buried.ContainsMetal) && SalvageWorld.Find() is { } digWorld)
                 DrawBar(new Rect(x, y - 14f * scale, width, 8f * scale),
                     (float)digWorld.Expedition.DigProgress(buried.BuriedId) / buried.RequiredWork, DetectorColor);
             if (interactor != null && interactor.Current is SalvageObject salvage)
