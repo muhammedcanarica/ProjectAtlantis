@@ -162,48 +162,158 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(carried, Is.Positive);
             Assert.That(site.Stock.DispersedGrams, Is.Positive);
             var deposit = InScene<SedimentDepositZone>().Single();
+            var processor = InScene<BoatSedimentProcessor>().Single();
             look.SetView(0f, 0f);
             yield return AimAt(deposit.GetComponent<Collider>(), deposit);
             yield return Tap(Key.E);
-            Assert.That(site.Stock.Grams, Is.Zero);
-            Assert.That(site.Stock.DepositedGrams, Is.EqualTo(carried));
+            long transferred = Math.Min(carried, processor.State.CapacityGrams);
+            Assert.That(site.Stock.Grams, Is.EqualTo(carried - transferred));
+            Assert.That(site.Stock.DepositedGrams, Is.Zero);
+            Assert.That(processor.State.RawGrams, Is.EqualTo(transferred));
+        }
+
+        [UnityTest]
+        public IEnumerator WestCacheSedimentPaysForSluiceAndBothBatchesSurviveReloadWithoutDuplication()
+        {
+            yield return Load(Prototype);
+            string path = Path.Combine(saveRoot, Saves.WorldId, SaveFileStore.MainFile);
+            vitals.FreezeVitals = true;
+            swim.enabled = false;
+            var tool = player.GetComponent<ExcavationTool>();
+            var boat = InScene<BoatSedimentProcessor>().Single();
+            var deposit = InScene<SedimentDepositZone>().Single();
+            var manual = Station(SedimentStation.Manual);
+            var sluice = Station(SedimentStation.Sluice);
+            var sales = Terminal(BoatTerminalKind.Sales);
+            var shop = Terminal(BoatTerminalKind.Shop);
+            Assert.That(sluice.IsLocked, Is.True);
+            Assert.That(boat.TryStart(inventory, SedimentStation.Sluice), Is.False);
+
+            const int batches = 4;
+            long needed = (long)(batches * boat.CapacityLitres(SedimentStation.Manual) +
+                boat.CapacityLitres(SedimentStation.Sluice)) * boat.Density;
+            for (int i = 0; i < 90 && tool.Stock.Grams < needed; i++)
+            {
+                Vector3 point = tool.HomeSite.transform.position + new Vector3(4f + i % 20 * 0.18f, 0f, 5f);
+                Assert.That(tool.HomeSite.Dig(point, tool.Vacuum).Result, Is.EqualTo(DigResult.Dug));
+                yield return null;
+            }
+            long dug = tool.Stock.Grams;
+            Assert.That(dug, Is.GreaterThanOrEqualTo(needed));
+            yield return AimAt(deposit.GetComponent<Collider>(), deposit);
+            yield return Tap(Key.E);
+            Assert.That(tool.Stock.Grams, Is.Zero);
+            Assert.That(boat.State.RawGrams, Is.EqualTo(dug));
+
+            for (int i = 0; i < batches; i++)
+            {
+                yield return AimAt(manual.GetComponent<Collider>(), manual);
+                yield return Tap(Key.E);
+                Assert.That(boat.State.Manual, Is.Not.Null);
+                if (i == 0)
+                {
+                    var reserved = boat.State.Manual.outputs;
+                    Saves.SaveOnExit();
+                    yield return Load(Prototype);
+                    Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+                    boat = InScene<BoatSedimentProcessor>().Single();
+                    manual = Station(SedimentStation.Manual);
+                    sales = Terminal(BoatTerminalKind.Sales);
+                    shop = Terminal(BoatTerminalKind.Shop);
+                    vitals.FreezeVitals = true;
+                    swim.enabled = false;
+                    Assert.That(boat.State.Manual.outputs, Is.EqualTo(reserved));
+                    Assert.That(boat.CanReveal(SedimentStation.Manual), Is.False);
+                }
+                // Leaving/taking no interaction does not interrupt the loaded batch.
+                Place(Camp);
+                yield return WaitForResults(boat, SedimentStation.Manual);
+                yield return AimAt(manual.GetComponent<Collider>(), manual);
+                yield return Tap(Key.E);
+                Assert.That(boat.State.Manual, Is.Null);
+                Assert.That(boat.TryCollect(inventory, SedimentStation.Manual), Is.False);
+            }
+
+            yield return AimAt(sales.GetComponent<Collider>(), sales);
+            var economy = SalvageWorld.Find().Economy;
+            Assert.That(sales.SellItem(inventory, "sediment.raw"), Is.EqualTo(EconomyResult.NotSellable));
+            long firstSale = sales.SellAll(inventory);
+            var equipment = boat.Equipment;
+            Assert.That(firstSale, Is.GreaterThanOrEqualTo(equipment.At(2).price));
+            Assert.That(sales.SellAll(inventory), Is.Zero);
+            Assert.That(economy.Balance, Is.EqualTo(firstSale));
+            yield return AimAt(shop.GetComponent<Collider>(), shop);
+            Assert.That(shop.Buy(inventory, equipment), Is.EqualTo(EconomyResult.Success));
+            Assert.That(shop.Buy(inventory, equipment), Is.EqualTo(EconomyResult.MaxLevel));
+            Assert.That(economy.Balance, Is.EqualTo(firstSale - equipment.At(2).price));
+
+            sluice = Station(SedimentStation.Sluice);
+            Assert.That(sluice.IsLocked, Is.False);
+            yield return AimAt(sluice.GetComponent<Collider>(), sluice);
+            yield return Tap(Key.E);
+            for (int i = 0; i < 30; i++)
+                yield return null;
+            Saves.SaveOnExit();
+            var saved = SaveData.ParseJson(File.ReadAllText(path));
+            Assert.That(saved.sedimentProcessing.sluice.elapsed, Is.GreaterThan(0d).And.LessThan(14d));
+            Assert.That(SedimentSaveData.Balances(saved.excavationRegions, saved.playerStates[0].sediment,
+                saved.sedimentProcessing), Is.True);
+
+            yield return Load(Prototype);
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            boat = InScene<BoatSedimentProcessor>().Single();
+            sluice = Station(SedimentStation.Sluice);
+            sales = Terminal(BoatTerminalKind.Sales);
+            Assert.That(sluice.IsLocked, Is.False);
+            Assert.That(boat.State.Sluice.outputs, Is.EqualTo(saved.sedimentProcessing.sluice.outputs));
+            Assert.That(boat.State.Sluice.elapsed, Is.EqualTo(saved.sedimentProcessing.sluice.elapsed).Within(0.15d));
+            yield return WaitForResults(boat, SedimentStation.Sluice);
+            yield return AimAt(sluice.GetComponent<Collider>(), sluice);
+            yield return Tap(Key.E);
+            Assert.That(boat.TryCollect(inventory, SedimentStation.Sluice), Is.False);
+            yield return AimAt(sales.GetComponent<Collider>(), sales);
+            long secondSale = sales.SellAll(inventory);
+            Assert.That(secondSale, Is.Positive);
+            Assert.That(sales.SellAll(inventory), Is.Zero);
+            Assert.That(boat.State.ProcessedGrams, Is.EqualTo(needed));
+            Assert.That(boat.State.RawGrams, Is.EqualTo(dug - needed));
+            long expectedBalance = firstSale - equipment.At(2).price + secondSale;
+            Saves.SaveOnExit();
+
+            yield return Load(Prototype);
+            Assert.That(SalvageWorld.Find().Economy.Balance, Is.EqualTo(expectedBalance));
+            Assert.That(InScene<BoatSedimentProcessor>().Single().State.Sluice, Is.Null);
+            Assert.That(inventory.State.Bank.Items.Keys.Any(id => id.StartsWith("item.mineral.", StringComparison.Ordinal)), Is.False);
+
+            SedimentProcessingStation Station(SedimentStation kind) =>
+                InScene<SedimentProcessingStation>().Single(station => station.Kind == kind);
+            BoatTerminal Terminal(BoatTerminalKind kind) => InScene<BoatTerminal>().Single(terminal => terminal.Kind == kind);
+
+            IEnumerator WaitForResults(BoatSedimentProcessor processor, SedimentStation kind)
+            {
+                float deadline = Time.time + 18f;
+                while (!processor.CanReveal(kind) && Time.time < deadline)
+                    yield return null;
+                Assert.That(processor.CanReveal(kind), Is.True, $"{kind} did not finish and persist.");
+                var processing = SaveData.ParseJson(File.ReadAllText(path)).sedimentProcessing;
+                var persistedBatch = kind == SedimentStation.Manual ? processing.manual : processing.sluice;
+                Assert.That(persistedBatch, Is.Not.Null);
+                Assert.That(persistedBatch.IsComplete, Is.True, $"{kind} became visible before completion was written.");
+                Assert.That(persistedBatch.outputs, Is.EqualTo(processor.State.Batch(kind).outputs));
+            }
         }
 
         [UnityTest]
         public IEnumerator FirstSolidHitSelectsTheSecondPatchAndItsStructureFootprintStaysPinned()
         {
-            yield return Load(Prototype);
-            var tool = player.GetComponent<ExcavationTool>();
-            var home = tool.HomeSite;
-            var seabed = InScene<Seabed>().Single();
-            var terrain = InScene<Terrain>().Single();
             Vector3 origin = new(-70f, 0f, -42f);
-            Assert.That(seabed.TryGetSeabedHeight(origin, out float terrainY), Is.True);
-            origin.y = terrainY + 0.55f;
-
-            var other = new GameObject("Second test patch");
-            other.SetActive(false);
-            other.transform.position = origin;
-            var patch = other.AddComponent<ExcavationSite>();
-            const int cells = ExcavationGrid.ChunkCells, side = cells + 1;
-            var floor = Enumerable.Repeat(-900, side * side).ToArray();
-            for (int z = 12; z <= 20; z++)
-            for (int x = 12; x <= 20; x++)
-                floor[z * side + x] = 0;
-            patch.Configure("excavation.test.second", 1, 1, 1, 125, 1000, home.Stock.CapacityGrams, null,
-                new int[floor.Length], floor);
-            patch.ConfigureOcean(terrain, home.Profile, default, new Rect(origin.x, origin.z, 4f, 4f));
-            var structure = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            structure.name = "Protected test prop";
-            structure.transform.SetParent(other.transform, false);
-            structure.transform.localPosition = new Vector3(2f, 0.3f, 2f);
-            structure.transform.localScale = Vector3.one * 0.6f;
-            structure.GetComponent<BoxCollider>().enabled = false;
-            var prop = structure.AddComponent<MeshCollider>();
-            prop.sharedMesh = structure.GetComponent<MeshFilter>().sharedMesh;
-            other.SetActive(true);
+            ExcavationSite patch = null;
+            MeshCollider prop = null;
+            yield return Load(Prototype, AddSecondPatch);
+            var tool = player.GetComponent<ExcavationTool>();
             Physics.SyncTransforms();
-            Assert.That(patch.Stock, Is.SameAs(home.Stock));
+            Assert.That(patch.Stock, Is.SameAs(tool.HomeSite.Stock));
+            Assert.That(patch.IsLocked, Is.False);
 
             vitals.FreezeVitals = true;
             swim.enabled = false;
@@ -223,6 +333,39 @@ namespace Atlantis.Tests.PlayMode
             yield return null;
             Assert.That(tool.Site, Is.SameAs(patch));
             Assert.That(tool.Target, Is.EqualTo(ExcavationTarget.Diggable));
+
+            void AddSecondPatch(Scene loaded)
+            {
+                var roots = loaded.GetRootGameObjects();
+                var home = roots.SelectMany(root => root.GetComponentsInChildren<ExcavationSite>()).Single();
+                var seabed = roots.SelectMany(root => root.GetComponentsInChildren<Seabed>()).Single();
+                var terrain = roots.SelectMany(root => root.GetComponentsInChildren<Terrain>()).Single();
+                Assert.That(seabed.TryGetSeabedHeight(origin, out float terrainY), Is.True);
+                origin.y = terrainY + 0.55f;
+
+                var other = new GameObject("Second test patch");
+                other.SetActive(false);
+                SceneManager.MoveGameObjectToScene(other, loaded);
+                other.transform.position = origin;
+                patch = other.AddComponent<ExcavationSite>();
+                const int side = ExcavationGrid.ChunkCells + 1;
+                var floor = Enumerable.Repeat(-900, side * side).ToArray();
+                for (int z = 12; z <= 20; z++)
+                for (int x = 12; x <= 20; x++)
+                    floor[z * side + x] = 0;
+                patch.Configure("excavation.test.second", 1, 1, 1, 125, 1000, home.Stock.CapacityGrams, null,
+                    new int[floor.Length], floor);
+                patch.ConfigureOcean(terrain, home.Profile, default, new Rect(origin.x, origin.z, 4f, 4f));
+                var structure = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                structure.name = "Protected test prop";
+                structure.transform.SetParent(other.transform, false);
+                structure.transform.localPosition = new Vector3(2f, 0.3f, 2f);
+                structure.transform.localScale = Vector3.one * 0.6f;
+                structure.GetComponent<BoxCollider>().enabled = false;
+                prop = structure.AddComponent<MeshCollider>();
+                prop.sharedMesh = structure.GetComponent<MeshFilter>().sharedMesh;
+                other.SetActive(true);
+            }
 
             void Aim(Vector3 target)
             {
@@ -271,6 +414,38 @@ namespace Atlantis.Tests.PlayMode
                     new int[count], Enumerable.Repeat(-1000, count).ToArray());
                 root.SetActive(true);
             }
+        }
+
+        [UnityTest]
+        public IEnumerator CreatingAnUnregisteredPatchAfterLoadKeepsTheSaveLedgerValid()
+        {
+            yield return Load(Prototype);
+            var home = player.GetComponent<ExcavationTool>().HomeSite;
+            foreach (string id in new[] { "excavation.test.late", home.RegionId })
+            {
+                var root = new GameObject("Late test patch " + id);
+                root.SetActive(false);
+                SceneManager.MoveGameObjectToScene(root, scene);
+                root.transform.position = new Vector3(id == home.RegionId ? -64f : -70f, -18f, -42f);
+                const int count = 33 * 33;
+                var lateSite = root.AddComponent<ExcavationSite>();
+                lateSite.Configure(id, 1, 1, 1, 125, 1000, 123, null,
+                    new int[count], Enumerable.Repeat(-1000, count).ToArray());
+                root.SetActive(true);
+
+                Assert.That(lateSite.Stock, Is.SameAs(home.Stock));
+                Assert.That(lateSite.IsLocked, Is.True, id);
+                Assert.That(lateSite.Dig(root.transform.position + new Vector3(2f, 0f, 2f), 0.5f, 0.15f).Result,
+                    Is.EqualTo(DigResult.Locked), id);
+                Assert.That(lateSite.State.Dig(1, new DigBrush(2f, 2f, 0.5f, 0.15f), lateSite.Stock).Result,
+                    Is.EqualTo(DigResult.Locked), id);
+            }
+            Assert.That(home.Dig(new Vector3(-85.75f, 0f, -39.75f), 0.5f, 0.15f).Result, Is.EqualTo(DigResult.Dug));
+            Saves.SaveOnExit();
+            var snapshot = SaveData.ParseJson(File.ReadAllText(Path.Combine(saveRoot, Saves.WorldId, SaveFileStore.MainFile)));
+            Assert.That(snapshot.excavationRegions.Select(region => region.regionId), Is.EqualTo(new[] { home.RegionId }));
+            Assert.That(SedimentSaveData.Balances(snapshot.excavationRegions, snapshot.playerStates[0].sediment,
+                snapshot.sedimentProcessing), Is.True);
         }
 
         [SetUp]

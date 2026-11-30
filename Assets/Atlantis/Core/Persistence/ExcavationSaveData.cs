@@ -54,34 +54,107 @@ namespace Atlantis.Core
         [DataMember] public long carriedGrams;
         [DataMember] public long depositedGrams;
         [DataMember] public long dispersedGrams;
+        [DataMember(EmitDefaultValue = false)] public SedimentRegionMass[] carriedRegions;
 
-        public static bool Balances(ExcavationSaveData[] regions, SedimentSaveData stock)
+        public static bool Balances(ExcavationSaveData[] regions, SedimentSaveData stock,
+            SedimentProcessingSaveData processing = null)
         {
             long removed = 0, dispersed = 0;
-            var ids = new HashSet<string>(StringComparer.Ordinal);
+            var availableByRegion = new Dictionary<string, long>(StringComparer.Ordinal);
             try
             {
                 foreach (var region in regions ?? Array.Empty<ExcavationSaveData>())
                 {
-                    if (region == null || string.IsNullOrWhiteSpace(region.regionId) || !ids.Add(region.regionId) ||
+                    if (region == null || string.IsNullOrWhiteSpace(region.regionId) ||
                         region.gridVersion <= 0 || region.chunks == null || region.exposed == null ||
                         region.sedimentGrams != 0 || region.depositedGrams != 0 ||
                         region.dispersedGrams < 0 || region.removedGrams < region.dispersedGrams ||
-                        !ValidRegionMass(region))
+                        !ValidRegionMass(region) ||
+                        !availableByRegion.TryAdd(region.regionId, region.removedGrams - region.dispersedGrams))
                         return false;
                     removed = checked(removed + region.removedGrams);
                     dispersed = checked(dispersed + region.dispersedGrams);
                 }
+
+                stock ??= new SedimentSaveData();
+                if (stock.carriedGrams < 0 || stock.depositedGrams < 0 || stock.dispersedGrams != dispersed)
+                    return false;
+                if (stock.carriedRegions?.Length > 0 &&
+                    (!ValidMasses(stock.carriedRegions, availableByRegion, out long carried) || carried != stock.carriedGrams))
+                    return false;
+
+                long total = checked(stock.carriedGrams + stock.depositedGrams);
+                if (!SedimentProcessingSaveData.IsEmpty(processing))
+                {
+                    if (processing.regions == null ||
+                        (stock.carriedGrams > 0 && (stock.carriedRegions == null || stock.carriedRegions.Length == 0)))
+                        return false;
+                    var committed = new Dictionary<string, long>(StringComparer.Ordinal);
+                    foreach (var region in processing.regions)
+                    {
+                        if (region == null || string.IsNullOrWhiteSpace(region.regionId) ||
+                            region.rawGrams < 0 || region.committedGrams < 0 ||
+                            !committed.TryAdd(region.regionId, region.committedGrams))
+                            return false;
+                        long mass = checked(region.rawGrams + region.committedGrams);
+                        if (!availableByRegion.TryGetValue(region.regionId, out long available) || mass > available)
+                            return false;
+                        total = checked(total + mass);
+                    }
+                    var reserved = new Dictionary<string, (long Start, long End)>(StringComparer.Ordinal);
+                    if (!ValidBatch(processing.manual, committed, reserved) ||
+                        !ValidBatch(processing.sluice, committed, reserved))
+                        return false;
+                }
+                return total == removed - dispersed;
             }
             catch (OverflowException)
             {
                 return false;
             }
+        }
 
-            stock ??= new SedimentSaveData();
-            return stock.carriedGrams >= 0 && stock.depositedGrams >= 0 && stock.dispersedGrams == dispersed &&
-                stock.carriedGrams <= removed - dispersed &&
-                stock.depositedGrams == removed - dispersed - stock.carriedGrams;
+        private static bool ValidBatch(SedimentBatchSaveData batch, Dictionary<string, long> committed,
+            Dictionary<string, (long Start, long End)> reserved)
+        {
+            if (SedimentBatchSaveData.IsEmpty(batch))
+                return true;
+            if (!double.IsFinite(batch.elapsed) || !double.IsFinite(batch.duration) || batch.duration <= 0 ||
+                batch.elapsed < 0 || batch.elapsed > batch.duration || batch.input == null || batch.input.Length == 0)
+                return false;
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var source in batch.input)
+            {
+                if (string.IsNullOrWhiteSpace(source.regionId) || !seen.Add(source.regionId) ||
+                    !committed.TryGetValue(source.regionId, out long limit) ||
+                    source.startGrams < 0 || source.startGrams > limit ||
+                    source.grams <= 0 || source.grams > limit - source.startGrams)
+                    return false;
+
+                long end = source.startGrams + source.grams;
+                if (reserved.TryGetValue(source.regionId, out var range) &&
+                    source.startGrams < range.End && range.Start < end)
+                    return false;
+                reserved.TryAdd(source.regionId, (source.startGrams, end));
+            }
+            return true;
+        }
+
+        private static bool ValidMasses(SedimentRegionMass[] masses, Dictionary<string, long> availableByRegion,
+            out long total)
+        {
+            total = 0;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var mass in masses)
+            {
+                if (string.IsNullOrWhiteSpace(mass.regionId) || !seen.Add(mass.regionId) || mass.grams <= 0 ||
+                    !availableByRegion.TryGetValue(mass.regionId, out long available) || mass.grams > available)
+                    return false;
+                availableByRegion[mass.regionId] = available - mass.grams;
+                total = checked(total + mass.grams);
+            }
+            return true;
         }
 
         private static bool ValidRegionMass(ExcavationSaveData region)

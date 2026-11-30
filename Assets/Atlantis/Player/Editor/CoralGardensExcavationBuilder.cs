@@ -21,13 +21,14 @@ namespace Atlantis.Player.Editor
         private static readonly Rect HardGround = new(13f, 10f, 1f, 1f);
         private const string ToolPath = "Assets/Atlantis/Content/Data/Excavation/";
         private const string AssetPath = "Assets/Atlantis/Content/World/Excavation_WestCache_";
+        internal const string TransitionPath = AssetPath + "Transition.asset";
 
         internal static ExcavationSite Build(Transform reef, Terrain terrain, GameObject player, Transform boatArea,
-            WorldBoundary boundary, Shader lit)
+            WorldBoundary boundary, Shader lit, GameContent content)
         {
             var profile = Require<ExcavationProfile>(ToolPath + "Profile_C_SimpleArcade.asset");
             Rect hole = HoleBounds(terrain, HoleCells);
-            Mesh strip = AssetDatabase.LoadAssetAtPath<Mesh>(AssetPath + "Transition.asset");
+            Mesh strip = AssetDatabase.LoadAssetAtPath<Mesh>(TransitionPath);
             RectInt previous = strip == null ? default : MaskFromBounds(terrain, strip.bounds);
 
             Physics.SyncTransforms();
@@ -54,7 +55,7 @@ namespace Atlantis.Player.Editor
             tool.Configure(patch, player.GetComponentInChildren<Camera>().transform,
                 Tool("Shovel"), Tool("Vacuum"), Tool("Jet"), Tool("Drill"));
             patch.ConfigureOcean(terrain, profile, HardGround, hole);
-            player.AddComponent<ExcavationHud>();
+            var hud = player.AddComponent<ExcavationHud>();
 
             strip = BuildStrip(terrain, hole, heights, strip);
             var transition = new GameObject("West Cache Seabed Transition");
@@ -70,12 +71,87 @@ namespace Atlantis.Player.Editor
             ground.Configure(terrain, new Seabed.Region { patch = patch, hole = hole, transition = collision });
             boundary.ConfigureSeabed(ground);
             boatArea.GetComponent<SalvageWorld>().ConfigureSeabed(ground);
-            BuildDeposit(boatArea, patch);
+            BoatSedimentProcessor processor = BuildProcessing(boatArea, patch, player.GetComponent<PlayerInventory>(), content);
+            hud.ConfigureSediment(processor);
+            BuildDeposit(boatArea, patch, processor);
             WriteHole(terrain.terrainData, previous, HoleCells);
             return patch;
         }
 
-        private static void BuildDeposit(Transform boatArea, ExcavationSite patch)
+        private static BoatSedimentProcessor BuildProcessing(Transform boatArea, ExcavationSite patch,
+            PlayerInventory player, GameContent content)
+        {
+            var settings = Require<BoatSedimentDefinition>(ToolPath + "Boat_Sediment.asset");
+            if (settings.defaultRegion.regionId != patch.RegionId || settings.equipment != content.FindUpgrade(UpgradeStat.SedimentProcessing))
+                throw new InvalidOperationException("The sediment region and equipment must match Coral Gardens content.");
+
+            VisualModels.BuildSedimentModels();
+            var processor = boatArea.gameObject.AddComponent<BoatSedimentProcessor>();
+            processor.Configure(settings, patch, player);
+            foreach (var terminal in boatArea.GetComponentsInChildren<BoatTerminal>())
+                if (terminal.Kind == BoatTerminalKind.Shop)
+                    terminal.ConfigureSedimentShop(processor);
+
+            BuildStation(SedimentStation.Manual, new Vector3(-1.98f, -2.46f, 1.95f), 0f);
+            BuildStation(SedimentStation.Sluice, new Vector3(-1.8f, -2.46f, -1.55f), 90f);
+            return processor;
+
+            void BuildStation(SedimentStation kind, Vector3 offset, float yaw)
+            {
+                bool sluice = kind == SedimentStation.Sluice;
+                var root = new GameObject(sluice ? "Washing Sluice" : "Manual Sieve");
+                root.transform.SetParent(boatArea, false);
+                root.transform.SetPositionAndRotation(SalvageTestAreaBuilder.BoatPosition + offset,
+                    Quaternion.Euler(0f, yaw, 0f));
+                var collider = root.AddComponent<BoxCollider>();
+                collider.center = new Vector3(0f, sluice ? 0.78f : 0.58f, 0f);
+                collider.size = new Vector3(0.94f, sluice ? 0.86f : 0.57f, sluice ? 1.85f : 0.75f);
+                collider.isTrigger = true;
+                var station = root.AddComponent<SedimentProcessingStation>();
+                station.Configure(processor, kind);
+
+                ModelKit.Place(sluice ? "Station_Sluice" : "Station_SieveStand", root.transform, Vector3.zero, Vector3.zero);
+                Transform tray = ModelKit.Place(sluice ? "Station_SluiceBox" : "Station_SieveTray", root.transform,
+                    sluice ? new Vector3(0f, 0.71f, 0.77f) : Vector3.up * 0.76f, Vector3.zero).transform;
+                ModelKit.Label(root.transform, sluice ? "YIKAMA" : "ELEK",
+                    Vector3.up * (sluice ? 1.2f : 1.02f), 180f,
+                    sluice ? new Color(0.43f, 0.85f, 1f) : new Color(1f, 0.83f, 0.49f), 0.33f);
+
+                var sand = Flow(root.transform, "Sand flow", sluice ? new Vector3(0f, 1.01f, 0.26f) : Vector3.up * 0.72f,
+                    sluice ? new Vector3(0f, -0.2f, 0.9f) : Vector3.down, false);
+                var water = sluice ? Flow(root.transform, "Water flow", new Vector3(0f, 1.02f, -0.46f),
+                    new Vector3(0f, -0.25f, 1f), true) : null;
+                root.AddComponent<SedimentStationEffects>().Configure(sluice ? null : tray, tray, sand, water,
+                    ModelKit.Prefab("Mineral_Nugget"), ModelKit.Prefab("Mineral_Gem"), ModelKit.Prefab("Mineral_Coin"), content);
+            }
+        }
+
+        private static ParticleSystem Flow(Transform parent, string name, Vector3 position, Vector3 direction, bool water)
+        {
+            var flow = new GameObject(name).AddComponent<ParticleSystem>();
+            flow.transform.SetParent(parent, false);
+            flow.transform.localPosition = position;
+            flow.transform.localRotation = Quaternion.LookRotation(direction, water ? Vector3.up : Vector3.forward);
+            var main = flow.main;
+            main.playOnAwake = false;
+            main.startLifetime = water ? 0.45f : 0.55f;
+            main.startSpeed = water ? 2.4f : 0.7f;
+            main.startSize = water ? 0.085f : 0.035f;
+            main.maxParticles = 160;
+            var emission = flow.emission;
+            emission.rateOverTime = water ? 145f : 80f;
+            var shape = flow.shape;
+            shape.shapeType = ParticleSystemShapeType.Rectangle;
+            shape.scale = new Vector3(water ? 0.46f : 0.4f, 0.13f, 1f);
+            Material material = ModelKit.FxMaterial(
+                water ? "SluiceWater" : "SievedSand",
+                water ? new Color(0.35f, 0.85f, 1f, 0.65f) : new Color(0.96f, 0.78f, 0.46f, 0.85f));
+            flow.GetComponent<ParticleSystemRenderer>().sharedMaterial = material;
+            AssetDatabase.SaveAssetIfDirty(material);
+            return flow;
+        }
+
+        private static void BuildDeposit(Transform boatArea, ExcavationSite patch, BoatSedimentProcessor processor)
         {
             var station = GameObject.CreatePrimitive(PrimitiveType.Cube);
             station.name = "Sediment Deposit";
@@ -85,7 +161,7 @@ namespace Atlantis.Player.Editor
             station.transform.localScale = new Vector3(0.8f, 0.7f, 0.8f);
             station.GetComponent<Renderer>().sharedMaterial =
                 Require<Material>("Assets/Atlantis/Content/Models/Materials/Visual_Sand.mat");
-            station.AddComponent<SedimentDepositZone>().Configure(patch);
+            station.AddComponent<SedimentDepositZone>().Configure(patch, processor);
             ModelKit.Label(boatArea, "TORTU", station.transform.localPosition + Vector3.up * 0.55f, 180f,
                 new Color(1f, 0.83f, 0.49f), 0.35f);
         }
@@ -208,7 +284,7 @@ namespace Atlantis.Player.Editor
             mesh.SetNormals(normals);
             mesh.SetUVs(0, uvs);
             mesh.SetTriangles(triangles, 0);
-            SaveAsset(mesh, AssetPath + "Transition.asset", created);
+            SaveAsset(mesh, TransitionPath, created);
             return mesh;
 
             void AddVertex(Vector2 world, float y)

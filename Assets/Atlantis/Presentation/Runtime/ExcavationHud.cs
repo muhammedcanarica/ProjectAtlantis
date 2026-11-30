@@ -18,8 +18,15 @@ namespace Atlantis.Presentation
         private long displayedGrams = -1, displayedCapacity = -1;
         private string usage, amount;
         private PlayerVitals vitals;
+        [SerializeField] private BoatSedimentProcessor sedimentProcessor;
+        private long displayedBoatGrams = -1;
+        private string boatAmount;
+        private readonly string[] stationText = new string[2];
+        private readonly SedimentBatchSaveData[] displayedBatch = new SedimentBatchSaveData[2];
+        private readonly int[] displayedProgress = { -2, -2 };
 
         public bool ShowDigHint => input.isActiveAndEnabled || tool.HasDigProbe;
+        public void ConfigureSediment(BoatSedimentProcessor processor) => sedimentProcessor = processor;
 
         private void Awake()
         {
@@ -77,8 +84,28 @@ namespace Atlantis.Presentation
             float targetHeight = MeasureRow(target);
             float amountHeight = MeasureRow(amount);
             float gap = 4f * scale, barHeight = collects ? 8f * scale : 0f;
+            float boatHeight = 0f, manualHeight = 0f, sluiceHeight = 0f;
+            if (sedimentProcessor != null)
+            {
+                var state = sedimentProcessor.State;
+                if (displayedBoatGrams != state.RawGrams)
+                {
+                    displayedBoatGrams = state.RawGrams;
+                    boatAmount = $"Tekne deposu {sedimentProcessor.Format(state.RawGrams)} / {sedimentProcessor.Format(state.CapacityGrams)}";
+                }
+                boatHeight = MeasureRow(boatAmount);
+                UpdateStationText(SedimentStation.Manual, "Elek");
+                UpdateStationText(SedimentStation.Sluice, "Yıkama");
+                if (stationText[0] != null)
+                    manualHeight = MeasureRow(stationText[0]);
+                if (stationText[1] != null)
+                    sluiceHeight = MeasureRow(stationText[1]);
+            }
             float height = panel.padding.vertical + usageHeight + targetHeight + amountHeight +
                 barHeight + (collects ? 3f : 2f) * gap;
+            if (boatHeight > 0f) height += boatHeight + gap;
+            if (manualHeight > 0f) height += manualHeight + gap;
+            if (sluiceHeight > 0f) height += sluiceHeight + gap;
             height = Mathf.Min(height, availableHeight);
 
             GUI.BeginGroup(new Rect(margin, Screen.height - height - margin, width, height));
@@ -87,6 +114,9 @@ namespace Atlantis.Presentation
             DrawRow(title, usageHeight);
             DrawRow(target, targetHeight);
             DrawRow(amount, amountHeight);
+            if (boatHeight > 0f) DrawRow(boatAmount, boatHeight);
+            if (manualHeight > 0f) DrawRow(stationText[0], manualHeight);
+            if (sluiceHeight > 0f) DrawRow(stationText[1], sluiceHeight);
             if (collects)
                 DrawBar(new Rect(panel.padding.left, y, textWidth, barHeight), (float)grams / Mathf.Max(1f, capacity));
             GUI.EndGroup();
@@ -103,6 +133,21 @@ namespace Atlantis.Presentation
                 GUI.Label(new Rect(panel.padding.left, y, textWidth, rowHeight), row, label);
                 y += rowHeight + gap;
             }
+        }
+
+        private void UpdateStationText(SedimentStation station, string name)
+        {
+            int index = (int)station;
+            var batch = sedimentProcessor.State.Batch(station);
+            bool reveal = sedimentProcessor.CanReveal(station);
+            int percent = batch == null ? -1 : reveal ? 101 : Mathf.Min(100, (int)(batch.Progress * 100f));
+            if (ReferenceEquals(batch, displayedBatch[index]) && percent == displayedProgress[index])
+                return;
+            displayedBatch[index] = batch;
+            displayedProgress[index] = percent;
+            stationText[index] = batch == null ? null : reveal
+                ? $"{name} · {sedimentProcessor.DescribeOutputs(batch)}"
+                : $"{name} · %{percent} · {sedimentProcessor.Format(batch.Grams)}";
         }
 
         private static string TargetText(ExcavationTarget target) => target switch

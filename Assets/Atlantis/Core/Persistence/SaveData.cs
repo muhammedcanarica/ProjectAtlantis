@@ -9,7 +9,7 @@ namespace Atlantis.Core
     [Serializable, DataContract]
     public sealed class SaveData
     {
-        public const int CurrentSchema = 4;
+        public const int CurrentSchema = 5;
         private static readonly DataContractJsonSerializer HeaderReader = new(typeof(SchemaHeader));
         private static readonly DataContractJsonSerializer SaveReader = new(typeof(SaveData));
         private static readonly DataContractJsonSerializer LegacyMassReader = new(typeof(LegacyMassHeader));
@@ -81,6 +81,8 @@ namespace Atlantis.Core
         public ExcavationSaveData excavation;
         [DataMember]
         public ExcavationSaveData[] excavationRegions;
+        [DataMember(EmitDefaultValue = false)]
+        public SedimentProcessingSaveData sedimentProcessing;
         public bool MigratedFromVersionOne { get; private set; }
 
         public static SaveData ParseJson(string json)
@@ -102,7 +104,10 @@ namespace Atlantis.Core
                 }
                 // Required fields distinguish missing values from valid values such as stock 0.
                 input.Position = 0;
-                return (SaveData)SaveReader.ReadObject(input);
+                var save = (SaveData)SaveReader.ReadObject(input);
+                if (save != null)
+                    save.sedimentProcessing = SedimentProcessingSaveData.NormalizeEmptyBlocks(save.sedimentProcessing);
+                return save;
             }
             catch (SerializationException error)
             {
@@ -143,6 +148,8 @@ namespace Atlantis.Core
                         data.excavationRegions = new[] { old };
                     }
                     data.excavation = null;
+                    goto case 4;
+                case 4:
                     data.schemaVersion = CurrentSchema;
                     return data;
                 case CurrentSchema:

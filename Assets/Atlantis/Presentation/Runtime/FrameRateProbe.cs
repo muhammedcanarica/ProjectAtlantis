@@ -29,6 +29,7 @@ namespace Atlantis.Presentation
         private Camera view;
         private ExcavationTool digTool;
         private ExcavationSite measuredSite;
+        private BoatSedimentProcessor sedimentProbe;
         private double meshMsAtStart, colliderMsAtStart;
         private bool samplingFinished;
         private double quitDeadline;
@@ -146,6 +147,8 @@ namespace Atlantis.Presentation
             measuredSite = playerTool?.HomeSite;
             if (Array.IndexOf(arguments, "-atlantisDigProbe") >= 0)
                 digTool = playerTool;
+            if (Array.IndexOf(arguments, SceneArgument.SedimentProbeArgument) >= 0)
+                sedimentProbe = FindFirstObjectByType<BoatSedimentProcessor>();
 
             monitoredPlayer = view.GetComponentInParent<PlayerVitals>();
             if (monitoredPlayer != null)
@@ -352,6 +355,8 @@ namespace Atlantis.Presentation
 
         private void QuitAfterDigReport()
         {
+            if (sedimentProbe != null && sedimentProbe.ProbeRunning)
+                return;
             if (digTool != null && digTool.HasPendingDigProbe)
             {
                 if (Time.realtimeSinceStartupAsDouble < quitDeadline)

@@ -97,22 +97,51 @@ namespace Atlantis.Player.Editor
             var salvage = SalvageTestAreaBuilder.Build(reef, terrain, content, refillMarker);
             Transform cache = ExpeditionAreaBuilder.Build(reef, salvage.Area, terrain, content, lit, salvage.Definitions);
             DressCamp(reef, terrain);
-            ExcavationSite patch = CoralGardensExcavationBuilder.Build(reef, terrain, player, salvage.Area, boundary, lit);
-            var buried = ExpeditionAreaBuilder.BuildCacheLoot(cache, terrain, salvage.Definitions, patch);
-            AddPlayerVisuals(player, salvage.Area, buried);
+            var terrainData = terrain.terrainData;
+            var originalHoles = terrainData.GetHoles(0, 0, terrainData.holesResolution, terrainData.holesResolution);
+            string stripPath = CoralGardensExcavationBuilder.TransitionPath;
+            Mesh strip = AssetDatabase.LoadAssetAtPath<Mesh>(stripPath);
+            Mesh stripSnapshot = strip != null ? UnityEngine.Object.Instantiate(strip) : null;
+            try
+            {
+                ExcavationSite patch = CoralGardensExcavationBuilder.Build(reef, terrain, player, salvage.Area, boundary, lit, content);
+                var buried = ExpeditionAreaBuilder.BuildCacheLoot(cache, terrain, salvage.Definitions, patch);
+                AddPlayerVisuals(player, salvage.Area, buried);
 
-            var saveManager = new GameObject("Save Manager").AddComponent<SaveManager>();
-            using var serializedSave = new SerializedObject(saveManager);
-            serializedSave.FindProperty("worldId").stringValue = "world.prototype_coral_gardens";
-            SerializedProperty legacy = serializedSave.FindProperty("legacyCheckpoints");
-            legacy.arraySize = 3;
-            legacy.GetArrayElementAtIndex(0).vector3Value = TraversalBuilder.CampPosition;
-            legacy.GetArrayElementAtIndex(1).vector3Value = TraversalBuilder.RefillPosition;
-            legacy.GetArrayElementAtIndex(2).vector3Value = TraversalBuilder.LagoonRefillPosition;
-            serializedSave.ApplyModifiedPropertiesWithoutUndo();
+                var saveManager = new GameObject("Save Manager").AddComponent<SaveManager>();
+                using var serializedSave = new SerializedObject(saveManager);
+                serializedSave.FindProperty("worldId").stringValue = "world.prototype_coral_gardens";
+                SerializedProperty legacy = serializedSave.FindProperty("legacyCheckpoints");
+                legacy.arraySize = 3;
+                legacy.GetArrayElementAtIndex(0).vector3Value = TraversalBuilder.CampPosition;
+                legacy.GetArrayElementAtIndex(1).vector3Value = TraversalBuilder.RefillPosition;
+                legacy.GetArrayElementAtIndex(2).vector3Value = TraversalBuilder.LagoonRefillPosition;
+                serializedSave.ApplyModifiedPropertiesWithoutUndo();
 
-            if (!EditorSceneManager.SaveScene(scene, ScenePath))
-                throw new InvalidOperationException($"Could not save {ScenePath}.");
+                if (!EditorSceneManager.SaveScene(scene, ScenePath))
+                    throw new InvalidOperationException($"Could not save {ScenePath}.");
+            }
+            catch
+            {
+                terrainData.SetHoles(0, 0, originalHoles);
+                EditorUtility.SetDirty(terrainData);
+                AssetDatabase.SaveAssetIfDirty(terrainData);
+                if (stripSnapshot != null)
+                {
+                    stripSnapshot.name = strip.name;
+                    EditorUtility.CopySerialized(stripSnapshot, strip);
+                    EditorUtility.SetDirty(strip);
+                    AssetDatabase.SaveAssetIfDirty(strip);
+                }
+                else if (AssetDatabase.LoadAssetAtPath<Mesh>(stripPath) != null)
+                    AssetDatabase.DeleteAsset(stripPath);
+                throw;
+            }
+            finally
+            {
+                if (stripSnapshot != null)
+                    UnityEngine.Object.DestroyImmediate(stripSnapshot);
+            }
 
             SetFirstBuildScene();
             Debug.Log($"Built {ScenePath} using {PlayerPath}.");

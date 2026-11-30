@@ -14,6 +14,7 @@ namespace Atlantis.Player
     public sealed class BoatTerminal : MonoBehaviour, IInteractable
     {
         [SerializeField] private BoatTerminalKind kind;
+        [SerializeField] private BoatSedimentProcessor sedimentProcessor;
 
         private readonly List<Row> rows = new();
         private Collider terminalCollider;
@@ -41,6 +42,7 @@ namespace Atlantis.Player
         public BoatTerminalKind Kind => kind;
 
         public void Configure(BoatTerminalKind terminalKind) => kind = terminalKind;
+        public void ConfigureSedimentShop(BoatSedimentProcessor processor) => sedimentProcessor = processor;
 
         private void Awake() => terminalCollider = GetComponent<Collider>();
 
@@ -84,15 +86,14 @@ namespace Atlantis.Player
                 return 0;
 
             long earned = economy.SellAllCargo();
-            var bagItems = new List<string>(SellableBagItems(actor, content).Keys);
-            foreach (string itemId in bagItems)
+            foreach (var item in SellableBagItems(actor, content))
             {
+                string itemId = item.Key;
                 // Scrap and other recipe materials are kept for the workbench; they sell one row at a time.
                 if (IsCraftingMaterial(content, itemId))
                     continue;
-                SalvageDefinition definition = content.FindSalvageForItem(itemId);
-                int amount = actor.State.Bag.Count(itemId) + actor.State.Bank.Count(itemId);
-                if (economy.TrySellResource(actor.State, itemId, amount, definition.baseValue, out long value) ==
+                TrySaleDetails(content, itemId, out _, out int price);
+                if (economy.TrySellResource(actor.State, itemId, item.Value, price, out long value) ==
                     EconomyResult.Success)
                     earned += value;
             }
@@ -108,27 +109,28 @@ namespace Atlantis.Player
             if (!TryEconomy(actor, out OperationEconomy economy, out GameContent content))
                 return EconomyResult.UnknownItem;
 
-            SalvageDefinition definition = content.FindSalvageForItem(itemId);
-            if (definition == null)
+            if (!TrySaleDetails(content, itemId, out string name, out int price))
             {
                 Report(actor, "Bu eşya satılamaz", EconomyResult.NotSellable);
                 return EconomyResult.NotSellable;
             }
 
-            int amount = actor.State.Bag.Count(itemId) + actor.State.Bank.Count(itemId);
+            int amount = (int)Math.Min(int.MaxValue, (long)actor.State.Bag.Count(itemId) + actor.State.Bank.Count(itemId));
             EconomyResult result = amount > 0
-                ? economy.TrySellResource(actor.State, itemId, amount, definition.baseValue, out long earned)
+                ? economy.TrySellResource(actor.State, itemId, amount, price, out _)
                 : EconomyResult.InvalidAmount;
             MarkGoal(result, "sell");
             Report(actor, result == EconomyResult.Success
-                ? $"Satıldı: {amount} × {definition.displayName} (+{(long)amount * definition.baseValue})"
+                ? $"Satıldı: {amount} × {name} (+{(long)amount * price})"
                 : "Satılacak eşya kalmadı", result);
             return result;
         }
 
         public EconomyResult Buy(PlayerInventory actor, EquipmentUpgradeDefinition upgrade)
         {
-            if (!TryEconomy(actor, out OperationEconomy economy, out _) || upgrade == null)
+            if (!TryEconomy(actor, out OperationEconomy economy, out _) || upgrade == null ||
+                (upgrade.stat == UpgradeStat.SedimentProcessing &&
+                    (kind != BoatTerminalKind.Shop || sedimentProcessor == null || upgrade != sedimentProcessor.Equipment)))
                 return EconomyResult.UnknownItem;
 
             int next = economy.Level(upgrade.id) + 1;
@@ -252,9 +254,9 @@ namespace Atlantis.Player
             foreach (var item in SellableBagItems(actor, content))
             {
                 string itemId = item.Key;
-                SalvageDefinition definition = content.FindSalvageForItem(itemId);
-                rows.Add(new Row(definition.displayName,
-                    $"Çanta + banka · {item.Value} adet × {definition.baseValue} = {(long)item.Value * definition.baseValue}",
+                TrySaleDetails(content, itemId, out string name, out int price);
+                rows.Add(new Row(name,
+                    $"Çanta + banka · {item.Value} adet × {price} = {(long)item.Value * price}",
                     "Hepsini sat", () => { SellItem(actor, itemId); return null; }));
             }
 
@@ -270,7 +272,8 @@ namespace Atlantis.Player
             PlayerInventory actor = activeInventory;
             foreach (EquipmentUpgradeDefinition upgrade in content.upgrades)
             {
-                if (upgrade == null || upgrade.MaxLevel == 0)
+                if (upgrade == null || upgrade.MaxLevel == 0 ||
+                    (upgrade.stat == UpgradeStat.SedimentProcessing && sedimentProcessor == null))
                     continue;
                 int current = economy.Level(upgrade.id);
                 UpgradeLevel now = upgrade.At(current);
@@ -295,12 +298,26 @@ namespace Atlantis.Player
         {
             var items = new Dictionary<string, int>();
             foreach (var item in actor.State.Bag.Items)
-                if (content.FindSalvageForItem(item.Key) != null)
+                if (TrySaleDetails(content, item.Key, out _, out _))
                     items[item.Key] = item.Value;
             foreach (var item in actor.State.Bank.Items)
-                if (content.FindSalvageForItem(item.Key) != null)
-                    items[item.Key] = items.TryGetValue(item.Key, out int bag) ? bag + item.Value : item.Value;
+                if (TrySaleDetails(content, item.Key, out _, out _))
+                    items[item.Key] = (int)Math.Min(int.MaxValue, (long)items.GetValueOrDefault(item.Key) + item.Value);
             return items;
+        }
+
+        private static bool TrySaleDetails(GameContent content, string itemId, out string name, out int price)
+        {
+            if (content.FindItem(itemId) is SedimentMineralDefinition mineral)
+            {
+                name = mineral.displayName;
+                price = mineral.price;
+                return true;
+            }
+            SalvageDefinition salvage = content.FindSalvageForItem(itemId);
+            name = salvage?.displayName;
+            price = salvage?.baseValue ?? 0;
+            return salvage != null;
         }
 
         private static string Name(GameContent content, CargoEntry entry)

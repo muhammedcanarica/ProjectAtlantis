@@ -60,9 +60,11 @@ namespace Atlantis.Core
         }
     }
 
-    // Sediment the diver carries, in grams. D01 only fills and empties it; selling is D02.
+    // Shared diver sediment in grams. Region amounts retain the origin of material taken to the boat.
     public sealed class SedimentStock
     {
+        private readonly SortedDictionary<string, long> regions = new(StringComparer.Ordinal);
+        private HashSet<ExcavationState> savedRegions;
         public long Grams { get; private set; }
         public long CapacityGrams { get; set; }
         public long DepositedGrams { get; private set; }
@@ -71,22 +73,56 @@ namespace Atlantis.Core
 
         public SedimentStock(long capacityGrams) => CapacityGrams = Math.Max(0, capacityGrams);
 
-        internal void Add(long grams) => Grams += grams;
+        public void RestrictDiggingTo(IEnumerable<ExcavationState> registeredRegions) =>
+            savedRegions = new HashSet<ExcavationState>(registeredRegions);
+
+        internal bool AllowsDigging(ExcavationState region) => savedRegions == null || savedRegions.Contains(region);
+
+        internal void Add(string regionId, long grams)
+        {
+            Grams += grams;
+            if (grams > 0)
+                regions[regionId] = regions.TryGetValue(regionId, out long current) ? current + grams : grams;
+        }
         internal void Disperse(long grams) => DispersedGrams += grams;
+
+        public SedimentRegionMass[] CaptureRegions()
+        {
+            var result = new SedimentRegionMass[regions.Count];
+            int index = 0;
+            foreach (var region in regions)
+                result[index++] = new SedimentRegionMass { regionId = region.Key, grams = region.Value };
+            return result;
+        }
+
+        internal long Take(string regionId, long grams)
+        {
+            long remaining = regions[regionId] - grams;
+            if (remaining == 0)
+                regions.Remove(regionId);
+            else
+                regions[regionId] = remaining;
+            Grams -= grams;
+            return grams;
+        }
 
         public long DepositAll()
         {
             long moved = Grams;
             DepositedGrams += moved;
             Grams = 0;
+            regions.Clear();
             return moved;
         }
 
-        public void Restore(long grams, long deposited, long dispersed = 0)
+        public void Restore(long grams, long deposited, long dispersed = 0, SedimentRegionMass[] carriedRegions = null)
         {
             Grams = Math.Max(0, grams);
             DepositedGrams = Math.Max(0, deposited);
             DispersedGrams = Math.Max(0, dispersed);
+            regions.Clear();
+            foreach (var region in carriedRegions ?? Array.Empty<SedimentRegionMass>())
+                regions.Add(region.regionId, region.grams);
         }
     }
 
@@ -160,8 +196,10 @@ namespace Atlantis.Core
 
         public bool CanDig(DigBrush brush, SedimentStock stock) => Preview(brush, stock) == DigResult.Dug;
 
+        public bool IsLockedFor(SedimentStock stock) => Locked || stock?.AllowsDigging(this) == false;
+
         public DigResult Preview(DigBrush brush, SedimentStock stock) =>
-            Locked ? DigResult.Locked : Plan(NextCommandId, brush, stock, out _, out _);
+            IsLockedFor(stock) ? DigResult.Locked : Plan(NextCommandId, brush, stock, out _, out _);
 
         public bool IsRockBroken(string id) => brokenRocks.Contains(id);
         public int HitsOnRock(string id) => damagedRocks.TryGetValue(id, out int hits) ? hits : 0;
@@ -200,7 +238,7 @@ namespace Atlantis.Core
         {
             if (tile.Mask != DigMask.HardTile || !tile.Disperses || ticksPerStage <= 0)
                 throw new ArgumentException("A dispersing hard tile and a positive stage duration are required.");
-            if (Locked)
+            if (IsLockedFor(stock))
                 return new DigOutcome(DigResult.Locked);
             if (commandId <= LastCommandId)
                 return new DigOutcome(DigResult.Duplicate);
@@ -230,7 +268,7 @@ namespace Atlantis.Core
 
         private DigOutcome CommitDig(long commandId, DigBrush brush, SedimentStock stock)
         {
-            if (Locked)
+            if (IsLockedFor(stock))
                 return new DigOutcome(DigResult.Locked);
             if (commandId <= LastCommandId)
                 return new DigOutcome(DigResult.Duplicate);
@@ -260,7 +298,7 @@ namespace Atlantis.Core
                 stock.Disperse(dug);
             }
             else
-                stock.Add(dug);
+                stock.Add(RegionId, dug);
             return new DigOutcome(DigResult.Dug, dug, changes.Count, volumeLitres);
         }
 

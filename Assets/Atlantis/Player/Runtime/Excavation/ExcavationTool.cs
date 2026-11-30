@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Atlantis.Core;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -62,6 +63,8 @@ namespace Atlantis.Player
         public SedimentStock Stock => sharedStock;
         internal SedimentStock GetSharedStock(long capacityGrams) =>
             sharedStock ??= new SedimentStock(site != null ? site.ConfiguredCapacityGrams : capacityGrams);
+        public void RestrictDiggingToSavedSites(IEnumerable<ExcavationState> registeredSites) =>
+            GetSharedStock(0).RestrictDiggingTo(registeredSites);
         public ExcavationToolDefinition Shovel => shovel;
         public ExcavationToolDefinition Vacuum => vacuum;
         public ExcavationToolDefinition ActiveTool { get; private set; }
@@ -285,7 +288,7 @@ namespace Atlantis.Player
             if (hit.distance > ActiveTool.reach)
                 return ExcavationTarget.TooFar;
             if (rock != null)
-                return owner.State.Locked ? ExcavationTarget.Locked :
+                return owner.IsLocked ? ExcavationTarget.Locked :
                     ActiveTool.kind == ExcavationToolKind.Drill ? ExcavationTarget.Diggable : ExcavationTarget.HardLayer;
             return Describe(owner.Preview(point, ActiveTool, view.forward));
         }

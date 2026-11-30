@@ -97,6 +97,7 @@ namespace Atlantis.Player
         }
 
         public ExcavationState State { get; private set; }
+        public bool IsLocked => State?.IsLockedFor(Stock) == true;
         public SedimentStock Stock { get; private set; }
         public string RegionId => regionId;
         public bool IsOceanPatch => oceanTerrain != null;
@@ -377,7 +378,7 @@ namespace Atlantis.Player
         {
             if (State == null || !enabled)
                 return new DigOutcome(DigResult.NothingToDig);
-            if (State.Locked)
+            if (IsLocked)
                 return new DigOutcome(DigResult.Locked);
             DigBrush brush = BrushAt(world, definition, direction);
             if (brush.Disperses && ProtectsSalvage(brush))
@@ -399,7 +400,7 @@ namespace Atlantis.Player
 
         internal DigResult Preview(Vector3 world, ExcavationToolDefinition definition, Vector3 direction)
         {
-            if (State.Locked)
+            if (IsLocked)
                 return DigResult.Locked;
             DigBrush brush = BrushAt(world, definition, direction);
             return brush.Disperses && ProtectsSalvage(brush) ? DigResult.Protected : State.Preview(brush, Stock);
@@ -484,6 +485,8 @@ namespace Atlantis.Player
 
         internal DigOutcome DrillRock(ExcavationRock rock)
         {
+            if (IsLocked)
+                return new DigOutcome(DigResult.Locked);
             if (!State.HitRock(rock.Id, rock.HitPoints))
                 return new DigOutcome(State.Locked ? DigResult.Locked : DigResult.NothingToDig);
             if (State.IsRockBroken(rock.Id))
@@ -548,6 +551,8 @@ namespace Atlantis.Player
         {
             if (State == null || !enabled)
                 return new DigOutcome(DigResult.NothingToDig);
+            if (IsLocked)
+                return new DigOutcome(DigResult.Locked);
             long id = commandId > 0 ? commandId : State.NextCommandId;
             DigOutcome outcome = State.Dig(id, brush, Stock);
             if (outcome.Result == DigResult.Dug && outcome.ChangedSamples > 0)

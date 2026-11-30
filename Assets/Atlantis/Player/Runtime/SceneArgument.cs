@@ -9,6 +9,7 @@ namespace Atlantis.Player
     {
         public const string Argument = "-atlantisScene";
         public const string CaptureArgument = "-atlantisCapture";
+        public const string SedimentProbeArgument = "-atlantisSedimentProbe";
 
         public static bool RequestsCaptureMarks(string[] args)
         {

@@ -267,6 +267,60 @@ namespace Atlantis.Player.Editor
 
         // ------------------------------------------------------------------------------------ Boat & stations
 
+        internal static void BuildSedimentModels()
+        {
+            Save("Station_SieveStand", b => ProcessingStand(b, 0.9f, 0.65f));
+            Save("Station_SieveTray", b =>
+            {
+                OpenTray(b, 0.9f, 0.65f, "Wood", "Steel");
+                for (int i = -4; i <= 4; i++)
+                    b.Box(At(i * 0.09f, 0.035f, 0), new Vector3(0.012f, 0.025f, 0.59f), "Steel");
+            });
+            Save("Station_Sluice", b =>
+            {
+                ProcessingStand(b, 0.88f, 1.74f);
+                var ramp = Matrix4x4.TRS(new Vector3(0, 0.96f, 0.16f), Quaternion.Euler(14, 0, 0), Vector3.one);
+                b.Box(ramp * At(0, 0, 0), new Vector3(0.62f, 0.08f, 1.25f), "HullBlue");
+                for (int side = -1; side <= 1; side += 2)
+                    b.Box(ramp * At(side * 0.32f, 0.07f, 0), new Vector3(0.06f, 0.2f, 1.25f), "HullBlue");
+                for (int i = -2; i <= 2; i++)
+                    b.Box(ramp * At(0, 0.047f, i * 0.18f), new Vector3(0.57f, 0.025f, 0.028f), "Steel");
+                b.Box(At(0, 1.08f, -0.54f), new Vector3(0.72f, 0.16f, 0.28f), "HullWhite");
+            });
+            Save("Station_SluiceBox", b => OpenTray(b, 0.62f, 0.42f, "HullBlue", "Steel"));
+            Save("Mineral_Nugget", b =>
+                b.Sphere(At(0, 0.045f, 0, 17, 25, 33), new Vector3(0.062f, 0.042f, 0.051f), 5, 2, "HullWhite"));
+            Save("Mineral_Gem", b =>
+                b.Lathe(At(0, 0, 0), P(0, 0, 0.054f, 0.045f, 0.038f, 0.08f, 0, 0.08f), 6, "HullWhite"));
+            Save("Mineral_Coin", b => GoldCoin(b));
+
+            static void Save(string name, Action<MeshBuilder> draw)
+            {
+                var mesh = new MeshBuilder();
+                draw(mesh);
+                ModelKit.Save(name, mesh);
+            }
+        }
+
+        private static void ProcessingStand(MeshBuilder b, float width, float length)
+        {
+            b.Box(At(0, 0.67f, 0), new Vector3(width, 0.1f, length), "Wood");
+            for (int x = -1; x <= 1; x += 2)
+                for (int z = -1; z <= 1; z += 2)
+                    b.Box(At(x * (width / 2f - 0.075f), 0.34f, z * (length / 2f - 0.075f)),
+                        new Vector3(0.1f, 0.68f, 0.1f), "Steel");
+        }
+
+        private static void OpenTray(MeshBuilder b, float width, float length, string sides, string bottom)
+        {
+            b.Box(At(0, 0.01f, 0), new Vector3(width, 0.03f, length), bottom);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                b.Box(At(side * width / 2f, 0.074f, 0), new Vector3(0.045f, 0.14f, length), sides);
+                b.Box(At(0, 0.074f, side * length / 2f), new Vector3(width, 0.14f, 0.045f), sides);
+            }
+        }
+
         private static void SalvageBoat(MeshBuilder b)
         {
             // Pivot at the waterline. 9.5 m work boat: red below, white above, deck, wheelhouse, crane, rails.

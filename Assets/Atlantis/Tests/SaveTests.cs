@@ -37,6 +37,127 @@ namespace Atlantis.Tests.EditMode
             Assert.That(loaded.worldClock, Is.EqualTo(12.5));
         }
 
+        [TestCase(2)]
+        [TestCase(3)]
+        [TestCase(4)]
+        [TestCase(SaveData.CurrentSchema)]
+        public void WorldWithoutExcavationAcceptsDefaultProcessingBlocks(int version)
+        {
+            var save = Snapshot();
+            save.schemaVersion = version;
+            save.sedimentProcessing = new SedimentProcessingSaveData
+            {
+                manual = new SedimentBatchSaveData(),
+                sluice = new SedimentBatchSaveData()
+            };
+
+            var validator = Validator();
+            string json = JsonUtility.ToJson(save);
+            Assert.That(validator.Validate(SaveData.Migrate(save)), Is.Empty);
+            var loaded = SaveData.Migrate(SaveData.ParseJson(json));
+
+            Assert.That(loaded.schemaVersion, Is.EqualTo(SaveData.CurrentSchema));
+            Assert.That(loaded.sedimentProcessing, Is.Null);
+            Assert.That(validator.Validate(loaded), Is.Empty);
+        }
+
+        [TestCase("outputs")]
+        [TestCase("duration")]
+        [TestCase("raw-capacity")]
+        [TestCase("batch-capacity")]
+        [TestCase("offset")]
+        [TestCase("manual-replay")]
+        [TestCase("sluice-replay")]
+        public void SemanticallyCorruptSedimentMainLoadsValidBackup(string fault)
+        {
+            const long storeCapacity = 100_000, batchCapacity = 30_000;
+            const double duration = 4d;
+            var region = Region("west");
+            var stock = new SedimentStock(700_000);
+            var brush = new DigBrush(2f, 2f, 0.8f, 0.12f);
+            Assert.That(region.Dig(1, brush, stock).Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(region.Dig(2, brush, stock).Result, Is.EqualTo(DigResult.Dug));
+            var processor = new SedimentProcessing(storeCapacity, 42);
+            Assert.That(processor.Deposit(stock), Is.EqualTo(storeCapacity));
+            var unloaded = processor.Capture();
+            var distribution = new SedimentDistribution(1000, 0, new[] { new SedimentYield("ore", 100) });
+            var station = fault == "sluice-replay" ? SedimentStation.Sluice : SedimentStation.Manual;
+            Assert.That(processor.TryStart(station, batchCapacity, duration, _ => distribution), Is.True);
+
+            var save = Snapshot();
+            save.excavationRegions = new[] { region.Capture(stock, null, shared: true) };
+            var sediment = new SedimentSaveData { carriedGrams = stock.Grams, carriedRegions = stock.CaptureRegions() };
+            save.playerStates[0].sediment = sediment;
+            var validator = Validator();
+            validator.SedimentOutputs = new HashSet<string> { "ore" };
+            validator.IsSedimentProcessingValid = data => processor.IsValidSave(data, _ => (batchCapacity, duration), _ => distribution);
+            if (station == SedimentStation.Sluice)
+            {
+                const string upgradeId = "upgrade.sediment_processing";
+                var economy = new OperationEconomy();
+                Assert.That(economy.TryPurchase(upgradeId, 2, 2, 0), Is.EqualTo(EconomyResult.Success));
+                save.economy = economy.ToSaveData(Array.Empty<SpawnPointSaveData>());
+                validator.SluiceUpgradeId = upgradeId;
+                validator.UpgradeMaxLevels = new Dictionary<string, int> { [upgradeId] = 2 };
+            }
+            SedimentBatchSaveData collectedBatch = null;
+            if (fault is "manual-replay" or "sluice-replay")
+            {
+                processor.Tick(duration);
+                collectedBatch = processor.Batch(station);
+                var bank = new ResourceStore(100);
+                foreach (var item in save.campBank)
+                    bank.TryAdd(item.itemId, item.amount);
+                Assert.That(processor.TryCollect(station, bank), Is.True);
+                save.campBank = bank.Items.Select(item => new ItemAmount(item.Key, item.Value)).ToArray();
+            }
+            save.sedimentProcessing = processor.Capture();
+            Assert.That(validator.Validate(save), Is.Empty);
+            string validBackup = JsonUtility.ToJson(save);
+
+            var processing = save.sedimentProcessing;
+            switch (fault)
+            {
+                case "outputs": processing.manual.outputs[0].amount = 1_000_000; break;
+                case "duration": processing.manual.duration = 1e100; break;
+                case "raw-capacity":
+                    long excess = storeCapacity - processing.regions[0].rawGrams + 1;
+                    processing.regions[0].rawGrams += excess;
+                    sediment.carriedGrams -= excess;
+                    sediment.carriedRegions[0].grams -= excess;
+                    break;
+                case "batch-capacity":
+                    processor.Restore(unloaded);
+                    Assert.That(processor.TryStart(SedimentStation.Manual, batchCapacity + 1, duration, _ => distribution), Is.True);
+                    save.sedimentProcessing = processor.Capture();
+                    break;
+                case "offset":
+                    processing.manual.input[0].startGrams = processing.regions[0].committedGrams;
+                    break;
+                case "manual-replay": processing.manual = collectedBatch; break;
+                case "sluice-replay": processing.sluice = collectedBatch; break;
+            }
+            save.saveSequence++;
+            Assert.That(validator.Validate(save), Does.Contain("Invalid excavation"));
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, SaveFileStore.MainFile), JsonUtility.ToJson(save));
+            File.WriteAllText(Path.Combine(directory, SaveFileStore.BackupFile), validBackup);
+            var store = new SaveFileStore(directory, value => JsonUtility.ToJson(value), SaveData.ParseJson,
+                value => validator.Validate(value).Count == 0);
+            Assert.That(store.Load(out var loaded), Is.EqualTo(SaveLoadResult.LoadedBackup));
+            Assert.That(loaded.saveSequence, Is.EqualTo(1));
+            if (collectedBatch == null)
+                Assert.That(loaded.sedimentProcessing.manual.outputs, Is.EqualTo(new[] { new ItemAmount("ore", 3) }));
+            else
+            {
+                Assert.That(loaded.sedimentProcessing.manual, Is.Null);
+                Assert.That(loaded.sedimentProcessing.sluice, Is.Null);
+                Assert.That(loaded.sedimentProcessing.manualCollectedThrough, Is.EqualTo(station == SedimentStation.Manual ? 1 : 0));
+                Assert.That(loaded.sedimentProcessing.sluiceCollectedThrough, Is.EqualTo(station == SedimentStation.Sluice ? 1 : 0));
+                Assert.That(loaded.campBank, Is.EqualTo(new[] { new ItemAmount("ore", 7) }));
+            }
+        }
+
         [TestCase("negative")]
         [TestCase("capacity")]
         [TestCase("duplicate")]
@@ -179,6 +300,7 @@ namespace Atlantis.Tests.EditMode
 
         [TestCase(2)]
         [TestCase(3)]
+        [TestCase(4)]
         public void SaveWithoutExcavationMigratesAndKeepsAnUntouchedCopy(int version)
         {
             string legacy = JsonUtility.ToJson(Snapshot())
@@ -219,13 +341,40 @@ namespace Atlantis.Tests.EditMode
             legacy.excavation = state.Capture(stock, new[] { "salvage.legacy" });
             var migrated = SaveData.Migrate(SaveData.ParseJson(JsonUtility.ToJson(legacy)));
             var region = migrated.excavationRegions[0];
-            Assert.That(migrated.schemaVersion, Is.EqualTo(4));
+            Assert.That(migrated.schemaVersion, Is.EqualTo(SaveData.CurrentSchema));
             Assert.That(region.regionId, Is.EqualTo("test.legacy"));
             Assert.That(region.exposed, Is.EqualTo(new[] { "salvage.legacy" }));
             Assert.That(migrated.playerStates[0].sediment.carriedGrams, Is.EqualTo(stock.Grams));
             Assert.That(migrated.playerStates[0].sediment.depositedGrams, Is.EqualTo(deposited));
             Assert.That(state.IsValid(region, shared: true), Is.True);
             Assert.That(Validator().Validate(migrated), Is.Empty);
+        }
+
+        [Test]
+        public void VersionFourOceanSaveKeepsLegacyDepositsAndBeginsWithEmptyProcessing()
+        {
+            var old = Snapshot();
+            old.schemaVersion = 4;
+            var state = Region("excavation.coral_gardens.west_cache");
+            var stock = new SedimentStock(2_000_000);
+            var brush = new DigBrush(2f, 2f, 0.5f, 0.15f);
+            Assert.That(state.Dig(1, brush, stock).Result, Is.EqualTo(DigResult.Dug));
+            long deposited = stock.DepositAll();
+            Assert.That(state.Dig(2, brush, stock).Result, Is.EqualTo(DigResult.Dug));
+            old.excavationRegions = new[] { state.Capture(stock, Array.Empty<string>(), shared: true) };
+            old.playerStates[0].sediment = new SedimentSaveData { carriedGrams = stock.Grams, depositedGrams = deposited };
+            string original = JsonUtility.ToJson(old);
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, SaveFileStore.MainFile), original);
+
+            var store = Store();
+            Assert.That(store.Load(out SaveData migrated), Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(migrated.schemaVersion, Is.EqualTo(SaveData.CurrentSchema));
+            Assert.That(migrated.sedimentProcessing, Is.Null);
+            Assert.That(migrated.playerStates[0].sediment.depositedGrams, Is.EqualTo(deposited));
+            Assert.That(migrated.playerStates[0].sediment.carriedGrams, Is.EqualTo(stock.Grams));
+            store.Write(migrated);
+            Assert.That(File.ReadAllText(Path.Combine(directory, "world.v4.json")), Is.EqualTo(original));
         }
 
         [TestCase("sedimentGrams")]

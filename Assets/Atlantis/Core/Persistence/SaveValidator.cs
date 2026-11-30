@@ -29,6 +29,9 @@ namespace Atlantis.Core
         public ISet<string> Digs { get; set; }
         // Null when the scene has no excavation region; the block is then carried over unchanged.
         public Func<ExcavationSaveData, bool> IsExcavationValid { get; set; }
+        public ISet<string> SedimentOutputs { get; set; }
+        public string SluiceUpgradeId { get; set; }
+        public Func<SedimentProcessingSaveData, bool> IsSedimentProcessingValid { get; set; }
 
         public IReadOnlyList<string> Validate(SaveData save)
         {
@@ -89,7 +92,8 @@ namespace Atlantis.Core
                 errors.Add("Invalid economy");
 
             if (!ExcavationState.IsEmpty(save.excavation) ||
-                !SedimentSaveData.Balances(save.excavationRegions, player?.sediment) ||
+                !SedimentSaveData.Balances(save.excavationRegions, player?.sediment, save.sedimentProcessing) ||
+                !ValidProcessing(save) ||
                 (IsExcavationValid != null && save.excavationRegions != null &&
                     save.excavationRegions.Any(region => !IsExcavationValid(region))))
                 errors.Add("Invalid excavation");
@@ -106,6 +110,23 @@ namespace Atlantis.Core
 
             return errors;
         }
+
+        private bool ValidProcessing(SaveData save)
+        {
+            var processing = save.sedimentProcessing;
+            if (SedimentProcessingSaveData.IsEmpty(processing))
+                return true;
+            return IsSedimentProcessingValid?.Invoke(processing) == true &&
+                ValidOutputs(processing.manual) && ValidOutputs(processing.sluice) &&
+                ((processing.sluiceCollectedThrough == 0 && SedimentBatchSaveData.IsEmpty(processing.sluice)) ||
+                    (SluiceUpgradeId != null &&
+                    save.economy?.upgrades?.Any(level => level != null && level.upgradeId == SluiceUpgradeId &&
+                        level.level >= 2) == true));
+        }
+
+        private bool ValidOutputs(SedimentBatchSaveData batch) =>
+            SedimentBatchSaveData.IsEmpty(batch) || (ValidAmounts(batch.outputs, int.MaxValue) &&
+                batch.outputs.All(item => SedimentOutputs?.Contains(item.itemId) == true));
 
         private bool ValidTutorialLinks(SaveData save, PlayerSaveData player)
         {

@@ -10,6 +10,7 @@ namespace Atlantis.Presentation
         private static AudioClip water, ruins, woodCreak, metalCreak, excavationMotor, excavationSuction;
 
         private static AudioClip excavationJet, excavationDrill;
+        private static AudioClip sieve, sluice, mineral;
 
         // Unity's null check, not ??=: clips are destroyed when play mode ends but the static fields survive.
         public static AudioClip Chime => chime != null ? chime : chime = Tones("Fx Chime", 0.5f, 660f, 990f);
@@ -26,6 +27,9 @@ namespace Atlantis.Presentation
         public static AudioClip ExcavationDrill => excavationDrill != null ? excavationDrill : excavationDrill =
             ToolLoop("Excavation Hydraulic Drill", drill: true);
         public static AudioClip Reveal => reveal != null ? reveal : reveal = Glide("Fx Excavation Reveal", 0.43f, 310f, 810f, 1.5f);
+        public static AudioClip Sieve => sieve != null ? sieve : sieve = ProcessingLoop(false);
+        public static AudioClip Sluice => sluice != null ? sluice : sluice = ProcessingLoop(true);
+        public static AudioClip Mineral => mineral != null ? mineral : mineral = Tones("Fx Mineral Reveal", 0.34f, 740f, 1180f);
         public static AudioClip Surface => surface != null ? surface : surface = Glide("Fx Surface Bubbles", 0.28f, 460f, 275f, 1.95f);
         public static AudioClip Water => water != null ? water : water = WaterLoop();
         public static AudioClip Ruins => ruins != null ? ruins : ruins = RuinsLoop();
@@ -60,6 +64,24 @@ namespace Atlantis.Presentation
                 data[i] = smooth * gain * Mathf.Sin(Mathf.PI * Mathf.Min(1f, t * 1.2f)) * (1f - t);
             }
             return Clip(name, data);
+        }
+
+        private static AudioClip ProcessingLoop(bool washing)
+        {
+            var random = new System.Random(washing ? 76 : 29);
+            var data = new float[Rate * 2];
+            float filtered = 0f;
+            for (int i = 0; i < data.Length; i++)
+            {
+                float t = i / (float)Rate;
+                float noise = (float)random.NextDouble() * 2f - 1f;
+                filtered += (washing ? 0.12f : 0.32f) * (noise - filtered);
+                float rhythm = washing ? 0.7f + 0.3f * Mathf.Sin(t * Mathf.PI * 3f)
+                    : Mathf.Pow(Mathf.Abs(Mathf.Sin(t * Mathf.PI * 5f)), 3f);
+                float loopEdge = Mathf.Clamp01(Mathf.Min(i, data.Length - i - 1) / 120f);
+                data[i] = (washing ? filtered : noise - filtered * 0.55f) * rhythm * loopEdge * 0.5f;
+            }
+            return Clip(washing ? "Fx Sluice Water" : "Fx Sieve Rattle", data);
         }
 
         private static AudioClip Glide(string name, float seconds, float fromHz, float toHz, float overtone)

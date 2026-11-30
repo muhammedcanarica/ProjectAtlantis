@@ -19,6 +19,8 @@ namespace Atlantis.Persistence
             if (index < 0)
                 return;
             bool marks = SceneArgument.RequestsCaptureMarks(args);
+            if (marks && Array.IndexOf(args, SceneArgument.SedimentProbeArgument) >= 0)
+                return; // The sediment loop writes its own machine-specific poses and marks.
             int fps = 0;
             double seconds = 0;
             if (index + 1 >= args.Length || Array.LastIndexOf(args, Argument) != index ||
@@ -72,6 +74,20 @@ namespace Atlantis.Persistence
         private static bool IsCaptureError(Exception error) => error is IOException || error is UnauthorizedAccessException ||
             error is ArgumentException || error is NotSupportedException || error is System.Security.SecurityException ||
             error is UnityException;
+
+        internal static string PrepareSedimentMarks(string[] args, string root)
+        {
+            int index = Array.IndexOf(args, Argument);
+            if (!SceneArgument.RequestsCaptureMarks(args))
+                return null;
+            if (root == null || index != Array.LastIndexOf(args, Argument) || !IsDirectoryName(args[index + 1]))
+                throw new ArgumentException($"{Argument} marks requires a directory name and an isolated save root.");
+            string directory = Path.Combine(root, "captures", args[index + 1]);
+            if (!SaveManager.IsDirectDirectoryPath(directory))
+                throw new IOException("Capture directory must stay inside the save root and cannot use links.");
+            Directory.CreateDirectory(directory);
+            return directory;
+        }
 
         private static Action FixPose(Camera camera, ExcavationSite site, bool freezePlayer)
         {
@@ -191,7 +207,7 @@ namespace Atlantis.Persistence
             }
         }
 
-        private static bool TryWriteFrame(string path)
+        internal static bool TryWriteFrame(string path)
         {
             Texture2D frame = null;
             try
