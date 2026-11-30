@@ -383,3 +383,25 @@ Doğrulama: EditMode 322/322, PlayMode 194/194 (tam döngü: kazı → tekne →
 Açık: kullanıcı denemesi (eleme hissi, denge); D03.0 ekipman kalitesi.
 
 D02.1 kapanışı (30.11.2026): kullanıcı manuel testte her şeyin çalıştığını bildirdi (ayrıntılı sonuç verilmedi). Son doğrulama: EditMode 323/323, PlayMode 194/194 (e37e020 sonrası), build PASS, reviewer 2 tur kritik 0. **Açık risk — ekonomik denge:** oyuncu tortu kapasitesi (20.000 L) ile tekne deposu (800 L) ve eleme hızları (el eleği 30 L/4 sn, oluk 300 L/14 sn) arasında büyük fark var; bir kazı turu tekne deposunu defalarca doldurur, işleme darboğazı ve kazanç/dk dengesi oyuncu testiyle ölçülmedi. Şema 5 işleme ayarları dondurulmuş olduğundan yeniden dengeleme işleme kuralı sürümü gerektirir (D03.1).
+
+## 20 | D03.0: ekipman genişletmesi (30.11.2026)
+D02.1 kullanıcı manuel testiyle kabul edildi ve push edildi (`81dd1cc`). D03.0 uygulandı; kullanıcı denemeden kabul sayılmaz. Kalıcı satın alma dengesi D03.1'de.
+
+| Alet | Davranış ve Coral Gardens kullanım noktası |
+|---|---|
+| Kürek, vakum, su, matkap | Yeni Low Poly birinci şahıs modelleri ve duruşları; vakumda hortum nabzı ve yükselen motor perdesi, suda sürekli akış ve çarpma köpüğü, matkapta güçlü titreşim ve parça patlaması. Profil C maskeleri, hacimler, pürüzsüz kum ve tortu muhasebesi değişmedi. |
+| Metal dedektörü | Mevcut sistem; eski tümsek ve fiziksel gömülü metal. Yaklaştıkça çubuk yükselir, bip aralığı 1,1 sn → 0,12 sn, perde yükselir. Örnek: Batı önbellek sikkesi (−82, −36). |
+| Zemin tarayıcı | 12 m koni, 3 sn bekleme, en çok 4 iz 5 sn görünür; iz yalnız metreye yuvarlanmış konum, boyut sınıfı ve derinlik bandı verir, kimlik vermez. Gömülü tümsek istemi kazılana dek geneldir. Örnek: Batı önbellek sandığı (−80, −43). |
+| Manyetik toplayıcı | 3,8 m içindeki açıktaki küçük metali 5 m/sn çeker ve mevcut envanter yolundan bir kez toplar; gömülü veya ağır nesneyi çekmez. Hurda alanı (−43, −65) çevresi. |
+| Metal kesici | `CuttableBarrier`: 2,7 m içinde 2,4 sn kesme, ilerleme çubuğu, kıvılcım ve ses; açılınca ızgara gizlenir, arkasındaki sikkeye ulaşılır. Ticaret batığı ambarı. |
+| Halatlı çekici | 4 m içinde bağlanır, toplam 2 m/sn hız bütçesiyle sürükler, yüzme hızını 1,75 m/sn'ye sınırlar, 8 m'yi aşınca veya engelde kopar; taşıma ve balonla aynı anda kullanılamaz. Çekilebilir yük tüm ayak izi taramasıyla iner, oturur ve geri yüklenir; mevcut konumundan aşağı süpürür (güverte ile çatı aynı collider'da olsa da güvertede durur). Örnek: çapa (−32, −69), gemi rotası üzerinde. |
+
+Girdi: dokuz alet başlangıçta verilir; `R` / sağ çubuk tıklaması döngü, sol tık / RT kullanım, E / A etkileşim, sağ tık / LT sonar (değişmedi). Seçili alet sol tıkı kullanıyorsa kaynak istemi hasat kısayolunu göstermez.
+
+Kayıt: şema 5 korunur; isteğe bağlı `cutBarriers` (kimlik, kısmi ilerleme, açık). Mıknatıs mevcut kurtarılmış eşya ve envanter kaydını, çekici mevcut eşya konumlarını kullanır. Doğrulama: bilinmeyen bariyer, sınır dışı ilerleme, kapalı/yarım ızgaranın arkasındaki ganimetin kurtarılmış veya kargoda görünmesi, yalnız envantere alınabilen sabit ganimet için kargo kaydı ve balon alamayan yük için yüzer kayıt reddedilir (yedek yüklenir).
+
+Doğrulama: EditMode 327/327, PlayMode 202/202 (alet döngüsü klavye + gamepad, dedektör/tarayıcı, mıknatıs/kesici/çekici yeniden yükleme ve normal kayıt tetikleyicileri, engebeli zemin ve güverte altı çatıda çapa, sahte kayıtlar), `Builds/ATL-D03.0` build PASS. İlk turda dokuz aletin sekizinin oyun kamerası görüntüsü alındı (`Builds/Reports/D03.0`); çekici probu tamamlanmadı, düzeltmeden sonra yeniden çekilmedi. FPS ölçümü kullanıcı başka bir oyun oynarken alındığı için geçersiz; performans karşılaştırması bekliyor.
+
+İnceleme (Codex `reviewer-715003`, 3 tur): tur 1 kritik 0, önemli 3 (çekicinin 2,8 m/sn'ye çıkması ve araziye girmesi, su altında kayıt deneyen testler, kapalı ızgara arkasındaki alınmış ganimeti kabul eden kayıt), küçük 3 — düzeltildi. Tur 2 kritik 0, önemli 1 (engebeli zeminde/çatı altında çapa), küçük 2 — düzeltildi. Tur 3 kritik 0, önemli 1 (güverteyle aynı collider'daki çatı altında çapanın güverteden geçmesi), küçük 1 (açık ızgarada sahte kargo kaydı) — düzeltildi; son yama üç tur sınırı nedeniyle reviewer'a gönderilmedi, Unity testleriyle doğrulandı.
+
+Açık: kullanıcı denemesi (alet hissi, modeller); çekici görüntüsü ve FPS ölçümü; D03.1 satın alma dengesi; D02.1 ekonomik denge riski (§19).
