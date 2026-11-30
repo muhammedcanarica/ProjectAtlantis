@@ -358,3 +358,26 @@ Doğrulama: EditMode 303/303, PlayMode 192/192 (yeni: yama ışınları ve kaps�
 İnceleme (Codex `reviewer-b7ffec`, 3 tur): tur 1 kritik 0, önemli 4 (eksik alanlı şema 3 kaydının yedeğe düşmemesi, çukur kenarına gömülen sandık, ortak stoka bağlanmayan ikinci yama, mesh dekorun kazı zemini sanılması) düzeltildi. Tur 2 kritik 0, önemli 2 (ayak izi taramasının her sahnede uygulanması, batık bölmesinin güverteyi gizlemesi) düzeltildi. Tur 3 kritik/önemli 0; küçük açık: sonradan etkinleşen yama kaydı bozabilir (şu an yok), kurucu sahne kaydı başarısız olursa delik/şerit varlıkları sahneden önce yazılmış kalır.
 
 Açık: kullanıcı denemesi; yamanın uzak LOD/basemap geçişinde görsel dikiş ve yakın açıda kenar görüntüsü gerçek oyunda kontrol edilmeli (otomatik görüntüler yakın ve tepeden); su altı sis/kostik çukur kontrastını düşürüyor.
+
+## 19 | D02.1: tortu, eleme ve mineral ekonomisi (30.11.2026)
+D02.0 kullanıcı tarafından kabul edildi (ayrıntılı manuel test sonucu verilmedi) ve push edildi (`ae7cb6d`). D02.1 uygulandı; kullanıcı denemeden kabul sayılmaz. Değerler geçici denge hipotezidir.
+
+| Konu | Karar / sonuç |
+|---|---|
+| Tekne deposu | Gemideki boşaltma noktası tortuyu yok etmez; 800 L ham tortu deposuna aktarır. Oyuncu kapasitesi (20.000 L) ayrı. Depo doluysa sığan kısım aktarılır, kalan oyuncuda kalır. Muhasebe: kazılan = taşınan + tekne deposu + işlemde + işlenmiş + dağıtılan (+ eski boşaltılan). |
+| Mineraller | Veri odaklı tanımlar (`Content/Data/Excavation/Mineral_*`): bakır, gümüş, altın, yakut, antik sikke; fiyat, nadirlik, Low Poly şekil ve renk. Bölge dağılımı `Distribution_WestCache` (%80 atık). Sonuç, dünyaya özgü tohum + parti başlangıç ofsetinden hesaplanır; kayıt yüklenerek yeniden çekilemez (yükleme sırasında yeniden hesaplanıp doğrulanır). |
+| El eleği | Ücretsiz, gemide. Tek etkileşimle 30 L yüklenir, 4 sn kendiliğinden elenir (sallanan tepsi, kum akışı, ses), değerliler tepside fiziksel parça olarak görünür, tek etkileşimle bankaya alınır. Başlamış parti oyuncu uzaklaşsa da oyun süresiyle biter; iptal/iade yolu yok. |
+| Yıkama oluğu | 70 karşılığında mevcut yükseltme mağazasından alınır. 300 L, 14 sn, tek yükle-başlat; su akışı ve toplama kutusu. Yalnız oyun çalışırken ilerler (duvar saati yok). |
+| Satış | Mevcut `OperationEconomy` ve terminal; mineraller ortak bakiyeye satılır, ham kum satılmaz. |
+| Kayıt | Şema 5: tekne deposu, bölgesel tortu, tohum ve işlenen hacim sayaçları, iki istasyonun partisi ve geçen süresi, toplanmamış çıktı, istasyon başına son toplanan parti numarası; oluk sahipliği yükseltme kaydında. İlk şema 5 yazımında `world.v4.json` saklanır. Doğrulama: depo ve parti kapasitesi, süre, ayrılmış hacim aralıkları, çıktıların tohumdan yeniden hesaplanması, tekrar toplama reddi; bozuk ana kayıtta geçerli yedek yüklenir. Sonradan oluşturulan kazı alanı kayıtlı oturumda kilitlidir (D02.0 küçük bulgusu). Kurucu sahne kaydı başarısız olursa delik/şerit varlıklarını geri yükler. |
+| Dondurulmuş ayarlar | Doğrulayıcı kayıtlı partileri güncel varlıklarla karşılaştırdığı için şema 5'in eleme süresi, kapasite ve verimleri bu sürümde sabittir; yeniden dengeleme için işleme kuralı sürümü gerekir. |
+
+Geçici denge (dağılım ortalaması, ham tortu başına): bakır 50 adet/1.000 L × 8, gümüş 20 × 16, altın 6 × 38, yakut 2 × 75, antik sikke 1 × 105 → ~1,08 para/L. Build ölçümü (`-atlantisSedimentProbe 420 4`): 420 L kazı 1,3 sn; 4 elek partisi (120 L) satışı 134 → oluk 70'e alındı (64 kaldı); oluk partisi (300 L) satışı 254–472 (tohuma bağlı); toplam ~32 sn oyun süresinde 423–536 bakiye. Muhasebe tam: 428.421 g = 8.421 ham + 420.000 işlenmiş. Kazı + tekneye gidiş-dönüş dahil tahmin: elekle ~228/dk, olukla ~314/dk; ilk oluk ~1–2 dk içinde alınabilir.
+
+Performans (1080p, oyun sesi kapalı, D02.0 ile dönüşümlü): başlangıç 446/389 → 443/367 FPS, kumlu alan 379/328 → 366/314 FPS (makine yükü iki geçiş arasında dalgalandı; aynı geçişte fark ≤ %4), +3 draw call; tam döngü koşusu 362–374 FPS, p99 ≤ 4,7 ms.
+
+Doğrulama: EditMode 322/322, PlayMode 194/194 (tam döngü: kazı → tekne → elek → satış → oluk satın alma → oluk → yeniden yükleme, tekrar toplama/satış engeli), `Builds/ATL-D02.1` build, izole smoke (okyanus, yeniden yükleme, Test_Excavation, hatalı sahne exit 1), kopyalarda migration (D02.0 test kaydı 4→5 `world.v4.json`; gerçek kayıt 3→5, bakiye/yükseltme/kurtarılmış eşya korunur), gerçek kayıtlar değişmedi. Görüntüler `Builds/Reports/D02.1` (elek çalışırken/hazır, oluk çalışırken/hazır).
+
+İnceleme (Codex `reviewer-b099df`, 2 tur): tur 1 kritik 0, önemli 2 (sonradan açılan kazı alanı kaydı bozabilir; anlamsal olarak bozuk parti 8.000.000 para ürettirebilir) düzeltildi. Tur 2 kritik 0, önemli 1 (ikinci yama testi yeni kilide takılıyordu) test düzeltildi; küçükler (bayat parti tekrar toplama, ayarların dondurulması, probun disk doğrulaması) kapatıldı. Lead: `SedimentStationEffects` içinde Unity sahte-null'a karşı `?.` yerine açık `!= null`.
+
+Açık: kullanıcı denemesi (eleme hissi, denge); D03.0 ekipman kalitesi.
