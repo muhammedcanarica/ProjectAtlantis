@@ -37,6 +37,16 @@ namespace Atlantis.Tests.EditMode
         }
 
         [Test]
+        public void StartPoseArgumentIsParsedSeparatelyFromTheProbePose()
+        {
+            string[] args = { "game", StartPose.Argument, "-84,-16,-50,0,30" };
+            Assert.That(FrameRateProbe.TryParsePose(args, StartPose.Argument, out var position, out var angles), Is.True);
+            Assert.That(position, Is.EqualTo(new Vector3(-84f, -16f, -50f)));
+            Assert.That(angles, Is.EqualTo(new Vector2(0f, 30f)));
+            Assert.That(FrameRateProbe.TryParsePose(args, out _, out _), Is.False, "The start pose must not trigger the FPS probe pose.");
+        }
+
+        [Test]
         public void RejectsDuplicatePoseArguments()
         {
             Assert.That(FrameRateProbe.TryParsePose(new[] { "-atlantisFpsAt", "0,0,0,0,0",

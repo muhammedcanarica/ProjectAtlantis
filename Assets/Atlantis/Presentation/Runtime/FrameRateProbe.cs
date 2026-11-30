@@ -102,12 +102,15 @@ namespace Atlantis.Presentation
             return 0f;
         }
 
-        public static bool TryParsePose(string[] args, out Vector3 position, out Vector2 angles)
+        public static bool TryParsePose(string[] args, out Vector3 position, out Vector2 angles) =>
+            TryParsePose(args, PoseArgument, out position, out angles);
+
+        public static bool TryParsePose(string[] args, string argument, out Vector3 position, out Vector2 angles)
         {
             position = default;
             angles = default;
-            int index = Array.IndexOf(args, PoseArgument);
-            if (index < 0 || index + 1 >= args.Length || Array.LastIndexOf(args, PoseArgument) != index ||
+            int index = Array.IndexOf(args, argument);
+            if (index < 0 || index + 1 >= args.Length || Array.LastIndexOf(args, argument) != index ||
                 string.IsNullOrEmpty(args[index + 1]))
                 return false;
 
@@ -196,14 +199,22 @@ namespace Atlantis.Presentation
                 return false;
             }
 
-            WorldBoundary boundary = FindFirstObjectByType<WorldBoundary>();
-            if (boundary == null || !boundary.TryGetComponent(out PlayerVitals player) || player.Vitals == null ||
-                !boundary.TryGetComponent(out CharacterController controller) || !controller.enabled ||
-                !boundary.TryGetComponent(out FirstPersonLook look) || !IsSafePose(boundary, player, controller, position))
+            if (!TryPlacePlayer(position, angles))
             {
                 Abort("-atlantisFpsAt requires a clear position before the warning band, from 30 m below sea level to 2 m above it.");
                 return false;
             }
+            return true;
+        }
+
+        // Moves the diver only to a clear, in-bounds underwater spot; returns false and leaves it untouched otherwise.
+        public static bool TryPlacePlayer(Vector3 position, Vector2 angles)
+        {
+            WorldBoundary boundary = FindFirstObjectByType<WorldBoundary>();
+            if (boundary == null || !boundary.TryGetComponent(out PlayerVitals player) || player.Vitals == null ||
+                !boundary.TryGetComponent(out CharacterController controller) || !controller.enabled ||
+                !boundary.TryGetComponent(out FirstPersonLook look) || !IsSafePose(boundary, player, controller, position))
+                return false;
 
             controller.enabled = false;
             controller.transform.position = position;
