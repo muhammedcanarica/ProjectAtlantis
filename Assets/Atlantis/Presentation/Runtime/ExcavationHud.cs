@@ -105,7 +105,7 @@ namespace Atlantis.Presentation
             {
                 1 => "Çatlak 1/2",
                 2 => "Çatlak 2/2",
-                _ => ExcavationTool.TargetHint(tool.Target)
+                _ => tool.TargetHint(tool.Target)
             };
             string title = ShowDigHint ? usage : active.displayName;
             float equipmentProgress = -1f;

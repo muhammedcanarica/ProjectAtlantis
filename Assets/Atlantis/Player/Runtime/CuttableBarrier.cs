@@ -9,17 +9,22 @@ namespace Atlantis.Player
         [SerializeField] private string barrierId;
         [SerializeField, Min(0.1f)] private float cutSeconds = 2.4f;
         [SerializeField] private GameObject panel;
+        [SerializeField] private bool startsOpen;
 
         public string Id => barrierId;
         public float CutSeconds => cutSeconds;
         public float Seconds { get; private set; }
-        public bool Opened => Seconds >= cutSeconds;
+        public bool StartsOpen => startsOpen;
+        public bool Opened => StartsOpen || Seconds >= cutSeconds;
         public float Progress => Seconds / cutSeconds;
 
-        public void Configure(string id, GameObject closedPanel)
+        public void Configure(string id, GameObject closedPanel, bool startsOpen = false)
         {
             barrierId = id;
             panel = closedPanel;
+            this.startsOpen = startsOpen;
+            if (panel != null)
+                panel.SetActive(!Opened);
         }
 
         internal bool Cut(float delta)
@@ -33,7 +38,7 @@ namespace Atlantis.Player
         }
 
         public CutBarrierSaveData Capture() => Seconds > 0f
-            ? new CutBarrierSaveData { id = Id, seconds = Seconds, opened = Opened }
+            ? new CutBarrierSaveData { id = Id, seconds = Seconds, opened = Seconds >= cutSeconds }
             : null;
 
         public void Restore(CutBarrierSaveData data)

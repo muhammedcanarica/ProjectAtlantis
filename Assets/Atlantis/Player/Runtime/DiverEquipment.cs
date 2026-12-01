@@ -38,6 +38,7 @@ namespace Atlantis.Player
         private PlayerInventory inventory;
         private PlayerVitals vitals;
         private SalvageCarrier carrier;
+        private ExcavationTool excavation;
         private Transform view;
         private SalvageObject magnetItem, towed;
         private SalvageWorld towWorld;
@@ -76,6 +77,7 @@ namespace Atlantis.Player
             inventory = GetComponent<PlayerInventory>();
             vitals = GetComponent<PlayerVitals>();
             carrier = GetComponent<SalvageCarrier>();
+            excavation = GetComponent<ExcavationTool>();
             view = GetComponentInChildren<Camera>().transform;
         }
 
@@ -97,8 +99,16 @@ namespace Atlantis.Player
         public void Select(DiverTool tool)
         {
             Stop();
+            if (!Allows(tool))
+            {
+                tool = DiverTool.Excavation;
+                excavation?.SetExcavationTool(0);
+            }
             Selected = tool;
         }
+
+        public bool Allows(DiverTool tool) => excavation != null ? excavation.Allows(tool) :
+            tool is DiverTool.Excavation or DiverTool.Detector;
 
         public static string ToolName(DiverTool tool) => tool switch
         {

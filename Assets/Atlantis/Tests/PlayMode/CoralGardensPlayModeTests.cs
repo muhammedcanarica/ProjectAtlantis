@@ -25,6 +25,7 @@ namespace Atlantis.Tests.PlayMode
     public sealed class CoralGardensPlayModeTests
     {
         private const string Prototype = "Assets/Atlantis/Scenes/Prototype_CoralGardens.unity";
+        private const string Playground = "Assets/Atlantis/Scenes/Equipment_Playground.unity";
         private const string Traversal = "Assets/Atlantis/Scenes/Test_Traversal.unity";
         private const string WorldId = "world.prototype_coral_gardens";
         private const BindingFlags PrivateInstance = BindingFlags.NonPublic | BindingFlags.Instance;
@@ -58,7 +59,8 @@ namespace Atlantis.Tests.PlayMode
             FreezeForEquipment();
             var dig = vitals.GetComponent<ExcavationTool>();
             Assert.That(Gear, Is.Not.Null, "Regenerate Coral Gardens with PrototypeCoralGardensBuilder.Build(false).");
-            for (int cycle = 0; cycle < 9; cycle++)
+            Assert.That(dig.EquipmentSlotCount, Is.EqualTo(3));
+            for (int cycle = 0; cycle < 3; cycle++)
             {
                 AssertEquipmentSlot(dig, cycle);
                 yield return Tap(Key.R);
@@ -69,14 +71,13 @@ namespace Atlantis.Tests.PlayMode
             actions.devices = new InputDevice[] { keyboard, mouse, pad };
             try
             {
-                for (int cycle = 0; cycle < 9; cycle++)
+                for (int cycle = 0; cycle < 3; cycle++)
                 {
                     AssertEquipmentSlot(dig, cycle);
-                    if (Gear.Selected == DiverTool.Scanner)
+                    if (Gear.Selected == DiverTool.Detector)
                     {
                         InputSystem.QueueStateEvent(pad, new GamepadState { rightTrigger = 1f });
                         yield return null;
-                        Assert.That(Gear.ScanCount, Is.EqualTo(1));
                         Assert.That(dig.IsWorking, Is.False);
                     }
                     InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.RightStick));
@@ -97,10 +98,87 @@ namespace Atlantis.Tests.PlayMode
 
             void AssertEquipmentSlot(ExcavationTool tool, int index)
             {
-                Assert.That(Gear.Selected, Is.EqualTo(index < 4 ? DiverTool.Excavation : (DiverTool)(index - 3)));
-                Assert.That(reader.CanUseResourceShortcut, Is.EqualTo(index < 4));
-                if (index < 4)
+                Assert.That(Gear.Selected, Is.EqualTo(index < 2 ? DiverTool.Excavation : DiverTool.Detector));
+                Assert.That(reader.CanUseResourceShortcut, Is.EqualTo(index < 2));
+                if (index < 2)
                     Assert.That(tool.ActiveTool.kind, Is.EqualTo((ExcavationToolKind)index));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator MainAndPlaygroundExposeTheirToolSetsAndHiddenSavedSelectionFallsBackToShovel()
+        {
+            yield return Load(Prototype);
+            var dig = vitals.GetComponent<ExcavationTool>();
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Z));
+            yield return null;
+            Assert.That(reader.IsEquipmentWheelOpen, Is.True);
+            var tools = Enumerable.Range(0, reader.EquipmentSlotCount).Select(reader.EquipmentSlotName).ToList();
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return null;
+            Assert.That(vitals.GetComponent<DiverInstruments>().Scan(), Is.EqualTo(SonarScanResult.Success));
+            tools.Add("Sonar");
+            var rack = InScene<LiftBalloonRack>().Single();
+            yield return AimAt(rack.GetComponent<Collider>(), rack);
+            yield return Tap(Key.E);
+            Assert.That(vitals.GetComponent<SalvageCarrier>().BalloonCapacityKg, Is.Positive);
+            tools.Add("Lift balloon");
+            Assert.That(tools, Is.EqualTo(new[] { dig.Shovel.displayName, dig.Vacuum.displayName,
+                DiverEquipment.ToolName(DiverTool.Detector), "Sonar", "Lift balloon" }));
+
+            foreach (var hidden in new[] { DiverTool.Scanner, DiverTool.Magnet, DiverTool.Cutter, DiverTool.Winch })
+            {
+                Assert.That(dig.SelectEquipmentSlot(1), Is.True);
+                Gear.Select(hidden);
+                Assert.That(Gear.Selected, Is.EqualTo(DiverTool.Excavation));
+                Assert.That(dig.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Shovel));
+            }
+            foreach (var hidden in new[] { ExcavationToolKind.Jet, ExcavationToolKind.Drill })
+            {
+                Assert.That(dig.SelectEquipmentSlot(1), Is.True);
+                Assert.That(dig.SelectForEquipmentProbe(hidden), Is.True);
+                Assert.That(dig.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Shovel));
+            }
+
+            Saves.SaveOnExit();
+            string main = Path.Combine(saveRoot, WorldId, SaveFileStore.MainFile);
+            CuttableBarrier grate = InScene<CuttableBarrier>().Single();
+            SaveData previous = SaveData.ParseJson(File.ReadAllText(main));
+            previous.cutBarriers = new[] { new CutBarrierSaveData { id = grate.Id, seconds = grate.CutSeconds / 2f } };
+            foreach (string hidden in new[] { nameof(DiverTool.Cutter), nameof(ExcavationToolKind.Drill) })
+            {
+                previous.playerStates[0].selectedTool = hidden;
+                File.WriteAllText(main, JsonUtility.ToJson(previous));
+                yield return Load(Prototype);
+                Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+                Assert.That(vitals.GetComponent<ExcavationTool>().SelectedToolId, Is.EqualTo(nameof(ExcavationToolKind.Shovel)));
+                Assert.That(InScene<CuttableBarrier>().Single().Opened, Is.True);
+                var world = SalvageWorld.Find();
+                Assert.That(world.FindObject("salvage.equipment.grate_coin").AccessBlocked, Is.False);
+            }
+            var coin = SalvageWorld.Find().FindObject("salvage.equipment.grate_coin");
+            var openGrate = InScene<CuttableBarrier>().Single();
+            FreezeForEquipment();
+            PlaceEye(openGrate.transform.position + openGrate.transform.forward * 1.78f + Vector3.up * 0.24f,
+                coin.GetComponent<Collider>().bounds.center);
+            yield return null;
+            Assert.That(interactor.Current, Is.SameAs(coin));
+            yield return Tap(Key.E);
+            Saves.SaveOnExit();
+            var updated = SaveData.ParseJson(File.ReadAllText(main));
+            Assert.That(updated.recoveredSalvage, Does.Contain(coin.SalvageId));
+            var savedCut = updated.cutBarriers.Single();
+            Assert.That(savedCut.seconds, Is.EqualTo(previous.cutBarriers[0].seconds));
+            Assert.That(savedCut.opened, Is.False);
+
+            yield return Load(Playground);
+            dig = vitals.GetComponent<ExcavationTool>();
+            Assert.That(dig.EquipmentSlotCount, Is.EqualTo(EquipmentPlayground.StationCount));
+            for (int slot = 0; slot < dig.EquipmentSlotCount; slot++)
+            {
+                Assert.That(dig.SelectEquipmentSlot(slot), Is.True);
+                Assert.That(dig.SelectedToolId, Is.EqualTo(slot < 4
+                    ? ((ExcavationToolKind)slot).ToString() : ((DiverTool)(slot - 3)).ToString()));
             }
         }
 
@@ -126,6 +204,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(coin.Pinpointed, Is.True);
             Assert.That(chest.Pinpointed, Is.False);
 
+            EnableAllToolsForFixture(scene);
             Gear.Select(DiverTool.Scanner);
             Vector3 surface = chest.DetectorPosition;
             PlaceEye(surface + new Vector3(0f, 1.5f, -2.5f), surface);
@@ -165,7 +244,7 @@ namespace Atlantis.Tests.PlayMode
         public IEnumerator MagnetCollectsExposedScrapOnceAcrossReload()
         {
             const string id = "salvage.equipment.scrap.01";
-            yield return Load(Prototype);
+            yield return Load(Prototype, EnableAllToolsForFixture);
             FreezeForEquipment();
             var world = SalvageWorld.Find();
             SalvageObject scrap = world.FindObject(id);
@@ -199,7 +278,7 @@ namespace Atlantis.Tests.PlayMode
         public IEnumerator CutterProgressAndOpenedLockerSurviveReloadWithOneCoin()
         {
             const string coinId = "salvage.equipment.grate_coin";
-            yield return Load(Prototype);
+            yield return Load(Prototype, EnableLegacyGrateFixture);
             CuttableBarrier grate = AimAtGrate(out Vector3 eye);
             SalvageObject coin = SalvageWorld.Find().FindObject(coinId);
             Assert.That(coin.AccessBlocked, Is.True);
@@ -211,7 +290,7 @@ namespace Atlantis.Tests.PlayMode
             InputSystem.QueueStateEvent(mouse, new MouseState());
             yield return WaitForEquipmentSave(beforeRelease);
             float partial = grate.Seconds;
-            yield return Load(Prototype);
+            yield return Load(Prototype, EnableLegacyGrateFixture);
             Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
             grate = AimAtGrate(out eye);
             Assert.That(grate.Seconds, Is.EqualTo(partial).Within(0.0001f));
@@ -229,7 +308,7 @@ namespace Atlantis.Tests.PlayMode
             string itemId = coin.Definition.inventoryItemId;
             Assert.That(inventory.State.Bag.Count(itemId), Is.EqualTo(1));
             yield return WaitForEquipmentSave(beforeCollection);
-            yield return Load(Prototype);
+            yield return Load(Prototype, EnableLegacyGrateFixture);
             Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
             Assert.That(InScene<CuttableBarrier>().Single().Opened, Is.True);
             Assert.That(SalvageWorld.Find().Authority.Get(coinId).Status, Is.EqualTo(SalvageStatus.Collected));
@@ -251,7 +330,7 @@ namespace Atlantis.Tests.PlayMode
         public IEnumerator InvalidGrateLootStateLoadsBackup()
         {
             const string coinId = "salvage.equipment.grate_coin";
-            yield return Load(Prototype);
+            yield return Load(Prototype, EnableLegacyGrateFixture);
             SaveAtCamp();
             string worldPath = Path.Combine(saveRoot, WorldId);
             string main = Path.Combine(worldPath, SaveFileStore.MainFile);
@@ -287,7 +366,7 @@ namespace Atlantis.Tests.PlayMode
                 File.WriteAllText(backup, valid);
                 File.WriteAllText(main, JsonUtility.ToJson(invalid));
 
-                yield return Load(Prototype);
+                yield return Load(Prototype, EnableLegacyGrateFixture);
                 Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedBackup), fault);
                 Assert.That(InScene<CuttableBarrier>().Single().Opened, Is.False);
                 var world = SalvageWorld.Find();
@@ -300,7 +379,7 @@ namespace Atlantis.Tests.PlayMode
         public IEnumerator WinchDragsAnchorBreaksAndRestoresPositionBeforeNormalCarryAndBalloon()
         {
             const string id = "salvage.equipment.anchor";
-            yield return Load(Prototype);
+            yield return Load(Prototype, EnableAllToolsForFixture);
             FreezeForEquipment();
             var world = SalvageWorld.Find();
             var carrier = vitals.GetComponent<SalvageCarrier>();
@@ -594,7 +673,7 @@ namespace Atlantis.Tests.PlayMode
         [UnityTest]
         public IEnumerator WestCacheFourToolsUseProfileCAndBoatDepositEmptiesTheSameStock()
         {
-            yield return Load(Prototype);
+            yield return Load(Prototype, EnableAllToolsForFixture);
             var tool = player.GetComponent<ExcavationTool>();
             var site = tool.HomeSite;
             var seabed = InScene<Seabed>().Single();
@@ -1589,6 +1668,19 @@ namespace Atlantis.Tests.PlayMode
 
         private IEnumerable<T> InScene<T>() where T : Component =>
             scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<T>(true));
+
+        private static void EnableAllToolsForFixture(Scene loaded)
+        {
+            var tool = loaded.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<ExcavationTool>()).Single();
+            typeof(ExcavationTool).GetMethod("ConfigureAvailableTools", PrivateInstance).Invoke(tool, new object[] { true });
+        }
+
+        private static void EnableLegacyGrateFixture(Scene loaded)
+        {
+            EnableAllToolsForFixture(loaded);
+            var grate = loaded.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<CuttableBarrier>()).Single();
+            grate.Configure(grate.Id, grate.transform.GetChild(0).gameObject);
+        }
 
         private Vector3 Refill(string name) =>
             InScene<RefillZone>().Single(zone => zone.name == name).RespawnPoint.position;

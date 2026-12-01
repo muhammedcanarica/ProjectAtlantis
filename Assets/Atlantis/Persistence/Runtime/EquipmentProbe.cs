@@ -97,6 +97,11 @@ namespace Atlantis.Persistence
             SalvageWorld world = SalvageWorld.Find(player.gameObject.scene);
             ExcavationSite site = excavation.HomeSite;
             DiverTool selected = mode < 4 ? DiverTool.Excavation : (DiverTool)(mode - 3);
+            if (!equipment.Allows(selected))
+            {
+                mode = 0;
+                selected = DiverTool.Excavation;
+            }
             Vector3 focus, eye;
             CuttableBarrier barrier = null;
             SalvageObject anchor = null;
@@ -110,6 +115,8 @@ namespace Atlantis.Persistence
                     Fail("Could not equip excavation tool.");
                     yield break;
                 }
+                kind = excavation.ActiveTool.kind;
+                mode = (int)kind;
                 focus = site.transform.position + (kind switch
                 {
                     ExcavationToolKind.Shovel => new Vector3(3.25f, 0f, 3.25f),

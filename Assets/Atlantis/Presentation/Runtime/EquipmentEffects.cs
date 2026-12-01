@@ -116,10 +116,9 @@ namespace Atlantis.Presentation
             if (shader != null)
                 guidanceText = new Material(shader) { mainTexture = font.material.mainTexture };
             AddMarker("salvage.cache.old_coin", "BATI ÖNBELLEĞİ\nDedektör · gömülü metal\nKürek / Vakum · kaz", new Vector3(-1f, 1.45f, 2f));
-            AddMarker("salvage.cache.small_chest", "BATI ÖNBELLEĞİ\nZemin tarayıcı · Sol tık / RT\nBoyutu ve derinliği oku", new Vector3(-1f, 1.45f, 2f));
-            AddMarker("salvage.equipment.scrap.01", "HURDA ALANI\nManyetik toplayıcı\nSol tık / RT tut", new Vector3(0f, 1.4f, 0.7f));
-            AddMarker("salvage.equipment.anchor", "AĞIR ÇAPA\nHalatlı çekici · Sol tık / RT\nBağla ve geri yüz", new Vector3(0.9f, 1.5f, 0f));
-            AddMarker("salvage.equipment.grate_coin", "AMBAR IZGARASI\nMetal kesici\nSol tık / RT tut", Vector3.up * 0.8f);
+            AddMarker("salvage.equipment.scrap.01", "HURDA ALANI\nElle topla · E / A", new Vector3(0f, 1.4f, 0.7f));
+            AddMarker("salvage.equipment.anchor", "AĞIR ÇAPA\nTaşıma ekipmanı II · E / A", new Vector3(0.9f, 1.5f, 0f));
+            AddMarker("salvage.equipment.grate_coin", "AÇIK AMBAR\nSikkeyi al · E / A", Vector3.up * 0.8f);
 
             void AddMarker(string id, string caption, Vector3 offset)
             {

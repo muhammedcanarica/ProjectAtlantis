@@ -187,6 +187,8 @@ namespace Atlantis.Core
     [Serializable, DataContract]
     public sealed class PlayerSaveData
     {
+        [DataMember(EmitDefaultValue = false)]
+        public string selectedTool;
         [DataMember]
         public SedimentSaveData sediment;
         [DataMember(IsRequired = true)]

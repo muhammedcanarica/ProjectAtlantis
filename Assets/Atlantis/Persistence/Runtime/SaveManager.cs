@@ -46,6 +46,7 @@ namespace Atlantis.Persistence
         private PlanPickup[] pickups;
         private SaveFileStore store;
         private ExcavationSite[] excavationSites;
+        private ExcavationTool excavationTool;
         private CuttableBarrier[] cutBarriers;
         private SedimentStock sedimentStock;
         private BoatSedimentProcessor sedimentProcessor;
@@ -262,7 +263,7 @@ namespace Atlantis.Persistence
             inventory.TryGetComponent(out input);
             if (EquipmentPlayground.IsPlayground(gameObject.scene))
                 worldId = EquipmentPlayground.WorldId;
-            var excavationTool = inventory.GetComponent<ExcavationTool>();
+            inventory.TryGetComponent(out excavationTool);
             sedimentProcessor = InScene<BoatSedimentProcessor>().SingleOrDefault(processor => processor.isActiveAndEnabled);
             if (gameObject.scene.name == DigProfileArgument.SceneName)
             {
@@ -579,7 +580,7 @@ namespace Atlantis.Persistence
                     .Concat(InScene<BuriedExcavationObject>().Select(item => item.LegacyBuriedId)
                         .Where(id => !string.IsNullOrEmpty(id)))),
                 CutBarrierDurations = cutBarriers.ToDictionary(barrier => barrier.Id, barrier => barrier.CutSeconds),
-                SalvageBarriers = fixedSalvage.Where(item => item.AccessBarrier != null)
+                SalvageBarriers = fixedSalvage.Where(item => item.AccessBarrier != null && !item.AccessBarrier.StartsOpen)
                     .ToDictionary(item => item.SalvageId, item => item.AccessBarrier.Id),
                 BalloonLiftRequirements = fixedSalvage.Where(item => item.Definition != null &&
                     (item.Definition.methods & SalvageTransport.Balloon) != 0)
@@ -651,6 +652,7 @@ namespace Atlantis.Persistence
                     new PlayerSaveData
                     {
                         stablePlayerId = LocalPlayerId,
+                        selectedTool = excavationTool?.SelectedToolId,
                         sediment = new SedimentSaveData
                         {
                             carriedGrams = sedimentStock?.Grams ?? loadedSediment?.carriedGrams ?? 0,
@@ -702,6 +704,7 @@ namespace Atlantis.Persistence
             SaveSequence = save.saveSequence;
             PlayerSaveData player = save.playerStates[0];
             inventory.RestoreInventory(InventoryState.FromSaveData(player, save.campBank));
+            excavationTool?.RestoreSelectedTool(player.selectedTool);
             exploration.LoadSaveData(save.exploration);
             RestoreExcavation(save, player.sediment);
             var cutProgress = (save.cutBarriers ?? Array.Empty<CutBarrierSaveData>()).ToDictionary(barrier => barrier.id);

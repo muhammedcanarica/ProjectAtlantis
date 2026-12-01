@@ -111,7 +111,7 @@ namespace Atlantis.Player
             if (mode == "discovery" && site.Profile != null && tools.Length >= 2)
                 return new ExcavationProbe(site, tools, discovery: true);
             if ((mode == "compare" || (mode == "progress" && site.UsesArcadeMasks && (!site.IsOceanPatch || !capture))) &&
-                tools.Length == 4)
+                tools.Length >= 2)
                 return new ExcavationProbe(site, tools, discovery: false);
             ExcavationToolKind? kind = mode switch
             {
@@ -123,6 +123,11 @@ namespace Atlantis.Player
                 _ => null
             };
             var tool = Array.Find(tools, candidate => candidate.kind == kind);
+            if (tool == null && kind is ExcavationToolKind.Jet or ExcavationToolKind.Drill)
+            {
+                tool = Array.Find(tools, candidate => candidate.kind == ExcavationToolKind.Shovel);
+                mode = "shovel";
+            }
             if (tool == null)
             {
                 Debug.LogError("-atlantisDigProbe requires shovel, vacuum, jet, drill, compare, progress (C), discovery, single or sweep and a configured site.");
@@ -431,6 +436,8 @@ namespace Atlantis.Player
         private void MeasureNewDiscovery(ExcavationToolKind kind, string id)
         {
             var tool = Array.Find(comparisonTools, candidate => candidate.kind == kind);
+            if (tool == null)
+                return;
             if (comparisonLoot.TryGetValue(id, out Bounds world))
             {
                 Vector3 min = site.ToLocal(world.min), max = site.ToLocal(world.max);

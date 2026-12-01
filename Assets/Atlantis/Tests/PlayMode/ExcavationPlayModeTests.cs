@@ -123,6 +123,9 @@ namespace Atlantis.Tests.PlayMode
             yield return null;
             Assert.That(scene.isLoaded, Is.True);
             tool = Find<ExcavationTool>();
+            // Exercise the legacy profile fixtures with the full tool set used in the equipment playground.
+            typeof(ExcavationTool).GetMethod("ConfigureAvailableTools", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(tool, new object[] { true });
             site = Find<ExcavationSite>();
             Assert.That(site.Profile, Is.Not.Null, "Regenerate the scene with Atlantis/Build Test_Excavation Scene.");
             input = tool.GetComponent<PlayerInputReader>();

@@ -131,7 +131,7 @@ namespace Atlantis.Player.Editor
             anchor.GetComponent<SalvageObject>().SetTowable();
             anchor.SetActive(true);
 
-            var locker = new GameObject("Sealed Merchant Locker").transform;
+            var locker = new GameObject("Open Merchant Locker").transform;
             locker.SetParent(hull, false);
             locker.localPosition = new Vector3(1.45f, 1.38f, 0.45f);
             Material steel = ModelKit.Material("Iron");
@@ -151,7 +151,7 @@ namespace Atlantis.Player.Editor
             Material warning = ModelKit.Material("SafetyYellow");
             foreach (float y in new[] { -0.38f, 0.38f })
                 Plate(panel.transform, "Cut Rail", new Vector3(0f, y, 0.026f), new Vector3(1.02f, 0.11f, 0.09f), warning, false);
-            barrier.Configure("barrier.merchant_hold.grate", panel);
+            barrier.Configure("barrier.merchant_hold.grate", panel, startsOpen: true);
 
             Vector3 position = locker.TransformPoint(new Vector3(0f, 0.055f, 0.09f));
             GameObject coin = Salvage(lootArea, terrain, salvage["GoldCoin"], "GoldCoin",
