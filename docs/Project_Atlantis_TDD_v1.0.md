@@ -450,3 +450,5 @@ Bu üç bulgu düzeltilmedi: gerçek oyun tek sahne yükler ve `-atlantisScene` 
 - Build problarında arada görülen odak/girdi zamanlaması hataları ("Could not equip slot N", "Could not swim to the approach"); tekrar denemede geçti.
 - Başlangıç FPS farkı.
 - D02.1 ekonomik denge (§19), D03.1 satın alma dengesi.
+
+**Kullanıcı kabulü (01.12.2026): kısmi.** Kürek ve vakum kabul edildi. Diğer ekipmanların çoğu mevcut içerik için gereksiz bulundu. D03.1 başında (ed1603f) ana oyun seti kürek, vakum, metal dedektörü, el sonarı ve kaldırma balonuyla sınırlandı. Jet, matkap, tarayıcı, mıknatıs, kesici ve çekici silinmedi. Bunlar `Equipment_Playground` içinde test edilebilir kalıyor. Coral Gardens'ta hiçbir keşif bu aletleri zorunlu kılmıyor: ambar ızgarası açık başlıyor, ağır çapa taşıma ekipmanıyla alınıyor, hurda elle toplanıyor. Kayıtlı gizli alet seçimi küreğe düşüyor. Eski kayıt hakları ve `cutBarriers` korunuyor. Doğrulama: EditMode 327/327, PlayMode 220/220.
