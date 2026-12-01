@@ -405,3 +405,48 @@ Doğrulama: EditMode 327/327, PlayMode 202/202 (alet döngüsü klavye + gamepad
 İnceleme (Codex `reviewer-715003`, 3 tur): tur 1 kritik 0, önemli 3 (çekicinin 2,8 m/sn'ye çıkması ve araziye girmesi, su altında kayıt deneyen testler, kapalı ızgara arkasındaki alınmış ganimeti kabul eden kayıt), küçük 3 — düzeltildi. Tur 2 kritik 0, önemli 1 (engebeli zeminde/çatı altında çapa), küçük 2 — düzeltildi. Tur 3 kritik 0, önemli 1 (güverteyle aynı collider'daki çatı altında çapanın güverteden geçmesi), küçük 1 (açık ızgarada sahte kargo kaydı) — düzeltildi; son yama üç tur sınırı nedeniyle reviewer'a gönderilmedi, Unity testleriyle doğrulandı.
 
 Açık: kullanıcı denemesi (alet hissi, modeller); başlangıçtaki küçük FPS düşüşü; D03.1 satın alma dengesi; D02.1 ekonomik denge riski (§19).
+
+## 21 | D03.0.1: ekipman eğitim alanı ve kullanılabilirlik (01.12.2026)
+D03.0 kullanıcı tarafından kabul edilmedi: yalnız kürek denenebildi, aletler zor bulunuyor, nasıl kullanılacakları belirsiz ve zayıf hissettiriyordu. D03.0.1 yeni alet eklemez; mevcut dokuz aleti bulunur, anlaşılır ve güçlü yapar. Kullanıcı denemeden kabul sayılmaz.
+
+**Eğitim alanı.** `Equipment_Playground` sahnesi (`EquipmentPlaygroundSceneBuilder`, dünya kimliği `world.equipment_playground`). Doğuş (0, −7, 0); dokuz istasyon Y = −8'de 10 m'lik halkada: kürek (0, 10), vakum (6,43, 7,66), su jeti (9,85, 1,74), matkap (8,66, −5), dedektör (3,42, −9,40), tarayıcı (−3,42, −9,40), mıknatıs (−8,66, −5), kesici (−9,85, 1,74), çekici (−6,43, 7,66). Her istasyonun tabelası alet, hedef, girdi ve görevi yazar; istasyon kendi başına sıfırlanır. Oksijen, para ve kapasite yalnız bu sahnede sınırsızdır. Kayıt dünyası gerçek kayıttan ayrıdır. İstasyonlar yalnız gerçek mekanikleri kullanır (kazı sitesi, gömülü nesne, kesilebilir bariyer, çekilebilir yük). Kilitli (eski ızgara düzenindeki) bölge sıfırlanmaz; oyuncuya açık uyarı gösterilir, tortu defteri bozulmaz.
+
+**Kullanılabilirlik.** Ekipman çemberi: `Z` basılı tut (Q yoldaş komutunda dolu) veya D-pad aşağı + sağ çubuk; tıklama bir kez seçer, yeniden açmak için Z bırakılmalı. `R` döngüsü korunur. Çember açıkken alet girdisi askıya alınır; çekici halatı ve tarayıcı izleri korunur. HUD seçili aleti, amacını ve girdisini gösterir (`ExcavationHud`, `InventoryHud`). Hedefe nişan alınca bağlamsal ipucu, geçersiz kullanımda geri bildirim verilir. Coral Gardens'a rehber tabelalar eklendi; orada kaynaklar sınırsız değildir.
+
+**Güç (önce → sonra).** Vakum, profil C: erişim 3 → 3,5 m, tık başına 2 → 10 mm; ilk saniye 317 → 1588 L/sn, 10 sn ortalaması 495 L/sn (20.000 L kapasite kesmesinin altında ölçüldü). Su jeti, arcade: erişim 3 → 3,4 m, tık 0,08 → 0,07 sn. Matkap, arcade: 2,6 → 2,9 m, 0,10 → 0,085 sn. Jet, matkap ve vakum erişimleri `arcade.reach` alanındadır; profil A/B değişmedi. Tarayıcı: 12 → 14 m, bekleme 3 → 2,5 sn, iz süresi 5 → 6 sn. Mıknatıs: 3,8 → 4,5 m, 5 → 6,5 m/sn. Kesici: 2,7 → 3,25 m. Çekici: 4 → 4,5 m. Dedektör pasif sinyal verir (aktif alet değilken de batı önbellek hedefini çözer); tarayıcı kimlik vermeden boyut/derinlik gösterir. İki aletin amacı tabelada ve HUD'da ayrılır. Mıknatıs ve çekici görünür fiziksel hareket gösterir.
+
+**Kayıt.** Şema 5 korunur. Kurtarma nesneleri kaydedilirken `SaveManager` kendi sahnesindeki `SalvageWorld`'ü kullanır (sahneye bağlı arama). Böylece tekil nesne değişse bile başka sahnenin eşyası kayda karışmaz.
+
+**Performans.** Aktif olmayan ekipman kare başı işi atlar; `PlayerInteractor` ışın tamponu yeniden kullanılır ve büyür. 1080p, oyun sesi kapalı, D03.0 ile dönüşümlü:
+
+| Nokta | D03.0 FPS | D03.0.1 FPS |
+|---|---|---|
+| Başlangıç | 452–475 | 454–462 |
+| Önbellek | 396–400 | 376–409 |
+| Batık | 379–413 | 395–399 |
+
+İkisinde de p99 3,4–4,5 ms. D03.0'ın başlangıçtaki %4–13 düşüşü ölçülebilir biçimde geri kazanılmadı. Fark gürültü içinde; 60 FPS hedefinin çok üstünde.
+
+**Doğrulama.** EditMode 327/327, PlayMode 219/219. Dokuz istasyon gerçek girdiyle tamamlanır (ışınlanma veya prob manuel kanıt sayılmaz). İstasyon sıfırlama, iki istasyonda kazı sonrası bölge ve toplam defter, mıknatıs çanta farkı, çember ve izolasyon testleri geçer. `Builds/ATL-D03.0.1` build PASS. Oyun sesi kapalı eğitim alanı görüntüleri dokuz aletin hepsi için `Builds/Reports/D03.0.1` altındadır (45 kare). Gerçek kayıtlar değişmedi. Başlatıcılar: `Ekipman_Egitim_Testi.cmd`, `Okyanus_Testi.cmd` (ikisi de `TestKayit`).
+
+**Ajanlar.** Codex `developer-26b321` (3 tur), `reviewer-2a2ad9` (2 tur).
+
+**İnceleme.** Tur 1, kritik 0. Önemli 4 bulgu düzeltildi:
+- Ek sahne yüklemesinde eğitim eşyası Coral kaydına sızıyordu.
+- Kilitli istasyon sıfırlaması defteri bozuyordu.
+- Çember çekiciyi koparıyordu.
+- Jet ve matkap erişimi A/B'ye sızıyordu.
+
+Küçük 3 bulgu da düzeltildi: çift seçim, sıfırlama testlerinin kapsamı ve `RaycastAll` ayırması. Tur 2, kritik 0, önemli 3; hepsi Coral ile eğitim alanının aynı anda ek sahne olarak yüklenmesiyle ilgili:
+- Sahneler arası etkileşim ve terminal.
+- Eğitim alanındaki dolum kontrol noktası.
+- Sahne kapanınca ortak girdi varlığının kapanması.
+
+Bu üç bulgu düzeltilmedi: gerçek oyun tek sahne yükler ve `-atlantisScene` ilk sahnenin köklerini kapatır. Açık risk olarak kayıtlıdır.
+
+**Açık riskler:**
+- Yukarıdaki ek sahne yükleme riskleri.
+- Bir çıkış çökmesi: 0xC0000005, yaklaşık 15 koşuda 1; Graphics Jobs kapalı.
+- Build problarında arada görülen odak/girdi zamanlaması hataları ("Could not equip slot N", "Could not swim to the approach"); tekrar denemede geçti.
+- Başlangıç FPS farkı.
+- D02.1 ekonomik denge (§19), D03.1 satın alma dengesi.
