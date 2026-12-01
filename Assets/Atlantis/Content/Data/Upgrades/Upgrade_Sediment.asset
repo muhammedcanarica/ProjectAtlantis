@@ -19,9 +19,9 @@ MonoBehaviour:
   levels:
   - name: El eleği
     price: 0
-    value: 30
+    value: 600
   - name: Yıkama oluğu
-    price: 70
-    value: 300
+    price: 150
+    value: 2400
   requiredUpgradeId:
   requiredLevel: 0

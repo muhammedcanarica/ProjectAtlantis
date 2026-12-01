@@ -62,6 +62,7 @@ namespace Atlantis.Persistence
         private bool switchingProfile;
         private Vector3[] checkpoints;
         private Vector3 initialCheckpoint;
+        private Vector3 legacyCheckpointTarget;
 
         public double WorldClock { get; private set; }
         public long SaveSequence { get; private set; }
@@ -324,7 +325,9 @@ namespace Atlantis.Persistence
                 sharks = InScene<SharkCreature>();
                 pickups = InScene<PlanPickup>();
                 initialCheckpoint = vitals.CheckpointPosition;
-                checkpoints = InScene<RefillZone>().Select(zone => zone.RespawnPoint.position)
+                RefillZone[] refills = InScene<RefillZone>();
+                legacyCheckpointTarget = refills.FirstOrDefault(zone => zone.IsCamp)?.RespawnPoint.position ?? initialCheckpoint;
+                checkpoints = refills.Select(zone => zone.RespawnPoint.position)
                     .Append(initialCheckpoint).ToArray();
                 excavationSites = InScene<ExcavationSite>().Where(site => site.gameObject.activeInHierarchy).ToArray();
                 cutBarriers = InScene<CuttableBarrier>();
@@ -601,6 +604,11 @@ namespace Atlantis.Persistence
                             capacity = Mathf.Max(capacity, Mathf.RoundToInt(value));
                         if (upgrade?.stat == UpgradeStat.OxygenCapacity)
                             oxygen = Mathf.Max(oxygen, value);
+                        if (upgrade?.stat == UpgradeStat.SafeDepth)
+                            depth = Mathf.Max(depth, value);
+                        if (owned.level >= 2 && upgrade != null && upgrade.grantsItem != null &&
+                            !player.equipment.Contains(upgrade.grantsItem.id))
+                            return false;
                     }
                     foreach (RecipeDefinition recipe in content.recipes)
                     {
@@ -704,7 +712,6 @@ namespace Atlantis.Persistence
             SaveSequence = save.saveSequence;
             PlayerSaveData player = save.playerStates[0];
             inventory.RestoreInventory(InventoryState.FromSaveData(player, save.campBank));
-            excavationTool?.RestoreSelectedTool(player.selectedTool);
             exploration.LoadSaveData(save.exploration);
             RestoreExcavation(save, player.sediment);
             var cutProgress = (save.cutBarriers ?? Array.Empty<CutBarrierSaveData>()).ToDictionary(barrier => barrier.id);
@@ -714,6 +721,12 @@ namespace Atlantis.Persistence
                 .Union(save.economy?.cargo?.Select(item => item.id) ?? Enumerable.Empty<string>());
             salvageWorld?.RestoreSave(recovered, save.economy, save.expedition, save.salvagePositions,
                 save.goals);
+            if (save.MigratedFromBeforeSchemaSix && excavationTool != null && excavationTool.VacuumUpgrade != null)
+            {
+                var upgrade = excavationTool.VacuumUpgrade;
+                salvageWorld?.Economy.TryPurchase(upgrade.id, 2, upgrade.MaxLevel, 0);
+            }
+            excavationTool?.RestoreSelectedTool(player.selectedTool);
             Vector3 checkpoint = ResolveCheckpoint(player.checkpoint);
             vitals.RestoreCheckpoint(checkpoint, player.oxygenCapacity, player.safeDepth);
             if (!checkpoint.Equals(ToVector(player.checkpoint)))
@@ -749,7 +762,7 @@ namespace Atlantis.Persistence
         {
             loadedSediment = sediment;
             loadedProcessing = save.sedimentProcessing;
-            sedimentProcessor?.State.Restore(loadedProcessing);
+            sedimentProcessor?.State.Restore(loadedProcessing, save.MigratedFromBeforeSchemaSix);
             sedimentProcessor?.MarkSavedResults(loadedProcessing);
             var carriedRegions = sediment?.carriedRegions;
             if (sediment?.carriedGrams > 0 && (carriedRegions == null || carriedRegions.Length == 0))
@@ -833,7 +846,7 @@ namespace Atlantis.Persistence
         private Vector3 ResolveCheckpoint(SavePosition point)
         {
             Vector3 position = ToVector(point);
-            return !checkpoints.Contains(position) && legacyCheckpoints.Contains(position) ? initialCheckpoint : position;
+            return !checkpoints.Contains(position) && legacyCheckpoints.Contains(position) ? legacyCheckpointTarget : position;
         }
         private static SavePosition ToSavePosition(Vector3 point) => new() { x = point.x, y = point.y, z = point.z };
 

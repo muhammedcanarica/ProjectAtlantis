@@ -153,11 +153,29 @@ namespace Atlantis.Tests.EditMode
                 Has.No.Member("Invalid economy"));
         }
 
-        [TestCase("Carry", "upgrade.carry", UpgradeStat.CarryCapacity, new[] { 0, 200, 600 }, new[] { 50f, 100f, 200f })]
-        [TestCase("Balloon", "upgrade.balloon", UpgradeStat.BalloonCapacity, new[] { 0, 350, 1000 }, new[] { 150f, 500f, 1000f })]
-        [TestCase("Fins", "upgrade.fins", UpgradeStat.SwimSpeed, new[] { 0, 200 }, new[] { 1f, 1.25f })]
-        [TestCase("Oxygen", "upgrade.oxygen", UpgradeStat.OxygenCapacity, new[] { 0, 250 }, new[] { 120f, 160f })]
-        [TestCase("Bag", "upgrade.bag", UpgradeStat.BagCapacity, new[] { 0, 150 }, new[] { 12f, 24f })]
+        [TestCase("Copper", 4)]
+        [TestCase("Silver", 8)]
+        [TestCase("Gold", 20)]
+        [TestCase("Ruby", 40)]
+        [TestCase("OldCoin", 60)]
+        public void SedimentMineralPricesMatchTheFirstLoop(string name, int price)
+        {
+            var mineral = AssetDatabase.LoadAssetAtPath<SedimentMineralDefinition>(
+                $"Assets/Atlantis/Content/Data/Excavation/Mineral_{name}.asset");
+            Assert.That(mineral.price, Is.EqualTo(price));
+        }
+
+        [TestCase("Carry", "upgrade.carry", UpgradeStat.CarryCapacity, new[] { 0, 250, 650 }, new[] { 50f, 100f, 200f })]
+        [TestCase("Balloon", "upgrade.balloon", UpgradeStat.BalloonCapacity, new[] { 0, 450, 1200 }, new[] { 150f, 500f, 1000f })]
+        [TestCase("Fins", "upgrade.fins", UpgradeStat.SwimSpeed, new[] { 0, 250 }, new[] { 1f, 1.25f })]
+        [TestCase("Oxygen", "upgrade.oxygen", UpgradeStat.OxygenCapacity, new[] { 0, 350, 950 }, new[] { 120f, 160f, 220f })]
+        [TestCase("Bag", "upgrade.bag", UpgradeStat.BagCapacity, new[] { 0, 180 }, new[] { 12f, 24f })]
+        [TestCase("Vacuum", "upgrade.vacuum", UpgradeStat.Vacuum, new[] { 0, 500 }, new[] { 0f, 1f })]
+        [TestCase("Pressure", "upgrade.pressure", UpgradeStat.SafeDepth, new[] { 0, 450, 1000 }, new[] { 30f, 50f, 80f })]
+        [TestCase("SedimentCarry", "upgrade.sediment_carry", UpgradeStat.SedimentCarry, new[] { 0, 550, 1150 }, new[] { 600f, 1200f, 2400f })]
+        [TestCase("Sediment", "upgrade.sediment_processing", UpgradeStat.SedimentProcessing, new[] { 0, 150 }, new[] { 600f, 2400f })]
+        [TestCase("Saddle", "upgrade.saddle", UpgradeStat.EquipmentItem, new[] { 0, 150 }, new[] { 0f, 1f })]
+        [TestCase("SharkSonar", "upgrade.shark_sonar", UpgradeStat.EquipmentItem, new[] { 0, 200 }, new[] { 0f, 1f })]
         public void UpgradeDefinitionsMatchTheBrief(string file, string id, UpgradeStat stat, int[] prices, float[] values)
         {
             var upgrade = AssetDatabase.LoadAssetAtPath<EquipmentUpgradeDefinition>(

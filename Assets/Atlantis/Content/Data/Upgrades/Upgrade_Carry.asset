@@ -21,10 +21,10 @@ MonoBehaviour:
     price: 0
     value: 50
   - name: "Ta\u015F\u0131ma ekipman\u0131 II"
-    price: 200
+    price: 250
     value: 100
   - name: "Ta\u015F\u0131ma ekipman\u0131 III"
-    price: 600
+    price: 650
     value: 200
   requiredUpgradeId: 
   requiredLevel: 0

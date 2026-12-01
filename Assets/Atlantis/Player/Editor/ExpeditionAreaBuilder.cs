@@ -31,7 +31,7 @@ namespace Atlantis.Player.Editor
 
             salvage["ShipPart"] = SalvageTestAreaBuilder.Definition("ShipPart", "salvage.def.ship_part", "Ağır gemi parçası",
                 "Batığın kırık omurgasından kopmuş dövme demir parça.", 120f, SalvageWeightClass.Heavy, 380, 120f,
-                SalvageTransport.CoopCarry, null);
+                SalvageTransport.CoopCarry | SalvageTransport.Balloon, null);
             salvage["AncientRing"] = SalvageTestAreaBuilder.Definition("AncientRing", "salvage.def.ancient_ring", "Antik yüzük",
                 "Kumun altında kalmış işlemeli bir yüzük.", 0.05f, SalvageWeightClass.Small, 250, 0f,
                 SalvageTransport.Inventory, RingItemId);

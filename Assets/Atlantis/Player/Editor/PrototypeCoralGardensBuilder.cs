@@ -77,11 +77,14 @@ namespace Atlantis.Player.Editor
 
             UnderwaterAtmosphereSetup.EnsureWorldFolder();
             Terrain terrain = CoralGardensGeometry.BuildTerrain();
-            RefillZone camp = TraversalBuilder.BuildRefillStation("Camp", Camp, campMarker, isCamp: true);
+            TraversalBuilder.BuildRefillStation("Camp", Camp, campMarker, isCamp: true);
             TraversalBuilder.BuildRefillStation("Reef Refill", new Vector3(-14f, -15f, -24f), refillMarker);
             TraversalBuilder.BuildRefillStation("Cave Refill", new Vector3(27f, -18f, 25f), refillMarker);
             TraversalBuilder.BuildRefillStation("Outer Refill", new Vector3(66f, -20f, 70f), refillMarker);
-            GameObject player = TraversalBuilder.SpawnPlayer(prefab, scene, camp.RespawnPoint, Camp);
+            Transform reef = new GameObject("Coral Gardens").transform;
+            var salvage = SalvageTestAreaBuilder.Build(reef, terrain, content, refillMarker);
+            Transform boatCheckpoint = salvage.Refill.RespawnPoint;
+            GameObject player = TraversalBuilder.SpawnPlayer(prefab, scene, boatCheckpoint, boatCheckpoint.position);
             WorldBoundary boundary = player.AddComponent<WorldBoundary>();
             using (var serializedBoundary = new SerializedObject(boundary))
             {
@@ -90,12 +93,10 @@ namespace Atlantis.Player.Editor
             }
             UnderwaterAtmosphereSetup.Build(player.GetComponentInChildren<Camera>(), vitals);
 
-            Transform reef = new GameObject("Coral Gardens").transform;
             BuildContents(reef, terrain, content, manta, shark, boundary, campMarker, lit);
             player.AddComponent<SalvageCarrier>();
             player.AddComponent<DiverInstruments>().Configure(Placeholder("SonarPulse"));
             player.AddComponent<DiverEquipment>();
-            var salvage = SalvageTestAreaBuilder.Build(reef, terrain, content, refillMarker);
             Transform cache = ExpeditionAreaBuilder.Build(reef, salvage.Area, terrain, content, lit, salvage.Definitions);
             DressCamp(reef, terrain);
             var terrainData = terrain.terrainData;

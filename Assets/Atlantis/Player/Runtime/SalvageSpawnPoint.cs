@@ -12,12 +12,15 @@ namespace Atlantis.Player
         [SerializeField] private SalvageDefinition definition;
         [Tooltip("Inactive visual clone source: a primitive with renderer and collider, no SalvageObject.")]
         [SerializeField] private GameObject template;
+        [SerializeField] private SalvageDefinition alternateDefinition;
+        [SerializeField] private GameObject alternateTemplate;
         [SerializeField, Min(1f)] private float respawnSeconds = 120f;
         [SerializeField, Min(0f)] private float hiddenDistance = 25f;
         [SerializeField] private float waterSurfaceY;
 
         private SalvageObject current;
         private bool restored;
+        private int seed;
 
         public string PointId => pointId;
         public SalvageDefinition Definition => definition;
@@ -36,9 +39,16 @@ namespace Atlantis.Player
             waterSurfaceY = surfaceY;
         }
 
+        public void ConfigureAlternative(SalvageDefinition salvage, GameObject visual)
+        {
+            alternateDefinition = salvage;
+            alternateTemplate = visual;
+        }
+
         private void Awake()
         {
-            if (string.IsNullOrWhiteSpace(pointId) || definition == null || template == null || definition.isStoryItem)
+            if (string.IsNullOrWhiteSpace(pointId) || definition == null || template == null || definition.isStoryItem ||
+                (alternateDefinition != null && (alternateDefinition.isStoryItem || alternateTemplate == null)))
             {
                 // Story items are one of a kind and must never renew.
                 Debug.LogError("SalvageSpawnPoint needs an id, a non-story definition and a template.", this);
@@ -52,7 +62,7 @@ namespace Atlantis.Player
         {
             // A new game starts with every point stocked; a loaded save has already restored the state.
             if (!restored && enabled)
-                Spawn(1);
+                SpawnNext();
         }
 
         private void Update()
@@ -63,28 +73,37 @@ namespace Atlantis.Player
 
             if (Active)
             {
-                SalvageRecord record = world.Authority.Get(CurrentId);
-                if (record != null && record.IsGone)
-                {
-                    Active = false;
-                    RemainingSeconds = respawnSeconds;
-                }
+                RecordConsumption(world);
                 return;
             }
 
             RemainingSeconds = Mathf.Max(0f, RemainingSeconds - Time.deltaTime);
-            if (RemainingSeconds <= 0f && !DiverNearby())
-                Spawn(Generation + 1);
+            if (RemainingSeconds <= 0f && Generation < int.MaxValue && !DiverNearby())
+                SpawnNext();
         }
 
-        public SpawnPointSaveData ToSaveData() => new()
+        private void RecordConsumption(SalvageWorld world)
         {
-            pointId = pointId, generation = Generation, active = Active, remainingSeconds = RemainingSeconds
-        };
+            if (!Active || world?.Authority.Get(CurrentId)?.IsGone != true)
+                return;
+            Active = false;
+            RemainingSeconds = respawnSeconds;
+        }
+
+        public SpawnPointSaveData ToSaveData()
+        {
+            // Consumption can happen after this component's Update and before SaveManager's LateUpdate.
+            RecordConsumption(SalvageWorld.Find(gameObject.scene));
+            return new SpawnPointSaveData
+            {
+                pointId = pointId, generation = Generation, active = Active, remainingSeconds = RemainingSeconds, seed = seed
+            };
+        }
 
         public void Restore(SpawnPointSaveData saved)
         {
             restored = true;
+            seed = saved.seed;
             RemainingSeconds = Mathf.Min(saved.remainingSeconds, respawnSeconds);
             if (saved.active)
                 Spawn(Mathf.Max(1, saved.generation));
@@ -94,6 +113,22 @@ namespace Atlantis.Player
                 Generation = saved.generation;
                 Active = false;
             }
+        }
+
+        private void SpawnNext()
+        {
+            if (alternateDefinition != null && seed == 0)
+                seed = Generation == 0 ? System.Guid.NewGuid().GetHashCode() | 1 : LegacySeed();
+            Spawn(Generation + 1);
+        }
+
+        private int LegacySeed()
+        {
+            // Old saves had no seed. Use a stable value for their next generation, even before the next save.
+            uint hash = 2166136261u;
+            foreach (char character in pointId)
+                hash = unchecked((hash ^ character) * 16777619u);
+            return unchecked((int)hash) | 1;
         }
 
         // Test hook and designer shortcut: let the timer run out now.
@@ -116,10 +151,16 @@ namespace Atlantis.Player
             RemainingSeconds = 0f;
 
             // The template is inactive, so Awake on the new SalvageObject runs only after Configure.
-            GameObject item = Instantiate(template, transform.position, template.transform.rotation, transform);
-            item.name = $"{definition.displayName} ({CurrentId})";
+            // Seed zero is an existing unseeded generation and keeps its authored type.
+            uint roll = unchecked((uint)seed ^ ((uint)generation * 0x9e3779b9u));
+            roll = unchecked((roll ^ (roll >> 16)) * 0x7feb352du);
+            bool alternate = alternateDefinition != null && seed != 0 && ((roll ^ (roll >> 15)) & 1u) != 0;
+            SalvageDefinition selected = alternate ? alternateDefinition : definition;
+            GameObject visual = alternate ? alternateTemplate : template;
+            GameObject item = Instantiate(visual, transform.position, visual.transform.rotation, transform);
+            item.name = $"{selected.displayName} ({CurrentId})";
             current = item.AddComponent<SalvageObject>();
-            current.Configure(definition, CurrentId, waterSurfaceY);
+            current.Configure(selected, CurrentId, waterSurfaceY);
             current.Spawned = true;
             item.SetActive(true);
         }

@@ -152,6 +152,47 @@ namespace Atlantis.Tests.EditMode
         }
 
         [Test]
+        public void RateRulesRetainLegacyReservationsAndDrainOverCapStores()
+        {
+            var legacy = new SedimentProcessing(6_000_000, 5);
+            var stock = new SedimentStock(6_000_000);
+            stock.Restore(5_500_000, 0, carriedRegions: new[] { new SedimentRegionMass { regionId = West, grams = 5_500_000 } });
+            Assert.That(legacy.Deposit(stock), Is.EqualTo(5_500_000));
+            Assert.That(Start(legacy, SedimentStation.Manual, 30_000), Is.True);
+            legacy.Tick(2);
+            var snapshot = legacy.Capture();
+            var boat = new SedimentProcessing(4_800_000, 7);
+            Assert.That(boat.IsValidSave(snapshot, Settings, _ => Distribution, LegacySettings), Is.False);
+            Assert.That(boat.IsValidSave(snapshot, Settings, _ => Distribution, LegacySettings, legacySnapshot: true), Is.True);
+            boat.Restore(snapshot, legacySnapshot: true);
+            Assert.That(boat.RawGrams, Is.EqualTo(5_470_000));
+            var draining = boat.Capture();
+            Assert.That(draining.legacyRawGrams, Is.EqualTo(boat.RawGrams));
+            Assert.That(boat.IsValidSave(draining, Settings, _ => Distribution, LegacySettings), Is.True);
+            draining.regions[0].rawGrams++;
+            Assert.That(boat.IsValidSave(draining, Settings, _ => Distribution, LegacySettings), Is.False);
+            boat.Restore(boat.Capture());
+            Assert.That(boat.Deposit(Carried(10_000)), Is.Zero);
+            boat.Tick(2);
+            Assert.That(boat.Manual.IsComplete, Is.True);
+            Assert.That(boat.TryCollect(SedimentStation.Manual, new ResourceStore(10_000)), Is.True);
+            Assert.That(boat.TryStart(SedimentStation.Manual, 600_000, 24, _ => Distribution, SedimentProcessing.RateRule), Is.True);
+            Assert.That(boat.TryStart(SedimentStation.Sluice, 2_400_000, 12, _ => Distribution, SedimentProcessing.RateRule), Is.True);
+            Assert.That(boat.Manual.duration, Is.EqualTo(24d));
+            Assert.That(boat.Sluice.duration, Is.EqualTo(12d));
+            Assert.That(boat.RawGrams, Is.EqualTo(2_470_000));
+            Assert.That(boat.Deposit(Carried(10_000)), Is.EqualTo(10_000));
+            Assert.That(boat.Capture().legacyRawGrams, Is.Zero);
+            Assert.That(boat.IsValidSave(boat.Capture(), Settings, _ => Distribution), Is.True);
+
+            (long, double) Settings(SedimentStation station) =>
+                station == SedimentStation.Manual ? (600_000, 24d) : (2_400_000, 12d);
+
+            (long, double) LegacySettings(SedimentStation station) =>
+                station == SedimentStation.Manual ? (30_000, 4d) : (300_000, 14d);
+        }
+
+        [Test]
         public void SharedBalancePaysAndPurchasesOnlyOnce()
         {
             const string upgrade = "upgrade.sediment_processing";

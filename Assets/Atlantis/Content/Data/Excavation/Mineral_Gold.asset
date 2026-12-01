@@ -19,7 +19,7 @@ MonoBehaviour:
   sonarRadius: 0
   sonarCooldown: 0
   signalDuration: 0
-  price: 38
+  price: 20
   rarity: 2
   shape: 0
   colour: {r: 1, g: 0.73, b: 0.18, a: 1}

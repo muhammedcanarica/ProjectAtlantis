@@ -6,6 +6,7 @@ namespace Atlantis.Player
 
     public class ItemDefinition : ScriptableObject
     {
+        [Min(0)] public int salePrice;
         public string id;
         public string displayName;
         public ItemKind kind;

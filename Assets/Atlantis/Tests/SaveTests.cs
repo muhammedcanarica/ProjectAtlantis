@@ -90,7 +90,8 @@ namespace Atlantis.Tests.EditMode
             save.playerStates[0].sediment = sediment;
             var validator = Validator();
             validator.SedimentOutputs = new HashSet<string> { "ore" };
-            validator.IsSedimentProcessingValid = data => processor.IsValidSave(data, _ => (batchCapacity, duration), _ => distribution);
+            validator.IsSedimentProcessingValid = (data, legacySnapshot) =>
+                processor.IsValidSave(data, _ => (batchCapacity, duration), _ => distribution, legacySnapshot: legacySnapshot);
             if (station == SedimentStation.Sluice)
             {
                 const string upgradeId = "upgrade.sediment_processing";

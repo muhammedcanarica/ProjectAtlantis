@@ -132,14 +132,14 @@ namespace Atlantis.Core
 
         // Levels start at 1 (starting gear). Only the next level can be bought, and only once.
         public EconomyResult TryPurchase(string upgradeId, int targetLevel, int maxLevel, long price,
-            string requiredUpgradeId = null, int requiredLevel = 0)
+            string requiredUpgradeId = null, int requiredLevel = 0, int equivalentLevel = 1)
         {
             if (string.IsNullOrWhiteSpace(upgradeId))
                 return EconomyResult.UnknownItem;
             if (price < 0 || maxLevel < 1)
                 return EconomyResult.InvalidAmount;
 
-            int current = Level(upgradeId);
+            int current = Math.Max(Level(upgradeId), equivalentLevel);
             if (targetLevel <= current)
                 return EconomyResult.AlreadyOwned;
             if (current >= maxLevel || targetLevel > maxLevel)
@@ -241,6 +241,8 @@ namespace Atlantis.Core
     [Serializable, DataContract]
     public sealed class SpawnPointSaveData
     {
+        [DataMember(EmitDefaultValue = false)]
+        public int seed;
         [DataMember(IsRequired = true)]
         public string pointId;
         [DataMember(IsRequired = true)]

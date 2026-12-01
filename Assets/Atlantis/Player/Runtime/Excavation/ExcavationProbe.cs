@@ -108,10 +108,10 @@ namespace Atlantis.Player
 
             string mode = dig + 1 < args.Length ? args[dig + 1] : string.Empty;
             bool capture = SceneArgument.RequestsCaptureMarks(args);
-            if (mode == "discovery" && site.Profile != null && tools.Length >= 2)
+            if (mode == "discovery" && site.Profile != null && tools.Length > 0)
                 return new ExcavationProbe(site, tools, discovery: true);
             if ((mode == "compare" || (mode == "progress" && site.UsesArcadeMasks && (!site.IsOceanPatch || !capture))) &&
-                tools.Length >= 2)
+                tools.Length > 0)
                 return new ExcavationProbe(site, tools, discovery: false);
             ExcavationToolKind? kind = mode switch
             {
@@ -123,7 +123,7 @@ namespace Atlantis.Player
                 _ => null
             };
             var tool = Array.Find(tools, candidate => candidate.kind == kind);
-            if (tool == null && kind is ExcavationToolKind.Jet or ExcavationToolKind.Drill)
+            if (tool == null && kind is ExcavationToolKind.Vacuum or ExcavationToolKind.Jet or ExcavationToolKind.Drill)
             {
                 tool = Array.Find(tools, candidate => candidate.kind == ExcavationToolKind.Shovel);
                 mode = "shovel";

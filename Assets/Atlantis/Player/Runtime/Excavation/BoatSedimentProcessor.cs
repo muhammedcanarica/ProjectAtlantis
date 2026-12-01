@@ -16,6 +16,7 @@ namespace Atlantis.Player
         private SedimentDistribution fallback;
         private SedimentBatchSaveData savedManual, savedSluice;
         private bool requirePersistence;
+        private OperationEconomy economy;
 
         public SedimentProcessing State { get; private set; }
         public bool ProbeRunning { get; set; }
@@ -38,8 +39,23 @@ namespace Atlantis.Player
             foreach (var region in definition.otherRegions ?? Array.Empty<SedimentRegionDefinition>())
                 distributions.Add(region.regionId, region.Build());
             State = new SedimentProcessing((long)definition.storeLitres * Density, Guid.NewGuid().GetHashCode());
+            economy = SalvageWorld.Find(gameObject.scene)?.Economy;
+            if (economy != null)
+                economy.Changed += ApplyCarryCapacity;
+            ApplyCarryCapacity();
+        }
+
+        private void OnDestroy()
+        {
+            if (economy != null)
+                economy.Changed -= ApplyCarryCapacity;
+        }
+
+        private void ApplyCarryCapacity()
+        {
             if (home.Stock != null)
-                home.Stock.CapacityGrams = (long)definition.playerLitres * Density;
+                home.Stock.CapacityGrams = (long)(player.Content?.UpgradeValue(economy, UpgradeStat.SedimentCarry,
+                    definition.playerLitres) ?? definition.playerLitres) * Density;
         }
 
         public long Deposit(PlayerInventory actor)
@@ -62,14 +78,19 @@ namespace Atlantis.Player
         private SedimentDistribution DistributionFor(string id) =>
             distributions.TryGetValue(id, out var region) ? region : fallback;
 
-        public bool IsValidSave(SedimentProcessingSaveData data) => State.IsValidSave(data, BatchSettings, DistributionFor);
+        public bool IsValidSave(SedimentProcessingSaveData data, bool legacySnapshot) =>
+            State.IsValidSave(data, BatchSettings, DistributionFor, LegacyBatchSettings, legacySnapshot);
+
+        // The schema-5 rules remain readable for any reserved batch until it is collected.
+        private (long, double) LegacyBatchSettings(SedimentStation station) =>
+            station == SedimentStation.Manual ? (30L * Density, 4d) : (300L * Density, 14d);
 
         public bool TryStart(PlayerInventory actor, SedimentStation station)
         {
             if (actor == null || actor != player || (station == SedimentStation.Sluice && !HasSluice))
                 return false;
             var (capacity, seconds) = BatchSettings(station);
-            if (!State.TryStart(station, capacity, seconds, DistributionFor))
+            if (!State.TryStart(station, capacity, seconds, DistributionFor, SedimentProcessing.RateRule))
                 return false;
             actor.RequestSave();
             return true;

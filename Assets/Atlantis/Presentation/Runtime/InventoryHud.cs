@@ -21,6 +21,7 @@ namespace Atlantis.Presentation
         private PlayerExploration exploration;
         private WorldBoundary boundary;
         private DiverInstruments instruments;
+        private ExcavationTool excavation;
         private Camera view;
         private string ownerId;
         private MantaCreature[] mantas;
@@ -39,6 +40,7 @@ namespace Atlantis.Presentation
             exploration = inventory.GetComponent<PlayerExploration>();
             boundary = inventory.GetComponent<WorldBoundary>();
             instruments = inventory.GetComponent<DiverInstruments>();
+            excavation = inventory.GetComponent<ExcavationTool>();
             view = inventory.GetComponentInChildren<Camera>();
             ownerId = inventory.GetInstanceID().ToString();
         }
@@ -324,7 +326,10 @@ namespace Atlantis.Presentation
             // The salvage prototype guides with operation goals; the creature tutorial stays for Test_Traversal.
             if (SalvageWorld.Find(gameObject.scene) is { } world)
             {
-                DrawOperationGoal(world, margin);
+                if (excavation != null && excavation.VacuumUpgrade != null)
+                    DrawFirstDiveHint(world, margin);
+                else
+                    DrawOperationGoal(world, margin);
                 return;
             }
 
@@ -351,6 +356,24 @@ namespace Atlantis.Presentation
 
             float width = Mathf.Min(620f * HudStyle.Scale, Screen.width * 0.4f);
             GUI.Box(new Rect((Screen.width - width) * 0.5f, margin, width, 82f * HudStyle.Scale), goalText, prompt);
+        }
+
+        private void DrawFirstDiveHint(SalvageWorld world, float margin)
+        {
+            if (excavation.HasVacuum || exploration.Tutorial.Skipped || input?.HasMenu == true ||
+                world.GetComponent<BoatSedimentProcessor>() is not BoatSedimentProcessor boat)
+                return;
+            int price = excavation.VacuumUpgrade.At(2).price;
+            var stock = excavation.Stock;
+            string text = world.Economy.Balance >= price ? $"Vakum artık alınabilir · {price}" :
+                boat.State.RawGrams > 0 || boat.State.Manual != null || boat.State.Sluice != null ||
+                    inventory.State.Bank.Items.Keys.Any(id => inventory.Content.FindItem(id) is SedimentMineralDefinition)
+                    ? "Teknede ele ve sat" :
+                stock.Grams >= stock.CapacityGrams * 0.9 || (stock.Grams > 0 && vitals.IsRefilling)
+                    ? $"Tekneye dön · Tortuyu boşalt {Hint("E", "A")}" :
+                $"Kumlu alanda kaz {Hint("Sol tık", "RT")}";
+            float width = Mathf.Min(620f * HudStyle.Scale, Screen.width * 0.6f);
+            GUI.Box(new Rect((Screen.width - width) * 0.5f, margin, width, 36f * HudStyle.Scale), text, prompt);
         }
 
         // One short, action-based line; hidden once everything is done or when the player turns guidance off.

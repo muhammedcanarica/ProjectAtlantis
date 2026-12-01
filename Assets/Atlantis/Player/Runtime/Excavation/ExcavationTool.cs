@@ -45,12 +45,15 @@ namespace Atlantis.Player
         [SerializeField] private ExcavationToolDefinition vacuum;
         [SerializeField] private ExcavationToolDefinition jet;
         [SerializeField] private ExcavationToolDefinition drill;
+        [SerializeField] private EquipmentUpgradeDefinition vacuumUpgrade;
 
         private PlayerInputReader input;
         private PlayerVitals vitals;
         private readonly ShovelStroke shovelStroke = new();
         private ExcavationToolDefinition[] tools;
         private int diverToolCount;
+        private OperationEconomy economy;
+        private bool fullToolSet, vacuumAvailable;
         private int selectedTool;
         private bool pressed, acceptedHold;
         private double nextUse = double.NegativeInfinity;
@@ -70,6 +73,8 @@ namespace Atlantis.Player
             GetSharedStock(0).RestrictDiggingTo(registeredSites);
         public ExcavationToolDefinition Shovel => shovel;
         public ExcavationToolDefinition Vacuum => vacuum;
+        public EquipmentUpgradeDefinition VacuumUpgrade => vacuumUpgrade;
+        public bool HasVacuum => vacuumAvailable;
         public ExcavationToolDefinition ActiveTool { get; private set; }
         public int EquipmentSlotCount => tools.Length + diverToolCount;
         public int EquipmentSlot => equipment != null && equipment.Selected != DiverTool.Excavation
@@ -106,17 +111,23 @@ namespace Atlantis.Player
             drill = drillTool;
         }
 
+        public void ConfigureVacuumUpgrade(EquipmentUpgradeDefinition upgrade) => vacuumUpgrade = upgrade;
+
         private void Awake()
         {
             input = GetComponent<PlayerInputReader>();
             vitals = GetComponent<PlayerVitals>();
             equipment = GetComponent<DiverEquipment>();
+            economy = SalvageWorld.Find(gameObject.scene)?.Economy;
             ConfigureAvailableTools(EquipmentPlayground.IsPlayground(gameObject.scene));
         }
 
         private void ConfigureAvailableTools(bool allTools)
         {
-            tools = Array.FindAll(allTools ? new[] { shovel, vacuum, jet, drill } : new[] { shovel, vacuum },
+            fullToolSet = allTools;
+            vacuumAvailable = allTools || vacuumUpgrade == null || economy?.Level(vacuumUpgrade.id) >= 2;
+            tools = Array.FindAll(allTools ? new[] { shovel, vacuum, jet, drill } :
+                new[] { shovel, vacuumAvailable ? vacuum : null },
                 definition => definition != null);
             diverToolCount = equipment == null ? 0 : allTools ? (int)DiverTool.Winch : (int)DiverTool.Detector;
             selectedTool = 0;
@@ -125,11 +136,22 @@ namespace Atlantis.Player
 
         internal bool Allows(DiverTool tool) => (int)tool >= 0 && (int)tool <= diverToolCount;
 
+        private void RefreshVacuum()
+        {
+            if (fullToolSet || vacuumUpgrade == null || vacuumAvailable == (economy.Level(vacuumUpgrade.id) >= 2))
+                return;
+            string previous = SelectedToolId;
+            ConfigureAvailableTools(false);
+            RestoreSelectedTool(previous);
+        }
+
         private void OnEnable()
         {
             input.UseToolPressed += OnToolPressed;
             vitals.Died += Stop;
             vitals.Respawned += Stop;
+            if (economy != null)
+                economy.Changed += RefreshVacuum;
         }
 
         private void OnDisable()
@@ -137,6 +159,8 @@ namespace Atlantis.Player
             input.UseToolPressed -= OnToolPressed;
             vitals.Died -= Stop;
             vitals.Respawned -= Stop;
+            if (economy != null)
+                economy.Changed -= RefreshVacuum;
             Stop();
             probe?.Report();
         }

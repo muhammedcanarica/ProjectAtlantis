@@ -9,7 +9,7 @@ namespace Atlantis.Core
     [Serializable, DataContract]
     public sealed class SaveData
     {
-        public const int CurrentSchema = 5;
+        public const int CurrentSchema = 6;
         private static readonly DataContractJsonSerializer HeaderReader = new(typeof(SchemaHeader));
         private static readonly DataContractJsonSerializer SaveReader = new(typeof(SaveData));
         private static readonly DataContractJsonSerializer LegacyMassReader = new(typeof(LegacyMassHeader));
@@ -86,6 +86,7 @@ namespace Atlantis.Core
         [DataMember(EmitDefaultValue = false)]
         public SedimentProcessingSaveData sedimentProcessing;
         public bool MigratedFromVersionOne { get; private set; }
+        public bool MigratedFromBeforeSchemaSix { get; private set; }
 
         public static SaveData ParseJson(string json)
         {
@@ -152,6 +153,8 @@ namespace Atlantis.Core
                     data.excavation = null;
                     goto case 4;
                 case 4:
+                case 5:
+                    data.MigratedFromBeforeSchemaSix = true;
                     data.schemaVersion = CurrentSchema;
                     return data;
                 case CurrentSchema:

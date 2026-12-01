@@ -3,7 +3,11 @@ using UnityEngine;
 
 namespace Atlantis.Player
 {
-    public enum UpgradeStat { CarryCapacity, BalloonCapacity, SwimSpeed, OxygenCapacity, BagCapacity, SonarRange, DetectorRange, DigPower, SedimentProcessing }
+    public enum UpgradeStat
+    {
+        CarryCapacity, BalloonCapacity, SwimSpeed, OxygenCapacity, BagCapacity, SonarRange,
+        DetectorRange, DigPower, SedimentProcessing, Vacuum, SedimentCarry, SafeDepth, EquipmentItem
+    }
 
     [Serializable]
     public sealed class UpgradeLevel
@@ -23,6 +27,7 @@ namespace Atlantis.Player
         [TextArea] public string description;
         public UpgradeStat stat;
         public UpgradeLevel[] levels;
+        public ItemDefinition grantsItem;
         [Tooltip("Optional extra requirement: another track must reach requiredLevel first.")]
         public string requiredUpgradeId;
         [Min(0)] public int requiredLevel;
@@ -40,6 +45,9 @@ namespace Atlantis.Player
             UpgradeStat.DetectorRange => $"{value:0} m algılama",
             UpgradeStat.DigPower => $"kazı gücü {value:0}",
             UpgradeStat.SedimentProcessing => $"{value:0} L / parti",
+            UpgradeStat.SedimentCarry => $"{value:0} L",
+            UpgradeStat.SafeDepth => $"{value:0} m güvenli derinlik",
+            UpgradeStat.Vacuum or UpgradeStat.EquipmentItem => value > 0f ? "Kullanıma hazır" : "Kilitli",
             _ => $"{value:0} yuva"
         };
     }

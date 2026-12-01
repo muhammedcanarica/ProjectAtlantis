@@ -35,7 +35,7 @@ namespace Atlantis.Core
         public Func<ExcavationSaveData, bool> IsExcavationValid { get; set; }
         public ISet<string> SedimentOutputs { get; set; }
         public string SluiceUpgradeId { get; set; }
-        public Func<SedimentProcessingSaveData, bool> IsSedimentProcessingValid { get; set; }
+        public Func<SedimentProcessingSaveData, bool, bool> IsSedimentProcessingValid { get; set; }
 
         public IReadOnlyList<string> Validate(SaveData save)
         {
@@ -137,7 +137,7 @@ namespace Atlantis.Core
             var processing = save.sedimentProcessing;
             if (SedimentProcessingSaveData.IsEmpty(processing))
                 return true;
-            return IsSedimentProcessingValid?.Invoke(processing) == true &&
+            return IsSedimentProcessingValid?.Invoke(processing, save.MigratedFromBeforeSchemaSix) == true &&
                 ValidOutputs(processing.manual) && ValidOutputs(processing.sluice) &&
                 ((processing.sluiceCollectedThrough == 0 && SedimentBatchSaveData.IsEmpty(processing.sluice)) ||
                     (SluiceUpgradeId != null &&

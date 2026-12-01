@@ -36,11 +36,10 @@ namespace Atlantis.Persistence
             if (processor == null || owner.LoadResult != SaveLoadResult.Missing ||
                 !actor.TryGetComponent(out ExcavationTool tool) || !tool.HomeSite.IsOceanPatch ||
                 (long)litres * processor.Density > processor.State.CapacityGrams ||
-                (long)litres * processor.Density > tool.Stock.CapacityGrams ||
                 litres < (long)count * processor.CapacityLitres(SedimentStation.Manual) +
                     processor.CapacityLitres(SedimentStation.Sluice))
             {
-                Fail("Use fresh Coral Gardens and enough litres for every full batch, within both storage capacities.");
+                Fail("Use fresh Coral Gardens and enough litres for every full batch, within boat storage capacity.");
                 return;
             }
 
@@ -93,25 +92,28 @@ namespace Atlantis.Persistence
             double started = Time.realtimeSinceStartupAsDouble;
             double nextDig = Time.timeAsDouble;
             int digs = 0;
-            while (tool.Stock.Grams < target)
+            while (tool.Stock.Grams + processor.State.RawGrams < target)
             {
-                if (Time.realtimeSinceStartupAsDouble - started > 30)
+                if (Time.realtimeSinceStartupAsDouble - started > 300)
                 {
                     Fail("Timed out digging the target volume.");
                     yield break;
                 }
                 if (Time.timeAsDouble >= nextDig)
                 {
-                    Vector3 point = site.transform.position + new Vector3(4f + digs % 20 * 0.18f, 0f, 5f);
-                    site.Dig(point, tool.Vacuum);
-                    nextDig = Time.timeAsDouble + site.IntervalSeconds(tool.Vacuum);
+                    if (tool.Stock.Free == 0)
+                        processor.Deposit(actor);
+                    Vector3 point = site.transform.position + new Vector3(2.5f + digs % 40 * 0.25f, 0f, 3f + digs / 40 % 32 * 0.25f);
+                    if (site.Dig(point, tool.Shovel).Result == DigResult.Full)
+                        processor.Deposit(actor);
+                    nextDig = Time.timeAsDouble + site.IntervalSeconds(tool.Shovel);
                     digs++;
                 }
                 yield return null;
             }
             Log(FormattableString.Invariant($"stage=dig targetL={litres} grams={tool.Stock.Grams} attempts={digs} seconds={Time.realtimeSinceStartupAsDouble - started:0.00}"));
 
-            long dugGrams = tool.Stock.Grams;
+            long dugGrams = tool.Stock.Grams + processor.State.RawGrams;
             long moved = processor.Deposit(actor);
             Log($"stage=deposit movedGrams={moved} rawGrams={processor.State.RawGrams} carriedGrams={tool.Stock.Grams}");
             var economy = SalvageWorld.Find(actor.gameObject.scene).Economy;

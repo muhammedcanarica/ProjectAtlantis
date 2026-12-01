@@ -128,22 +128,25 @@ namespace Atlantis.Player
 
         public EconomyResult Buy(PlayerInventory actor, EquipmentUpgradeDefinition upgrade)
         {
-            if (!TryEconomy(actor, out OperationEconomy economy, out _) || upgrade == null ||
-                (upgrade.stat == UpgradeStat.SedimentProcessing &&
-                    (kind != BoatTerminalKind.Shop || sedimentProcessor == null || upgrade != sedimentProcessor.Equipment)))
+            if (!TryEconomy(actor, out OperationEconomy economy, out GameContent content) ||
+                kind != BoatTerminalKind.Shop || !CanStock(upgrade) || content.upgrades == null ||
+                Array.IndexOf(content.upgrades, upgrade) < 0)
                 return EconomyResult.UnknownItem;
 
-            int next = economy.Level(upgrade.id) + 1;
+            int current = ShopLevel(actor, economy, upgrade);
+            int next = current + 1;
             UpgradeLevel level = upgrade.At(next);
             EconomyResult result = level == null
                 ? EconomyResult.MaxLevel
                 : economy.TryPurchase(upgrade.id, next, upgrade.MaxLevel, level.price, upgrade.requiredUpgradeId,
-                    upgrade.requiredLevel);
+                    upgrade.requiredLevel, current);
+            if (result == EconomyResult.Success && upgrade.grantsItem != null)
+                actor.State.Equipment.Add(upgrade.grantsItem.id);
             MarkGoal(result, "upgrade");
             Report(actor, result switch
             {
                 EconomyResult.Success => $"Satın alındı: {LevelName(upgrade, next)} ({upgrade.Format(level.value)})",
-                EconomyResult.InsufficientFunds => $"Yetersiz bakiye: {level.price} gerekli",
+                EconomyResult.InsufficientFunds => $"Yetersiz para · {level.price} gerekli",
                 EconomyResult.MaxLevel => $"{upgrade.displayName} en yüksek seviyede",
                 EconomyResult.MissingRequirement => "Önce gereken ekipmanı al",
                 _ => "Satın alma reddedildi"
@@ -169,7 +172,7 @@ namespace Atlantis.Player
         // --- Menu ------------------------------------------------------------------------------------------
 
         private bool CanUse(PlayerInventory inventory) =>
-            inventory != null && inventory.isActiveAndEnabled &&
+            inventory != null && inventory.gameObject.scene == gameObject.scene && inventory.isActiveAndEnabled &&
             inventory.TryGetComponent(out PlayerInteractor target) && target.isActiveAndEnabled &&
             target.IsInRange(terminalCollider);
 
@@ -272,26 +275,49 @@ namespace Atlantis.Player
             PlayerInventory actor = activeInventory;
             foreach (EquipmentUpgradeDefinition upgrade in content.upgrades)
             {
-                if (upgrade == null || upgrade.MaxLevel == 0 ||
-                    (upgrade.stat == UpgradeStat.SedimentProcessing && sedimentProcessor == null))
+                if (!CanStock(upgrade))
                     continue;
-                int current = economy.Level(upgrade.id);
-                UpgradeLevel now = upgrade.At(current);
+                int current = ShopLevel(actor, economy, upgrade);
                 UpgradeLevel next = upgrade.At(current + 1);
-                string detail = $"{upgrade.description}\nŞu an: {LevelName(upgrade, current)} · {upgrade.Format(now.value)}";
+                bool binary = upgrade.At(1).value == 0f;
+                string state = current == upgrade.MaxLevel ? "Sahip" :
+                    binary ? "Kilitli" : $"Seviye {current}/{upgrade.MaxLevel}";
+                string detail = $"{upgrade.description}\n{state}";
+                if (!binary)
+                    detail += $" · {upgrade.Format(upgrade.At(current).value)}";
                 if (next == null)
                 {
-                    rows.Add(new Row(upgrade.displayName, detail + "\nEn yüksek seviye", null, null));
+                    rows.Add(new Row(upgrade.displayName, detail, null, null));
                     continue;
                 }
 
-                detail += $"\nSonraki: {LevelName(upgrade, current + 1)} · {upgrade.Format(next.value)} · fiyat {next.price}";
-                if (economy.Balance < next.price)
-                    detail += $" (eksik {next.price - economy.Balance})";
+                detail += $"\nSonraki: {upgrade.Format(next.value)} · {next.price}";
+                bool affordable = economy.Balance >= next.price;
                 EquipmentUpgradeDefinition captured = upgrade;
-                rows.Add(new Row(upgrade.displayName, detail, $"Satın al ({next.price})",
-                    () => { Buy(actor, captured); return null; }));
+                rows.Add(new Row(upgrade.displayName, detail, affordable ? "Satın al" : "Yetersiz para",
+                    affordable ? () => { Buy(actor, captured); return null; } : null));
             }
+        }
+
+        private bool CanStock(EquipmentUpgradeDefinition upgrade) =>
+            upgrade != null && upgrade.MaxLevel > 0 && upgrade.stat != UpgradeStat.DigPower &&
+            (upgrade.stat != UpgradeStat.SedimentProcessing || (sedimentProcessor != null && upgrade == sedimentProcessor.Equipment));
+
+        private static int ShopLevel(PlayerInventory actor, OperationEconomy economy, EquipmentUpgradeDefinition upgrade)
+        {
+            int current = economy.Level(upgrade.id);
+            if (upgrade.grantsItem != null && actor.State.Equipment.Contains(upgrade.grantsItem.id))
+                return upgrade.MaxLevel;
+            var vitals = actor.GetComponent<PlayerVitals>()?.Vitals;
+            float applied = upgrade.stat switch
+            {
+                UpgradeStat.SafeDepth => vitals?.SafeDepth ?? 0f,
+                UpgradeStat.OxygenCapacity => vitals?.OxygenCapacity ?? 0f,
+                _ => 0f
+            };
+            while (upgrade.At(current + 1) is UpgradeLevel next && next.value > 0f && next.value <= applied)
+                current++;
+            return current;
         }
 
         private static Dictionary<string, int> SellableBagItems(PlayerInventory actor, GameContent content)
@@ -315,9 +341,10 @@ namespace Atlantis.Player
                 return true;
             }
             SalvageDefinition salvage = content.FindSalvageForItem(itemId);
-            name = salvage?.displayName;
-            price = salvage?.baseValue ?? 0;
-            return salvage != null;
+            ItemDefinition item = content.FindItem(itemId);
+            name = salvage?.displayName ?? item?.displayName;
+            price = salvage?.baseValue ?? item?.salePrice ?? 0;
+            return price > 0;
         }
 
         private static string Name(GameContent content, CargoEntry entry)

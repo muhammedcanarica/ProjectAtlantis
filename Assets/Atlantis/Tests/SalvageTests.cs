@@ -183,7 +183,8 @@ namespace Atlantis.Tests.EditMode
         [TestCase("GoldCoin", 0.1f, 25, SalvageTransport.Inventory, SalvageWeightClass.Small)]
         [TestCase("ScrapMetal", 5f, 10, SalvageTransport.Inventory, SalvageWeightClass.Small)]
         [TestCase("TreasureChest", 30f, 120, SalvageTransport.Carry, SalvageWeightClass.Medium)]
-        [TestCase("HeavyMetal", 80f, 220, SalvageTransport.CoopCarry, SalvageWeightClass.Heavy)]
+        [TestCase("HeavyMetal", 80f, 220, SalvageTransport.CoopCarry | SalvageTransport.Balloon, SalvageWeightClass.Heavy)]
+        [TestCase("ShipPart", 120f, 380, SalvageTransport.CoopCarry | SalvageTransport.Balloon, SalvageWeightClass.Heavy)]
         [TestCase("AncientStatue", 400f, 700, SalvageTransport.Balloon, SalvageWeightClass.Massive)]
         public void TestDefinitionsMatchTheBrief(string file, float weight, int value, SalvageTransport method,
             SalvageWeightClass weightClass)

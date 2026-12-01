@@ -75,8 +75,11 @@ namespace Atlantis.Player
                 inventory.State.Bag.Capacity = Mathf.Max(inventory.State.Bag.Capacity,
                     Mathf.RoundToInt(Value(content, UpgradeStat.BagCapacity, 0f)));
             float oxygen = Value(content, UpgradeStat.OxygenCapacity, 0f);
-            if (vitals != null && vitals.Vitals != null && oxygen > vitals.Vitals.OxygenCapacity)
-                vitals.Vitals.ApplyDepthTier(oxygen, vitals.Vitals.SafeDepth);
+            float safeDepth = Value(content, UpgradeStat.SafeDepth, 0f);
+            if (vitals != null && vitals.Vitals != null &&
+                (oxygen > vitals.Vitals.OxygenCapacity || safeDepth > vitals.Vitals.SafeDepth))
+                vitals.Vitals.ApplyDepthTier(Mathf.Max(oxygen, vitals.Vitals.OxygenCapacity),
+                    Mathf.Max(safeDepth, vitals.Vitals.SafeDepth));
         }
 
         private float Value(GameContent content, UpgradeStat stat, float fallback) =>

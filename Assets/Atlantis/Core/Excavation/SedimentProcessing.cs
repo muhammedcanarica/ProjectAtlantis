@@ -78,9 +78,11 @@ namespace Atlantis.Core
     // telescope at any batch size. A running machine reserves its range and outputs together.
     public sealed class SedimentProcessing
     {
+        public const int RateRule = 1;
         private readonly SortedDictionary<string, SedimentProcessingRegion> regions = new(StringComparer.Ordinal);
         private int seed;
         private long manualCollectedThrough, sluiceCollectedThrough;
+        private bool drainingLegacyRaw;
 
         public SedimentProcessing(long capacityGrams, int seed)
         {
@@ -120,12 +122,12 @@ namespace Atlantis.Core
         }
 
         public bool TryStart(SedimentStation station, long capacityGrams, double fullSeconds,
-            Func<string, SedimentDistribution> distribution)
+            Func<string, SedimentDistribution> distribution, int ruleVersion = 0)
         {
             long mass = Math.Min(capacityGrams, RawGrams);
             long collectedThrough = CollectedThrough(station);
             if (mass <= 0 || Batch(station) != null || collectedThrough == long.MaxValue ||
-                !double.IsFinite(fullSeconds) || fullSeconds <= 0)
+                !double.IsFinite(fullSeconds) || fullSeconds <= 0 || ruleVersion is < 0 or > RateRule)
                 return false;
 
             // Calculate and validate all outputs before touching the store.
@@ -153,8 +155,9 @@ namespace Atlantis.Core
             SetBatch(station, new SedimentBatchSaveData
             {
                 index = collectedThrough + 1,
+                ruleVersion = ruleVersion,
                 input = input.ToArray(),
-                duration = BatchDuration(station, mass, capacityGrams, fullSeconds),
+                duration = BatchDuration(station, mass, capacityGrams, fullSeconds, ruleVersion),
                 outputs = outputs
             });
             return true;
@@ -190,6 +193,7 @@ namespace Atlantis.Core
         public SedimentProcessingSaveData Capture() => new()
         {
             seed = seed,
+            legacyRawGrams = drainingLegacyRaw && RawGrams > CapacityGrams ? RawGrams : 0,
             manualCollectedThrough = manualCollectedThrough,
             sluiceCollectedThrough = sluiceCollectedThrough,
             regions = regions.Values.Select(region => region.Copy()).ToArray(),
@@ -197,7 +201,7 @@ namespace Atlantis.Core
             sluice = Sluice?.Copy()
         };
 
-        public void Restore(SedimentProcessingSaveData data)
+        public void Restore(SedimentProcessingSaveData data, bool legacySnapshot = false)
         {
             if (data == null)
                 return;
@@ -208,23 +212,29 @@ namespace Atlantis.Core
             foreach (var region in data.regions)
                 regions.Add(region.regionId, region.Copy());
             RawGrams = regions.Values.Sum(region => region.rawGrams);
+            drainingLegacyRaw = RawGrams > CapacityGrams && (legacySnapshot || data.legacyRawGrams == RawGrams);
             Manual = data.manual?.Copy();
             Sluice = data.sluice?.Copy();
         }
 
         // Called after the excavation ledger validates masses and reservations.
-        // Schema 5 compares against the authored capacities, durations and yields. Freeze those
-        // settings for this release. Rebalancing requires a version for the processing rules.
+        // Each reservation keeps its original timing. A legal over-cap store can still be drained.
         public bool IsValidSave(SedimentProcessingSaveData data,
             Func<SedimentStation, (long CapacityGrams, double FullSeconds)> settings,
-            Func<string, SedimentDistribution> distribution)
+            Func<string, SedimentDistribution> distribution,
+            Func<SedimentStation, (long CapacityGrams, double FullSeconds)> legacySettings = null,
+            bool legacySnapshot = false)
         {
             try
             {
-                return data.manualCollectedThrough >= 0 && data.sluiceCollectedThrough >= 0 &&
+                long raw = data.regions.Sum(region => region.rawGrams);
+                // Migration may introduce an over-cap store once. Later snapshots identify its remaining
+                // mass while deposits are blocked; the marker disappears as soon as the store fits.
+                bool validRaw = data.legacyRawGrams == 0 ? legacySnapshot || raw <= CapacityGrams :
+                    !legacySnapshot && raw > CapacityGrams && data.legacyRawGrams == raw;
+                return validRaw && data.manualCollectedThrough >= 0 && data.sluiceCollectedThrough >= 0 &&
                     checked(data.manualCollectedThrough + data.sluiceCollectedThrough) <=
                         data.regions.Sum(region => region.committedGrams) &&
-                    data.regions.Sum(region => region.rawGrams) <= CapacityGrams &&
                     ValidBatch(SedimentStation.Manual, data.manual, data.manualCollectedThrough) &&
                     ValidBatch(SedimentStation.Sluice, data.sluice, data.sluiceCollectedThrough);
             }
@@ -237,12 +247,13 @@ namespace Atlantis.Core
             {
                 if (SedimentBatchSaveData.IsEmpty(batch))
                     return true;
-                if (!IsNextBatch(batch.index, collectedThrough))
+                if (!IsNextBatch(batch.index, collectedThrough) || batch.ruleVersion is < 0 or > RateRule)
                     return false;
-                var (capacity, seconds) = settings(station);
+                var (capacity, seconds) = batch.ruleVersion == 0 && legacySettings != null
+                    ? legacySettings(station) : settings(station);
                 long mass = batch.Grams;
                 return capacity > 0 && mass <= capacity && double.IsFinite(seconds) && seconds > 0 &&
-                    Math.Abs(batch.duration - BatchDuration(station, mass, capacity, seconds)) <= 0.000001d &&
+                    Math.Abs(batch.duration - BatchDuration(station, mass, capacity, seconds, batch.ruleVersion)) <= 0.000001d &&
                     batch.outputs != null && GenerateOutputs(data.seed, batch.input, distribution).SequenceEqual(batch.outputs);
             }
         }
@@ -252,8 +263,12 @@ namespace Atlantis.Core
 
         private static bool IsNextBatch(long index, long collectedThrough) => index > 0 && index - 1 == collectedThrough;
 
-        private static double BatchDuration(SedimentStation station, long mass, long capacity, double fullSeconds) =>
-            station == SedimentStation.Manual ? fullSeconds : fullSeconds * Math.Max(0.15d, (double)mass / capacity);
+        private static double BatchDuration(SedimentStation station, long mass, long capacity, double fullSeconds, int version)
+        {
+            double fraction = (double)mass / capacity;
+            return version == RateRule ? fullSeconds * fraction :
+                station == SedimentStation.Manual ? fullSeconds : fullSeconds * Math.Max(0.15d, fraction);
+        }
 
         private static ItemAmount[] GenerateOutputs(int seed, IEnumerable<SedimentBatchInput> input,
             Func<string, SedimentDistribution> distribution)
@@ -315,6 +330,7 @@ namespace Atlantis.Core
     public sealed class SedimentBatchSaveData
     {
         [DataMember(EmitDefaultValue = false)] public long index;
+        [DataMember(EmitDefaultValue = false)] public int ruleVersion;
         [DataMember(IsRequired = true)] public SedimentBatchInput[] input;
         [DataMember(IsRequired = true)] public ItemAmount[] outputs;
         [DataMember(IsRequired = true)] public double duration;
@@ -325,13 +341,14 @@ namespace Atlantis.Core
         public long Grams => input.Sum(source => source.grams);
 
         internal static bool IsEmpty(SedimentBatchSaveData data) =>
-            data == null || (data.index == 0 && data.duration == 0 && data.elapsed == 0 &&
+            data == null || (data.index == 0 && data.ruleVersion == 0 && data.duration == 0 && data.elapsed == 0 &&
                 (data.input == null || data.input.Length == 0) &&
                 (data.outputs == null || data.outputs.Length == 0));
 
         internal SedimentBatchSaveData Copy() => new()
         {
             index = index,
+            ruleVersion = ruleVersion,
             input = (SedimentBatchInput[])input.Clone(),
             outputs = (ItemAmount[])outputs.Clone(),
             duration = duration,
@@ -343,6 +360,7 @@ namespace Atlantis.Core
     public sealed class SedimentProcessingSaveData
     {
         [DataMember(IsRequired = true)] public int seed;
+        [DataMember(EmitDefaultValue = false)] public long legacyRawGrams;
         [DataMember(EmitDefaultValue = false)] public long manualCollectedThrough;
         [DataMember(EmitDefaultValue = false)] public long sluiceCollectedThrough;
         [DataMember(IsRequired = true)] public SedimentProcessingRegion[] regions;
@@ -350,7 +368,8 @@ namespace Atlantis.Core
         [DataMember(EmitDefaultValue = false)] public SedimentBatchSaveData sluice;
 
         internal static bool IsEmpty(SedimentProcessingSaveData data) =>
-            data == null || (data.seed == 0 && data.manualCollectedThrough == 0 && data.sluiceCollectedThrough == 0 &&
+            data == null || (data.seed == 0 && data.legacyRawGrams == 0 &&
+                data.manualCollectedThrough == 0 && data.sluiceCollectedThrough == 0 &&
                 (data.regions == null || data.regions.Length == 0) &&
                 SedimentBatchSaveData.IsEmpty(data.manual) && SedimentBatchSaveData.IsEmpty(data.sluice));
 

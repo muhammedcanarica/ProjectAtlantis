@@ -54,6 +54,8 @@ namespace Atlantis.Player.Editor
             var tool = player.AddComponent<ExcavationTool>();
             tool.Configure(patch, player.GetComponentInChildren<Camera>().transform,
                 Tool("Shovel"), Tool("Vacuum"), Tool("Jet"), Tool("Drill"));
+            tool.ConfigureVacuumUpgrade(content.FindUpgrade(UpgradeStat.Vacuum) ??
+                throw new InvalidOperationException("Coral Gardens requires the Vacuum shop upgrade."));
             patch.ConfigureOcean(terrain, profile, HardGround, hole);
             var hud = player.AddComponent<ExcavationHud>();
 

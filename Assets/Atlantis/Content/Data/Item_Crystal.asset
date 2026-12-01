@@ -15,3 +15,4 @@ MonoBehaviour:
   id: item.crystal
   displayName: Kristal
   kind: 0
+  salePrice: 12

@@ -70,6 +70,11 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 71d1cdec7587a12408eb2583d7e199f6, type: 2}
   - {fileID: 11400000, guid: 3af31403e6db5fd44bf6aab29675c6e7, type: 2}
   upgrades:
+  - {fileID: 11400000, guid: 317b8b263ebd42498df727d27986375e, type: 2}
+  - {fileID: 11400000, guid: d11afb2cec56479ea277556c6d7d0f34, type: 2}
+  - {fileID: 11400000, guid: 890948e2937e49c3a3d4181215b2a619, type: 2}
+  - {fileID: 11400000, guid: dfdaeeaf4f474dde86e1078186009eef, type: 2}
+  - {fileID: 11400000, guid: 56f8a4110bce46a2b4ff2dbe9367c578, type: 2}
   - {fileID: 11400000, guid: 8280b0be466a19946ac33492b8fd533e, type: 2}
   - {fileID: 11400000, guid: ca95ab12a45566a4d92d35d8148201f4, type: 2}
   - {fileID: 11400000, guid: 3e463ed7807f8be4aba98fec2da3d594, type: 2}

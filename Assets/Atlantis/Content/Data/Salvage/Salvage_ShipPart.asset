@@ -20,7 +20,7 @@ MonoBehaviour:
   weightClass: 2
   baseValue: 380
   requiredLiftKg: 120
-  methods: 4
+  methods: 12
   isStoryItem: 0
   isMetal: 1
   inventoryItemId: 

@@ -185,7 +185,7 @@ namespace Atlantis.Player
                 return $"Tut ve tekneye çek: {name}";
 
             float capacity = carrier != null ? carrier.LiftCapacityKg : 0f;
-            if ((record.Methods & SalvageTransport.Balloon) != 0)
+            if (UsesBalloon(record, carrier))
             {
                 float balloon = carrier != null ? carrier.BalloonCapacityKg : 0f;
                 if (balloon <= 0f)
@@ -200,6 +200,7 @@ namespace Atlantis.Player
                 if (record.Carriers.Count > 0)
                     return $"Birlikte taşı ({record.CarryCapacityKg + capacity:0}/{record.RequiredLiftKg:0} kg)";
                 return capacity >= record.RequiredLiftKg ? $"Tut: {name}" :
+                    (record.Methods & SalvageTransport.Balloon) != 0 ? $"Birlikte taşı veya balon al ({record.RequiredLiftKg:0} kg)" :
                     $"Birlikte taşı — tek başına yetersiz ({capacity:0}/{record.RequiredLiftKg:0} kg)";
             }
 
@@ -231,13 +232,18 @@ namespace Atlantis.Player
             SalvageResult result;
             if ((record.Methods & SalvageTransport.Inventory) != 0)
                 result = Collect(world, carrier, inventory);
-            else if ((record.Methods & SalvageTransport.Balloon) != 0 && record.Status != SalvageStatus.Surfaced)
+            else if (record.Status != SalvageStatus.Surfaced && UsesBalloon(record, carrier))
                 result = carrier.TryAttachBalloon(this);
             else
                 result = carrier.TryGrab(this);
 
             carrier.Report(Feedback(result, record, carrier));
         }
+
+        private static bool UsesBalloon(SalvageRecord record, SalvageCarrier carrier) =>
+            (record.Methods & SalvageTransport.Balloon) != 0 &&
+            ((record.Methods & (SalvageTransport.Carry | SalvageTransport.CoopCarry)) == 0 ||
+                carrier?.BalloonCapacityKg >= record.RequiredLiftKg);
 
         internal SalvageResult Collect(SalvageWorld world, SalvageCarrier carrier, PlayerInventory inventory)
         {

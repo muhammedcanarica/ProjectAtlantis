@@ -38,6 +38,8 @@ namespace Atlantis.Player.Editor
         // Renewable ordinary loot (never story items) so income never runs dry once the fixed loot is gone.
         private static readonly (string id, string file, Vector2 xz)[] SpawnPoints =
         {
+            ("spawn.boat.01", "GoldCoin", new Vector2(-36f, -80f)),
+            ("spawn.boat.02", "ScrapMetal", new Vector2(-24f, -72f)),
             ("spawn.gold_coin.01", "GoldCoin", new Vector2(-48f, -70f)),
             ("spawn.gold_coin.02", "GoldCoin", new Vector2(-20f, -60f)),
             ("spawn.scrap_metal.01", "ScrapMetal", new Vector2(-40f, -90f)),
@@ -47,7 +49,7 @@ namespace Atlantis.Player.Editor
             ("spawn.heavy_metal.01", "HeavyMetal", new Vector2(-52f, -88f)),
         };
 
-        internal static (Transform Area, Dictionary<string, SalvageDefinition> Definitions)
+        internal static (Transform Area, Dictionary<string, SalvageDefinition> Definitions, RefillZone Refill)
             Build(Transform parent, Terrain terrain, GameContent content, Material refillMarker)
         {
             EnsureFolder();
@@ -65,7 +67,7 @@ namespace Atlantis.Player.Editor
                     SalvageTransport.Carry, null),
                 ["HeavyMetal"] = Definition("HeavyMetal", "salvage.def.heavy_metal", "Ağır metal parçası",
                     "Bir batıktan kopmuş kalın gövde parçası.", 80f, SalvageWeightClass.Heavy, 220, 80f,
-                    SalvageTransport.CoopCarry, null),
+                    SalvageTransport.CoopCarry | SalvageTransport.Balloon, null),
                 ["AncientStatue"] = Definition("AncientStatue", "salvage.def.ancient_statue", "Antik heykel",
                     "Bilinmeyen bir medeniyete ait taş heykel.", 400f, SalvageWeightClass.Massive, 700, 400f,
                     SalvageTransport.Balloon, null),
@@ -80,11 +82,10 @@ namespace Atlantis.Player.Editor
             foreach ((string id, string file, Vector2 xz) in Placements)
                 Place(area, terrain, definitions[file], file, id, xz);
             foreach ((string id, string file, Vector2 xz) in SpawnPoints)
-                SpawnPoint(area, terrain, definitions[file], file, id, xz);
+                SpawnPoint(area, terrain, definitions, file, id, xz);
 
             EnsureContentLists(content, definitions.Values, Upgrades());
-            Boat(area, refillMarker);
-            return (area, definitions);
+            return (area, definitions, Boat(area, refillMarker));
         }
 
         private static EquipmentUpgradeDefinition[] Upgrades()
@@ -243,7 +244,8 @@ namespace Atlantis.Player.Editor
             return root;
         }
 
-        private static void SpawnPoint(Transform area, Terrain terrain, SalvageDefinition definition, string kind, string id, Vector2 xz)
+        private static void SpawnPoint(Transform area, Terrain terrain, Dictionary<string, SalvageDefinition> definitions,
+            string kind, string id, Vector2 xz)
         {
             var point = new GameObject($"Salvage Spawn ({id})");
             point.transform.SetParent(area, false);
@@ -253,10 +255,19 @@ namespace Atlantis.Player.Editor
             point.transform.position = position;
             template.transform.position = position;
             template.SetActive(false);
-            point.AddComponent<SalvageSpawnPoint>().Configure(id, definition, template, RespawnSeconds, 0f);
+            var spawn = point.AddComponent<SalvageSpawnPoint>();
+            spawn.Configure(id, definitions[kind], template, RespawnSeconds, 0f);
+            if (kind is "GoldCoin" or "ScrapMetal")
+            {
+                string alternate = kind == "GoldCoin" ? "ScrapMetal" : "GoldCoin";
+                GameObject alternateTemplate = Visual(point.transform, terrain, alternate, xz);
+                alternateTemplate.name = "Alternate Template";
+                alternateTemplate.SetActive(false);
+                spawn.ConfigureAlternative(definitions[alternate], alternateTemplate);
+            }
         }
 
-        private static void Boat(Transform area, Material refillMarker)
+        private static RefillZone Boat(Transform area, Material refillMarker)
         {
             // The boat is scenery: divers surface next to it, so it must not trap them under the waterline.
             GameObject boat = ModelKit.Place("Boat_Salvage", area, Vector3.zero, Vector3.zero);
@@ -303,6 +314,7 @@ namespace Atlantis.Player.Editor
                 tiers[i].name = $"Balloon Tier {i + 1}";
             }
             rack.AddComponent<Atlantis.Presentation.BalloonRackVisual>().Configure(tiers);
+            return refill;
         }
 
         // Replaces the generic refill marker with the oxygen station model and a label.

@@ -15,7 +15,7 @@ MonoBehaviour:
   defaultRegion: {fileID: 11400000, guid: d0210e51ce2c83ea503bc0caa4ca5032, type: 2}
   otherRegions: []
   equipment: {fileID: 11400000, guid: d0210518064567cf0d384dc5871dcb0a, type: 2}
-  playerLitres: 20000
-  storeLitres: 800
-  sieveSeconds: 4
-  sluiceSeconds: 14
+  playerLitres: 600
+  storeLitres: 4800
+  sieveSeconds: 24
+  sluiceSeconds: 12
