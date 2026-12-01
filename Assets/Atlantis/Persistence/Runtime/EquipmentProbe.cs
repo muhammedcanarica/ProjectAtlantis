@@ -59,6 +59,8 @@ namespace Atlantis.Persistence
             Vector3 focus, eye;
             CuttableBarrier barrier = null;
             SalvageObject anchor = null;
+            var end = new WaitForEndOfFrame();
+            Application.runInBackground = true;
             if (selected == DiverTool.Excavation)
             {
                 var kind = (ExcavationToolKind)mode;
@@ -106,12 +108,17 @@ namespace Atlantis.Persistence
                     yield break;
                 }
                 if (selected == DiverTool.Winch)
+                {
                     anchor = target;
+                    // The first LateUpdate can move the anchor after SaveManager starts this probe.
+                    yield return end;
+                    Physics.SyncTransforms();
+                }
                 focus = target.TryGetComponent(out BuriedExcavationObject buried)
                     ? buried.DetectorPosition : target.GetComponent<Collider>().bounds.center;
                 eye = focus + (selected switch
                 {
-                    DiverTool.Winch => new Vector3(0f, 0.77f, -3.3f),
+                    DiverTool.Winch => new Vector3(0f, 0.8f, -3.25f),
                     DiverTool.Magnet => new Vector3(0f, 0.99f, 2.94f),
                     _ => new Vector3(0f, 1.45f, -2.5f)
                 });
@@ -123,12 +130,23 @@ namespace Atlantis.Persistence
             player.GetComponent<PlayerSwimController>().enabled = false;
             player.GetComponent<PlayerInputReader>().enabled = false;
             look.enabled = false;
-            Application.runInBackground = true;
             Pose(player, look, eye, focus);
             Debug.Log(FormattableString.Invariant($"[EquipmentProbe] tool={Names[mode]} point={focus.x:F2},{focus.y:F2},{focus.z:F2}"));
-            yield return null;
+            if (anchor == null)
+                yield return null;
+            else
+            {
+                Transform view = player.GetComponentInChildren<Camera>().transform;
+                if (!Physics.Raycast(view.position, view.forward, out RaycastHit hit, DiverEquipment.TowAttachRange,
+                        Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) ||
+                    hit.collider.GetComponentInParent<SalvageObject>() != anchor)
+                {
+                    Fail($"Winch aim did not reach the anchor. First hit: {hit.collider?.name ?? "none"}.");
+                    yield break;
+                }
+            }
 
-            Vector3 anchorStart = anchor != null ? anchor.transform.position : default;
+            Vector3 anchorBeforeRetreat = default;
             bool reposed = false, digWorked = false, jetWorked = false;
             void Dug(ExcavationToolDefinition definition, DigOutcome outcome, Vector3 point) => digWorked = true;
             excavation.Dug += Dug;
@@ -137,18 +155,26 @@ namespace Atlantis.Persistence
             else
                 equipment.SetProbeUse(true);
 
-            var end = new WaitForEndOfFrame();
             var frames = new List<float>(1024);
             float elapsed = 0f;
             int mark = 0;
             try
             {
+                // A press queued at end of frame needs the next Update to attempt attachment.
+                if (anchor != null)
+                    yield return null;
                 while (elapsed < 3.65f)
                 {
                     if (anchor != null && !reposed && elapsed >= 0.7f)
                     {
+                        if (equipment.Towed != anchor)
+                        {
+                            Fail("Winch did not keep the anchor attached before retreat.");
+                            yield break;
+                        }
+                        anchorBeforeRetreat = anchor.transform.position;
                         reposed = true;
-                        Pose(player, look, eye + Vector3.back * 1.8f, anchor.transform.position);
+                        Pose(player, look, eye + Vector3.back * 1.45f, equipment.RopeEnd);
                     }
                     yield return end;
                     float dt = Time.unscaledDeltaTime;
@@ -174,7 +200,7 @@ namespace Atlantis.Persistence
                 equipment.SetProbeUse(false);
             }
 
-            float moved = anchor != null ? Vector3.Distance(anchorStart, anchor.transform.position) : 0f;
+            float moved = reposed && anchor != null ? Vector3.Distance(anchorBeforeRetreat, anchor.transform.position) : 0f;
             float signal = player.GetComponent<DiverInstruments>().DetectorStrength;
             bool success = selected switch
             {
@@ -182,7 +208,7 @@ namespace Atlantis.Persistence
                 DiverTool.Scanner => equipment.Contacts.Count > 0,
                 DiverTool.Magnet => equipment.MagnetCollections > 0,
                 DiverTool.Cutter => barrier != null && barrier.Opened,
-                DiverTool.Winch => moved > 0.3f,
+                DiverTool.Winch => reposed && equipment.Towed == anchor && moved > 0.3f,
                 _ => digWorked || (excavation.ActiveTool.kind == ExcavationToolKind.Jet && jetWorked)
             };
             frames.Sort();
