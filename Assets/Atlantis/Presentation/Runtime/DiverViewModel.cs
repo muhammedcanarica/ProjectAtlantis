@@ -121,7 +121,7 @@ namespace Atlantis.Presentation
             if (digger == inventory)
             {
                 digStarted = Time.time;
-                diggingWithPump = UsesPump(digger, SalvageWorld.Find()?.Economy);
+                diggingWithPump = UsesPump(digger, SalvageWorld.Find(gameObject.scene)?.Economy);
             }
         }
 

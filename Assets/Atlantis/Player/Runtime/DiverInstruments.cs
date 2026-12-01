@@ -11,6 +11,7 @@ namespace Atlantis.Player
     [DefaultExecutionOrder(160)]
     public sealed class DiverInstruments : MonoBehaviour
     {
+        private static readonly string[] BearingArrows = { "↑", "↗", "→", "↘", "↓", "↙", "←", "↖" };
         [SerializeField, Min(0f)] private float sonarCooldown = 3f;
         [SerializeField, Min(1f)] private float contactSeconds = 12f;
         [SerializeField] private Material pulseMaterial;
@@ -25,6 +26,9 @@ namespace Atlantis.Player
         private AudioClip ping, beep;
         private float nextScan = float.NegativeInfinity;
         private float nextBeep;
+        private float nextPassiveSearch;
+        private Vector3 lastPassiveSearchPosition;
+        private bool passiveDetector;
 
         public IReadOnlyList<PointOfInterest> Contacts => contacts;
         // Visual hook: a sonar scan just went out (contacts are already updated).
@@ -52,6 +56,7 @@ namespace Atlantis.Player
             inventory = GetComponent<PlayerInventory>();
             reader = GetComponent<PlayerInputReader>();
             equipment = GetComponent<DiverEquipment>();
+            passiveDetector = !EquipmentPlayground.IsPlayground(gameObject.scene);
             Camera camera = GetComponentInChildren<Camera>();
             view = camera != null ? camera.transform : transform;
             speaker = gameObject.AddComponent<AudioSource>();
@@ -86,7 +91,7 @@ namespace Atlantis.Player
 
         public SonarScanResult Scan()
         {
-            SalvageWorld world = SalvageWorld.Find();
+            SalvageWorld world = SalvageWorld.Find(gameObject.scene);
             if (!isActiveAndEnabled || world == null || (reader != null && reader.HasMenu))
                 return SonarScanResult.Unavailable;
             if (Time.time < nextScan)
@@ -149,8 +154,7 @@ namespace Atlantis.Player
             Vector3 forward = view.forward;
             forward.y = 0f;
             float angle = Vector3.SignedAngle(forward.sqrMagnitude > 0.001f ? forward : Vector3.forward, flat, Vector3.up);
-            string[] arrows = { "↑", "↗", "→", "↘", "↓", "↙", "←", "↖" };
-            string arrow = arrows[Mathf.RoundToInt(Mathf.Repeat(angle, 360f) / 45f) % 8];
+            string arrow = BearingArrows[Mathf.RoundToInt(Mathf.Repeat(angle, 360f) / 45f) % 8];
             float height = target.y - view.position.y;
             string vertical = Mathf.Abs(height) < 3f ? "" : height > 0f ? $" · {height:0} m yukarıda" : $" · {-height:0} m aşağıda";
             return $"{arrow} {Vector3.Distance(view.position, target):0} m{vertical}";
@@ -158,25 +162,55 @@ namespace Atlantis.Player
 
         private void Update()
         {
-            SalvageWorld world = SalvageWorld.Find();
-            if (Time.time > ContactsUntil)
+            if (contacts.Count > 0 && Time.time > ContactsUntil)
                 contacts.Clear();
-            UpdateDetector(world);
+
+            bool selected = equipment == null || equipment.Selected == DiverTool.Detector;
+            bool passive = passiveDetector && equipment != null && equipment.Selected == DiverTool.Excavation;
+            if ((selected || passive) && reader?.HasMenu != true && reader?.IsEquipmentWheelOpen != true)
+            {
+                Vector3 position = transform.position;
+                // Coral's excavation tools retain their background detector. An idle diver away from
+                // metal only needs a periodic rescan, but swimming and nearby signals update immediately.
+                if (selected || DetectorTarget != null || position != lastPassiveSearchPosition ||
+                    Time.time >= nextPassiveSearch)
+                {
+                    lastPassiveSearchPosition = position;
+                    nextPassiveSearch = Time.time + 0.25f;
+                    UpdateDetector(SalvageWorld.Find(gameObject.scene), position);
+                }
+                return;
+            }
+
+            nextPassiveSearch = 0f;
+            if (DetectorTarget != null)
+            {
+                DetectorTarget = null;
+                DetectorStrength = 0f;
+                nextBeep = 0f;
+                detectorSpeaker.Stop();
+            }
         }
 
-        private void UpdateDetector(SalvageWorld world)
+        private void UpdateDetector(SalvageWorld world, Vector3 position)
         {
             DetectorTarget = null;
             DetectorStrength = 0f;
-            if (world == null || reader?.HasMenu == true)
+            if (world == null)
                 return;
 
             float range = DetectorRange;
-            float best = range;
+            float best = range * range;
             IReadOnlyList<IMetalDetectorTarget> targets = world.DetectorTargets;
             for (int i = 0; i < targets.Count; i++)
             {
                 IMetalDetectorTarget buried = targets[i];
+                if (buried is Component target)
+                {
+                    Vector3 offset = target.transform.position - position;
+                    if (offset.x * offset.x + offset.z * offset.z > best)
+                        continue;
+                }
                 if (!buried.CanDetect || !(buried switch
                     {
                         BuriedSalvage mound => mound.ContainsMetal,
@@ -184,7 +218,7 @@ namespace Atlantis.Player
                         _ => false
                     }))
                     continue;
-                float distance = Vector3.Distance(transform.position, buried.DetectorPosition);
+                float distance = (position - buried.DetectorPosition).sqrMagnitude;
                 if (distance > best)
                     continue;
                 best = distance;
@@ -193,12 +227,12 @@ namespace Atlantis.Player
             if (DetectorTarget == null)
                 return;
 
-            DetectorStrength = Mathf.Clamp01(1f - best / range);
-            if (best <= PinpointDistance)
+            float nearestMetres = Mathf.Sqrt(best);
+            DetectorStrength = Mathf.Clamp01(1f - nearestMetres / range);
+            if (nearestMetres <= Mathf.Max(2.5f, range * 0.2f))
                 DetectorTarget.Pinpoint();
             // Beeps speed up as the diver closes in.
-            if (Time.time >= nextBeep && (equipment == null ||
-                equipment.Selected is DiverTool.Excavation or DiverTool.Detector))
+            if (Time.time >= nextBeep)
             {
                 nextBeep = Time.time + Mathf.Lerp(1.1f, 0.12f, DetectorStrength);
                 detectorSpeaker.pitch = 0.75f + DetectorStrength * 0.85f;
@@ -208,7 +242,7 @@ namespace Atlantis.Player
 
         private float Upgrade(UpgradeStat stat, float fallback) =>
             inventory != null && inventory.Content != null
-                ? inventory.Content.UpgradeValue(SalvageWorld.Find()?.Economy, stat, fallback)
+                ? inventory.Content.UpgradeValue(SalvageWorld.Find(gameObject.scene)?.Economy, stat, fallback)
                 : fallback;
 
         private void Pulse(float range)

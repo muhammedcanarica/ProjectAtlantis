@@ -56,7 +56,7 @@ namespace Atlantis.Player
             body = GetComponent<Collider>();
             // The mound is the only active renderer below; the hidden content is still inactive.
             mound = GetComponentInChildren<Renderer>();
-            SalvageWorld world = SalvageWorld.Find();
+            SalvageWorld world = SalvageWorld.Find(gameObject.scene);
             if (world == null || string.IsNullOrWhiteSpace(buriedId) || content == null)
             {
                 Debug.LogError("BuriedSalvage needs an id, hidden content and a SalvageWorld.", this);
@@ -74,7 +74,7 @@ namespace Atlantis.Player
         {
             if (expedition != null)
                 expedition.Changed -= Refresh;
-            SalvageWorld.Find()?.UnregisterDetector(this);
+            SalvageWorld.Find(gameObject.scene)?.UnregisterDetector(this);
         }
 
         // Called by a diver's metal detector when it is close enough to mark the exact spot.
@@ -108,7 +108,7 @@ namespace Atlantis.Player
             }
 
             int work = Mathf.Max(1, Mathf.RoundToInt(inventory.Content != null
-                ? inventory.Content.UpgradeValue(SalvageWorld.Find()?.Economy, UpgradeStat.DigPower, 1f) : 1f));
+                ? inventory.Content.UpgradeValue(SalvageWorld.Find(gameObject.scene)?.Economy, UpgradeStat.DigPower, 1f) : 1f));
             if (expedition.TryDig(buriedId, work, out bool done) != ExpeditionResult.Success)
                 return;
             Dug?.Invoke(this, inventory, done);

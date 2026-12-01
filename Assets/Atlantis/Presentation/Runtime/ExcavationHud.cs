@@ -16,7 +16,11 @@ namespace Atlantis.Presentation
         private ExcavationToolDefinition displayedTool;
         private bool displayedGamepad;
         private long displayedGrams = -1, displayedCapacity = -1;
-        private string usage, amount;
+        private string usage, amount, displayedHint;
+        private string hintText;
+        private bool hintGamepad;
+        private GUIContent[] wheelLabels;
+        private Vector2[] wheelDirections;
         private PlayerVitals vitals;
         private DiverEquipment equipment;
         private DiverInstruments instruments;
@@ -47,6 +51,11 @@ namespace Atlantis.Presentation
             if (Event.current.type != EventType.Repaint)
                 return;
 
+            if (input.IsEquipmentWheelOpen)
+            {
+                DrawWheel();
+                return;
+            }
             ExcavationSite site = tool.Site;
             ExcavationToolDefinition active = tool.ActiveTool;
             if (input.HasMenu || !tool.isActiveAndEnabled ||
@@ -62,7 +71,14 @@ namespace Atlantis.Presentation
                 displayedTool = active;
                 displayedGamepad = input.UsesGamepad;
                 string action = active.mode == ExcavationToolMode.Hold ? "Basılı tut" : "Bas / basılı tut";
-                usage = $"{active.displayName} · {input.Hint("Sol tık", "RT")} {action} · {input.Hint("R", "RS")} Alet";
+                string purpose = active.kind switch
+                {
+                    ExcavationToolKind.Vacuum => "Kumu em",
+                    ExcavationToolKind.Jet => "İnce tortuyu yıka",
+                    ExcavationToolKind.Drill => "Sert zemini kır",
+                    _ => "Kumu kaz"
+                };
+                usage = $"{active.displayName} · {purpose}\n{input.Hint("Sol tık", "RT")} {action} · {WheelBinding()} Aletler";
             }
             if (displayedGrams != grams || displayedCapacity != capacity)
             {
@@ -71,7 +87,7 @@ namespace Atlantis.Presentation
                 string unit = site.UsesArcadeMasks ? "L" : "kg";
                 string Format(long value) => site.UsesArcadeMasks
                     ? SedimentDepositZone.Litres(value, site.State.DensityKgPerM3) : SedimentDepositZone.Kilograms(value);
-                amount = collects
+                amount = capacity == EquipmentPlayground.SedimentCapacity ? $"Tortu {Format(grams)} {unit} · sınırsız" : collects
                     ? $"Tortu {Format(grams)} / {Format(capacity)} {unit}"
                     : $"Dağıtılan tortu {Format(grams)} {unit}";
             }
@@ -89,7 +105,7 @@ namespace Atlantis.Presentation
             {
                 1 => "Çatlak 1/2",
                 2 => "Çatlak 2/2",
-                _ => TargetText(tool.Target)
+                _ => ExcavationTool.TargetHint(tool.Target)
             };
             string title = ShowDigHint ? usage : active.displayName;
             float equipmentProgress = -1f;
@@ -99,6 +115,17 @@ namespace Atlantis.Presentation
                 title = equipmentTitle;
                 target = equipmentStatus;
             }
+            string validHint = equipment != null && equipment.Selected != DiverTool.Excavation
+                ? equipment.HasValidTarget ? equipment.ContextHint : null
+                : tool.Target != ExcavationTarget.Diggable ? null : active.kind switch
+                {
+                    ExcavationToolKind.Vacuum => "Em: kum",
+                    ExcavationToolKind.Jet => "Yıka: ince tortu",
+                    ExcavationToolKind.Drill => "Kır: sert zemin",
+                    _ => "Kaz: kum"
+                };
+            if (!string.IsNullOrEmpty(validHint))
+                DrawUseHint(validHint);
             float usageHeight = MeasureRow(title);
             float targetHeight = MeasureRow(target);
             float amountHeight = MeasureRow(amount);
@@ -144,7 +171,8 @@ namespace Atlantis.Presentation
             if (manualHeight > 0f) DrawRow(stationText[0], manualHeight);
             if (sluiceHeight > 0f) DrawRow(stationText[1], sluiceHeight);
             if (collects)
-                DrawBar(new Rect(panel.padding.left, y, textWidth, barHeight), (float)grams / Mathf.Max(1f, capacity));
+                DrawBar(new Rect(panel.padding.left, y, textWidth, barHeight),
+                    capacity == EquipmentPlayground.SedimentCapacity ? 0f : (float)grams / Mathf.Max(1f, capacity));
             GUI.EndGroup();
 
             float MeasureRow(string text)
@@ -168,14 +196,14 @@ namespace Atlantis.Presentation
             {
                 displayedEquipment = toolKey;
                 string use = input.Hint("Sol tık", "RT");
-                string cycle = input.Hint("R", "RS");
+                string wheel = WheelBinding();
                 equipmentTitle = selected switch
                 {
-                    DiverTool.Detector => $"Metal dedektörü · {cycle} Alet",
-                    DiverTool.Scanner => $"Zemin tarayıcı · {use} Tara · {cycle} Alet",
-                    DiverTool.Magnet => $"Mıknatıs · {use} Basılı tut · {cycle} Alet",
-                    DiverTool.Cutter => $"Metal kesici · {use} Basılı tut · {cycle} Alet",
-                    _ => $"Vinç · {use} Bağla / bırak · {cycle} Alet"
+                    DiverTool.Detector => $"Metal dedektörü · Gömülü metali bul\nOtomatik · {wheel} Aletler",
+                    DiverTool.Scanner => $"Zemin tarayıcı · Boyut ve derinlik\n{use} Tara · {wheel} Aletler",
+                    DiverTool.Magnet => $"Manyetik toplayıcı · Küçük metalleri çek\n{use} Basılı tut · {wheel} Aletler",
+                    DiverTool.Cutter => $"Metal kesici · Metal kapıyı aç\n{use} Basılı tut · {wheel} Aletler",
+                    _ => $"Halatlı çekici · Ağır yükü sürükle\n{use} Bağla / bırak · {wheel} Aletler"
                 };
             }
 
@@ -208,9 +236,9 @@ namespace Atlantis.Presentation
                 {
                     DiverTool.Detector => "Gömülü metal sinyali",
                     DiverTool.Scanner => value > 0 ? $"Şarj {value * 0.1f:0.0} sn" : "Büyük gömülü nesneler",
-                    DiverTool.Magnet => "Yüzeydeki küçük metal parçalar · 3,8 m",
+                    DiverTool.Magnet => "Yüzeydeki küçük metal parçalar · 4,5 m",
                     DiverTool.Cutter => value >= 0 ? $"Kesim %{value}" : "Metal panele nişan al",
-                    _ => value >= 0 ? $"Halat {value * 0.1f:0.0} / {EquipmentRules.TowMaxLength:0} m" : "Ağır yük bağlantısı · 4 m"
+                    _ => value >= 0 ? $"Halat {value * 0.1f:0.0} / {EquipmentRules.TowMaxLength:0} m" : "Ağır yük bağlantısı · 4,5 m"
                 };
             }
             return fill;
@@ -231,17 +259,53 @@ namespace Atlantis.Presentation
                 : $"{name} · %{percent} · {sedimentProcessor.Format(batch.Grams)}";
         }
 
-        private static string TargetText(ExcavationTarget target) => target switch
+        private string WheelBinding() => input.Hint("Z", "D-pad ↓");
+
+        private void DrawUseHint(string hint)
         {
-            ExcavationTarget.Diggable => "Kazılabilir zemin",
-            ExcavationTarget.Floor => "Taban · kenarlardan genişlet",
-            ExcavationTarget.Full => "Tortu dolu",
-            ExcavationTarget.HardLayer => "Sert zemin — matkap gerekir",
-            ExcavationTarget.Protected => "Eserin çevresinde kazı durdu",
-            ExcavationTarget.Locked => "Eski kayıt · kazı kilitli",
-            ExcavationTarget.TooFar => "Çok uzak",
-            _ => "Kazı alanı dışı"
-        };
+            if (hint != displayedHint || input.UsesGamepad != hintGamepad)
+            {
+                displayedHint = hint;
+                hintGamepad = input.UsesGamepad;
+                hintText = $"{input.Hint("Sol tık", "RT")} {hint}";
+            }
+            row.text = hintText;
+            GUIStyle panel = HudStyle.Panel;
+            Vector2 size = panel.CalcSize(row);
+            GUI.Box(new Rect((Screen.width - size.x) * 0.5f, Screen.height * 0.55f, size.x, size.y), row, panel);
+        }
+
+        private void DrawWheel()
+        {
+            int count = input.EquipmentSlotCount;
+            if (wheelLabels == null || wheelLabels.Length != count)
+            {
+                wheelLabels = new GUIContent[count];
+                wheelDirections = new Vector2[count];
+                for (int i = 0; i < count; i++)
+                {
+                    wheelLabels[i] = new GUIContent(input.EquipmentSlotName(i));
+                    wheelDirections[i] = PlayerInputReader.EquipmentSlotDirection(i, count);
+                }
+            }
+            float radiusX = Mathf.Min(Screen.width * 0.32f, 240f * HudStyle.Scale);
+            float radiusY = Mathf.Min(Screen.height * 0.32f, 162f * HudStyle.Scale);
+            Vector2 center = new(Screen.width * 0.5f, Screen.height * 0.5f);
+            GUIStyle panel = HudStyle.Panel;
+            Color color = GUI.color;
+            for (int i = 0; i < count; i++)
+            {
+                GUI.color = i == input.HighlightedEquipmentSlot ? Sediment : color;
+                Vector2 offset = Vector2.Scale(wheelDirections[i], new Vector2(radiusX, -radiusY));
+                Vector2 size = panel.CalcSize(wheelLabels[i]);
+                Rect bounds = new(center + offset - size * 0.5f, size);
+                GUI.Box(bounds, wheelLabels[i], panel);
+            }
+            GUI.color = color;
+            row.text = input.UsesGamepad ? "Sağ çubuk · D-pad ↓ bırak" : "Fareyle seç · Tıkla / Z bırak";
+            Vector2 instructionSize = panel.CalcSize(row);
+            GUI.Box(new Rect(center - instructionSize * 0.5f, instructionSize), row, panel);
+        }
 
         private static void DrawBar(Rect bar, float fraction)
         {

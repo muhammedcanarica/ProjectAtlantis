@@ -14,6 +14,9 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Atlantis/Scenes/Test_Excavation.unity
     guid: bebcd6f595951eb47b5f5832de8bd631
+  - enabled: 1
+    path: Assets/Atlantis/Scenes/Equipment_Playground.unity
+    guid: 54b80307ec54c204cb42862e060adc2c
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
   m_UseUCBPForAssetBundles: 0

@@ -6,6 +6,7 @@ using System.Linq;
 using Atlantis.Core;
 using Atlantis.Player;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 namespace Atlantis.Persistence
 {
@@ -26,14 +27,17 @@ namespace Atlantis.Persistence
             }
 
             int mode = index + 1 < args.Length ? Array.IndexOf(Names, args[index + 1]) : -1;
+            bool playground = EquipmentPlayground.IsPlayground(inventory.gameObject.scene);
             if (mode < 0 || Array.LastIndexOf(args, Argument) != index ||
                 Array.IndexOf(args, "-atlantisDigProbe") >= 0 || Array.IndexOf(args, "-atlantisFpsProbe") >= 0 ||
                 Array.IndexOf(args, SceneArgument.SedimentProbeArgument) >= 0 ||
+                (playground && Array.IndexOf(args, "-atlantisStartAt") >= 0) ||
                 !inventory.TryGetComponent(out DiverEquipment equipment) ||
-                !inventory.TryGetComponent(out ExcavationTool excavation) || !excavation.HomeSite.IsOceanPatch ||
+                !inventory.TryGetComponent(out ExcavationTool excavation) ||
+                excavation.HomeSite == null || (!playground && !excavation.HomeSite.IsOceanPatch) ||
                 (root != null && owner.LoadResult != SaveLoadResult.Missing))
             {
-                Fail("Use a fresh Coral Gardens session and one tool: " + string.Join(", ", Names));
+                Fail("Use a fresh Equipment_Playground or Coral Gardens session and one tool: " + string.Join(", ", Names));
                 return;
             }
 
@@ -42,7 +46,8 @@ namespace Atlantis.Persistence
                 string captures = GameViewCapture.PrepareMarks(args, root);
                 if (root == null && Array.IndexOf(args, SceneArgument.CaptureArgument) >= 0)
                     throw new ArgumentException("Equipment captures require an isolated -atlantisSaveRoot.");
-                owner.StartCoroutine(Run(inventory, excavation, equipment, mode, captures));
+                owner.StartCoroutine(playground ? RunPlayground(inventory, mode, captures) :
+                    Run(inventory, excavation, equipment, mode, captures));
             }
             catch (Exception error) when (error is IOException or ArgumentException or UnauthorizedAccessException)
             {
@@ -50,10 +55,46 @@ namespace Atlantis.Persistence
             }
         }
 
+        private static IEnumerator RunPlayground(PlayerInventory player, int mode, string directory)
+        {
+            Application.runInBackground = true;
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            var mouse = InputSystem.AddDevice<Mouse>();
+            int mark = 0;
+            bool captureFailed = false;
+            try
+            {
+                var run = new EquipmentPlaygroundRun(player, keyboard, mouse, directory == null ? null : Capture);
+                yield return run.Run(mode, reset: false);
+                bool completed = run.Completed && !captureFailed && (directory == null || mark == Marks.Length);
+                Debug.Log($"[EquipmentProbe] scene={EquipmentPlayground.SceneName} tool={Names[mode]} " +
+                    $"success={completed} marks={mark} player={player.transform.position}");
+                if (completed)
+                    Application.Quit();
+                else
+                    Fail(run.Failure ?? "The requested capture marks were incomplete.");
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(mouse);
+                InputSystem.RemoveDevice(keyboard);
+            }
+
+            void Capture(float time)
+            {
+                if (captureFailed || mark == Marks.Length || time < Marks[mark])
+                    return;
+                captureFailed = !GameViewCapture.TryWriteFrame(
+                    Path.Combine(directory, $"playground_{Names[mode]}_{mark + 1:00}.png"));
+                if (!captureFailed)
+                    mark++;
+            }
+        }
+
         private static IEnumerator Run(PlayerInventory player, ExcavationTool excavation, DiverEquipment equipment,
             int mode, string directory)
         {
-            SalvageWorld world = SalvageWorld.Find();
+            SalvageWorld world = SalvageWorld.Find(player.gameObject.scene);
             ExcavationSite site = excavation.HomeSite;
             DiverTool selected = mode < 4 ? DiverTool.Excavation : (DiverTool)(mode - 3);
             Vector3 focus, eye;

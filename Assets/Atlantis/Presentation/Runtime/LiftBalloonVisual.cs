@@ -74,7 +74,7 @@ namespace Atlantis.Presentation
         {
             age = 0f;
             posed = false;
-            record = load != null ? SalvageWorld.Find()?.Authority.Get(load.SalvageId) : null;
+            record = load != null ? SalvageWorld.Find(load.gameObject.scene)?.Authority.Get(load.SalvageId) : null;
             sawLift = record?.Status == SalvageStatus.Lifting;
             rope.enabled = false;
             if (bubbleMaterial != null)
@@ -95,7 +95,7 @@ namespace Atlantis.Presentation
         {
             if (load == null)
                 return;
-            record ??= SalvageWorld.Find()?.Authority.Get(load.SalvageId);
+            record ??= SalvageWorld.Find(load.gameObject.scene)?.Authority.Get(load.SalvageId);
             bool lifting = record?.Status == SalvageStatus.Lifting;
             bool surfaced = record?.Status == SalvageStatus.Surfaced;
             if (!posed)

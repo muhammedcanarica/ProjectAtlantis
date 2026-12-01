@@ -72,7 +72,7 @@ namespace Atlantis.Presentation
             BuriedSalvage.Dug += OnDug;
             SalvageObject.Landed += OnLanded;
             LiftBalloonVisual.SoundRequested += OnBalloonSound;
-            world = SalvageWorld.Find();
+            world = SalvageWorld.Find(gameObject.scene);
             if (world != null)
             {
                 world.Delivered += OnDelivered;

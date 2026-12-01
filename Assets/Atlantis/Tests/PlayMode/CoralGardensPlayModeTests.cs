@@ -112,6 +112,7 @@ namespace Atlantis.Tests.PlayMode
             var world = SalvageWorld.Find();
             var instruments = vitals.GetComponent<DiverInstruments>();
             var coin = world.FindObject("salvage.cache.old_coin").GetComponent<BuriedExcavationObject>();
+            Gear.Select(DiverTool.Detector);
             var chest = world.FindObject("salvage.cache.small_chest").GetComponent<BuriedExcavationObject>();
             Gear.Select(DiverTool.Detector);
             Vector3 metal = coin.DetectorPosition;

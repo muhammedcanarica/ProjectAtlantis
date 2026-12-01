@@ -236,6 +236,18 @@ namespace Atlantis.Core
             Changed?.Invoke(record);
         }
 
+        public void ResetPracticeTarget(string id)
+        {
+            SalvageRecord record = Get(id);
+            if (record == null)
+                return;
+            PlayerLeftAll(record);
+            record.BalloonCapacityKg = 0f;
+            record.TowOwner = null;
+            record.Status = SalvageStatus.InWorld;
+            Changed?.Invoke(record);
+        }
+
         private void PlayerLeftAll(SalvageRecord record)
         {
             foreach (string carrier in record.carriers.Keys)

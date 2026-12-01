@@ -8,7 +8,7 @@ namespace Atlantis.Presentation
     [DefaultExecutionOrder(130)] // Steer toward the intake after DiverViewModel poses the pump in LateUpdate.
     public sealed class ExcavationEffects : MonoBehaviour
     {
-        private const int SuctionParticleCap = 96;
+        private const int SuctionParticleCap = 160;
         [SerializeField] private BuriedExcavationObject[] buriedItems;
         [SerializeField] private DiverViewModel viewModel;
         [SerializeField] private Material sandMaterial;
@@ -20,7 +20,7 @@ namespace Atlantis.Presentation
         private AudioSource speaker, motor, suction, waterLoop, drillLoop;
         private AudioClip shovelContact, revealSound;
         private ParticleSystem particles, suctionParticles, waterParticles, foamParticles, stoneParticles;
-        private LineRenderer jetCore;
+        private LineRenderer jetCore, suctionCore;
         private readonly ParticleSystem.Particle[] liveSand = new ParticleSystem.Particle[SuctionParticleCap];
         private Light revealFlash;
         private Transform eye;
@@ -57,6 +57,12 @@ namespace Atlantis.Presentation
 
             particles = CreateParticles("Excavation Particles", 40);
             suctionParticles = CreateParticles("Excavation Suction Particles", SuctionParticleCap);
+            var suctionRender = suctionParticles.GetComponent<ParticleSystemRenderer>();
+            suctionRender.renderMode = ParticleSystemRenderMode.Stretch;
+            suctionRender.velocityScale = 0.1f;
+            suctionCore = DiveLines.Create(transform, "Suction Stream", sandMaterial, 3, 0.055f,
+                new Color(0.94f, 0.78f, 0.49f, 0.66f));
+            suctionCore.startWidth = 0.26f;
             waterParticles = CreateParticles("Water Jet Stream", 40);
             var stream = waterParticles.GetComponent<ParticleSystemRenderer>();
             stream.sharedMaterial = waterMaterial != null ? waterMaterial : sandMaterial;
@@ -172,9 +178,9 @@ namespace Atlantis.Presentation
                             drift: eye.forward * 0.7f);
                         break;
                     case ExcavationToolKind.Drill:
-                        speaker.PlayOneShot(ProceduralAudio.Thud, 0.55f);
-                        Burst(point, arcade ? 20 : 8, new Color(0.65f, 0.58f, 0.47f, 0.95f),
-                            chipSize, 1.25f, 0.54f, pool: stoneParticles);
+                        speaker.PlayOneShot(ProceduralAudio.Thud, 0.75f);
+                        Burst(point, arcade ? 28 : 8, new Color(0.65f, 0.58f, 0.47f, 0.95f),
+                            chipSize * 1.4f, 1.85f, 0.58f, pool: stoneParticles);
                         break;
                 }
             }
@@ -208,17 +214,25 @@ namespace Atlantis.Presentation
                 return;
             }
 
-            load = Mathf.MoveTowards(load, tool.IsSuctionActive ? 1f : 0f, Time.deltaTime * 5f);
-            motor.pitch = Mathf.Lerp(0.72f, 1.34f, load);
-            motor.volume = Mathf.Lerp(0.16f, 0.47f, load);
+            load = Mathf.MoveTowards(load, tool.IsSuctionActive ? 1f : 0f, Time.deltaTime * 4f);
+            motor.pitch = Mathf.Lerp(0.65f, 1.55f, load);
+            motor.volume = Mathf.Lerp(0.20f, 0.62f, load);
             if (!motor.isPlaying)
                 motor.Play();
             suction.pitch = Mathf.Lerp(0.88f, 1.16f, load);
-            suction.volume = Mathf.Lerp(0.08f, 0.5f, load);
+            suction.volume = Mathf.Lerp(0.08f, 0.60f, load);
             if (tool.IsSuctionActive && !suction.isPlaying)
                 suction.Play();
             if (tool.IsSuctionActive && viewModel != null && viewModel.TryGetExcavationIntake(out Vector3 intake))
+            {
+                Vector3 source = tool.AimPoint + tool.AimNormal * 0.04f;
+                Vector3 stream = intake - source;
+                suctionCore.enabled = stream.sqrMagnitude > 0.05f;
+                suctionCore.SetPosition(0, source);
+                suctionCore.SetPosition(1, source + stream * 0.6f + Vector3.up * 0.09f);
+                suctionCore.SetPosition(2, intake);
                 SteerSand(intake);
+            }
         }
 
         private void SteerSand(Vector3 intake)
@@ -266,6 +280,7 @@ namespace Atlantis.Presentation
             waterLoop.Stop();
             drillLoop.Stop();
             jetCore.enabled = false;
+            suctionCore.enabled = false;
             suctionParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             waterParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         }
@@ -319,10 +334,10 @@ namespace Atlantis.Presentation
             if (!suctionParticles.isPlaying)
                 suctionParticles.Play();
 
-            for (int i = 0; i < 8; i++)
+            for (int i = 0; i < 18; i++)
             {
-                float travel = Random.Range(0.12f, 0.23f);
-                Vector2 scatter = Random.insideUnitCircle * radius * 0.65f;
+                float travel = Random.Range(0.15f, 0.34f);
+                Vector2 scatter = Random.insideUnitCircle * radius * 0.78f;
                 Vector3 from = point + new Vector3(scatter.x, 0.035f, scatter.y);
                 if (tool.Site.TryGroundHeight(from, out float height))
                     from.y = height + 0.035f;
@@ -331,7 +346,7 @@ namespace Atlantis.Presentation
                 var emit = new ParticleSystem.EmitParams
                 {
                     startColor = new Color(0.86f, 0.71f, 0.46f, 0.72f),
-                    startSize = Random.Range(0.018f, 0.037f),
+                    startSize = Random.Range(0.022f, 0.055f),
                     startLifetime = travel,
                     position = from,
                     velocity = Vector3.zero

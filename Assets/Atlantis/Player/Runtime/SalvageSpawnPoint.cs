@@ -45,7 +45,7 @@ namespace Atlantis.Player
                 enabled = false;
                 return;
             }
-            SalvageWorld.Find()?.Register(this);
+            SalvageWorld.Find(gameObject.scene)?.Register(this);
         }
 
         private void Start()
@@ -57,7 +57,7 @@ namespace Atlantis.Player
 
         private void Update()
         {
-            SalvageWorld world = SalvageWorld.Find();
+            SalvageWorld world = SalvageWorld.Find(gameObject.scene);
             if (world == null)
                 return;
 
@@ -102,7 +102,7 @@ namespace Atlantis.Player
         private bool DiverNearby()
         {
             float limit = hiddenDistance * hiddenDistance;
-            foreach (SalvageCarrier carrier in SalvageWorld.Find().Carriers)
+            foreach (SalvageCarrier carrier in SalvageWorld.Find(gameObject.scene).Carriers)
                 if (carrier.isActiveAndEnabled && (carrier.transform.position - transform.position).sqrMagnitude < limit)
                     return true;
             return false;
@@ -128,7 +128,7 @@ namespace Atlantis.Player
         {
             if (current != null)
             {
-                SalvageWorld.Find()?.Unregister(current);
+                SalvageWorld.Find(gameObject.scene)?.Unregister(current);
                 current.gameObject.SetActive(false);
                 Destroy(current.gameObject);
             }

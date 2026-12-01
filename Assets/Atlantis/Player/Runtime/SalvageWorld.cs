@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Atlantis.Core;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace Atlantis.Player
 {
@@ -11,7 +12,8 @@ namespace Atlantis.Player
     [DefaultExecutionOrder(-100)]
     public sealed class SalvageWorld : MonoBehaviour
     {
-        private static SalvageWorld instance;
+        private static readonly Dictionary<int, SalvageWorld> worldsByScene = new();
+        private int registeredScene;
         [SerializeField] private Seabed seabed;
         private readonly Dictionary<string, SalvageObject> objects = new();
         private readonly List<SalvageSpawnPoint> spawnPoints = new();
@@ -38,19 +40,20 @@ namespace Atlantis.Player
         internal Seabed Seabed => seabed;
         public void ConfigureSeabed(Seabed ground) => seabed = ground;
 
-        public static SalvageWorld Find()
-        {
-            if (instance == null)
-                instance = FindFirstObjectByType<SalvageWorld>();
-            return instance;
-        }
+        public static SalvageWorld Find() => Find(SceneManager.GetActiveScene());
+        public static SalvageWorld Find(Scene scene) =>
+            worldsByScene.TryGetValue(scene.handle, out SalvageWorld world) ? world : null;
 
-        private void Awake() => instance = this;
+        private void Awake()
+        {
+            registeredScene = gameObject.scene.handle;
+            worldsByScene[registeredScene] = this;
+        }
 
         private void OnDestroy()
         {
-            if (instance == this)
-                instance = null;
+            if (worldsByScene.TryGetValue(registeredScene, out SalvageWorld world) && world == this)
+                worldsByScene.Remove(registeredScene);
         }
 
         internal void Register(SalvageObject item)

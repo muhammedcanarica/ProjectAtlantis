@@ -21,7 +21,7 @@ namespace Atlantis.Player
         public bool ProbeRunning { get; set; }
         public int Density => definition.defaultRegion.profile.DensityKgPerM3;
         public EquipmentUpgradeDefinition Equipment => definition.equipment;
-        public bool HasSluice => SalvageWorld.Find()?.Economy.Level(Equipment.id) >= 2;
+        public bool HasSluice => SalvageWorld.Find(gameObject.scene)?.Economy.Level(Equipment.id) >= 2;
         public string Format(long grams) => $"{SedimentDepositZone.Litres(grams, Density)} L";
 
         public void Configure(BoatSedimentDefinition settings, ExcavationSite site, PlayerInventory owner)

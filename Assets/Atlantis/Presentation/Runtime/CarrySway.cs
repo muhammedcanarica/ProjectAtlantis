@@ -25,7 +25,7 @@ namespace Atlantis.Presentation
         private void LateUpdate()
         {
             SalvageObject held = carrier.Held;
-            SalvageWorld world = held != null ? SalvageWorld.Find() : null;
+            SalvageWorld world = held != null ? SalvageWorld.Find(gameObject.scene) : null;
             SalvageRecord record = world != null ? world.Authority.Get(held.SalvageId) : null;
             if (record?.Status != SalvageStatus.Carried)
                 held = null;

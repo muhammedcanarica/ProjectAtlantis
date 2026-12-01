@@ -52,8 +52,8 @@ namespace Atlantis.Player
         {
             if (vitals != null)
                 vitals.Died += LeaveSalvage;
-            SalvageWorld.Find()?.Join(this);
-            economy = SalvageWorld.Find()?.Economy;
+            SalvageWorld.Find(gameObject.scene)?.Join(this);
+            economy = SalvageWorld.Find(gameObject.scene)?.Economy;
             if (economy != null)
                 economy.Changed += ApplyUpgrades;
         }
@@ -89,13 +89,13 @@ namespace Atlantis.Player
                 vitals.Died -= LeaveSalvage;
             if (economy != null)
                 economy.Changed -= ApplyUpgrades;
-            SalvageWorld.Find()?.Leave(this);
+            SalvageWorld.Find(gameObject.scene)?.Leave(this);
             LeaveSalvage();
         }
 
         private void Update()
         {
-            SalvageWorld world = SalvageWorld.Find();
+            SalvageWorld world = SalvageWorld.Find(gameObject.scene);
             // First goal: swim a few metres. Only movement made with swim input counts, so a save-load
             // reposition or a respawn never completes it.
             if (world != null && inventory != null && swim != null && !world.Goals.IsDone("swim"))
@@ -144,7 +144,7 @@ namespace Atlantis.Player
 
         public SalvageResult TryGrab(SalvageObject item)
         {
-            SalvageWorld world = SalvageWorld.Find();
+            SalvageWorld world = SalvageWorld.Find(gameObject.scene);
             if (world == null || item == null)
                 return SalvageResult.UnknownObject;
             if (item.AccessBlocked)
@@ -163,7 +163,7 @@ namespace Atlantis.Player
 
         public SalvageResult TryAttachBalloon(SalvageObject item)
         {
-            SalvageWorld world = SalvageWorld.Find();
+            SalvageWorld world = SalvageWorld.Find(gameObject.scene);
             if (world == null || item == null)
                 return SalvageResult.UnknownObject;
             if (item.AccessBlocked)
@@ -179,7 +179,7 @@ namespace Atlantis.Player
 
         public void Release()
         {
-            SalvageWorld world = SalvageWorld.Find();
+            SalvageWorld world = SalvageWorld.Find(gameObject.scene);
             world?.Authority.Release(PlayerId);
             ClearHeld();
         }
@@ -192,7 +192,7 @@ namespace Atlantis.Player
 
         private void LeaveSalvage()
         {
-            SalvageWorld world = SalvageWorld.Find();
+            SalvageWorld world = SalvageWorld.Find(gameObject.scene);
             world?.Authority.PlayerLeft(PlayerId);
             ClearHeld();
         }

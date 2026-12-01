@@ -151,10 +151,10 @@ namespace Atlantis.Player
             return result;
         }
 
-        private static void MarkGoal(EconomyResult result, string goal)
+        private void MarkGoal(EconomyResult result, string goal)
         {
             if (result == EconomyResult.Success)
-                SalvageWorld.Find()?.Goals.Mark(goal);
+                SalvageWorld.Find(gameObject.scene)?.Goals.Mark(goal);
         }
 
         public static bool IsCraftingMaterial(GameContent content, string itemId)
@@ -175,7 +175,7 @@ namespace Atlantis.Player
 
         private bool TryEconomy(PlayerInventory actor, out OperationEconomy economy, out GameContent content)
         {
-            economy = SalvageWorld.Find()?.Economy;
+            economy = SalvageWorld.Find(gameObject.scene)?.Economy;
             content = actor != null ? actor.Content : null;
             if (economy != null && content != null && CanUse(actor))
                 return true;
@@ -227,7 +227,7 @@ namespace Atlantis.Player
         private void Rebuild()
         {
             rows.Clear();
-            OperationEconomy economy = SalvageWorld.Find()?.Economy;
+            OperationEconomy economy = SalvageWorld.Find(gameObject.scene)?.Economy;
             GameContent content = activeInventory != null ? activeInventory.Content : null;
             if (economy != null && content != null)
             {
@@ -345,7 +345,7 @@ namespace Atlantis.Player
             if (activeInventory == null || reader == null || reader.Menu != PlayerMenu.Terminal)
                 return;
 
-            OperationEconomy economy = SalvageWorld.Find()?.Economy;
+            OperationEconomy economy = SalvageWorld.Find(gameObject.scene)?.Economy;
             float width = Mathf.Min(600f, Screen.width * 0.55f);
             float height = Mathf.Min(560f, Screen.height - 20f);
             GUILayout.BeginArea(new Rect((Screen.width - width) * 0.5f, (Screen.height - height) * 0.5f, width, height),

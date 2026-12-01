@@ -18,7 +18,7 @@ namespace Atlantis.Player
 
         private void Update()
         {
-            SalvageWorld world = SalvageWorld.Find();
+            SalvageWorld world = SalvageWorld.Find(gameObject.scene);
             if (world == null)
                 return;
 
@@ -31,7 +31,10 @@ namespace Atlantis.Player
                     continue;
 
                 world.RecordDelivery(item);
-                reporter ??= FindFirstObjectByType<PlayerInventory>();
+                if (reporter == null)
+                    foreach (SalvageCarrier carrier in world.Carriers)
+                        if (carrier != null && carrier.TryGetComponent(out reporter))
+                            break;
                 if (reporter != null)
                 {
                     string value = item.Definition.isStoryItem

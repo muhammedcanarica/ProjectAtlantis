@@ -23,10 +23,10 @@ namespace Atlantis.Player
     [DefaultExecutionOrder(125)]
     public sealed class DiverEquipment : MonoBehaviour
     {
-        public const float ScannerRange = 12f, ScanCooldown = 3f, ScanDuration = 5f;
-        public const float MagnetRange = 3.8f, CutterRange = 2.7f, TowAttachRange = 4f;
+        public const float ScannerRange = 14f, ScanCooldown = 2.5f, ScanDuration = 6f;
+        public const float MagnetRange = 4.5f, CutterRange = 3.25f, TowAttachRange = 4.5f;
         internal const float TowSwimSpeed = 1.75f;
-        private const float MagnetSpeed = 5f, TowSpeed = 2f;
+        private const float MagnetSpeed = 6.5f, TowSpeed = 2f;
         private const float TowColliderSkin = 0.008f;
         private const float ScanConeDot = 0.55f;
         private const int MaxContacts = 4;
@@ -43,7 +43,8 @@ namespace Atlantis.Player
         private SalvageWorld towWorld;
         private Bounds towShape;
         private bool pressed, usingTool, probeUse, cutDirty, towMoved;
-        private float nextScan, contactsUntil;
+        private float nextScan, contactsUntil, nextHint;
+        private bool wasActive;
 
         public DiverTool Selected { get; private set; }
         public IReadOnlyList<GroundContact> Contacts => contacts;
@@ -55,6 +56,13 @@ namespace Atlantis.Player
         public CuttableBarrier CutTarget { get; private set; }
         public bool Cutting { get; private set; }
         public Vector3 CutPoint { get; private set; }
+        public string ContextHint { get; private set; }
+        public bool HasValidTarget { get; private set; }
+        public int OpenedBarriers { get; private set; }
+        public int TowAttachments { get; private set; }
+        public int TowReleases { get; private set; }
+        public bool TowMoving { get; private set; }
+        public bool MagnetRunning => Selected == DiverTool.Magnet && usingTool;
         public float RopeLength => towed != null ? Vector3.Distance(view.position, RopeEnd) : 0f;
         public Vector3 RopeEnd => towed != null ? TowPoint(TowBounds) : default;
 
@@ -92,7 +100,17 @@ namespace Atlantis.Player
             Selected = tool;
         }
 
-        private void Press() => pressed = true;
+        public static string ToolName(DiverTool tool) => tool switch
+        {
+            DiverTool.Detector => "Metal dedektörü",
+            DiverTool.Scanner => "Zemin tarayıcı",
+            DiverTool.Magnet => "Manyetik toplayıcı",
+            DiverTool.Cutter => "Metal kesici",
+            DiverTool.Winch => "Halatlı çekici",
+            _ => "Kazı"
+        };
+
+        private void Press() => pressed = Selected != DiverTool.Excavation;
         public void SetProbeUse(bool held)
         {
             if (held && !probeUse)
@@ -102,37 +120,64 @@ namespace Atlantis.Player
 
         private void Update()
         {
-            if (contacts.Count > 0 && Time.time >= contactsUntil)
-                contacts.Clear();
-
             if (Selected == DiverTool.Excavation || input.HasMenu || vitals.Vitals?.IsDead != false ||
                 (!input.isActiveAndEnabled && !probeUse))
             {
-                Stop();
+                if (wasActive)
+                    Stop();
+                return;
+            }
+
+            wasActive = true;
+            if (Selected == DiverTool.Scanner && contacts.Count > 0 && Time.time >= contactsUntil)
+                contacts.Clear();
+            if (input.WheelCapturesInput)
+            {
+                pressed = usingTool = Cutting = TowMoving = false;
+                ReleaseMagnet();
+                SaveCut();
                 return;
             }
 
             bool press = pressed;
             pressed = false;
             usingTool = (probeUse || input.IsUseToolHeld) && (usingTool || press);
-            SalvageWorld world = SalvageWorld.Find();
-            if (world == null)
-                return;
+            bool refreshHint = press || Time.time >= nextHint;
+            if (refreshHint)
+                nextHint = Time.time + 0.1f;
+            bool detector = Selected == DiverTool.Detector;
             switch (Selected)
             {
                 case DiverTool.Scanner:
-                    if (press) Scan(world);
+                    SetHint(ScanCooldownRemaining > 0f ? "Tarayıcı şarj oluyor" : "Zemini tara",
+                        ScanCooldownRemaining <= 0f);
+                    if (press && SalvageWorld.Find(gameObject.scene) is SalvageWorld scanWorld)
+                        Scan(scanWorld);
                     break;
                 case DiverTool.Magnet:
-                    UpdateMagnet(world);
+                    if ((magnetItem != null || refreshHint) && SalvageWorld.Find(gameObject.scene) is SalvageWorld magnetWorld)
+                        UpdateMagnet(magnetWorld, usingTool);
+                    else if (magnetItem != null)
+                        ReleaseMagnet();
                     break;
                 case DiverTool.Cutter:
                     UpdateCutter();
                     break;
                 case DiverTool.Winch:
-                    UpdateWinch(world, press);
+                    if ((towed != null || refreshHint) && SalvageWorld.Find(gameObject.scene) is SalvageWorld towScene)
+                        UpdateWinch(towScene, press);
                     break;
             }
+            if (press && !HasValidTarget && !detector && ContextHint != null)
+                inventory.Report(ContextHint);
+            if (press && detector)
+                inventory.Report("Dedektör otomatik çalışır. Bip hızlandıkça hedefe yaklaşırsın.");
+        }
+
+        private void SetHint(string hint, bool valid)
+        {
+            ContextHint = hint;
+            HasValidTarget = valid;
         }
 
         private void Scan(SalvageWorld world)
@@ -166,6 +211,8 @@ namespace Atlantis.Player
 
                 contacts.Add(new GroundContact(surface, EquipmentRules.Size(definition.weightClass), EquipmentRules.Depth(depth)));
             }
+            if (contacts.Count == 0)
+                inventory.Report("Tarama konisinde büyük gömülü nesne yok");
         }
 
         public bool CanMagnetPull(SalvageWorld world, SalvageObject item) =>
@@ -176,30 +223,44 @@ namespace Atlantis.Player
             EquipmentRules.CanMagnetCollect(item.Definition.weightClass, record.Methods, item.Definition.isMetal,
                 exposed: true, status: record.Status);
 
-        private void UpdateMagnet(SalvageWorld world)
+        private void UpdateMagnet(SalvageWorld world, bool pull)
         {
-            if (!usingTool || inventory.State.Bag.Total >= inventory.State.Bag.Capacity || carrier.Held != null)
+            if (inventory.State.Bag.Total >= inventory.State.Bag.Capacity || carrier.Held != null)
             {
                 ReleaseMagnet();
+                SetHint(carrier.Held != null ? "Önce taşıdığın yükü bırak" : "Çanta dolu", false);
                 return;
             }
-            if (magnetItem != null && !Reachable(magnetItem))
+            if (magnetItem != null && (!pull || !Reachable(magnetItem)))
                 ReleaseMagnet();
+            SalvageObject best = magnetItem;
             if (magnetItem == null)
             {
                 float closest = MagnetRange;
                 foreach (SalvageObject item in world.Objects)
                 {
-                    if (!Reachable(item))
+                    if (item == null || !item.isActiveAndEnabled)
                         continue;
-                    float distance = Vector3.Distance(view.position, item.Footprint.center);
+                    float distance = Vector3.Distance(view.position, item.transform.position);
                     if (distance >= closest)
                         continue;
-                    magnetItem = item;
+                    if (!Reachable(item))
+                        continue;
+                    best = item;
                     closest = distance;
                 }
-                if (magnetItem == null)
+                if (best == null)
+                {
+                    SalvageObject aimed = Aim<SalvageObject>(MagnetRange * 2f, out RaycastHit hit);
+                    SetHint(aimed != null && aimed.TryGetComponent(out BuriedExcavationObject buried) && !buried.IsExposed
+                        ? "Gömülü nesne çekilemez" : aimed != null && hit.distance > MagnetRange
+                        ? "Menzil dışı" : "Açıkta küçük metal parça gerekli", false);
                     return;
+                }
+                SetHint("Metal parçayı çek", true);
+                if (!pull)
+                    return;
+                magnetItem = best;
                 magnetItem.PulledByMagnet = true;
             }
 
@@ -232,16 +293,41 @@ namespace Atlantis.Player
 
         private void UpdateCutter()
         {
-            CutTarget = Aim<CuttableBarrier>(CutterRange, out RaycastHit hit);
+            CuttableBarrier aimed = Aim<CuttableBarrier>(CutterRange * 2f, out RaycastHit hit);
+            CutTarget = hit.distance <= CutterRange ? aimed : null;
             CutPoint = hit.point;
+            SetHint(carrier.Held != null ? "Önce taşıdığın yükü bırak" :
+                CutTarget != null ? "Kes: metal kapı" :
+                aimed != null ? "Menzil dışı" : "Metal kapıya nişan al",
+                CutTarget != null && carrier.Held == null);
             Cutting = usingTool && carrier.Held == null && CutTarget != null && CutTarget.Cut(Time.deltaTime);
             cutDirty |= Cutting;
+            if (Cutting && CutTarget.Opened)
+            {
+                OpenedBarriers++;
+                inventory.Report("Metal kapı açıldı");
+            }
             if (cutDirty && (!Cutting || CutTarget.Opened))
                 SaveCut();
         }
 
         private void UpdateWinch(SalvageWorld world, bool press)
         {
+            TowMoving = false;
+            SalvageObject item = null;
+            if (towed == null)
+            {
+                item = Aim<SalvageObject>(TowAttachRange * 2f, out RaycastHit hit);
+                bool canTow = item != null && item.Towable && item.isActiveAndEnabled && !item.AccessBlocked &&
+                    world.Authority.Get(item.SalvageId) is { Status: SalvageStatus.InWorld, TowOwner: null };
+                SetHint(carrier.Held != null ? "Önce taşıdığın yükü bırak" :
+                    canTow ? hit.distance <= TowAttachRange ? "Halatı bağla: ağır yük" : "Menzil dışı" :
+                    item != null && item.TryGetComponent(out BuriedExcavationObject buried) && !buried.IsExposed
+                        ? "Gömülü nesne çekilemez" : "Ağır yüke nişan al",
+                    carrier.Held == null && canTow && hit.distance <= TowAttachRange);
+            }
+            else
+                SetHint("Halatı bırak · yükü sürüklemek için geri yüz", true);
             if (press)
             {
                 if (towed != null)
@@ -249,14 +335,14 @@ namespace Atlantis.Player
                     ReleaseTow();
                     return;
                 }
-                SalvageObject item = Aim<SalvageObject>(TowAttachRange, out _);
-                if (item != null && item.Towable && item.isActiveAndEnabled && !item.AccessBlocked &&
+                if (HasValidTarget && item != null &&
                     world.Authority.TryBeginTow(carrier.PlayerId, item.SalvageId))
                 {
                     towed = item;
                     towWorld = world;
                     towShape = item.Footprint;
                     towShape.center -= item.transform.position;
+                    TowAttachments++;
                 }
             }
             if (towed == null)
@@ -300,6 +386,7 @@ namespace Atlantis.Player
             }
             towed.transform.position += step;
             towed.TowedPositionChanged = true;
+            TowMoving = true;
             towMoved = true;
         }
 
@@ -307,7 +394,8 @@ namespace Atlantis.Player
 
         private T Aim<T>(float distance, out RaycastHit hit) where T : Component =>
             Physics.Raycast(view.position, view.forward, out hit, distance, Physics.DefaultRaycastLayers,
-                QueryTriggerInteraction.Ignore) ? hit.collider.GetComponentInParent<T>() : null;
+                QueryTriggerInteraction.Ignore) && hit.collider.gameObject.scene == gameObject.scene
+                ? hit.collider.GetComponentInParent<T>() : null;
 
         private bool LineBlocked(Vector3 from, Vector3 to, SalvageObject item)
         {
@@ -369,8 +457,10 @@ namespace Atlantis.Player
 
         private void ReleaseTow()
         {
+            TowMoving = false;
             if (towed != null)
             {
+                TowReleases++;
                 if (towWorld != null)
                     towWorld.Authority.EndTow(carrier.PlayerId, towed.SalvageId);
                 towed.ResetGroundRest();
@@ -397,12 +487,28 @@ namespace Atlantis.Player
 
         private void Stop()
         {
+            wasActive = false;
             pressed = usingTool = Cutting = false;
             CutTarget = null;
+            SetHint(null, false);
+            nextHint = 0f;
             contacts.Clear();
             ReleaseMagnet();
             ReleaseTow();
             SaveCut();
+        }
+
+        internal void ResetPracticeSelection(int slot, SalvageObject[] targets, CuttableBarrier barrier)
+        {
+            if (slot == 5)
+            {
+                contacts.Clear();
+                nextScan = 0f;
+            }
+            if (CutTarget != null && CutTarget == barrier ||
+                magnetItem != null && System.Array.IndexOf(targets, magnetItem) >= 0 ||
+                towed != null && System.Array.IndexOf(targets, towed) >= 0)
+                Stop();
         }
     }
 }

@@ -33,7 +33,7 @@ namespace Atlantis.Player
 
         public bool IsAvailable(out ExpeditionState expedition)
         {
-            expedition = SalvageWorld.Find()?.Expedition;
+            expedition = SalvageWorld.Find(gameObject.scene)?.Expedition;
             if (expedition == null || clue == null || expedition.HasClue(clue.id))
                 return false;
             ClueRule rule = expedition.Clue(clue.id);
@@ -55,8 +55,8 @@ namespace Atlantis.Player
             if (expedition.TryFindClue(clue.id) != ExpeditionResult.Success)
                 return;
 
-            SalvageWorld.Find().NoteClueFound(clue);
-            SalvageWorld.Find().Goals.Mark("clue");
+            SalvageWorld.Find(gameObject.scene).NoteClueFound(clue);
+            SalvageWorld.Find(gameObject.scene).Goals.Mark("clue");
             inventory.Report($"Atlantis ipucu bulundu: {clue.title}", changed: true);
             inventory.RequestSave();
         }

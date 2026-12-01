@@ -35,13 +35,21 @@ namespace Atlantis.Presentation
         [SerializeField] private Material glow;
         [SerializeField] private Material ropeMaterial;
         private DiverEquipment equipment;
+        private DiverInstruments instruments;
+        private EquipmentPracticeStatue statue;
+        private Material guidanceText;
         private Camera view;
         private AudioSource speaker, cutterLoop;
-        private LineRenderer rope, magnetArc;
+        private LineRenderer rope, magnetArc, scanSweep;
         private LineRenderer[] rings;
         private ParticleSystem sparks;
-        private int scanCount, collected;
-        private float nextSpark;
+        private int scanCount, collected, opened, attached, released, shownContacts;
+        private float nextSpark, sweepUntil;
+        private bool magnetRunning;
+        private IMetalDetectorTarget markedMetal;
+        private float nextRopeSound;
+        private DiverTool lastTool;
+        private Vector3 sweepOrigin, sweepForward, sweepRight;
 
         public void Configure(DiverViewModel viewModel, Material effectMaterial, Material lineMaterial)
         {
@@ -53,10 +61,12 @@ namespace Atlantis.Presentation
         private void Awake()
         {
             equipment = GetComponent<DiverEquipment>();
+            instruments = GetComponent<DiverInstruments>();
             view = GetComponentInChildren<Camera>();
             rope = DiveLines.Create(transform, "Winch Rope", ropeMaterial, 3, 0.038f, Color.white);
             rope.generateLightingData = true;
             magnetArc = DiveLines.Create(transform, "Magnet Pull", glow, 3, 0.023f, new Color(0.49f, 0.97f, 1f, 0.7f));
+            scanSweep = DiveLines.Create(transform, "Scanner Sweep", glow, 19, 0.05f, new Color(0.23f, 1f, 0.9f, 0.65f));
             rings = new LineRenderer[4];
             for (int i = 0; i < rings.Length; i++)
             {
@@ -91,37 +101,187 @@ namespace Atlantis.Presentation
             cutterLoop.volume = 0.46f;
         }
 
+        private void Start()
+        {
+            if (EquipmentPlayground.IsPlayground(gameObject.scene))
+            {
+                statue = FindFirstObjectByType<EquipmentPracticeStatue>();
+                if (statue != null)
+                    statue.Cleaned += OnStatueCleaned;
+            }
+            if (gameObject.scene.name != "Prototype_CoralGardens" || SalvageWorld.Find(gameObject.scene) is not SalvageWorld world)
+                return;
+            Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            Shader shader = Shader.Find("Atlantis/WorldLabelText");
+            if (shader != null)
+                guidanceText = new Material(shader) { mainTexture = font.material.mainTexture };
+            AddMarker("salvage.cache.old_coin", "BATI ÖNBELLEĞİ\nDedektör · gömülü metal\nKürek / Vakum · kaz", new Vector3(-1f, 1.45f, 2f));
+            AddMarker("salvage.cache.small_chest", "BATI ÖNBELLEĞİ\nZemin tarayıcı · Sol tık / RT\nBoyutu ve derinliği oku", new Vector3(-1f, 1.45f, 2f));
+            AddMarker("salvage.equipment.scrap.01", "HURDA ALANI\nManyetik toplayıcı\nSol tık / RT tut", new Vector3(0f, 1.4f, 0.7f));
+            AddMarker("salvage.equipment.anchor", "AĞIR ÇAPA\nHalatlı çekici · Sol tık / RT\nBağla ve geri yüz", new Vector3(0.9f, 1.5f, 0f));
+            AddMarker("salvage.equipment.grate_coin", "AMBAR IZGARASI\nMetal kesici\nSol tık / RT tut", Vector3.up * 0.8f);
+
+            void AddMarker(string id, string caption, Vector3 offset)
+            {
+                SalvageObject item = world.FindObject(id);
+                if (item == null)
+                    return;
+                Vector3 location = item.AccessBarrier != null
+                    ? item.AccessBarrier.transform.position + item.AccessBarrier.transform.forward * 0.2f
+                    : item.TryGetComponent(out BuriedExcavationObject buried) ? buried.DetectorPosition : item.transform.position;
+                var text = new GameObject("Equipment Guidance").AddComponent<TextMesh>();
+                text.transform.SetParent(world.transform);
+                text.transform.position = location + offset;
+                text.text = caption;
+                text.font = font;
+                text.fontSize = 64;
+                text.characterSize = 0.018f;
+                text.color = new Color(0.73f, 1f, 0.93f);
+                text.anchor = TextAnchor.MiddleCenter;
+                text.alignment = TextAlignment.Center;
+                text.GetComponent<MeshRenderer>().sharedMaterial = guidanceText != null ? guidanceText : font.material;
+                text.gameObject.AddComponent<WorldLabel>();
+            }
+        }
+
+        private void OnStatueCleaned()
+        {
+            if (!isActiveAndEnabled)
+                return;
+            speaker.PlayOneShot(ProceduralAudio.Chime, 0.56f);
+            GetComponent<PlayerInventory>().Report("Heykel temizlendi");
+        }
+
+        private void OnDestroy()
+        {
+            if (statue != null)
+                statue.Cleaned -= OnStatueCleaned;
+            if (guidanceText != null)
+                Destroy(guidanceText);
+        }
+
         private void LateUpdate()
         {
-            float now = Time.time;
-            UpdateLine(rope, equipment.Towed != null, gear.WinchOutlet, equipment.RopeEnd, -0.35f);
-            SalvageObject pulled = equipment.MagnetItem;
-            UpdateLine(magnetArc, pulled != null, view.transform.TransformPoint(new Vector3(0.22f, -0.18f, 0.78f)),
-                pulled != null ? pulled.transform.position + Vector3.up * 0.14f : default, Mathf.Sin(now * 31f) * 0.09f);
+            DiverTool selected = equipment.Selected;
+            if (selected != lastTool)
+            {
+                ClearLines();
+                lastTool = selected;
+            }
+            if (selected == DiverTool.Excavation)
+                return;
 
+            float now = Time.time;
+            switch (selected)
+            {
+                case DiverTool.Detector:
+                    DrawPinpoint();
+                    break;
+                case DiverTool.Scanner:
+                    DrawScan(now);
+                    break;
+                case DiverTool.Magnet:
+                    DrawMagnet(now);
+                    break;
+                case DiverTool.Cutter:
+                    DrawCut(now);
+                    break;
+                case DiverTool.Winch:
+                    DrawRope();
+                    break;
+            }
+        }
+
+        private void DrawPinpoint()
+        {
+            IMetalDetectorTarget target = instruments?.DetectorTarget;
+            if (target?.Pinpointed != true)
+                target = null;
+            if (target == markedMetal)
+                return;
+            markedMetal = target;
+            rings[0].enabled = target != null;
+            if (target != null)
+            {
+                speaker.PlayOneShot(ProceduralAudio.Chime, 0.44f);
+                PlaceRing(rings[0], target.DetectorPosition, 0.32f, 0.09f);
+            }
+        }
+
+        private void DrawScan(float now)
+        {
             if (scanCount != equipment.ScanCount)
             {
                 scanCount = equipment.ScanCount;
-                speaker.PlayOneShot(ProceduralAudio.Reveal, 0.5f);
+                speaker.PlayOneShot(ProceduralAudio.Whoosh, 0.35f);
+                if (equipment.Contacts.Count > 0)
+                    speaker.PlayOneShot(ProceduralAudio.Reveal, 0.62f);
+                sweepOrigin = view.transform.position - Vector3.up * 0.31f;
+                sweepForward = view.transform.forward;
+                sweepRight = view.transform.right;
+                sweepUntil = now + 0.48f;
                 for (int i = 0; i < equipment.Contacts.Count; i++)
                 {
                     GroundContact contact = equipment.Contacts[i];
                     LineRenderer ring = rings[i];
                     float radius = contact.Size == ScanSize.VeryLarge ? 1.05f : 0.65f;
-                    for (int j = 0; j < ring.positionCount; j++)
-                    {
-                        float angle = 2f * Mathf.PI * j / ring.positionCount;
-                        ring.SetPosition(j, contact.Position + new Vector3(Mathf.Sin(angle) * radius, 0.45f, Mathf.Cos(angle) * radius));
-                    }
+                    PlaceRing(ring, contact.Position, radius, 0.45f);
+                }
+                shownContacts = -1;
+            }
+            if (shownContacts != equipment.Contacts.Count)
+            {
+                shownContacts = equipment.Contacts.Count;
+                for (int i = 0; i < rings.Length; i++)
+                    rings[i].enabled = i < shownContacts;
+            }
+            scanSweep.enabled = now < sweepUntil;
+            if (scanSweep.enabled)
+            {
+                float radius = Mathf.Lerp(0.55f, DiverEquipment.ScannerRange, 1f - (sweepUntil - now) / 0.48f);
+                for (int i = 0; i < scanSweep.positionCount; i++)
+                {
+                    float angle = Mathf.Lerp(-0.65f, 0.65f, i / (scanSweep.positionCount - 1f));
+                    scanSweep.SetPosition(i, sweepOrigin + radius *
+                        (Mathf.Cos(angle) * sweepForward + Mathf.Sin(angle) * sweepRight));
                 }
             }
-            for (int i = 0; i < rings.Length; i++)
-                rings[i].enabled = i < equipment.Contacts.Count;
+        }
 
+        private static void PlaceRing(LineRenderer ring, Vector3 center, float radius, float height)
+        {
+            for (int i = 0; i < ring.positionCount; i++)
+            {
+                float angle = 2f * Mathf.PI * i / ring.positionCount;
+                ring.SetPosition(i, center + new Vector3(Mathf.Sin(angle) * radius, height, Mathf.Cos(angle) * radius));
+            }
+        }
+
+        private void DrawMagnet(float now)
+        {
+            bool running = equipment.MagnetRunning;
+            if (running && !magnetRunning)
+                speaker.PlayOneShot(ProceduralAudio.Pop, 0.55f);
+            magnetRunning = running;
+            SalvageObject pulled = equipment.MagnetItem;
+            if (pulled != null)
+                magnetArc.widthMultiplier = Mathf.Lerp(1f, 2.1f, (Mathf.Sin(now * 24f) + 1f) * 0.5f);
+            UpdateLine(magnetArc, pulled != null, view.transform.TransformPoint(new Vector3(0.22f, -0.18f, 0.78f)),
+                pulled != null ? pulled.GetComponent<Collider>().bounds.center : default, Mathf.Sin(now * 31f) * 0.09f);
             if (collected != equipment.MagnetCollections)
             {
                 collected = equipment.MagnetCollections;
                 speaker.PlayOneShot(ProceduralAudio.Coin, 0.55f);
+            }
+        }
+
+        private void DrawCut(float now)
+        {
+            if (opened != equipment.OpenedBarriers)
+            {
+                opened = equipment.OpenedBarriers;
+                speaker.PlayOneShot(ProceduralAudio.Thud, 0.57f);
+                speaker.PlayOneShot(ProceduralAudio.Chime, 0.4f);
             }
             if (equipment.Cutting)
             {
@@ -134,6 +294,41 @@ namespace Atlantis.Presentation
                 }
             }
             else if (cutterLoop.isPlaying)
+                cutterLoop.Stop();
+        }
+
+        private void DrawRope()
+        {
+            if (attached != equipment.TowAttachments)
+            {
+                attached = equipment.TowAttachments;
+                speaker.PlayOneShot(ProceduralAudio.Scrape, 0.75f);
+            }
+            if (released != equipment.TowReleases)
+            {
+                released = equipment.TowReleases;
+                speaker.PlayOneShot(ProceduralAudio.Pop, 0.55f);
+            }
+            if (equipment.TowMoving && Time.time >= nextRopeSound)
+            {
+                nextRopeSound = Time.time + 0.43f;
+                speaker.PlayOneShot(ProceduralAudio.MetalCreak, 0.37f);
+            }
+            Vector3 end = equipment.RopeEnd;
+            float sag = -0.24f * Mathf.Clamp01(1f - equipment.RopeLength / EquipmentRules.TowSlack);
+            UpdateLine(rope, equipment.Towed != null, gear.WinchOutlet, end, sag);
+        }
+
+        private void ClearLines()
+        {
+            rope.enabled = magnetArc.enabled = scanSweep.enabled = false;
+            magnetRunning = false;
+            markedMetal = null;
+            sweepUntil = 0f;
+            shownContacts = 0;
+            foreach (LineRenderer ring in rings)
+                ring.enabled = false;
+            if (cutterLoop.isPlaying)
                 cutterLoop.Stop();
         }
 
@@ -185,10 +380,7 @@ namespace Atlantis.Presentation
 
         private void OnDisable()
         {
-            rope.enabled = magnetArc.enabled = false;
-            foreach (LineRenderer ring in rings)
-                ring.enabled = false;
-            cutterLoop.Stop();
+            ClearLines();
             sparks.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         }
     }

@@ -31,7 +31,7 @@ namespace Atlantis.Player
 
         private void Awake()
         {
-            SalvageWorld world = SalvageWorld.Find();
+            SalvageWorld world = SalvageWorld.Find(gameObject.scene);
             if (definition == null || string.IsNullOrWhiteSpace(definition.id) || world == null)
             {
                 Debug.LogError("PointOfInterest needs a definition and a SalvageWorld.", this);
@@ -54,7 +54,7 @@ namespace Atlantis.Player
                 return;
             nextCheck = Time.time + 0.25f;
 
-            SalvageWorld world = SalvageWorld.Find();
+            SalvageWorld world = SalvageWorld.Find(gameObject.scene);
             ExpeditionState expedition = world.Expedition;
             PoiStatus status = expedition.Status(Id);
             if (status < PoiStatus.Discovered && expedition.IsUnlocked(Id) && NearestDiver() is { } diver &&
@@ -94,7 +94,7 @@ namespace Atlantis.Player
         private PlayerInventory NearestDiver()
         {
             float limit = discoveryRadius * discoveryRadius;
-            foreach (SalvageCarrier carrier in SalvageWorld.Find().Carriers)
+            foreach (SalvageCarrier carrier in SalvageWorld.Find(gameObject.scene).Carriers)
                 if (carrier.isActiveAndEnabled && carrier.TryGetComponent(out PlayerInventory diver) &&
                     (diver.transform.position - transform.position).sqrMagnitude <= limit)
                     return diver;

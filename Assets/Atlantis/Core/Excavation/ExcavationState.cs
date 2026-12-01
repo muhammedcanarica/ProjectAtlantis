@@ -86,6 +86,17 @@ namespace Atlantis.Core
         }
         internal void Disperse(long grams) => DispersedGrams += grams;
 
+        public void ReplaceResetRegion(ExcavationState previous, ExcavationState replacement)
+        {
+            if (previous.RegionId != replacement.RegionId)
+                throw new ArgumentException("A reset must keep the region ID.", nameof(replacement));
+            if (regions.TryGetValue(previous.RegionId, out long carried))
+                Take(previous.RegionId, carried);
+            DispersedGrams -= previous.DispersedGrams;
+            if (savedRegions?.Remove(previous) == true)
+                savedRegions.Add(replacement);
+        }
+
         public SedimentRegionMass[] CaptureRegions()
         {
             var result = new SedimentRegionMass[regions.Count];

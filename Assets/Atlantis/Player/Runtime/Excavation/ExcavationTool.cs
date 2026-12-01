@@ -70,6 +70,11 @@ namespace Atlantis.Player
         public ExcavationToolDefinition Shovel => shovel;
         public ExcavationToolDefinition Vacuum => vacuum;
         public ExcavationToolDefinition ActiveTool { get; private set; }
+        public int EquipmentSlotCount => tools.Length + (equipment != null ? (int)DiverTool.Winch : 0);
+        public int EquipmentSlot => equipment != null && equipment.Selected != DiverTool.Excavation
+            ? tools.Length + (int)equipment.Selected - 1 : selectedTool;
+        public bool CanSelectEquipment => isActiveAndEnabled && !input.HasMenu &&
+            vitals.Vitals?.IsDead == false && probe == null && tools.Length > 0;
         public ExcavationTarget Target { get; private set; }
         public Vector3 AimPoint { get; private set; }
         public Vector3 AimNormal { get; private set; } = Vector3.up;
@@ -134,28 +139,27 @@ namespace Atlantis.Player
 
         public bool SwitchTool()
         {
-            if (!isActiveAndEnabled || input.HasMenu || vitals.Vitals?.IsDead != false ||
-                tools.Length == 0 || (tools.Length == 1 && equipment == null) || probe != null)
+            if (EquipmentSlotCount < 2)
                 return false;
+            return SelectEquipmentSlot((EquipmentSlot + 1) % EquipmentSlotCount);
+        }
 
+        public string EquipmentSlotName(int slot) => slot < tools.Length ? tools[slot].displayName :
+            DiverEquipment.ToolName((DiverTool)(slot - tools.Length + 1));
+
+        public bool SelectEquipmentSlot(int slot)
+        {
+            if (!CanSelectEquipment || slot < 0 || slot >= EquipmentSlotCount)
+                return false;
+            if (slot == EquipmentSlot)
+                return true;
             Stop();
-            if (equipment != null)
+            equipment?.Select(slot < tools.Length ? DiverTool.Excavation : (DiverTool)(slot - tools.Length + 1));
+            if (slot < tools.Length)
             {
-                if (equipment.Selected != DiverTool.Excavation && equipment.Selected != DiverTool.Winch)
-                {
-                    equipment.Select((DiverTool)((int)equipment.Selected + 1));
-                    return true;
-                }
-                if (equipment.Selected == DiverTool.Excavation && selectedTool == tools.Length - 1)
-                {
-                    equipment.Select(DiverTool.Detector);
-                    return true;
-                }
-                if (equipment.Selected == DiverTool.Winch)
-                    equipment.Select(DiverTool.Excavation);
+                selectedTool = slot;
+                ActiveTool = tools[slot];
             }
-            selectedTool = (selectedTool + 1) % tools.Length;
-            ActiveTool = tools[selectedTool];
             return true;
         }
 
@@ -178,7 +182,12 @@ namespace Atlantis.Player
             probeUse = held;
         }
 
-        private void OnToolPressed() => pressed = true;
+        private void OnToolPressed() => pressed = equipment == null || equipment.Selected == DiverTool.Excavation;
+        internal void ResetPracticeAim(ExcavationSite patch)
+        {
+            if (targetSite == patch)
+                Stop();
+        }
 
         private void Stop()
         {
@@ -216,11 +225,12 @@ namespace Atlantis.Player
                 return;
             }
 
-            if ((!input.isActiveAndEnabled && !probeUse) || input.HasMenu || vitals.Vitals?.IsDead != false ||
+            if ((!input.isActiveAndEnabled && !probeUse) || input.HasMenu || input.WheelCapturesInput || vitals.Vitals?.IsDead != false ||
                 (equipment != null && equipment.Selected != DiverTool.Excavation) ||
                 ActiveTool == null || view == null)
             {
-                Stop();
+                if (pressed || acceptedHold || IsContinuousRunning || IsWorking || targetSite != null)
+                    Stop();
                 return;
             }
 
@@ -244,6 +254,8 @@ namespace Atlantis.Player
             }
             acceptedHold = (probeUse || input.IsUseToolHeld) && (acceptedHold || press);
             AimPoint = point;
+            if (press && Target != ExcavationTarget.Diggable)
+                GetComponent<PlayerInventory>()?.Report(TargetHint(Target));
             if (Site == null)
                 return;
             if (ActiveTool.mode == ExcavationToolMode.Press)
@@ -316,6 +328,9 @@ namespace Atlantis.Player
             Collider collider = hit.collider;
             rock = collider.GetComponentInParent<ExcavationRock>();
             ExcavationSite hitSite = ExcavationSite.OwnerOf(collider);
+            if (hitSite == null && ActiveTool.kind == ExcavationToolKind.Jet && EquipmentPlayground.IsPlayground(gameObject.scene) &&
+                collider.GetComponentInParent<EquipmentPracticeStatue>() is EquipmentPracticeStatue statue)
+                hitSite = statue.Patch;
             if (hitSite == null && collider.GetComponentInParent<BuriedExcavationObject>() is BuriedExcavationObject buried)
                 hitSite = buried.Site;
             if (hitSite == null && rock != null)
@@ -327,7 +342,7 @@ namespace Atlantis.Player
             owner = hitSite;
             point = hit.point;
             AimNormal = hit.normal;
-            if (hit.distance > ActiveTool.reach)
+            if (hit.distance > ActiveTool.Reach(owner.UsesArcadeMasks))
                 return ExcavationTarget.TooFar;
             if (rock != null)
                 return owner.IsLocked ? ExcavationTarget.Locked :
@@ -343,6 +358,18 @@ namespace Atlantis.Player
             DigResult.HardLayer => ExcavationTarget.HardLayer,
             DigResult.Protected => ExcavationTarget.Protected,
             _ => ExcavationTarget.Floor
+        };
+
+        public static string TargetHint(ExcavationTarget target) => target switch
+        {
+            ExcavationTarget.Diggable => "Kazılabilir zemin",
+            ExcavationTarget.Floor => "Taban · kenarlardan genişlet",
+            ExcavationTarget.Full => "Tortu dolu",
+            ExcavationTarget.HardLayer => "Sert zemin — matkap gerekir",
+            ExcavationTarget.Protected => "Eserin çevresinde kazı durdu",
+            ExcavationTarget.Locked => "Eski kayıt · kazı kilitli",
+            ExcavationTarget.TooFar => "Menzil dışı",
+            _ => "Kazı alanı dışında"
         };
 
         private void SetWorking(bool active)

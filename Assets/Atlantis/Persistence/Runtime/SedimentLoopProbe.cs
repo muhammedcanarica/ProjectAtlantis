@@ -114,7 +114,7 @@ namespace Atlantis.Persistence
             long dugGrams = tool.Stock.Grams;
             long moved = processor.Deposit(actor);
             Log($"stage=deposit movedGrams={moved} rawGrams={processor.State.RawGrams} carriedGrams={tool.Stock.Grams}");
-            var economy = SalvageWorld.Find().Economy;
+            var economy = SalvageWorld.Find(actor.gameObject.scene).Economy;
             for (int i = 0; i <= count; i++)
             {
                 bool manual = i < count;

@@ -28,6 +28,7 @@ namespace Atlantis.Player
         internal bool TowedPositionChanged { get; set; }
 
         private Collider body;
+        private SalvageWorld world;
         private Vector3 followVelocity;
         private float? settleY;
         private SalvageStatus lastStatus = SalvageStatus.InWorld;
@@ -45,7 +46,7 @@ namespace Atlantis.Player
         public bool AccessBlocked => accessBarrier != null && !accessBarrier.Opened;
         internal Bounds Footprint => body.bounds;
 
-        private SalvageRecord Record => SalvageWorld.Find()?.Authority.Get(salvageId);
+        private SalvageRecord Record => world != null ? world.Authority.Get(salvageId) : null;
 
         public string InfoText
         {
@@ -67,7 +68,7 @@ namespace Atlantis.Player
                 return;
             }
 
-            SalvageWorld world = SalvageWorld.Find();
+            world = SalvageWorld.Find(gameObject.scene);
             if (world == null)
             {
                 Debug.LogError("SalvageObject requires a SalvageWorld in the scene.", this);
@@ -90,7 +91,7 @@ namespace Atlantis.Player
         {
             settleY = null;
             followVelocity = Vector3.zero;
-            Seabed seabed = SalvageWorld.Find()?.Seabed;
+            Seabed seabed = world != null ? world.Seabed : null;
             if (Towable)
             {
                 TowedPositionChanged = true;
@@ -130,11 +131,23 @@ namespace Atlantis.Player
             return false;
         }
 
-        private void OnDestroy() => SalvageWorld.Find()?.Unregister(this);
+        private void OnDestroy() => world?.Unregister(this);
 
         // The ground below changed (excavation); the resting height is searched again on the next frame.
         public void ResetGroundRest() => settleY = null;
         internal void ResetHomeToCurrentPosition() => HomePosition = transform.position;
+
+        internal void ResetPracticeTarget(SalvageWorld world)
+        {
+            world.Authority.ResetPracticeTarget(salvageId);
+            PulledByMagnet = TowedPositionChanged = false;
+            OnStatusChanged(SalvageStatus.InWorld);
+            droppedFromHands = false;
+            transform.position = HomePosition;
+            if (TryGetComponent(out BuriedExcavationObject buried))
+                buried.ResetPracticeBurial();
+            gameObject.SetActive(true);
+        }
 
         public void Configure(SalvageDefinition salvage, string id, float surfaceY)
         {
@@ -199,10 +212,9 @@ namespace Atlantis.Player
 
         public void Interact(PlayerInventory inventory)
         {
-            SalvageWorld world = SalvageWorld.Find();
             SalvageRecord record = Record;
             if (!isActiveAndEnabled || AccessBlocked || world == null || record == null || record.IsGone || inventory == null ||
-                !inventory.TryGetComponent(out SalvageCarrier carrier))
+                inventory.gameObject.scene != gameObject.scene || !inventory.TryGetComponent(out SalvageCarrier carrier))
                 return;
 
             if (carrier.Held == this)
@@ -302,7 +314,7 @@ namespace Atlantis.Player
                     float y = Mathf.MoveTowards(transform.position.y, SurfaceRestY, liftSpeed * dt);
                     transform.position = new Vector3(transform.position.x, y, transform.position.z);
                     if (Mathf.Approximately(y, SurfaceRestY))
-                        SalvageWorld.Find().Authority.MarkSurfaced(salvageId);
+                        world.Authority.MarkSurfaced(salvageId);
                     break;
                 case SalvageStatus.Surfaced:
                     // Gentle bob that never rises above the rest height plus a few centimetres.
@@ -337,7 +349,7 @@ namespace Atlantis.Player
         {
             Vector3 sum = Vector3.zero;
             int count = 0;
-            foreach (SalvageCarrier carrier in SalvageWorld.Find().Carriers)
+            foreach (SalvageCarrier carrier in world.Carriers)
             {
                 if (carrier.Held == this)
                 {
@@ -391,7 +403,7 @@ namespace Atlantis.Player
         private float GroundRestY()
         {
             Bounds bounds = body.bounds;
-            Seabed seabed = SalvageWorld.Find()?.Seabed;
+            Seabed seabed = world != null ? world.Seabed : null;
             float support = Mathf.Max(CentreSupportY(bounds, seabed), ExcavationSupportY(bounds, seabed));
             return float.IsNegativeInfinity(support) ? transform.position.y : transform.position.y + support - bounds.min.y;
         }
@@ -400,7 +412,7 @@ namespace Atlantis.Player
         {
             Physics.SyncTransforms();
             Bounds current = body.bounds;
-            Seabed seabed = SalvageWorld.Find()?.Seabed;
+            Seabed seabed = world != null ? world.Seabed : null;
             float support = TowSupportY(current, seabed, includePlatforms: true);
             if (!float.IsNegativeInfinity(support))
             {

@@ -1,0 +1,452 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections;
+using System.IO;
+using System.Linq;
+using Atlantis.Core;
+using Atlantis.Persistence;
+using Atlantis.Player;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+
+namespace Atlantis.Tests.PlayMode
+{
+    public sealed class EquipmentPlaygroundPlayModeTests
+    {
+        private const string SceneFolder = "Assets/Atlantis/Scenes/";
+        private const string Playground = SceneFolder + EquipmentPlayground.SceneName + ".unity";
+        private const string Coral = SceneFolder + "Prototype_CoralGardens.unity";
+        private static readonly int[] Slots = Enumerable.Range(0, EquipmentPlayground.StationCount).ToArray();
+        private readonly PlayModeInputSettings inputSettings = new();
+        private InputActionAsset actions;
+        private InputDevice[] previousDevices;
+        private Keyboard keyboard;
+        private Mouse mouse;
+        private Gamepad pad;
+        private Scene scene;
+        private Scene additiveScene;
+        private PlayerInventory player;
+        private SaveManager saves;
+        private string root, previousRoot;
+        private float previousCaptureDelta, previousScale;
+        private CursorLockMode previousLock;
+        private bool previousVisibility;
+
+        [SetUp]
+        public void SetUp()
+        {
+            previousCaptureDelta = Time.captureDeltaTime;
+            previousScale = Time.timeScale;
+            previousLock = Cursor.lockState;
+            previousVisibility = Cursor.visible;
+            Time.captureDeltaTime = 1f / 30f;
+            Time.timeScale = 1f;
+            previousRoot = SaveManager.TestSaveRoot;
+            root = Path.Combine(Path.GetTempPath(), $"Atlantis-D03-Playground-{Guid.NewGuid():N}");
+            SaveManager.TestSaveRoot = root;
+            actions = AssetDatabase.LoadAssetAtPath<InputActionAsset>("Assets/Atlantis/Player/Input/AtlantisControls.inputactions");
+            previousDevices = actions.devices?.ToArray();
+            inputSettings.Apply();
+            keyboard = inputSettings.AddDevice<Keyboard>();
+            mouse = inputSettings.AddDevice<Mouse>();
+            pad = inputSettings.AddDevice<Gamepad>();
+            actions.devices = new InputDevice[] { keyboard, mouse, pad };
+        }
+
+        [UnityTearDown]
+        public IEnumerator TearDown()
+        {
+            bool mainLoaded = scene.IsValid() && scene.isLoaded;
+            bool additiveLoaded = additiveScene.IsValid() && additiveScene.isLoaded;
+            if (mainLoaded || additiveLoaded)
+            {
+                Scene empty = SceneManager.CreateScene("Equipment Playground Test Cleanup");
+                SceneManager.SetActiveScene(empty);
+                if (additiveLoaded)
+                    yield return SceneManager.UnloadSceneAsync(additiveScene);
+                if (mainLoaded)
+                    yield return SceneManager.UnloadSceneAsync(scene);
+            }
+
+            actions.devices = previousDevices;
+            InputSystem.RemoveDevice(pad);
+            InputSystem.RemoveDevice(mouse);
+            InputSystem.RemoveDevice(keyboard);
+            inputSettings.Restore();
+            Time.captureDeltaTime = previousCaptureDelta;
+            Time.timeScale = previousScale;
+            Cursor.lockState = previousLock;
+            Cursor.visible = previousVisibility;
+            SaveManager.TestSaveRoot = previousRoot;
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+
+        [UnityTest]
+        public IEnumerator CompletesAndResetsStationThroughInput([ValueSource(nameof(Slots))] int slot)
+        {
+            yield return Load(Playground);
+            EquipmentPracticeStation[] all = InScene<EquipmentPracticeStation>();
+            Assert.That(all.Select(station => station.Slot), Is.EquivalentTo(Slots));
+            EquipmentPracticeStation station = all.Single(candidate => candidate.Slot == slot);
+            Assert.That(station.Patch.TryGroundHeight(station.Position, out float initialHeight), Is.True);
+            Vector3[] positions = station.Targets.Select(target => target.transform.position).ToArray();
+
+            var run = new EquipmentPlaygroundRun(player, keyboard, mouse);
+            yield return run.Run(slot, reset: true);
+
+            Assert.That(run.Completed, Is.True, run.Failure);
+            Assert.That(run.Reset, Is.True, run.Failure);
+            Assert.That(station.Patch.TryGroundHeight(station.Position, out float resetHeight), Is.True);
+            Assert.That(resetHeight, Is.EqualTo(initialHeight).Within(0.001f));
+            Assert.That(station.Patch.Stock.Grams, Is.Zero);
+            Assert.That(station.Patch.Stock.DispersedGrams, Is.Zero);
+            Assert.That(player.GetComponent<DiverEquipment>().Towed, Is.Null);
+            for (int i = 0; i < positions.Length; i++)
+                Assert.That(Vector3.Distance(station.Targets[i].transform.position, positions[i]), Is.LessThan(0.12f));
+            foreach (ExcavationRock rock in station.Patch.GetComponentsInChildren<ExcavationRock>(true))
+                Assert.That(rock.gameObject.activeSelf, Is.True);
+            if (slot == 2)
+                Assert.That(InScene<EquipmentPracticeStatue>().Single().CleanSections, Is.Zero);
+            Assert.That(all.Where(candidate => candidate != station).All(candidate =>
+                candidate.ResetCount == 0 && candidate.Patch.State.LastCommandId == 0), Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator WheelMouseClickAndGamepadReleaseCoexistWithCycleAndCommand()
+        {
+            yield return Load(Playground);
+            var reader = player.GetComponent<PlayerInputReader>();
+            var dig = player.GetComponent<ExcavationTool>();
+            var gear = player.GetComponent<DiverEquipment>();
+            var look = player.GetComponent<FirstPersonLook>();
+            float yaw = player.transform.eulerAngles.y;
+            float pitch = look.Pitch;
+            int commands = 0;
+            reader.CommandPressed += () => commands++;
+
+            yield return Tap(Key.Q);
+            Assert.That(commands, Is.EqualTo(1));
+            Assert.That(reader.IsEquipmentWheelOpen, Is.False);
+
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Z));
+            yield return null;
+            Assert.That(reader.IsEquipmentWheelOpen, Is.True);
+            InputSystem.QueueStateEvent(mouse, new MouseState { delta = PlayerInputReader.EquipmentSlotDirection(5, 9) * 40f }
+                .WithButton(MouseButton.Left));
+            yield return null;
+            Assert.That(dig.EquipmentSlot, Is.EqualTo(5));
+            Assert.That(gear.ScanCount, Is.Zero);
+            Assert.That(reader.IsEquipmentWheelOpen, Is.False);
+            InputSystem.QueueStateEvent(mouse, new MouseState
+                { delta = PlayerInputReader.EquipmentSlotDirection(2, 9) * 40f });
+            yield return null;
+            Assert.That(reader.IsEquipmentWheelOpen, Is.False, "A confirmed wheel stays closed until Z is released.");
+            Assert.That(dig.EquipmentSlot, Is.EqualTo(5));
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            InputSystem.QueueStateEvent(mouse, new MouseState());
+            yield return null;
+            Assert.That(reader.IsEquipmentWheelOpen, Is.False);
+
+            InputSystem.QueueStateEvent(pad, new GamepadState { rightStick = PlayerInputReader.EquipmentSlotDirection(7, 9),
+                rightTrigger = 1f }.WithButton(GamepadButton.DpadDown));
+            yield return null;
+            Assert.That(reader.UsesGamepad, Is.True);
+            Assert.That(reader.HighlightedEquipmentSlot, Is.EqualTo(7));
+            InputSystem.QueueStateEvent(pad, new GamepadState());
+            yield return null;
+            Assert.That(dig.EquipmentSlot, Is.EqualTo(7));
+            Assert.That(gear.Cutting, Is.False);
+            Assert.That(gear.ScanCount, Is.Zero);
+            Assert.That(Mathf.DeltaAngle(yaw, player.transform.eulerAngles.y), Is.Zero.Within(0.01f));
+            Assert.That(look.Pitch, Is.EqualTo(pitch).Within(0.01f));
+            Assert.That(reader.HasMenu, Is.False);
+            Assert.That(commands, Is.EqualTo(1));
+
+            InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.RightStick));
+            yield return null;
+            InputSystem.QueueStateEvent(pad, new GamepadState());
+            yield return null;
+            Assert.That(dig.EquipmentSlot, Is.EqualTo(8));
+            yield return Tap(Key.R);
+            Assert.That(dig.EquipmentSlot, Is.Zero);
+        }
+
+        [UnityTest]
+        public IEnumerator WheelKeepsScannerContactsUntilToolSwitch()
+        {
+            yield return Load(Playground);
+            var run = new EquipmentPlaygroundRun(player, keyboard, mouse);
+            yield return run.Run(5, reset: false);
+            Assert.That(run.Completed, Is.True, run.Failure);
+            var gear = player.GetComponent<DiverEquipment>();
+            var contacts = gear.Contacts.ToArray();
+            Assert.That(contacts, Is.Not.Empty);
+
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Z));
+            yield return null;
+            Assert.That(player.GetComponent<PlayerInputReader>().IsEquipmentWheelOpen, Is.True);
+            Assert.That(gear.Contacts, Is.EqualTo(contacts));
+            InputSystem.QueueStateEvent(mouse, new MouseState { delta = PlayerInputReader.EquipmentSlotDirection(6, 9) * 40f });
+            yield return null;
+            Assert.That(gear.Contacts, Is.EqualTo(contacts));
+            Assert.That(gear.Selected, Is.EqualTo(DiverTool.Scanner));
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return null;
+            Assert.That(gear.Selected, Is.EqualTo(DiverTool.Magnet));
+            Assert.That(gear.Contacts, Is.Empty);
+        }
+
+        [UnityTest]
+        public IEnumerator WheelKeepsWinchAttachedUntilExplicitRelease()
+        {
+            yield return Load(Playground);
+            var run = new EquipmentPlaygroundRun(player, keyboard, mouse);
+            yield return run.Run(8, reset: false);
+            Assert.That(run.Completed, Is.True, run.Failure);
+            var gear = player.GetComponent<DiverEquipment>();
+            SalvageObject anchor = gear.Towed;
+            int releases = gear.TowReleases;
+
+            InputSystem.QueueStateEvent(pad, new GamepadState { rightTrigger = 1f }.WithButton(GamepadButton.DpadDown));
+            yield return null;
+            Assert.That(player.GetComponent<PlayerInputReader>().IsEquipmentWheelOpen, Is.True);
+            Assert.That(gear.Towed, Is.SameAs(anchor));
+            InputSystem.QueueStateEvent(pad, new GamepadState());
+            yield return null;
+            Assert.That(gear.Towed, Is.SameAs(anchor));
+            Assert.That(gear.TowReleases, Is.EqualTo(releases));
+
+            InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
+            yield return null;
+            InputSystem.QueueStateEvent(mouse, new MouseState());
+            yield return null;
+            Assert.That(gear.Towed, Is.Null);
+            Assert.That(gear.TowReleases, Is.EqualTo(releases + 1));
+        }
+
+        [UnityTest]
+        public IEnumerator ResetOneStationKeepsTheOtherRegionsSediment()
+        {
+            yield return Load(Playground);
+            EquipmentPracticeStation first = Station(0);
+            EquipmentPracticeStation second = Station(2);
+            ExcavationToolDefinition jet = AssetDatabase.LoadAssetAtPath<ExcavationToolDefinition>(
+                "Assets/Atlantis/Content/Data/Excavation/Tool_Jet.asset");
+            foreach (EquipmentPracticeStation station in new[] { first, second })
+            {
+                Assert.That(station.Patch.Dig(station.Position, 0.25f, 0.01f).Result, Is.EqualTo(DigResult.Dug));
+                Assert.That(station.Patch.Dig(station.Position, jet).Result, Is.EqualTo(DigResult.Dug));
+            }
+
+            ExcavationSaveData firstRegion = first.Patch.Capture(shared: true);
+            ExcavationSaveData secondRegion = second.Patch.Capture(shared: true);
+            SedimentStock stock = first.Patch.Stock;
+            Assert.That(second.Patch.Stock, Is.SameAs(stock));
+            Assert.That(firstRegion.dispersedGrams, Is.Positive);
+            Assert.That(secondRegion.dispersedGrams, Is.Positive);
+            long secondCarried = secondRegion.removedGrams - secondRegion.dispersedGrams;
+            Assert.That(secondCarried, Is.Positive);
+            Assert.That(stock.Grams, Is.EqualTo(firstRegion.removedGrams - firstRegion.dispersedGrams + secondCarried));
+            Assert.That(stock.DispersedGrams, Is.EqualTo(firstRegion.dispersedGrams + secondRegion.dispersedGrams));
+            Assert.That(stock.CaptureRegions().Select(region => region.regionId),
+                Is.EquivalentTo(new[] { firstRegion.regionId, secondRegion.regionId }));
+
+            first.Interact(player);
+            Assert.That(first.ResetCount, Is.EqualTo(1));
+            Assert.That(first.Patch.Capture(shared: true).removedGrams, Is.Zero);
+            Assert.That(JsonUtility.ToJson(second.Patch.Capture(shared: true)), Is.EqualTo(JsonUtility.ToJson(secondRegion)));
+            Assert.That(stock.Grams, Is.EqualTo(secondCarried));
+            Assert.That(stock.DispersedGrams, Is.EqualTo(secondRegion.dispersedGrams));
+            Assert.That(stock.CaptureRegions().Single().regionId, Is.EqualTo(secondRegion.regionId));
+            Assert.That(stock.CaptureRegions().Single().grams, Is.EqualTo(secondCarried));
+            long sequence = saves.SaveSequence;
+            saves.SaveOnExit();
+            Assert.That(saves.SaveSequence, Is.GreaterThan(sequence));
+            SaveData snapshot = ReadSnapshot(saves);
+            Assert.That(SedimentSaveData.Balances(snapshot.excavationRegions, snapshot.playerStates[0].sediment), Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator LockedStationRefusesResetAndPreservesPendingSedimentOnSave()
+        {
+            yield return Load(Playground);
+            EquipmentPracticeStation station = Station(2);
+            ExcavationToolDefinition jet = AssetDatabase.LoadAssetAtPath<ExcavationToolDefinition>(
+                "Assets/Atlantis/Content/Data/Excavation/Tool_Jet.asset");
+            Assert.That(station.Patch.Dig(station.Position, jet).Result, Is.EqualTo(DigResult.Dug));
+            saves.SaveOnExit();
+            SaveData oldSave = ReadSnapshot(saves);
+            ExcavationSaveData pending = oldSave.excavationRegions.Single(region => region.regionId == station.Patch.RegionId);
+            Assert.That(pending.dispersedGrams, Is.Positive);
+            Assert.That(pending.gridVersion, Is.GreaterThan(1));
+            pending.gridVersion--;
+            File.WriteAllText(MainFile(saves), JsonUtility.ToJson(oldSave));
+
+            LogAssert.Expect(LogType.Warning, "Excavation save belongs to another region layout; it is kept and digging is locked.");
+            yield return Load(Playground);
+            Assert.That(saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            station = Station(2);
+            Assert.That(station.Patch.IsLocked, Is.True);
+            string prompt = station.GetPrompt(player);
+            Assert.That(prompt, Does.Contain("sıfırlanamaz"));
+            station.Interact(player);
+            Assert.That(player.LastMessage, Is.EqualTo(prompt));
+            Assert.That(station.ResetCount, Is.Zero);
+            Assert.That(station.Patch.Stock.DispersedGrams, Is.EqualTo(pending.dispersedGrams));
+
+            long sequence = saves.SaveSequence;
+            saves.SaveOnExit();
+            Assert.That(saves.SaveSequence, Is.GreaterThan(sequence));
+            SaveData snapshot = ReadSnapshot(saves);
+            Assert.That(SedimentSaveData.Balances(snapshot.excavationRegions, snapshot.playerStates[0].sediment), Is.True);
+            var persisted = snapshot.excavationRegions.Single(region => region.regionId == pending.regionId);
+            Assert.That(JsonUtility.ToJson(persisted), Is.EqualTo(JsonUtility.ToJson(pending)));
+        }
+
+        [UnityTest]
+        public IEnumerator MagnetResetRestoresBagCountBeforeRecollection()
+        {
+            yield return Load(Playground);
+            EquipmentPracticeStation station = Station(6);
+            string itemId = station.Targets[0].Definition.inventoryItemId;
+            int initial = player.State.Bag.Count(itemId);
+            var run = new EquipmentPlaygroundRun(player, keyboard, mouse);
+            yield return run.Run(6, reset: false);
+            Assert.That(run.Completed, Is.True, run.Failure);
+            Assert.That(player.State.Bag.Count(itemId), Is.EqualTo(initial + 3));
+
+            station.Interact(player);
+            Assert.That(station.ResetCount, Is.EqualTo(1));
+            Assert.That(player.State.Bag.Count(itemId), Is.EqualTo(initial));
+            yield return null;
+            InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
+            float end = Time.time + 6f;
+            while (Time.time < end && player.State.Bag.Count(itemId) < initial + 3)
+                yield return null;
+            InputSystem.QueueStateEvent(mouse, new MouseState());
+            yield return null;
+            Assert.That(player.State.Bag.Count(itemId), Is.EqualTo(initial + 3));
+            var world = SalvageWorld.Find(scene);
+            Assert.That(station.Targets.All(item => world.Authority.Get(item.SalvageId).Status == SalvageStatus.Collected),
+                Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator AdditivePlaygroundLoadNeverEntersCoralSnapshot()
+        {
+            yield return Load(Coral);
+            SalvageWorld.Find(scene).Goals.Mark("sonar");
+            saves.SaveOnExit();
+            Assert.That(saves.SaveSequence, Is.Positive);
+
+            yield return Load(Playground);
+            additiveScene = EditorSceneManager.LoadSceneInPlayMode(Coral, new LoadSceneParameters(LoadSceneMode.Additive));
+            yield return null;
+            SceneManager.SetActiveScene(scene);
+            SalvageWorld playgroundWorld = SalvageWorld.Find(scene);
+            SalvageWorld coralWorld = SalvageWorld.Find(additiveScene);
+            SaveManager coralSaves = InScene<SaveManager>(additiveScene).Single();
+            Assert.That(coralSaves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(coralWorld.Goals.IsDone("sonar"), Is.True);
+            Assert.That(playgroundWorld.Goals.IsDone("sonar"), Is.False);
+
+            SalvageObject anchor = Station(8).Targets.Single();
+            Assert.That(playgroundWorld.FindObject(anchor.SalvageId), Is.SameAs(anchor));
+            Assert.That(coralWorld.FindObject(anchor.SalvageId), Is.Null);
+            Vector3 inward = -Station(8).Position;
+            inward.y = 0f;
+            anchor.RestorePosition(anchor.HomePosition + inward.normalized * 0.8f);
+            Assert.That(Vector3.Distance(anchor.transform.position, anchor.HomePosition), Is.GreaterThan(0.5f));
+            long coralSequence = coralSaves.SaveSequence;
+            coralSaves.SaveOnExit();
+            saves.SaveOnExit();
+            Assert.That(coralSaves.SaveSequence, Is.GreaterThan(coralSequence));
+            Assert.That(saves.SaveSequence, Is.Positive);
+            Assert.That(ReadSnapshot(coralSaves).salvagePositions.Select(position => position.id), Does.Not.Contain(anchor.SalvageId));
+            Assert.That(ReadSnapshot(saves).salvagePositions.Select(position => position.id), Does.Contain(anchor.SalvageId));
+        }
+
+        [UnityTest]
+        public IEnumerator PlaygroundSaveUsesItsOwnWorldAndUnlimitedFlagsStayInScene()
+        {
+            yield return Load(Coral);
+            string coralId = saves.WorldId;
+            long coralCapacity = player.GetComponent<ExcavationTool>().Stock.CapacityGrams;
+            Assert.That(player.GetComponent<PlayerVitals>().FreezeVitals, Is.False);
+            Assert.That(coralCapacity, Is.LessThan(EquipmentPlayground.SedimentCapacity));
+            string coralFile = Path.Combine(root, coralId, SaveFileStore.MainFile);
+            long sequence = saves.SaveSequence;
+            yield return Tap(Key.F5);
+            yield return WaitForSave(sequence);
+            Assert.That(File.Exists(coralFile), Is.True);
+            byte[] original = File.ReadAllBytes(coralFile);
+
+            yield return Load(Playground);
+            Assert.That(saves.WorldId, Is.EqualTo(EquipmentPlayground.WorldId));
+            Assert.That(player.GetComponent<EquipmentPlayground>().UnlimitedResources, Is.True);
+            var vitals = player.GetComponent<PlayerVitals>();
+            Assert.That(vitals.FreezeVitals, Is.True);
+            var dig = player.GetComponent<ExcavationTool>();
+            Assert.That(dig.EquipmentSlotCount, Is.EqualTo(9));
+            Assert.That(dig.Stock.CapacityGrams, Is.EqualTo(EquipmentPlayground.SedimentCapacity));
+            Assert.That(SalvageWorld.Find().Economy.Balance, Is.Zero);
+
+            sequence = saves.SaveSequence;
+            yield return Tap(Key.F5);
+            yield return WaitForSave(sequence);
+            string playgroundFile = Path.Combine(root, saves.WorldId, SaveFileStore.MainFile);
+            var snapshot = SaveData.ParseJson(File.ReadAllText(playgroundFile));
+            Assert.That(snapshot.worldId, Is.EqualTo(EquipmentPlayground.WorldId));
+            Assert.That(File.ReadAllBytes(coralFile), Is.EqualTo(original));
+
+            yield return Load(Coral);
+            Assert.That(saves.WorldId, Is.EqualTo(coralId));
+            Assert.That(saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(player.GetComponent<PlayerVitals>().FreezeVitals, Is.False);
+            Assert.That(player.GetComponent<ExcavationTool>().Stock.CapacityGrams, Is.EqualTo(coralCapacity));
+        }
+
+        private IEnumerator Load(string path)
+        {
+            Assert.That(AssetDatabase.LoadAssetAtPath<SceneAsset>(path), Is.Not.Null,
+                "Generate Equipment_Playground in Edit Mode using Atlantis/Build Equipment_Playground Scene.");
+            scene = EditorSceneManager.LoadSceneInPlayMode(path, new LoadSceneParameters(LoadSceneMode.Single));
+            yield return null;
+            player = InScene<PlayerInventory>().Single();
+            saves = InScene<SaveManager>().Single();
+        }
+
+        private EquipmentPracticeStation Station(int slot) =>
+            InScene<EquipmentPracticeStation>().Single(station => station.Slot == slot);
+
+        private string MainFile(SaveManager manager) => Path.Combine(root, manager.WorldId, SaveFileStore.MainFile);
+        private SaveData ReadSnapshot(SaveManager manager) => SaveData.ParseJson(File.ReadAllText(MainFile(manager)));
+
+        private T[] InScene<T>() where T : Component => InScene<T>(scene);
+        private static T[] InScene<T>(Scene loadedScene) where T : Component =>
+            loadedScene.GetRootGameObjects().SelectMany(rootObject => rootObject.GetComponentsInChildren<T>(true)).ToArray();
+
+        private IEnumerator Tap(Key key)
+        {
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(key));
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return null;
+        }
+
+        private IEnumerator WaitForSave(long sequence)
+        {
+            for (int i = 0; i < 60 && saves.SaveSequence <= sequence; i++)
+                yield return null;
+            Assert.That(saves.SaveSequence, Is.GreaterThan(sequence), player.LastMessage);
+        }
+    }
+}
+#endif

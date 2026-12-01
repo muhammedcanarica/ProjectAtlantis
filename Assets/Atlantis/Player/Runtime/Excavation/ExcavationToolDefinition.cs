@@ -19,6 +19,7 @@ namespace Atlantis.Player
             [Min(0f)] public float falloffWidth;
             [Min(0f)] public float depth;
             [Min(0.01f)] public float intervalSeconds;
+            [Min(0f)] public float reach;
             [Min(0)] public int surfaceLimitMm;
             [Range(0.1f, 1f)] public float aspect;
             [Min(1)] public int ticksPerStage;
@@ -47,6 +48,7 @@ namespace Atlantis.Player
         public float ArcadeRadius => arcade.radius;
         public float ArcadeIntervalSeconds => arcade.intervalSeconds;
         public int ArcadeTicksPerStage => arcade.ticksPerStage;
+        public float Reach(bool arcadeMasks) => arcadeMasks && arcade.reach > 0f ? arcade.reach : reach;
 
         public DigBrush ArcadeBrush(float x, float z, float axisX = 0f, float axisZ = 1f)
         {

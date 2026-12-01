@@ -201,7 +201,11 @@ namespace Atlantis.Player.Editor
             Transform cradle = salvageArea.Find("Salvage Delivery Zone/Delivery Cradle");
             player.AddComponent<Atlantis.Presentation.SalvageEffects>().Configure(ModelKit.FxMaterial("Sand", new Color(0.75f, 0.68f, 0.52f)),
                 ModelKit.FxMaterial("Glow", new Color(1f, 0.85f, 0.45f)), cradle != null ? new[] { cradle.GetComponent<Renderer>() } : null);
+            AddEquipmentVisuals(player, buried);
+        }
 
+        internal static void AddEquipmentVisuals(GameObject player, BuriedExcavationObject[] buried)
+        {
             Transform view = player.GetComponentInChildren<Camera>().transform;
             var gear = new GameObject("First Person Gear").transform;
             gear.SetParent(view, false);
@@ -222,9 +226,9 @@ namespace Atlantis.Player.Editor
             viewModel.ConfigureEquipment(
                 Tool("Gear_GroundScanner", Vector3.zero), Tool("Gear_Magnet", Vector3.zero),
                 Tool("Gear_Cutter", Vector3.zero), Tool("Gear_Winch", Vector3.zero));
-            player.AddComponent<Atlantis.Presentation.EquipmentEffects>().Configure(viewModel,
-                ModelKit.FxMaterial("EquipmentGlow", Color.white), ModelKit.Material("Rope"));
             const string materials = "Assets/Atlantis/Content/Models/Materials/";
+            player.AddComponent<Atlantis.Presentation.EquipmentEffects>().Configure(viewModel,
+                Load<Material>(materials + "Fx_EquipmentGlow.mat"), Load<Material>(materials + "Visual_Rope.mat"));
             player.AddComponent<Atlantis.Presentation.ExcavationEffects>().Configure(buried, viewModel,
                 AssetDatabase.LoadAssetAtPath<Material>(materials + "Fx_Sand.mat"),
                 AssetDatabase.LoadAssetAtPath<Material>(materials + "Fx_Bubble.mat"),

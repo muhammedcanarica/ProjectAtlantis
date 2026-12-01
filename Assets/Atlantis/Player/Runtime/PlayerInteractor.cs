@@ -11,6 +11,9 @@ namespace Atlantis.Player
         private PlayerInventory inventory;
 
         private IInteractable current;
+        private RaycastHit[] aimHits = new RaycastHit[16];
+        private static readonly System.Collections.Generic.Comparer<RaycastHit> ByDistance =
+            System.Collections.Generic.Comparer<RaycastHit>.Create((left, right) => left.distance.CompareTo(right.distance));
 
         public IInteractable Override { get; set; }
         public IInteractable Current => Override ?? current;
@@ -35,10 +38,12 @@ namespace Atlantis.Player
             current = Override == null ? FindTarget() : null;
         }
 
-        public void UseTool()
+        internal bool TryUseResource()
         {
-            if (Override == null && FindTarget() is ResourceNode node)
-                node.Interact(inventory);
+            if (Override != null || FindTarget() is not ResourceNode node)
+                return false;
+            node.Interact(inventory);
+            return true;
         }
 
         public bool IsInRange(Collider target)
@@ -59,13 +64,15 @@ namespace Atlantis.Player
             if (origin == null || inventory == null || !inventory.isActiveAndEnabled || !isActiveAndEnabled)
                 return null;
 
-            RaycastHit[] hits = Physics.RaycastAll(origin.position, origin.forward, range,
-                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide);
-            Array.Sort(hits, (left, right) => left.distance.CompareTo(right.distance));
+            int count;
+            while ((count = Physics.RaycastNonAlloc(origin.position, origin.forward, aimHits, range,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide)) == aimHits.Length)
+                Array.Resize(ref aimHits, aimHits.Length * 2);
+            Array.Sort(aimHits, 0, count, ByDistance);
 
-            foreach (RaycastHit hit in hits)
+            for (int i = 0; i < count; i++)
             {
-                Collider collider = hit.collider;
+                Collider collider = aimHits[i].collider;
                 if (collider.transform.IsChildOf(transform))
                     continue;
                 if (collider.GetComponentInParent<IInteractable>() is Behaviour target && target.isActiveAndEnabled)

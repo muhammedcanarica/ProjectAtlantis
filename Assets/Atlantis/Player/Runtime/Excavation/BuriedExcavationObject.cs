@@ -25,6 +25,7 @@ namespace Atlantis.Player
         private SalvageObject salvage;
         private Collider body;
         private bool subscribed;
+        private float pinpointAfter;
 
         public ExcavationSite Site => site;
         public ExcavationLoot Loot => loot;
@@ -42,7 +43,11 @@ namespace Atlantis.Player
                 return site != null && site.TryGroundHeight(point, out float y) ? new Vector3(point.x, y, point.z) : point;
             }
         }
-        public void Pinpoint() => Pinpointed = true;
+        public void Pinpoint()
+        {
+            if (Time.time >= pinpointAfter)
+                Pinpointed = true;
+        }
         public event Action<Vector3> Revealed;
 
         internal bool MatchesSavedCovers(HashSet<string> exposed, HashSet<string> broken)
@@ -93,7 +98,7 @@ namespace Atlantis.Player
             if (loot != ExcavationLoot.None && site != null && site.Profile != null)
                 transform.position += Vector3.down * (site.Profile.LootDepth(loot) - authoredDepth);
             salvage.enabled = false;
-            if (SalvageWorld.Find() is SalvageWorld world)
+            if (SalvageWorld.Find(gameObject.scene) is SalvageWorld world)
             {
                 if (!string.IsNullOrEmpty(legacyBuriedId))
                     world.Expedition.RegisterDig(legacyBuriedId, legacyRequiredWork);
@@ -117,7 +122,21 @@ namespace Atlantis.Player
             Unsubscribe();
         }
 
-        private void OnDestroy() => SalvageWorld.Find()?.UnregisterDetector(this);
+        private void OnDestroy() => SalvageWorld.Find(gameObject.scene)?.UnregisterDetector(this);
+
+        internal void ResetPracticeBurial()
+        {
+            CancelInvoke(nameof(Evaluate));
+            Unsubscribe();
+            IsExposed = Pinpointed = false;
+            pinpointAfter = Time.time + 0.75f;
+            salvage.enabled = false;
+            if (isActiveAndEnabled)
+            {
+                site.ChunksRebuilt += Evaluate;
+                subscribed = true;
+            }
+        }
 
         private void Evaluate()
         {

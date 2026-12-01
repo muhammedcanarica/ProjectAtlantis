@@ -18,7 +18,7 @@ namespace Atlantis.Player
         private InputActionMap gameplay;
         private InputAction move, lookDelta, analogLook, ascend, descend, sprint, interact, command, sonar;
         private InputAction mapAction, mark, shallower, deeper, inventory, pause, back, cancel, submit, navigate;
-        private InputAction save, startPause, useTool, cycleExcavationTool;
+        private InputAction save, startPause, useTool, cycleExcavationTool, equipmentWheel;
         private PlayerVitals vitals;
         private PlayerExploration exploration;
         private ExcavationTool excavation;
@@ -34,6 +34,19 @@ namespace Atlantis.Player
         private bool miniGame;
         private bool miniGamePaused;
         private int selectedRow, pauseRow;
+        private Vector2 wheelPointer;
+        private bool wheelAwaitingRelease;
+
+        public bool IsEquipmentWheelOpen { get; private set; }
+        internal bool WheelCapturesInput => IsEquipmentWheelOpen || wheelAwaitingRelease;
+        public int HighlightedEquipmentSlot { get; private set; }
+        public int EquipmentSlotCount => excavation != null ? excavation.EquipmentSlotCount : 0;
+        public string EquipmentSlotName(int slot) => excavation.EquipmentSlotName(slot);
+        public static Vector2 EquipmentSlotDirection(int slot, int count)
+        {
+            float angle = Mathf.PI * 2f * slot / count;
+            return new Vector2(Mathf.Sin(angle), Mathf.Cos(angle));
+        }
 
         public PlayerMenu Menu => miniGamePaused ? PlayerMenu.Pause : activeMenu;
         public bool IsMapOpen => Menu == PlayerMenu.Map;
@@ -65,9 +78,9 @@ namespace Atlantis.Player
         public bool AppliedLook => look != null && look.AppliedLook;
         public Vector2 MoveInput => swim.MoveInput;
         public float VerticalInput => swim.VerticalInput;
-        public bool IsUseToolHeld => isActiveAndEnabled && !HasMenu && menuChangeFrame != Time.frameCount &&
+        public bool IsUseToolHeld => isActiveAndEnabled && !HasMenu && !WheelCapturesInput && menuChangeFrame != Time.frameCount &&
             useTool?.IsPressed() == true;
-        public bool CanUseResourceShortcut => isActiveAndEnabled && !HasMenu && useTool != null &&
+        public bool CanUseResourceShortcut => isActiveAndEnabled && !HasMenu && !WheelCapturesInput && useTool != null &&
             (equipment == null || equipment.Selected == DiverTool.Excavation);
         internal bool ReleasedUseToolThisFrame => useTool?.WasReleasedThisFrame() == true;
         public Gamepad ToolGamepad => useTool?.activeControl?.device as Gamepad;
@@ -127,6 +140,7 @@ namespace Atlantis.Player
                 vitals.Respawned -= CloseAllMenus;
             }
             CloseAllMenus();
+            wheelAwaitingRelease = false;
             if (gameplay == null)
                 return;
             foreach (InputAction action in gameplay.actions)
@@ -147,6 +161,7 @@ namespace Atlantis.Player
                 return false;
 
             activeMenu = menu;
+            IsEquipmentWheelOpen = false;
             miniGame = isMiniGame;
             rowCount = rows;
             selectedRow = 0;
@@ -188,6 +203,7 @@ namespace Atlantis.Player
 
         internal void CloseAllMenus()
         {
+            IsEquipmentWheelOpen = false;
             if (miniGamePaused)
                 CloseMenu();
             CloseMenu();
@@ -243,6 +259,9 @@ namespace Atlantis.Player
             if (HasMenu)
                 return;
 
+            if (UpdateEquipmentWheel())
+                return;
+
             swim.MoveInput = move.ReadValue<Vector2>();
             swim.VerticalInput = (ascend.IsPressed() ? 1f : 0f) - (descend.IsPressed() ? 1f : 0f);
             swim.SprintInput = sprint.IsPressed();
@@ -265,15 +284,71 @@ namespace Atlantis.Player
             else if (Pressed(useTool))
             {
                 SetCursorLocked(true);
-                if (CanUseResourceShortcut)
-                    interactor?.UseTool();
-                if (!HasMenu)
+                bool usedResource = CanUseResourceShortcut && interactor?.TryUseResource() == true;
+                if (!HasMenu && !usedResource)
                     UseToolPressed?.Invoke();
             }
             if (!HasMenu && Pressed(command))
                 CommandPressed?.Invoke();
             if (!HasMenu && Pressed(sonar))
                 SonarPressed?.Invoke();
+        }
+
+        private bool UpdateEquipmentWheel()
+        {
+            bool keyHeld = equipmentWheel?.IsPressed() == true;
+            if (wheelAwaitingRelease)
+            {
+                wheelAwaitingRelease = keyHeld;
+                if (!keyHeld)
+                    menuChangeFrame = Time.frameCount;
+                return true;
+            }
+
+            bool held = keyHeld && excavation != null && excavation.CanSelectEquipment && EquipmentSlotCount > 1;
+            if (!held)
+            {
+                if (!IsEquipmentWheelOpen)
+                    return false;
+                CommitEquipmentWheel();
+                return true;
+            }
+
+            if (!IsEquipmentWheelOpen)
+            {
+                IsEquipmentWheelOpen = true;
+                HighlightedEquipmentSlot = excavation.EquipmentSlot;
+                wheelPointer = Vector2.zero;
+            }
+            ClearInput();
+            bool gamepad = equipmentWheel.activeControl?.device is Gamepad;
+            Vector2 direction;
+            if (gamepad)
+                direction = analogLook?.ReadValue<Vector2>() ?? Vector2.zero;
+            else
+            {
+                wheelPointer = Vector2.ClampMagnitude(wheelPointer + lookDelta.ReadValue<Vector2>() * 0.05f, 1f);
+                direction = wheelPointer;
+            }
+            if (direction.sqrMagnitude >= 0.09f)
+            {
+                float angle = Mathf.Atan2(direction.x, direction.y) / (2f * Mathf.PI);
+                HighlightedEquipmentSlot = (Mathf.RoundToInt(angle * EquipmentSlotCount) + EquipmentSlotCount) %
+                    EquipmentSlotCount;
+            }
+            if (!gamepad && Pressed(useTool))
+            {
+                wheelAwaitingRelease = true;
+                CommitEquipmentWheel();
+            }
+            return true;
+        }
+
+        private void CommitEquipmentWheel()
+        {
+            IsEquipmentWheelOpen = false;
+            excavation.SelectEquipmentSlot(HighlightedEquipmentSlot);
+            menuChangeFrame = Time.frameCount;
         }
 
         public bool MenuSubmitPressed => HasMenu && menuChangeFrame != Time.frameCount && Pressed(submit);
@@ -425,6 +500,7 @@ namespace Atlantis.Player
             startPause = map.FindAction("StartPause");
             useTool = map.FindAction("UseTool");
             cycleExcavationTool = map.FindAction("CycleExcavationTool");
+            equipmentWheel = map.FindAction("EquipmentWheel");
             gameplay = map;
             return true;
         }

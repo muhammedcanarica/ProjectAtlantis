@@ -295,7 +295,7 @@ namespace Atlantis.Presentation
             }
 
             // Points of interest appear only once located by sonar or a clue.
-            if (SalvageWorld.Find() is { } salvageWorld)
+            if (SalvageWorld.Find(gameObject.scene) is { } salvageWorld)
                 foreach (PointOfInterest point in salvageWorld.PointsOfInterest)
                 {
                     PoiStatus status = point != null ? salvageWorld.Expedition.Status(point.Id) : PoiStatus.Unknown;
@@ -350,7 +350,7 @@ namespace Atlantis.Presentation
         // Wrecks, ruins, buried finds, Atlantis clues and the active goal. Unknown places stay hidden.
         private void DrawExpedition()
         {
-            if (SalvageWorld.Find() is not { } world || world.PointsOfInterest.Count == 0)
+            if (SalvageWorld.Find(gameObject.scene) is not { } world || world.PointsOfInterest.Count == 0)
                 return;
 
             DrawKind(world, "BATIKLAR", PoiKind.Shipwreck);

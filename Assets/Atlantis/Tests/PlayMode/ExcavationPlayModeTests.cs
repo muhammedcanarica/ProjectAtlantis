@@ -563,12 +563,14 @@ namespace Atlantis.Tests.PlayMode
         [UnityTest]
         public IEnumerator ArcadeVacuumPublishesRenderAndColliderAcrossFourChunksTogether()
         {
+            const int stamps = 20;
             DigProfileArgument.Select(DigProfileChoice.C);
             yield return LoadScene();
             yield return SelectTool(ExcavationToolKind.Vacuum);
-            yield return AssertFourChunkJunction(tool.ActiveTool, stamps: 20);
+            yield return AssertFourChunkJunction(tool.ActiveTool, stamps);
             Vector3 junction = At(16f, 8f);
-            Assert.That(HeightAt(junction), Is.EqualTo(junction.y - 0.04f).Within(0.001f));
+            float depthPerStamp = tool.ActiveTool.ArcadeBrush(0f, 0f).Depth;
+            Assert.That(HeightAt(junction), Is.EqualTo(junction.y - stamps * depthPerStamp).Within(0.001f));
         }
 
         [UnityTest]

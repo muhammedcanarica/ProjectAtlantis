@@ -104,8 +104,10 @@ namespace Atlantis.Player
         private bool HasTestProfiles => gameObject.scene.name == DigProfileArgument.SceneName &&
             balancedProfile != null && arcadeProfile != null;
         internal long ConfiguredCapacityGrams =>
+            UsePlaygroundProfile ? EquipmentPlayground.SedimentCapacity :
             (IsOceanPatch ? simpleArcadeProfile : HasTestProfiles ? ProfileFor(DigProfileArgument.Selected) : null)
                 ?.CapacityGrams ?? sedimentCapacityGrams;
+        private bool UsePlaygroundProfile => EquipmentPlayground.IsPlayground(gameObject.scene) && simpleArcadeProfile != null;
         public int DigBudgetPerFrame { get => digBudgetPerFrame; set => digBudgetPerFrame = Mathf.Max(1, value); }
         // Rebuild cost of the last processed chunk and running totals, for the performance report.
         public double LastRebuildMs { get; private set; }
@@ -229,9 +231,9 @@ namespace Atlantis.Player
                 return;
             try
             {
-                if (IsOceanPatch || HasTestProfiles)
+                if (IsOceanPatch || HasTestProfiles || UsePlaygroundProfile)
                 {
-                    ProfileChoice = IsOceanPatch ? DigProfileChoice.C : DigProfileArgument.Selected;
+                    ProfileChoice = IsOceanPatch || UsePlaygroundProfile ? DigProfileChoice.C : DigProfileArgument.Selected;
                     Profile = ProfileFor(ProfileChoice);
                     if (Profile == null)
                         throw new ArgumentException("The excavation profile is missing. Regenerate the scene.");
@@ -414,7 +416,7 @@ namespace Atlantis.Player
 
         private bool ProtectsSalvage(DigBrush brush)
         {
-            SalvageWorld salvage = SalvageWorld.Find();
+            SalvageWorld salvage = SalvageWorld.Find(gameObject.scene);
             if (salvage == null)
                 return false;
             // Include one cell around the load so none of the triangles supporting its footprint is cut.
@@ -636,7 +638,7 @@ namespace Atlantis.Player
 
         public void RefreshPublishedWorld()
         {
-            SalvageWorld world = SalvageWorld.Find();
+            SalvageWorld world = SalvageWorld.Find(gameObject.scene);
             if (world != null)
                 foreach (SalvageObject item in world.Objects)
                     if (item != null && item.isActiveAndEnabled && Overlaps(item.Footprint))
@@ -662,6 +664,21 @@ namespace Atlantis.Player
         // Buried objects uncovered far enough to be taken; persisted so a reload does not bury them again.
         public bool IsExposed(string id) => exposed.Contains(id);
         public void MarkExposed(string id) => exposed.Add(id);
+
+        internal void ResetPracticePatch()
+        {
+            if (!UsePlaygroundProfile || State == null || IsLocked)
+                return;
+            ExcavationState replacement = CreateState();
+            Stock.ReplaceResetRegion(State, replacement);
+            ResetDrill();
+            exposed.Clear();
+            State = replacement;
+            foreach (ExcavationRock rock in GetComponentsInChildren<ExcavationRock>(true))
+                rock.gameObject.SetActive(true);
+            State.Grid.MarkAllDirty();
+            RebuildAll(notify: false);
+        }
 
         public ExcavationSaveData Capture(bool shared = false) => State?.Capture(Stock, exposed, shared);
 

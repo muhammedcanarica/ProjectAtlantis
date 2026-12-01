@@ -36,6 +36,7 @@ namespace Atlantis.Persistence
 #endif
 
         private PlayerInventory inventory;
+        private SalvageWorld salvageWorld;
         private PlayerExploration exploration;
         private PlayerVitals vitals;
         private PlayerInputReader input;
@@ -251,6 +252,7 @@ namespace Atlantis.Persistence
 
         private void Initialize(string[] args, string defaultRoot, string testRoot)
         {
+            salvageWorld = SalvageWorld.Find(gameObject.scene);
             inventory = InScene<PlayerInventory>().SingleOrDefault();
             if (inventory == null || inventory.Content == null ||
                 !inventory.TryGetComponent(out exploration) || !inventory.TryGetComponent(out vitals) ||
@@ -258,6 +260,8 @@ namespace Atlantis.Persistence
                 return;
 
             inventory.TryGetComponent(out input);
+            if (EquipmentPlayground.IsPlayground(gameObject.scene))
+                worldId = EquipmentPlayground.WorldId;
             var excavationTool = inventory.GetComponent<ExcavationTool>();
             sedimentProcessor = InScene<BoatSedimentProcessor>().SingleOrDefault(processor => processor.isActiveAndEnabled);
             if (gameObject.scene.name == DigProfileArgument.SceneName)
@@ -632,11 +636,11 @@ namespace Atlantis.Persistence
                 worldClock = WorldClock,
                 exploration = exploration.ToSaveData(),
                 tutorial = exploration.Tutorial.ToSaveData(),
-                recoveredSalvage = SalvageWorld.Find()?.RecoveredIds() ?? Array.Empty<string>(),
-                economy = SalvageWorld.Find()?.CaptureEconomy(),
-                expedition = SalvageWorld.Find()?.Expedition.ToSaveData(),
-                salvagePositions = SalvageWorld.Find()?.CapturePositions() ?? Array.Empty<SalvagePositionSaveData>(),
-                goals = SalvageWorld.Find()?.Goals.ToSaveData() ?? Array.Empty<string>(),
+                recoveredSalvage = salvageWorld?.RecoveredIds() ?? Array.Empty<string>(),
+                economy = salvageWorld?.CaptureEconomy(),
+                expedition = salvageWorld?.Expedition.ToSaveData(),
+                salvagePositions = salvageWorld?.CapturePositions() ?? Array.Empty<SalvagePositionSaveData>(),
+                goals = salvageWorld?.Goals.ToSaveData() ?? Array.Empty<string>(),
                 excavationRegions = regions,
                 cutBarriers = cutBarriers.Select(barrier => barrier.Capture()).Where(data => data != null).ToArray(),
                 sedimentProcessing = sedimentProcessor?.State.Capture() ?? loadedProcessing,
@@ -705,7 +709,7 @@ namespace Atlantis.Persistence
                 barrier.Restore(cutProgress.TryGetValue(barrier.Id, out CutBarrierSaveData progress) ? progress : null);
             var recovered = (save.recoveredSalvage ?? Array.Empty<string>())
                 .Union(save.economy?.cargo?.Select(item => item.id) ?? Enumerable.Empty<string>());
-            SalvageWorld.Find()?.RestoreSave(recovered, save.economy, save.expedition, save.salvagePositions,
+            salvageWorld?.RestoreSave(recovered, save.economy, save.expedition, save.salvagePositions,
                 save.goals);
             Vector3 checkpoint = ResolveCheckpoint(player.checkpoint);
             vitals.RestoreCheckpoint(checkpoint, player.oxygenCapacity, player.safeDepth);

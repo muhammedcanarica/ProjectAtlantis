@@ -25,8 +25,9 @@ MonoBehaviour:
   arcade:
     radius: 1.4
     falloffWidth: 0.375
-    depth: 0.002
+    depth: 0.01
     intervalSeconds: 0.05
+    reach: 3.5
     surfaceLimitMm: 550
     aspect: 1
     ticksPerStage: 0

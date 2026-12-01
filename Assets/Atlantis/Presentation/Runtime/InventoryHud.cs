@@ -20,6 +20,9 @@ namespace Atlantis.Presentation
         private PlayerVitals vitals;
         private PlayerExploration exploration;
         private WorldBoundary boundary;
+        private DiverInstruments instruments;
+        private Camera view;
+        private string ownerId;
         private MantaCreature[] mantas;
         private Vector2 inventoryScroll;
         private (string Step, int Expedition, bool Underway, bool Skipped, bool RecoverBag, bool Gamepad)? goalState;
@@ -35,6 +38,9 @@ namespace Atlantis.Presentation
             vitals = inventory.GetComponent<PlayerVitals>();
             exploration = inventory.GetComponent<PlayerExploration>();
             boundary = inventory.GetComponent<WorldBoundary>();
+            instruments = inventory.GetComponent<DiverInstruments>();
+            view = inventory.GetComponentInChildren<Camera>();
+            ownerId = inventory.GetInstanceID().ToString();
         }
 
         private void OnEnable()
@@ -64,7 +70,7 @@ namespace Atlantis.Presentation
         {
             if (input != null && input.Menu != PlayerMenu.Inventory)
                 inventoryScroll = Vector2.zero;
-            if (input != null && exploration != null && exploration.Tutorial.ResultPending && SalvageWorld.Find() == null &&
+            if (input != null && exploration != null && exploration.Tutorial.ResultPending && SalvageWorld.Find(gameObject.scene) == null &&
                 input.TryOpenMenu(PlayerMenu.ExpeditionResult, 1, _ => input.CloseMenu(PlayerMenu.ExpeditionResult)))
                 exploration.MarkExpeditionResultShown();
         }
@@ -78,7 +84,7 @@ namespace Atlantis.Presentation
         private void OnGUI()
         {
             InventoryState state = inventory != null ? inventory.State : null;
-            if (state == null)
+            if (state == null || input?.IsEquipmentWheelOpen == true)
                 return;
 
             label = HudStyle.Label;
@@ -87,9 +93,13 @@ namespace Atlantis.Presentation
             float margin = 16f * scale;
             SharkCreature shark = SharkCreature.FindOwnedBy(inventory);
             mantas ??= FindObjectsByType<MantaCreature>(FindObjectsSortMode.None);
-            string ownerId = inventory.GetInstanceID().ToString();
-            MantaCreature manta = mantas.FirstOrDefault(candidate => candidate != null &&
-                candidate.State?.OwnerId == ownerId);
+            MantaCreature manta = null;
+            foreach (MantaCreature candidate in mantas)
+                if (candidate != null && candidate.State?.OwnerId == ownerId)
+                {
+                    manta = candidate;
+                    break;
+                }
             PlayerMenu menu = input != null ? input.Menu : PlayerMenu.None;
             DrawGoal(margin);
             if (menu == PlayerMenu.Map)
@@ -106,7 +116,7 @@ namespace Atlantis.Presentation
                 return;
 
             if (shark != null && shark.HasSonar)
-                DrawSonarSignals(shark, inventory.GetComponentInChildren<Camera>(), scale, margin);
+                DrawSonarSignals(shark, view, scale, margin);
             DrawInstruments(scale, margin);
             DrawClue(scale);
 
@@ -124,7 +134,7 @@ namespace Atlantis.Presentation
             }
             // Dig progress sits right above the prompt while aiming at a pinpointed mound.
             if (interactor != null && interactor.Current is BuriedSalvage buried &&
-                (buried.Pinpointed || !buried.ContainsMetal) && SalvageWorld.Find() is { } digWorld)
+                (buried.Pinpointed || !buried.ContainsMetal) && SalvageWorld.Find(gameObject.scene) is { } digWorld)
                 DrawBar(new Rect(x, y - 14f * scale, width, 8f * scale),
                     (float)digWorld.Expedition.DigProgress(buried.BuriedId) / buried.RequiredWork, DetectorColor);
             if (interactor != null && interactor.Current is SalvageObject salvage)
@@ -143,11 +153,14 @@ namespace Atlantis.Presentation
         // scan, while contacts are live, or while the detector hears metal.
         private void DrawInstruments(float scale, float margin)
         {
-            if (!inventory.TryGetComponent(out DiverInstruments instruments) || SalvageWorld.Find() is not { } world)
+            if (instruments == null)
                 return;
             bool recentScan = Time.time - instruments.LastScanTime < 12f;
             bool sonarActive = recentScan || instruments.CooldownRemaining > 0f || instruments.Contacts.Count > 0;
             if (!sonarActive && instruments.DetectorTarget == null && !instruments.CompanionHasSonarKey)
+                return;
+            SalvageWorld world = SalvageWorld.Find(gameObject.scene);
+            if (world == null)
                 return;
 
             float width = Mathf.Min(460f * scale, Screen.width * 0.36f);
@@ -219,7 +232,7 @@ namespace Atlantis.Presentation
         // A found Atlantis clue is shown in full for a few seconds; the map journal keeps it afterwards.
         private void DrawClue(float scale)
         {
-            SalvageWorld world = SalvageWorld.Find();
+            SalvageWorld world = SalvageWorld.Find(gameObject.scene);
             if (world == null || world.LastClue == null || Time.unscaledTime - world.LastClueTime > 8f)
                 return;
             float width = Mathf.Min(640f * scale, Screen.width * 0.6f);
@@ -241,7 +254,7 @@ namespace Atlantis.Presentation
             float width = Mathf.Min(380f * scale, Screen.width * 0.27f);
             GUILayout.BeginArea(new Rect(Screen.width - width - margin, margin, width, Screen.height - 2f * margin));
             GUILayout.BeginVertical(HudStyle.Panel);
-            SalvageWorld salvageWorld = SalvageWorld.Find();
+            SalvageWorld salvageWorld = SalvageWorld.Find(gameObject.scene);
             if (salvageWorld != null)
             {
                 OperationEconomy economy = salvageWorld.Economy;
@@ -309,7 +322,7 @@ namespace Atlantis.Presentation
             if (hideGoal || exploration == null)
                 return;
             // The salvage prototype guides with operation goals; the creature tutorial stays for Test_Traversal.
-            if (SalvageWorld.Find() is { } world)
+            if (SalvageWorld.Find(gameObject.scene) is { } world)
             {
                 DrawOperationGoal(world, margin);
                 return;
