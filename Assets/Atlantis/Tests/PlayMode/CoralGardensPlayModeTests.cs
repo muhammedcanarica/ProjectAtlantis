@@ -53,6 +53,52 @@ namespace Atlantis.Tests.PlayMode
         private DiverEquipment Gear => vitals.GetComponent<DiverEquipment>();
 
         [UnityTest]
+        public IEnumerator TerminalReservesCrystalsForUnownedRecipesAndSellsOnlySurplus()
+        {
+            yield return Load(Prototype);
+            const string crystal = "item.crystal";
+            var economy = SalvageWorld.Find().Economy;
+            var sales = InScene<BoatTerminal>().Single(terminal => terminal.Kind == BoatTerminalKind.Sales);
+            yield return AimAt(sales.GetComponent<Collider>(), sales);
+            var state = inventory.State;
+            state.Bag.TryAdd(crystal, 1);
+            state.Bank.TryAdd(crystal, 1);
+            AssertCrystalRow(2, false);
+            Assert.That(sales.SellItem(inventory, crystal), Is.EqualTo(EconomyResult.InvalidAmount));
+            Assert.That(sales.SellAll(inventory), Is.Zero);
+            Assert.That(economy.Balance, Is.Zero);
+            Assert.That(state.Bag.Count(crystal), Is.EqualTo(1));
+            Assert.That(state.Bank.Count(crystal), Is.EqualTo(1));
+
+            state.Bank.TryAdd(crystal, 5);
+            AssertCrystalRow(4, true);
+            Assert.That(sales.SellItem(inventory, crystal), Is.EqualTo(EconomyResult.Success));
+            Assert.That(economy.Balance, Is.EqualTo(36));
+            Assert.That(state.Bag.Count(crystal), Is.Zero);
+            Assert.That(state.Bank.Count(crystal), Is.EqualTo(4));
+            state.Bank.TryAdd(crystal, 1);
+            Assert.That(sales.SellAll(inventory), Is.EqualTo(12));
+            Assert.That(state.Bank.Count(crystal), Is.EqualTo(4));
+
+            state.Equipment.Add("item.shark_sonar");
+            Assert.That(sales.SellAll(inventory), Is.EqualTo(24));
+            Assert.That(state.Bank.Count(crystal), Is.EqualTo(2), "The unlearned Depth Module plan still reserves its crystals.");
+
+            void AssertCrystalRow(int reserved, bool canSell)
+            {
+                sales.Interact(inventory);
+                Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.Terminal));
+                var rows = (IEnumerable)typeof(BoatTerminal).GetField("rows", PrivateInstance).GetValue(sales);
+                object row = rows.Cast<object>().Single(entry =>
+                    (string)entry.GetType().GetProperty("Title").GetValue(entry) == inventory.DisplayName(crystal));
+                Assert.That(row.GetType().GetProperty("Detail").GetValue(row), Does.Contain($"{reserved} adet üretime ayrıldı"));
+                Assert.That(row.GetType().GetProperty("Button").GetValue(row), Is.EqualTo("Fazlayı sat"));
+                Assert.That(row.GetType().GetProperty("Action").GetValue(row) != null, Is.EqualTo(canSell));
+                reader.CloseMenu(PlayerMenu.Terminal);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator FreshBoatShopUnlocksVacuumForFiveHundredAndRejectsCrossSceneTrading()
         {
             yield return Load(Prototype);
@@ -93,8 +139,8 @@ namespace Atlantis.Tests.PlayMode
             }
             yield return null;
 
-            inventory.State.Bank.TryAdd("item.fiber", 5);
-            inventory.State.Bank.TryAdd("item.crystal", 40);
+            inventory.State.Bank.TryAdd("item.fiber", 11); // Six for the saddle and bag recipes.
+            inventory.State.Bank.TryAdd("item.crystal", 44); // Four for the Depth Module and shark sonar.
             yield return AimAt(sales.GetComponent<Collider>(), sales);
             Assert.That(sales.SellItem(inventory, "item.fiber"), Is.EqualTo(EconomyResult.Success));
             Assert.That(sales.SellItem(inventory, "item.crystal"), Is.EqualTo(EconomyResult.Success));

@@ -182,6 +182,88 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator WheelCancelsOnFocusLossAndApplicationPauseUntilTheControlIsNeutral()
+        {
+            yield return Load(Playground);
+            var reader = player.GetComponent<PlayerInputReader>();
+            var dig = player.GetComponent<ExcavationTool>();
+            Vector2 detector = PlayerInputReader.EquipmentSlotDirection(4, 9);
+
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Z));
+            InputSystem.QueueStateEvent(mouse, new MouseState { delta = detector * 40f });
+            yield return null;
+            Assert.That(reader.HighlightedEquipmentSlot, Is.EqualTo(4));
+            reader.SendMessage("OnApplicationFocus", false);
+            AssertCancelled();
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return null;
+            reader.SendMessage("OnApplicationFocus", true);
+            yield return null;
+            AssertCancelled();
+
+            var hold = new GamepadState { rightStick = detector }.WithButton(GamepadButton.DpadDown);
+            InputSystem.QueueStateEvent(pad, hold);
+            yield return null;
+            Assert.That(reader.IsEquipmentWheelOpen, Is.True);
+            Assert.That(reader.HighlightedEquipmentSlot, Is.EqualTo(4));
+            reader.SendMessage("OnApplicationPause", true);
+            AssertCancelled();
+            yield return null;
+            reader.SendMessage("OnApplicationPause", false);
+            yield return null;
+            AssertCancelled();
+
+            InputSystem.QueueStateEvent(pad, new GamepadState());
+            yield return null;
+            AssertCancelled();
+            InputSystem.QueueStateEvent(pad, hold);
+            yield return null;
+            Assert.That(reader.IsEquipmentWheelOpen, Is.True);
+            InputSystem.QueueStateEvent(pad, new GamepadState());
+            yield return null;
+            Assert.That(dig.EquipmentSlot, Is.EqualTo(4));
+
+            void AssertCancelled()
+            {
+                Assert.That(reader.IsEquipmentWheelOpen, Is.False);
+                Assert.That(reader.HighlightedEquipmentSlot, Is.EqualTo(-1));
+                Assert.That(reader.EquipmentWheelPointer, Is.EqualTo(Vector2.zero));
+                Assert.That(dig.EquipmentSlot, Is.Zero);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator WheelSamplesFinalMouseDeltaAndRightStickOnRelease()
+        {
+            yield return Load(Playground);
+            var reader = player.GetComponent<PlayerInputReader>();
+            var dig = player.GetComponent<ExcavationTool>();
+            Vector2 initial = PlayerInputReader.EquipmentSlotDirection(2, 9);
+            Vector2 final = PlayerInputReader.EquipmentSlotDirection(6, 9);
+
+            foreach (Vector2 destination in new[] { final, Vector2.zero })
+            {
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Z));
+                InputSystem.QueueStateEvent(mouse, new MouseState { delta = initial * 40f });
+                yield return null;
+                Assert.That(reader.HighlightedEquipmentSlot, Is.EqualTo(2));
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                InputSystem.QueueStateEvent(mouse, new MouseState { delta = (destination - initial) * 20f });
+                yield return null;
+                Assert.That(reader.IsEquipmentWheelOpen, Is.False);
+                Assert.That(dig.EquipmentSlot, Is.EqualTo(6), "A final mouse delta can aim at slot 6 or return to the current tool.");
+            }
+
+            InputSystem.QueueStateEvent(pad, new GamepadState { rightStick = initial }.WithButton(GamepadButton.DpadDown));
+            yield return null;
+            Assert.That(reader.HighlightedEquipmentSlot, Is.EqualTo(2));
+            InputSystem.QueueStateEvent(pad, new GamepadState { rightStick = PlayerInputReader.EquipmentSlotDirection(7, 9) });
+            yield return null;
+            Assert.That(reader.IsEquipmentWheelOpen, Is.False);
+            Assert.That(dig.EquipmentSlot, Is.EqualTo(7));
+        }
+
+        [UnityTest]
         public IEnumerator WheelKeepsScannerContactsUntilToolSwitch()
         {
             yield return Load(Playground);

@@ -50,6 +50,9 @@ namespace Atlantis.Presentation
             if (Event.current.type != EventType.Repaint)
                 return;
 
+            // Build label (task + commit, set at build time) so testers can see which build is running.
+            GUI.Label(new Rect(6f, Screen.height - 20f, 400f, 18f), Application.version, GUI.skin.label);
+
             if (input.IsEquipmentWheelOpen)
             {
                 int depth = GUI.depth;

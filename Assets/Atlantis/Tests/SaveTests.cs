@@ -285,6 +285,28 @@ namespace Atlantis.Tests.EditMode
                 Array.ConvertAll(originals, File.ReadAllText));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ReadOnlyStorePreservesWorldFilesAndRejectsWrites(bool corrupt)
+        {
+            Directory.CreateDirectory(directory);
+            string main = Path.Combine(directory, SaveFileStore.MainFile);
+            string backup = Path.Combine(directory, SaveFileStore.BackupFile);
+            SaveData snapshot = Snapshot();
+            snapshot.saveSequence = 2;
+            File.WriteAllText(main, corrupt ? "{" : JsonUtility.ToJson(snapshot));
+            snapshot.saveSequence = 1;
+            File.WriteAllText(backup, corrupt ? "{}" : JsonUtility.ToJson(snapshot));
+            byte[] mainBefore = File.ReadAllBytes(main), backupBefore = File.ReadAllBytes(backup);
+
+            SaveFileStore reader = Store(readOnly: true);
+            Assert.That(reader.Load(out _), Is.EqualTo(corrupt ? SaveLoadResult.Corrupt : SaveLoadResult.LoadedMain));
+            Assert.Throws<InvalidOperationException>(() => reader.Write(Snapshot()));
+            Assert.That(File.ReadAllBytes(main), Is.EqualTo(mainBefore));
+            Assert.That(File.ReadAllBytes(backup), Is.EqualTo(backupBefore));
+            CollectionAssert.AreEquivalent(new[] { main, backup }, Directory.GetFiles(directory));
+        }
+
         [TestCase(SaveFileStore.MainFile)]
         [TestCase(SaveFileStore.BackupFile)]
         public void NewerSchemaIsPreservedAndDisablesWrites(string filename)
@@ -469,11 +491,11 @@ namespace Atlantis.Tests.EditMode
             Assert.That(File.ReadAllText(Path.Combine(directory, SaveFileStore.OlderSchemaFile(2))), Is.EqualTo(legacy));
         }
 
-        private SaveFileStore Store()
+        private SaveFileStore Store(bool readOnly = false)
         {
             SaveValidator validator = Validator();
             return new SaveFileStore(directory, save => JsonUtility.ToJson(save), SaveData.ParseJson,
-                save => validator.Validate(save).Count == 0);
+                save => validator.Validate(save).Count == 0, readOnly: readOnly);
         }
 
         [TestCase(SaveFileStore.MainFile, long.MaxValue)]

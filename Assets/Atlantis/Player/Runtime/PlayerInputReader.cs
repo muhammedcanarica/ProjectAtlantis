@@ -1,6 +1,7 @@
 using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
 
 namespace Atlantis.Player
 {
@@ -36,6 +37,7 @@ namespace Atlantis.Player
         private bool miniGamePaused;
         private int selectedRow, pauseRow;
         private bool wheelAwaitingRelease, mouseToolPress;
+        private bool applicationFocused = true, applicationPaused, wheelUsesGamepad;
         private int wheelProbeSlot = -1;
 
         public bool IsEquipmentWheelOpen { get; private set; }
@@ -315,23 +317,27 @@ namespace Atlantis.Player
 
         private bool UpdateEquipmentWheel()
         {
+            if (!applicationFocused || applicationPaused)
+                return false;
+
             bool keyHeld = equipmentWheel?.IsPressed() == true;
             if (wheelAwaitingRelease)
             {
-                wheelAwaitingRelease = keyHeld;
-                if (!keyHeld)
+                ClearInput();
+                // Focus changes can cancel the action while a bound button remains held.
+                wheelAwaitingRelease = keyHeld || WheelControlIsPressed();
+                if (!wheelAwaitingRelease)
                     menuChangeFrame = Time.frameCount;
                 return true;
             }
 
-            if (!keyHeld || excavation == null || !excavation.CanSelectEquipment || EquipmentSlotCount <= 1)
+            if (!keyHeld && !IsEquipmentWheelOpen)
+                return false;
+            if (excavation == null || !excavation.CanSelectEquipment || EquipmentSlotCount <= 1)
             {
                 if (!IsEquipmentWheelOpen)
                     return false;
-                if (keyHeld)
-                    IsEquipmentWheelOpen = false;
-                else
-                    CommitEquipmentWheel();
+                IsEquipmentWheelOpen = false;
                 return true;
             }
 
@@ -342,17 +348,29 @@ namespace Atlantis.Player
                 EquipmentWheelPointer = Vector2.zero;
             }
             ClearInput();
-            bool gamepad = equipmentWheel.activeControl?.device is Gamepad;
-            EquipmentWheelPointer = gamepad ? analogLook?.ReadValue<Vector2>() ?? Vector2.zero :
+            // The wheel action no longer has an active control on release. Retain the held input source.
+            if (keyHeld)
+                wheelUsesGamepad = equipmentWheel.activeControl?.device is Gamepad;
+            EquipmentWheelPointer = wheelUsesGamepad ? analogLook?.ReadValue<Vector2>() ?? Vector2.zero :
                 Vector2.ClampMagnitude(EquipmentWheelPointer + lookDelta.ReadValue<Vector2>() * 0.05f, 1f);
-            int centerSlot = gamepad ? HighlightedEquipmentSlot : excavation.EquipmentSlot;
+            int centerSlot = wheelUsesGamepad ? HighlightedEquipmentSlot : excavation.EquipmentSlot;
             HighlightedEquipmentSlot = EquipmentSlotFromDirection(EquipmentWheelPointer, EquipmentSlotCount, centerSlot);
-            if (!gamepad && Pressed(useTool) && mouseToolPress)
+            if (!keyHeld || (!wheelUsesGamepad && Pressed(useTool) && mouseToolPress))
             {
-                wheelAwaitingRelease = true;
+                wheelAwaitingRelease = keyHeld;
                 CommitEquipmentWheel();
             }
             return true;
+        }
+
+        private bool WheelControlIsPressed()
+        {
+            if (equipmentWheel == null)
+                return false;
+            foreach (InputControl control in equipmentWheel.controls)
+                if (control is ButtonControl { isPressed: true })
+                    return true;
+            return false;
         }
 
         private void CommitEquipmentWheel()
@@ -526,8 +544,29 @@ namespace Atlantis.Player
 
         private void OnApplicationFocus(bool focused)
         {
+            applicationFocused = focused;
+            if (!focused)
+                CancelWheelForInterruption();
             if (focused && isActiveAndEnabled)
                 SetCursorLocked(!HasMenu);
+        }
+
+        private void OnApplicationPause(bool paused)
+        {
+            applicationPaused = paused;
+            if (paused)
+                CancelWheelForInterruption();
+        }
+
+        private void CancelWheelForInterruption()
+        {
+            if (wheelProbeSlot >= 0 || excavation == null)
+                return;
+            IsEquipmentWheelOpen = false;
+            HighlightedEquipmentSlot = -1;
+            EquipmentWheelPointer = Vector2.zero;
+            wheelAwaitingRelease = true;
+            ClearInput();
         }
     }
 }

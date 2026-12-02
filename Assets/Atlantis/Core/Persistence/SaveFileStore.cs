@@ -18,6 +18,7 @@ namespace Atlantis.Core
         private readonly Func<SaveData, string> serialize;
         private readonly Func<string, SaveData> parse;
         private readonly Func<SaveData, bool> isValid;
+        private readonly bool readOnly;
         private bool writesBlocked;
         private long sequence;
 
@@ -25,12 +26,13 @@ namespace Atlantis.Core
         private string BackupPath => Path.Combine(directory, BackupFile);
 
         public SaveFileStore(string directory, Func<SaveData, string> serialize,
-            Func<string, SaveData> parse, Func<SaveData, bool> isValid)
+            Func<string, SaveData> parse, Func<SaveData, bool> isValid, bool readOnly = false)
         {
             this.directory = directory;
             this.serialize = serialize;
             this.parse = parse;
             this.isValid = isValid;
+            this.readOnly = readOnly;
         }
 
         public SaveLoadResult Load(out SaveData save)
@@ -57,16 +59,19 @@ namespace Atlantis.Core
             if (main == FileState.Missing && backup == FileState.Missing)
                 return SaveLoadResult.Missing;
 
-            if (main == FileState.Corrupt)
-                PreserveCorrupt(MainPath);
-            if (backup == FileState.Corrupt)
-                PreserveCorrupt(BackupPath);
+            if (!readOnly)
+            {
+                if (main == FileState.Corrupt)
+                    PreserveCorrupt(MainPath);
+                if (backup == FileState.Corrupt)
+                    PreserveCorrupt(BackupPath);
+            }
             return SaveLoadResult.Corrupt;
         }
 
         public void Write(SaveData save)
         {
-            if (writesBlocked)
+            if (readOnly || writesBlocked)
                 throw new InvalidOperationException("Saving is disabled for this file set.");
 
             FileState main = Read(MainPath, out SaveData primary);

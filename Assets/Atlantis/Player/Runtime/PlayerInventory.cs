@@ -74,9 +74,9 @@ namespace Atlantis.Player
                 DiverVitals current = vitals.Vitals;
                 if (current == null ||
                     !float.IsFinite(recipe.oxygenCapacity) || !float.IsFinite(recipe.safeDepth) ||
-                    !(recipe.oxygenCapacity > Mathf.Max(0f, current.OxygenCapacity)) ||
-                    !(recipe.safeDepth > Mathf.Max(0f, current.SafeDepth)))
-                    return "Modül oksijen kapasitesini ve güvenli derinliği artırmalı";
+                    recipe.oxygenCapacity <= 0f || recipe.safeDepth <= 0f ||
+                    (recipe.oxygenCapacity <= current.OxygenCapacity && recipe.safeDepth <= current.SafeDepth))
+                    return "Modül oksijen kapasitesini veya güvenli derinliği artırmalı";
             }
 
             return null;
@@ -104,7 +104,9 @@ namespace Atlantis.Player
                     State.Bag.Capacity = recipe.bagCapacity;
                     break;
                 case RecipeEffect.DepthTier:
-                    vitals.Vitals.ApplyDepthTier(recipe.oxygenCapacity, recipe.safeDepth);
+                    DiverVitals current = vitals.Vitals;
+                    current.ApplyDepthTier(Mathf.Max(current.OxygenCapacity, recipe.oxygenCapacity),
+                        Mathf.Max(current.SafeDepth, recipe.safeDepth));
                     break;
             }
 

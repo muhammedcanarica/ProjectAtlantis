@@ -286,6 +286,31 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator DepthModuleRaisesEitherLimitWithoutDowngradingPurchasedEquipment()
+        {
+            CreateRefillZone(Vector3.zero, Vector3.one * 2f);
+            CreateWorkbench(new Vector3(0f, 0.5f, 2f));
+            yield return null;
+            interactor.Interact();
+
+            foreach (var (oxygen, depth, expectedOxygen) in new[] { (120f, 80f, 180f), (220f, 30f, 220f) })
+            {
+                inventory.RestoreInventory(new InventoryState(12));
+                vitals.Vitals.ApplyDepthTier(oxygen, depth);
+                State.AddPlan(DepthPlan);
+                State.Bag.TryAdd(Scrap, 4);
+                State.Bank.TryAdd(Crystal, 2);
+
+                Assert.That(CraftAt(DepthModule), Is.EqualTo(CraftResult.Success), $"Before crafting: {oxygen} s, {depth} m");
+                Assert.That(vitals.Vitals.OxygenCapacity, Is.EqualTo(expectedOxygen));
+                Assert.That(vitals.Vitals.SafeDepth, Is.EqualTo(80f));
+                Assert.That(State.Equipment, Does.Contain(DepthModule));
+                Assert.That(State.Bag.Count(Scrap), Is.Zero);
+                Assert.That(State.Bank.Count(Crystal), Is.Zero);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator InvalidBagUpgradeLeavesBagBankAndRiskUnchanged()
         {
             CreateRefillZone(Vector3.zero, Vector3.one * 2f);

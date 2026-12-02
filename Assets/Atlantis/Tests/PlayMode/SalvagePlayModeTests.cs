@@ -406,9 +406,10 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(sales.SellAll(inventory), Is.EqualTo(25), "Sell all keeps workbench materials.");
             Assert.That(inventory.State.Bag.Count("item.gold_coin"), Is.Zero);
             Assert.That(inventory.State.Bag.Count("item.scrap"), Is.EqualTo(1));
-            Assert.That(sales.SellItem(inventory, "item.scrap"), Is.EqualTo(EconomyResult.Success), "Scrap sells on its own row.");
+            Assert.That(sales.SellItem(inventory, "item.scrap"), Is.EqualTo(EconomyResult.InvalidAmount),
+                "The per-item sale keeps the same crafting reserve.");
             Assert.That(sales.SellItem(inventory, "item.gold_coin"), Is.EqualTo(EconomyResult.InvalidAmount));
-            Assert.That(World.Economy.Balance, Is.EqualTo(35));
+            Assert.That(World.Economy.Balance, Is.EqualTo(25));
 
             World.Economy.Restore(new EconomySaveData
             {

@@ -89,11 +89,11 @@ namespace Atlantis.Player
             foreach (var item in SellableBagItems(actor, content))
             {
                 string itemId = item.Key;
-                // Scrap and other recipe materials are kept for the workbench; they sell one row at a time.
-                if (IsCraftingMaterial(content, itemId))
+                var (amount, _) = SaleAmounts(content, actor.State, itemId, item.Value);
+                if (amount == 0)
                     continue;
                 TrySaleDetails(content, itemId, out _, out int price);
-                if (economy.TrySellResource(actor.State, itemId, item.Value, price, out long value) ==
+                if (economy.TrySellResource(actor.State, itemId, amount, price, out long value) ==
                     EconomyResult.Success)
                     earned += value;
             }
@@ -115,14 +115,15 @@ namespace Atlantis.Player
                 return EconomyResult.NotSellable;
             }
 
-            int amount = (int)Math.Min(int.MaxValue, (long)actor.State.Bag.Count(itemId) + actor.State.Bank.Count(itemId));
+            long owned = (long)actor.State.Bag.Count(itemId) + actor.State.Bank.Count(itemId);
+            var (amount, reserved) = SaleAmounts(content, actor.State, itemId, owned);
             EconomyResult result = amount > 0
                 ? economy.TrySellResource(actor.State, itemId, amount, price, out _)
                 : EconomyResult.InvalidAmount;
             MarkGoal(result, "sell");
             Report(actor, result == EconomyResult.Success
                 ? $"Satıldı: {amount} × {name} (+{(long)amount * price})"
-                : "Satılacak eşya kalmadı", result);
+                : reserved > 0 ? "Kalan malzeme üretime ayrıldı" : "Satılacak eşya kalmadı", result);
             return result;
         }
 
@@ -160,13 +161,20 @@ namespace Atlantis.Player
                 SalvageWorld.Find(gameObject.scene)?.Goals.Mark(goal);
         }
 
-        public static bool IsCraftingMaterial(GameContent content, string itemId)
+        private static (int Sellable, long Reserved) SaleAmounts(GameContent content, InventoryState state, string itemId, long owned)
         {
+            long reserved = 0;
+            // Keep ingredients for unowned recipes even if the diver has yet to find their plans.
             if (content.recipes != null)
                 foreach (RecipeDefinition recipe in content.recipes)
-                    if (recipe != null && recipe.costs != null && System.Array.Exists(recipe.costs, cost => cost.itemId == itemId))
-                        return true;
-            return false;
+                {
+                    if (recipe == null || recipe.output == null || state.Equipment.Contains(recipe.output.id) || recipe.costs == null)
+                        continue;
+                    foreach (ItemAmount cost in recipe.costs)
+                        if (cost.itemId == itemId && cost.amount > 0)
+                            reserved = Math.Min(owned, reserved + cost.amount);
+                }
+            return ((int)Math.Min(int.MaxValue, owned - reserved), reserved);
         }
 
         // --- Menu ------------------------------------------------------------------------------------------
@@ -245,6 +253,7 @@ namespace Atlantis.Player
         private void BuildSales(OperationEconomy economy, GameContent content)
         {
             PlayerInventory actor = activeInventory;
+            bool hasSellable = economy.SellableCount > 0;
             foreach (CargoEntry entry in economy.Cargo)
             {
                 string id = entry.Id;
@@ -258,13 +267,21 @@ namespace Atlantis.Player
             {
                 string itemId = item.Key;
                 TrySaleDetails(content, itemId, out string name, out int price);
-                rows.Add(new Row(name,
-                    $"Çanta + banka · {item.Value} adet × {price} = {(long)item.Value * price}",
-                    "Hepsini sat", () => { SellItem(actor, itemId); return null; }));
+                var (amount, reserved) = SaleAmounts(content, actor.State, itemId, item.Value);
+                string detail = $"Çanta + banka · {item.Value} adet";
+                if (reserved > 0)
+                    detail += $" · {reserved} adet üretime ayrıldı";
+                if (amount > 0)
+                {
+                    hasSellable = true;
+                    detail += $" · Satış {amount} × {price} = {(long)amount * price}";
+                }
+                rows.Add(new Row(name, detail, reserved > 0 ? "Fazlayı sat" : "Hepsini sat",
+                    amount > 0 ? () => { SellItem(actor, itemId); return null; } : null));
             }
 
-            if (rows.Count > 0)
-                rows.Add(new Row("Tümünü sat", $"Kargo {economy.SellableValue} + çanta ganimeti (üretim malzemeleri hariç)", "Tümünü sat",
+            if (hasSellable)
+                rows.Add(new Row("Tümünü sat", $"Kargo {economy.SellableValue} + satılabilir çanta ve banka stoğu", "Tümünü sat",
                     () => { SellAll(actor); return null; }));
         }
 
@@ -320,15 +337,15 @@ namespace Atlantis.Player
             return current;
         }
 
-        private static Dictionary<string, int> SellableBagItems(PlayerInventory actor, GameContent content)
+        private static Dictionary<string, long> SellableBagItems(PlayerInventory actor, GameContent content)
         {
-            var items = new Dictionary<string, int>();
+            var items = new Dictionary<string, long>();
             foreach (var item in actor.State.Bag.Items)
                 if (TrySaleDetails(content, item.Key, out _, out _))
                     items[item.Key] = item.Value;
             foreach (var item in actor.State.Bank.Items)
                 if (TrySaleDetails(content, item.Key, out _, out _))
-                    items[item.Key] = (int)Math.Min(int.MaxValue, (long)items.GetValueOrDefault(item.Key) + item.Value);
+                    items[item.Key] = items.GetValueOrDefault(item.Key) + item.Value;
             return items;
         }
 
