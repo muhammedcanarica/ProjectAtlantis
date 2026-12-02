@@ -22,15 +22,51 @@ namespace Atlantis.Player.Editor
         private const string ToolPath = "Assets/Atlantis/Content/Data/Excavation/";
         private const string AssetPath = "Assets/Atlantis/Content/World/Excavation_WestCache_";
         internal const string TransitionPath = AssetPath + "Transition.asset";
+        internal const string CannonId = "salvage.wreck.bronze_cannon.01";
+        internal const string StatueId = "salvage.ancient_statue.01";
+        internal const string ShipPartId = "salvage.wreck.ship_part.01";
+        internal const string CargoCrateId = "salvage.wreck.bound_cargo_crate.01";
+        internal const string CargoBellId = "salvage.wreck.bronze_bell.01";
+        internal const string AnnexEntranceId = "entrance.ruin.ancient_annex";
+        internal const string AnnexMaskId = "salvage.ruin.golden_mask.01";
+        internal const string AnnexIdolId = "salvage.ruin.jeweled_idol.01";
+        internal const string CargoRegionId = "excavation.coral_gardens.wreck_cargo";
+        internal const string AnnexRegionId = "excavation.coral_gardens.ancient_annex";
+        private const string CargoAssets = "Assets/Atlantis/Content/World/Excavation_WreckCargo_";
+        private const string AnnexAssets = "Assets/Atlantis/Content/World/Excavation_AncientAnnex_";
+        internal static readonly Vector2 CargoCenter = new(55f, -70f);
+        internal static readonly Vector2 ShipPartCenter = new(52.8f, -74.1f);
+        internal static readonly Vector2 CargoCrateCenter = new(55.9f, -65.4f);
+        internal static readonly Vector2 CargoBellCenter = new(57.8f, -71.7f);
+        private static readonly (Vector2 Center, float Radius, float Height)[] CargoPockets =
+        {
+            (ShipPartCenter, 1.5f, 0.12f), (CargoCrateCenter, 1.55f, 0.14f), (CargoBellCenter, 1.75f, 0.17f)
+        };
+
+        private static readonly (string Name, string RegionId, string AssetPrefix, string LoadId,
+            int Revision, int Chunks, float Burial)[] Operations =
+        {
+            ("Cannon", "excavation.coral_gardens.cannon", "Assets/Atlantis/Content/World/Excavation_Cannon_", CannonId, 1, 2, 0.48f),
+            ("Statue", "excavation.coral_gardens.statue", "Assets/Atlantis/Content/World/Excavation_Statue_", StatueId, 1, 3, 0.38f),
+        };
+
+        internal static IEnumerable<string> TransitionPaths
+        {
+            get
+            {
+                yield return TransitionPath;
+                foreach (var operation in Operations)
+                    yield return operation.AssetPrefix + "Transition.asset";
+                yield return CargoAssets + "Transition.asset";
+                yield return AnnexAssets + "Transition.asset";
+            }
+        }
 
         internal static ExcavationSite Build(Transform reef, Terrain terrain, GameObject player, Transform boatArea,
-            WorldBoundary boundary, Shader lit, GameContent content)
+            WorldBoundary boundary, Shader lit, GameContent content, Transform merchantHull,
+            Dictionary<string, SalvageDefinition> definitions)
         {
             var profile = Require<ExcavationProfile>(ToolPath + "Profile_C_SimpleArcade.asset");
-            Rect hole = HoleBounds(terrain, HoleCells);
-            Mesh strip = AssetDatabase.LoadAssetAtPath<Mesh>(TransitionPath);
-            RectInt previous = strip == null ? default : MaskFromBounds(terrain, strip.bounds);
-
             Physics.SyncTransforms();
             var structures = new List<Bounds>();
             foreach (var collider in reef.GetComponentsInChildren<Collider>())
@@ -43,41 +79,126 @@ namespace Atlantis.Player.Editor
                         footprint.min.z <= Patch.yMax && footprint.max.z >= Patch.yMin)
                         structures.Add(footprint);
                 }
-            CreateHeights(terrain, structures, out int[] heights, out int[] floors);
-            Material material = BuildMaterial(terrain, hole, lit);
-            var patch = new GameObject("West Cache Excavation").AddComponent<ExcavationSite>();
-            patch.transform.SetParent(reef, false);
-            patch.transform.position = new Vector3(Patch.xMin, 0f, Patch.yMin);
-            patch.Configure(RegionId, LayoutRevision, Chunks, Chunks, SpacingMm, profile.DensityKgPerM3,
-                profile.CapacityGrams, material, heights, floors);
+            var regions = new List<Seabed.Region>
+            {
+                BuildPatch("West Cache", RegionId, AssetPath, Patch, HoleCells, LayoutRevision, HardGround,
+                    (x, z) => InFootprints(structures, x, z))
+            };
+            ExcavationSite patch = regions[0].patch;
+            var loads = new Dictionary<string, SalvageObject>(StringComparer.Ordinal);
+            foreach (SalvageObject load in reef.GetComponentsInChildren<SalvageObject>())
+                loads.Add(load.SalvageId, load);
+
+            foreach (var operation in Operations)
+            {
+                SalvageObject load = loads[operation.LoadId];
+                Vector3 origin = load.transform.position;
+                float size = operation.Chunks * ExcavationGrid.ChunkCells * Spacing;
+                Rect bounds = new(origin.x - size * 0.5f, origin.z - size * 0.5f, size, size);
+                var region = BuildPatch(operation.Name, operation.RegionId, operation.AssetPrefix, bounds,
+                    HoleForPatch(terrain, bounds), operation.Revision, default,
+                    operation.LoadId == CannonId ? ProtectMerchantFooting : null);
+                regions.Add(region);
+                ExpeditionAreaBuilder.AddHeavyOperation(load, region.patch, boundary, operation.Burial);
+            }
+
+            Vector3 merchantStatue = loads["salvage.wreck.ancient_statue.01"].transform.position;
+            Rect cargoBounds = new(CargoCenter.x - 6f, CargoCenter.y - 8f, 12f, 16f);
+            var cargo = BuildPatch("Wreck Cargo", CargoRegionId, CargoAssets, cargoBounds,
+                HoleForPatch(terrain, cargoBounds), 1, default, ProtectCargoFooting, FillCargoSand);
+            regions.Add(cargo);
+            ExpeditionAreaBuilder.AddWreckCargoOperation(terrain, cargo.patch, boundary, merchantHull.parent,
+                loads[ShipPartId], definitions);
+
+            Vector3 annexOrigin = RuinSite.AnnexOrigin(terrain);
+            Rect annexBounds = new(annexOrigin.x - 4f, annexOrigin.z - 4f, 8f, 8f);
+            var annex = BuildPatch("Ancient Annex", AnnexRegionId, AnnexAssets, annexBounds,
+                HoleForPatch(terrain, annexBounds), 1, default, ProtectAnnexFooting, FillAnnexSand);
+            regions.Add(annex);
+            ExpeditionAreaBuilder.AddAncientAnnex(terrain, annex.patch, annexOrigin, definitions);
 
             var tool = player.AddComponent<ExcavationTool>();
             tool.Configure(patch, player.GetComponentInChildren<Camera>().transform,
                 Tool("Shovel"), Tool("Vacuum"), Tool("Jet"), Tool("Drill"));
             tool.ConfigureVacuumUpgrade(content.FindUpgrade(UpgradeStat.Vacuum) ??
                 throw new InvalidOperationException("Coral Gardens requires the Vacuum shop upgrade."));
-            patch.ConfigureOcean(terrain, profile, HardGround, hole);
             var hud = player.AddComponent<ExcavationHud>();
-
-            strip = BuildStrip(terrain, hole, heights, strip);
-            var transition = new GameObject("West Cache Seabed Transition");
-            transition.transform.SetParent(reef, false);
-            var collision = transition.AddComponent<MeshCollider>();
-            collision.sharedMesh = strip;
-            transition.AddComponent<MeshFilter>().sharedMesh = strip;
-            var renderer = transition.AddComponent<MeshRenderer>();
-            renderer.sharedMaterial = material;
-            renderer.shadowCastingMode = ShadowCastingMode.Off;
-
             var ground = reef.gameObject.AddComponent<Seabed>();
-            ground.Configure(terrain, new Seabed.Region { patch = patch, hole = hole, transition = collision });
+            ground.Configure(terrain, regions.ToArray());
             boundary.ConfigureSeabed(ground);
             boatArea.GetComponent<SalvageWorld>().ConfigureSeabed(ground);
             BoatSedimentProcessor processor = BuildProcessing(boatArea, patch, player.GetComponent<PlayerInventory>(), content);
             hud.ConfigureSediment(processor);
             BuildDeposit(boatArea, patch, processor);
-            WriteHole(terrain.terrainData, previous, HoleCells);
             return patch;
+
+            bool ProtectMerchantFooting(float x, float z)
+            {
+                Vector3 local = merchantHull.InverseTransformPoint(new Vector3(x, merchantHull.position.y, z));
+                // Hull-frame footprint along its buried keel and bottom planks.
+                return Mathf.Abs(local.x) <= 3.25f + Spacing && local.z >= -10f - Spacing && local.z <= 13.6f + Spacing;
+            }
+
+            bool ProtectCargoFooting(float x, float z) => ProtectMerchantFooting(x, z) ||
+                (Mathf.Abs(x - merchantStatue.x) <= 0.86f && Mathf.Abs(z - merchantStatue.z) <= 0.86f);
+
+            bool ProtectAnnexFooting(float x, float z)
+            {
+                float across = Mathf.Abs(x - annexOrigin.x), forward = z - annexOrigin.z;
+                return across <= 2.73f && (forward >= 0.5f || (across >= 0.96f && forward >= -0.3f));
+            }
+
+            float FillAnnexSand(float x, float z, float groundY)
+            {
+                float across = Mathf.Abs(x - annexOrigin.x), forward = z - annexOrigin.z;
+                float width = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.86f, 1.82f, across));
+                float front = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-1.9f, -0.55f, forward));
+                float back = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-0.10f, 0.46f, forward));
+                return Mathf.Lerp(groundY, Mathf.Max(groundY, annexOrigin.y + 0.64f), width * front * back);
+            }
+
+            Seabed.Region BuildPatch(string name, string id, string assetPrefix, Rect bounds, RectInt holeCells,
+                int revision, Rect hardGround, Func<float, float, bool> protectedFooting,
+                Func<float, float, float, float> shapeSurface = null)
+            {
+                Rect hole = HoleBounds(terrain, holeCells);
+                string stripPath = assetPrefix + "Transition.asset";
+                Mesh strip = AssetDatabase.LoadAssetAtPath<Mesh>(stripPath);
+                RectInt previous = strip == null ? default : MaskFromBounds(terrain, strip.bounds);
+                int cellsX = Mathf.RoundToInt(bounds.width / Spacing), cellsZ = Mathf.RoundToInt(bounds.height / Spacing);
+                CreateHeights(terrain, bounds, cellsX, cellsZ, protectedFooting, shapeSurface, out int[] heights, out int[] floors);
+                Material material = BuildMaterial(terrain, hole, lit, assetPrefix);
+                var site = new GameObject(name + " Excavation").AddComponent<ExcavationSite>();
+                site.transform.SetParent(reef, false);
+                site.transform.position = new Vector3(bounds.xMin, 0f, bounds.yMin);
+                site.Configure(id, revision, cellsX / ExcavationGrid.ChunkCells, cellsZ / ExcavationGrid.ChunkCells,
+                    SpacingMm, profile.DensityKgPerM3,
+                    profile.CapacityGrams, material, heights, floors);
+                site.ConfigureOcean(terrain, profile, hardGround, hole);
+                strip = BuildStrip(terrain, hole, bounds, holeCells, cellsX, cellsZ, heights, strip, stripPath, name);
+                var transition = new GameObject(name + " Seabed Transition");
+                transition.transform.SetParent(reef, false);
+                var collision = transition.AddComponent<MeshCollider>();
+                collision.sharedMesh = strip;
+                transition.AddComponent<MeshFilter>().sharedMesh = strip;
+                var renderer = transition.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = material;
+                renderer.shadowCastingMode = ShadowCastingMode.Off;
+                WriteHole(terrain.terrainData, previous, holeCells);
+                return new Seabed.Region { patch = site, hole = hole, transition = collision };
+            }
+        }
+
+        private static float FillCargoSand(float x, float z, float groundY)
+        {
+            float sand = 0f;
+            Vector2 point = new(x, z);
+            foreach (var pocket in CargoPockets)
+            {
+                float distance = (point - pocket.Center).magnitude / pocket.Radius;
+                sand = Mathf.Max(sand, pocket.Height * (1f - Mathf.SmoothStep(0f, 1f, distance)));
+            }
+            return groundY + sand;
         }
 
         private static BoatSedimentProcessor BuildProcessing(Transform boatArea, ExcavationSite patch,
@@ -191,6 +312,17 @@ namespace Atlantis.Player.Editor
                 Mathf.RoundToInt(bounds.size.z / size.z));
         }
 
+        private static RectInt HoleForPatch(Terrain terrain, Rect patch)
+        {
+            Vector3 origin = terrain.transform.position;
+            Vector3 cell = terrain.terrainData.size / terrain.terrainData.holesResolution;
+            int x = Mathf.FloorToInt((patch.xMin - origin.x - Spacing) / cell.x);
+            int z = Mathf.FloorToInt((patch.yMin - origin.z - Spacing) / cell.z);
+            int endX = Mathf.CeilToInt((patch.xMax - origin.x + Spacing) / cell.x);
+            int endZ = Mathf.CeilToInt((patch.yMax - origin.z + Spacing) / cell.z);
+            return new RectInt(x, z, endX - x, endZ - z);
+        }
+
         internal static void WriteHole(TerrainData data, RectInt previous, RectInt hole)
         {
             if (previous.width > 0 && previous.height > 0 && previous != hole)
@@ -213,33 +345,45 @@ namespace Atlantis.Player.Editor
                 data.SetHoles(area.x, area.y, mask);
         }
 
-        internal static void CreateHeights(Terrain terrain, IReadOnlyList<Bounds> structures, out int[] heights, out int[] floors)
+        internal static void CreateHeights(Terrain terrain, IReadOnlyList<Bounds> structures, out int[] heights, out int[] floors) =>
+            CreateHeights(terrain, Patch, Cells, Cells, (x, z) => InFootprints(structures, x, z), null, out heights, out floors);
+
+        private static bool InFootprints(IReadOnlyList<Bounds> structures, float x, float z)
         {
-            heights = new int[(Cells + 1) * (Cells + 1)];
+            foreach (Bounds footprint in structures)
+                if (x >= footprint.min.x - Spacing && x <= footprint.max.x + Spacing &&
+                    z >= footprint.min.z - Spacing && z <= footprint.max.z + Spacing)
+                    return true;
+            return false;
+        }
+
+        private static void CreateHeights(Terrain terrain, Rect patch, int cellsX, int cellsZ,
+            Func<float, float, bool> protectedFooting, Func<float, float, float, float> shapeSurface,
+            out int[] heights, out int[] floors)
+        {
+            heights = new int[(cellsX + 1) * (cellsZ + 1)];
             floors = new int[heights.Length];
-            for (int z = 0; z <= Cells; z++)
-            for (int x = 0; x <= Cells; x++)
+            for (int z = 0; z <= cellsZ; z++)
+            for (int x = 0; x <= cellsX; x++)
             {
-                float wx = Patch.xMin + x * Spacing, wz = Patch.yMin + z * Spacing;
-                int index = z * (Cells + 1) + x;
-                heights[index] = Mathf.RoundToInt(1000f * SalvageTestAreaBuilder.Ground(terrain, new Vector2(wx, wz)));
-                int inset = Mathf.Min(Mathf.Min(x, Cells - x), Mathf.Min(z, Cells - z));
-                int depth = Mathf.Min(1100, inset * 100);
-                foreach (Bounds footprint in structures)
-                    if (wx >= footprint.min.x - Spacing && wx <= footprint.max.x + Spacing &&
-                        wz >= footprint.min.z - Spacing && wz <= footprint.max.z + Spacing)
-                    {
-                        depth = 0; // Protect the structure and the triangles directly supporting it.
-                        break;
-                    }
+                float wx = patch.xMin + x * Spacing, wz = patch.yMin + z * Spacing;
+                int index = z * (cellsX + 1) + x;
+                int inset = Mathf.Min(Mathf.Min(x, cellsX - x), Mathf.Min(z, cellsZ - z));
+                bool pinned = protectedFooting?.Invoke(wx, wz) == true;
+                float height = SalvageTestAreaBuilder.Ground(terrain, new Vector2(wx, wz));
+                if (!pinned && inset > 0 && shapeSurface != null)
+                    height = shapeSurface(wx, wz, height);
+                heights[index] = Mathf.RoundToInt(1000f * height);
+                int depth = pinned ? 0 : Mathf.Min(1100, inset * 100);
                 floors[index] = heights[index] - depth;
             }
         }
 
-        private static Mesh BuildStrip(Terrain terrain, Rect hole, int[] heights, Mesh mesh)
+        private static Mesh BuildStrip(Terrain terrain, Rect hole, Rect patch, RectInt holeCells, int cellsX, int cellsZ, int[] heights,
+            Mesh mesh, string path, string name)
         {
             bool created = mesh == null;
-            mesh ??= new Mesh { name = "West Cache Transition" };
+            mesh ??= new Mesh { name = name + " Transition" };
             mesh.Clear();
             var vertices = new List<Vector3>();
             var normals = new List<Vector3>();
@@ -249,7 +393,8 @@ namespace Atlantis.Player.Editor
             for (int side = 0; side < corners.Length; side++)
             {
                 Vector2 a = corners[side], b = corners[(side + 1) % corners.Length];
-                int steps = a.x == b.x ? HoleCells.height : HoleCells.width;
+                int steps = a.x == b.x ? holeCells.height : holeCells.width;
+                int cells = a.x == b.x ? cellsZ : cellsX;
                 int outer = vertices.Count;
                 for (int i = 0; i <= steps; i++)
                 {
@@ -258,19 +403,19 @@ namespace Atlantis.Player.Editor
                     AddVertex(world, SalvageTestAreaBuilder.Ground(terrain, world));
                 }
                 int inner = vertices.Count;
-                for (int i = 0; i <= Cells; i++)
+                for (int i = 0; i <= cells; i++)
                 {
-                    Vector2 p = Vector2.Lerp(a, b, i / (float)Cells);
-                    Vector2 world = Patch.min + Vector2.Scale(p, Patch.size);
-                    int index = Mathf.RoundToInt(p.y * Cells) * (Cells + 1) + Mathf.RoundToInt(p.x * Cells);
+                    Vector2 p = Vector2.Lerp(a, b, i / (float)cells);
+                    Vector2 world = patch.min + Vector2.Scale(p, patch.size);
+                    int index = Mathf.RoundToInt(p.y * cellsZ) * (cellsX + 1) + Mathf.RoundToInt(p.x * cellsX);
                     AddVertex(world, heights[index] / 1000f);
                 }
 
                 int o = 0, n = 0;
-                while (o < steps || n < Cells)
+                while (o < steps || n < cells)
                 {
                     triangles.Add(outer + o);
-                    if (o < steps && (n == Cells || (o + 1) * Cells <= (n + 1) * steps))
+                    if (o < steps && (n == cells || (o + 1) * cells <= (n + 1) * steps))
                     {
                         triangles.Add(outer + ++o);
                         triangles.Add(inner + n);
@@ -286,7 +431,7 @@ namespace Atlantis.Player.Editor
             mesh.SetNormals(normals);
             mesh.SetUVs(0, uvs);
             mesh.SetTriangles(triangles, 0);
-            SaveAsset(mesh, TransitionPath, created);
+            SaveAsset(mesh, path, created);
             return mesh;
 
             void AddVertex(Vector2 world, float y)
@@ -299,10 +444,10 @@ namespace Atlantis.Player.Editor
             }
         }
 
-        private static Material BuildMaterial(Terrain terrain, Rect hole, Shader lit)
+        private static Material BuildMaterial(Terrain terrain, Rect hole, Shader lit, string assetPrefix)
         {
             const int resolution = 512;
-            string texturePath = AssetPath + "Surface.asset";
+            string texturePath = assetPrefix + "Surface.asset";
             var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(texturePath);
             bool newTexture = texture == null;
             texture ??= new Texture2D(resolution, resolution, TextureFormat.RGBA32, true);
@@ -340,7 +485,7 @@ namespace Atlantis.Player.Editor
             texture.Apply();
             SaveAsset(texture, texturePath, newTexture);
 
-            string materialPath = AssetPath + "Sand.mat";
+            string materialPath = assetPrefix + "Sand.mat";
             Material material = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
             bool newMaterial = material == null;
             material ??= new Material(lit);

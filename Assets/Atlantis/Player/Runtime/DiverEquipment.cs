@@ -218,6 +218,18 @@ namespace Atlantis.Player
             SetAimHint(null, null);
             aimedSurface = default;
             SalvageWorld world = SalvageWorld.Find(gameObject.scene);
+            if (interactor?.Current is ExcavatedEntrance { Opened: false })
+            {
+                SetAimHint(EquipmentKind.Shovel, interactor.CurrentPrompt);
+                return;
+            }
+            if (interactor?.Current is SalvageObject operation && operation.HasLiftSockets &&
+                world?.Authority.Get(operation.SalvageId)?.Status == SalvageStatus.InWorld)
+            {
+                SetAimHint(operation.NeedsExcavation ? EquipmentKind.Shovel : EquipmentKind.LiftBalloon,
+                    interactor.CurrentPrompt);
+                return;
+            }
             if (carrier != null && interactor?.Current is SalvageObject salvage && !salvage.AccessBlocked &&
                 world?.Authority.Get(salvage.SalvageId) is { Status: SalvageStatus.InWorld, TowOwner: null } load &&
                 (load.Methods & SalvageTransport.Balloon) != 0 &&

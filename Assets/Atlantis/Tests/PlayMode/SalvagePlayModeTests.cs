@@ -15,6 +15,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.InputSystem.Utilities;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
@@ -24,6 +25,14 @@ namespace Atlantis.Tests.PlayMode
     public sealed class SalvagePlayModeTests
     {
         private const string Prototype = "Assets/Atlantis/Scenes/Prototype_CoralGardens.unity";
+        private const string CannonId = "salvage.wreck.bronze_cannon.01";
+        private const string StarterStatueId = "salvage.ancient_statue.01";
+        private const string MerchantStatueId = "salvage.wreck.ancient_statue.01";
+        private const string ShipPartId = "salvage.wreck.ship_part.01";
+        private const string CargoCrateId = "salvage.wreck.bound_cargo_crate.01";
+        private const string CargoBellId = "salvage.wreck.bronze_bell.01";
+        private const string AnnexMaskId = "salvage.ruin.golden_mask.01";
+        private const string AnnexIdolId = "salvage.ruin.jeweled_idol.01";
 
         private readonly PlayModeInputSettings inputSettings = new();
         private readonly List<GameObject> extraDivers = new();
@@ -31,6 +40,7 @@ namespace Atlantis.Tests.PlayMode
         private string saveRoot;
         private float originalCaptureDelta;
         private Keyboard keyboard;
+        private Mouse operationMouse;
         private InputActionAsset actions;
         private ReadOnlyArray<InputDevice>? originalDevices;
         private PlayerInventory inventory;
@@ -70,6 +80,9 @@ namespace Atlantis.Tests.PlayMode
             if (keyboard != null)
             {
                 actions.devices = originalDevices;
+                if (operationMouse != null)
+                    InputSystem.RemoveDevice(operationMouse);
+                operationMouse = null;
                 InputSystem.RemoveDevice(keyboard);
                 inputSettings.Restore();
                 keyboard = null;
@@ -85,7 +98,8 @@ namespace Atlantis.Tests.PlayMode
             yield return Load();
             // Standalone equipment salvage is outside the loot field's POI and completion count.
             SalvageObject[] items = InScene<SalvageObject>()
-                .Where(item => !item.Spawned && item.GetComponentInParent<PointOfInterest>(true)?.Id == "poi.coral_loot_field")
+                .Where(item => !item.Spawned && item.GetComponentsInParent<PointOfInterest>(true)
+                    .Any(point => point.Id == "poi.coral_loot_field"))
                 .ToArray();
             Assert.That(items.Length, Is.EqualTo(12));
             Assert.That(items.Select(item => item.SalvageId).Distinct().Count(), Is.EqualTo(12));
@@ -307,9 +321,9 @@ namespace Atlantis.Tests.PlayMode
         public IEnumerator BalloonNeedsEnoughCapacityThenLiftsStatueWithoutOvershootAndBoatRecoversIt()
         {
             yield return Load();
-            SalvageObject statue = Item("salvage.ancient_statue.01");
+            SalvageObject statue = Item(MerchantStatueId);
             SalvageRecord record = World.Authority.Get(statue.SalvageId);
-            yield return Face(statue);
+            yield return FaceCollider(statue.GetComponent<Collider>(), Hull("poi.merchant_wreck").right);
             Assert.That(interactor.CurrentPrompt, Does.StartWith("Kaldırma balonu gerekli"));
             Assert.That(((SalvageObject)interactor.Current).InfoText, Does.Contain("Ağırlık: 400 kg")
                 .And.Contain("Gerekli ekipman: Kaldırma balonu"));
@@ -349,7 +363,9 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(record.Status, Is.EqualTo(SalvageStatus.Carried), "Any diver can tow a floating load.");
 
             Teleport(SalvageZoneCenter() + new Vector3(-1.5f, 0f, 0f));
-            for (int frame = 0; frame < 120 && record.Status != SalvageStatus.Delivered; frame++)
+            // The merchant statue starts farther from the boat than the former starter-statue fixture.
+            float arrival = Time.time + Vector3.Distance(statue.transform.position, carrier.HoldPoint) / 8f + 2f;
+            while (Time.time < arrival && record.Status != SalvageStatus.Delivered)
                 yield return null;
             // Coroutines resume before LateUpdate, where the object hides itself.
             yield return null;
@@ -706,7 +722,11 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(wreckLoot.Select(item => item.Definition.weightClass).Distinct().Count(), Is.EqualTo(4),
                 "The wreck holds small, medium, heavy and massive salvage.");
             Assert.That(wreck.Clue.id, Is.EqualTo("clue.captains_log"));
-            Assert.That(InScene<BuriedExcavationObject>().Count(), Is.EqualTo(5));
+            var physicalDigs = InScene<BuriedExcavationObject>().ToArray();
+            Assert.That(physicalDigs.Count(dig => dig.Site == player.GetComponent<ExcavationTool>().HomeSite), Is.EqualTo(5));
+            Assert.That(points.Where(point => point.Id.StartsWith("poi.operation_", StringComparison.Ordinal))
+                .Select(point => point.Id), Is.EquivalentTo(new[]
+                { "poi.operation_cannon", "poi.operation_statue", "poi.operation_wreck_cargo", "poi.operation_ancient_annex" }));
             Assert.That(InScene<BuriedSalvage>().Select(dig => dig.BuriedId),
                 Is.EquivalentTo(new[] { "buried.ruin.tablet", "buried.ruin.ceramic" }));
             Assert.That(player.GetComponent<DiverInstruments>(), Is.Not.Null);
@@ -1101,8 +1121,8 @@ namespace Atlantis.Tests.PlayMode
         public IEnumerator BalloonLoadsKeepRisingOrFloatingAcrossReloadAndHeldLoadsAreDropped()
         {
             yield return Load();
-            SalvageObject statue = Item("salvage.ancient_statue.01");
-            yield return Face(statue);
+            SalvageObject statue = Item(MerchantStatueId);
+            yield return FaceCollider(statue.GetComponent<Collider>(), Hull("poi.merchant_wreck").right);
             carrier.GiveBalloon(500f);
             interactor.Interact();
             yield return null;
@@ -1116,7 +1136,7 @@ namespace Atlantis.Tests.PlayMode
             InScene<SaveManager>().Single().SaveOnExit();
 
             yield return Load();
-            SalvageRecord lifting = World.Authority.Get("salvage.ancient_statue.01");
+            SalvageRecord lifting = World.Authority.Get(MerchantStatueId);
             Assert.That(lifting.Status, Is.EqualTo(SalvageStatus.Lifting), "A rising load keeps its balloon.");
             Assert.That(lifting.BalloonCapacityKg, Is.EqualTo(500f));
             Assert.That(World.Authority.Get(chest.SalvageId).Status, Is.EqualTo(SalvageStatus.InWorld),
@@ -1128,11 +1148,360 @@ namespace Atlantis.Tests.PlayMode
             InScene<SaveManager>().Single().SaveOnExit();
 
             yield return Load();
-            SalvageObject floating = Item("salvage.ancient_statue.01");
+            SalvageObject floating = Item(MerchantStatueId);
             Assert.That(World.Authority.Get(floating.SalvageId).Status, Is.EqualTo(SalvageStatus.Surfaced),
                 "A surfaced load stays at the surface instead of sinking.");
             yield return Seconds(1f);
             Assert.That(floating.transform.position.y, Is.EqualTo(floating.SurfaceRestY).Within(0.1f));
+        }
+
+        [UnityTest]
+        public IEnumerator CannonNeedsExcavationThenFreeBalloonLiftsTowsAndSellsOnce()
+        {
+            yield return Load();
+            SalvageObject cannon = Item(CannonId);
+            var buried = cannon.GetComponent<BuriedExcavationObject>();
+            Assert.That(cannon.NeedsExcavation, Is.True);
+            yield return AtTerminal(InScene<LiftBalloonRack>().Single());
+            yield return PressInteract();
+            Assert.That(carrier.BalloonCapacityKg, Is.EqualTo(150f));
+
+            yield return Face(cannon);
+            Assert.That(interactor.CurrentPrompt, Does.StartWith("Önce kazarak çıkar"));
+            var sonar = player.GetComponent<DiverInstruments>();
+            Assert.That(sonar.Scan(), Is.EqualTo(SonarScanResult.Success));
+            Assert.That(sonar.Contacts, Does.Contain(cannon.GetComponentInParent<PointOfInterest>()));
+            yield return PressInteract();
+            Assert.That(carrier.BalloonCapacityKg, Is.EqualTo(150f));
+            Assert.That(World.Authority.Get(CannonId).Attachments, Is.Empty);
+
+            operationMouse = InputSystem.AddDevice<Mouse>();
+            actions.devices = new InputDevice[] { keyboard, operationMouse };
+            Vector3 sand = cannon.transform.position + Vector3.left * 1.8f;
+            Assert.That(buried.Site.TryGroundHeight(sand, out float sandY), Is.True);
+            sand.y = sandY;
+            FaceFromAbove(sand);
+            yield return null;
+            long before = buried.Site.State.LastCommandId;
+            InputSystem.QueueStateEvent(operationMouse, new MouseState().WithButton(MouseButton.Left));
+            yield return null;
+            InputSystem.QueueStateEvent(operationMouse, new MouseState());
+            yield return Seconds(0.8f);
+            Assert.That(buried.Site.State.LastCommandId, Is.GreaterThan(before), "A real shovel click digs the operation patch.");
+            Teleport(cannon.transform.position + Vector3.left * 4f + Vector3.up * 2f);
+            yield return null;
+            DigOperation(cannon);
+
+            yield return Face(cannon);
+            Assert.That(interactor.CurrentPrompt, Does.StartWith("Balon bağla").And.Contain("0/1"));
+            yield return PressInteract();
+            SalvageRecord record = World.Authority.Get(CannonId);
+            Assert.That(record.Status, Is.EqualTo(SalvageStatus.Lifting));
+            Assert.That(record.Attachments["top"], Is.EqualTo(150f));
+            Assert.That(World.Authority.TryBeginTow(carrier.PlayerId, CannonId), Is.False);
+            for (int frame = 0; frame < 900 && record.Status == SalvageStatus.Lifting; frame++)
+                yield return null;
+            Assert.That(record.Status, Is.EqualTo(SalvageStatus.Surfaced));
+            Assert.That(cannon.transform.position.x, Is.EqualTo(cannon.HomePosition.x).Within(0.1f), "Normal ascent needs no rescue.");
+
+            yield return Face(cannon);
+            yield return PressInteract();
+            Assert.That(record.Status, Is.EqualTo(SalvageStatus.Carried));
+            Teleport(SalvageZoneCenter() + Vector3.left * 1.5f);
+            for (int frame = 0; frame < 450 && !record.IsGone; frame++)
+                yield return null;
+            Assert.That(record.Status, Is.EqualTo(SalvageStatus.Delivered));
+            Assert.That(World.Economy.Balance, Is.Zero);
+            Assert.That(World.Economy.Cargo.Single().Value, Is.EqualTo(500));
+            BoatTerminal sales = Terminal(BoatTerminalKind.Sales);
+            yield return AtTerminal(sales);
+            Assert.That(sales.SellAll(inventory), Is.EqualTo(500));
+            InScene<SaveManager>().Single().SaveOnExit();
+
+            yield return Load();
+            Assert.That(World.Authority.Get(CannonId).IsGone, Is.True);
+            Assert.That(Item(CannonId).gameObject.activeSelf, Is.False);
+            Assert.That(World.Economy.Cargo, Is.Empty);
+            Assert.That(World.Economy.Balance, Is.EqualTo(500));
+        }
+
+        [UnityTest]
+        public IEnumerator StatueKeepsFirstSocketAcrossReloadRejectsTwoFreeBalloonsAndRescuesTheLift()
+        {
+            yield return Load();
+            SalvageObject statue = Item(StarterStatueId);
+            DigOperation(statue);
+            carrier.GiveBalloon(150f);
+            yield return Face(statue);
+            yield return PressInteract();
+            Assert.That(World.Authority.Get(StarterStatueId).Status, Is.EqualTo(SalvageStatus.InWorld));
+            InScene<SaveManager>().Single().SaveOnExit();
+
+            yield return Load();
+            Assert.That(InScene<SaveManager>().Single().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            statue = Item(StarterStatueId);
+            SalvageRecord record = World.Authority.Get(StarterStatueId);
+            Assert.That(statue.NeedsExcavation, Is.False);
+            Assert.That(record.Attachments.Count, Is.EqualTo(1));
+            Assert.That(record.EffectiveLoadKg, Is.EqualTo(400f));
+            carrier.GiveBalloon(150f);
+            yield return Face(statue);
+            Assert.That(interactor.CurrentPrompt, Does.Contain("Bağlantı 1/2 · 150/400 kg · gereken 400 kg"));
+            yield return PressInteract();
+            Assert.That(inventory.LastMessage, Is.EqualTo("Kapasite yetersiz: 300/400 kg"));
+            Assert.That(carrier.BalloonCapacityKg, Is.EqualTo(150f));
+            Assert.That(record.Status, Is.EqualTo(SalvageStatus.InWorld));
+
+            carrier.GiveBalloon(500f);
+            yield return PressInteract();
+            Assert.That(carrier.BalloonCapacityKg, Is.Zero);
+            Assert.That(record.Status, Is.EqualTo(SalvageStatus.Lifting));
+            Assert.That(record.BalloonCapacityKg, Is.EqualTo(650f));
+            statue.transform.position += Vector3.right * 200f;
+            yield return null;
+            yield return null;
+            Assert.That(record.Status, Is.EqualTo(SalvageStatus.Surfaced));
+            Assert.That(record.Attachments.Count, Is.EqualTo(2));
+            Assert.That(statue.transform.position.x, Is.EqualTo(statue.HomePosition.x - 3f).Within(0.05f));
+            yield return Face(statue);
+            yield return PressInteract();
+            Assert.That(carrier.Held, Is.SameAs(statue), "The rescue point is reachable and the load is towable.");
+            Teleport(SalvageZoneCenter() + Vector3.left * 1.5f);
+            for (int frame = 0; frame < 450 && !record.IsGone; frame++)
+                yield return null;
+            Assert.That(record.Status, Is.EqualTo(SalvageStatus.Delivered));
+            Assert.That(World.Economy.Cargo.Single().Value, Is.EqualTo(1100));
+        }
+
+        [UnityTest]
+        public IEnumerator WreckCargoHasSeparateCutsAndBellKeepsPartialLiftBeforeOneSale()
+        {
+            yield return Load();
+            carrier.GiveBalloon(150f);
+            string[] cargoIds = { ShipPartId, CargoCrateId, CargoBellId };
+            foreach (string id in cargoIds)
+            {
+                var load = Item(id);
+                Assert.That(load.NeedsExcavation, Is.True, id);
+                Assert.That(carrier.TryAttachBalloon(load), Is.EqualTo(SalvageResult.Unavailable), id);
+                Assert.That(carrier.BalloonCapacityKg, Is.EqualTo(150f), id);
+            }
+            SalvageObject bell = Item(CargoBellId);
+            Assert.That(Point("poi.operation_wreck_cargo").GetComponentsInChildren<SalvageObject>()
+                .Select(item => item.SalvageId), Is.EquivalentTo(cargoIds));
+            DigOperation(bell);
+            Assert.That(Item(ShipPartId).NeedsExcavation && Item(CargoCrateId).NeedsExcavation, Is.True);
+            yield return Face(bell);
+            Assert.That(interactor.CurrentPrompt, Does.StartWith("Balon bağla"));
+            yield return PressInteract();
+            Assert.That(World.Authority.Get(CargoBellId).Status, Is.EqualTo(SalvageStatus.InWorld));
+            InScene<SaveManager>().Single().SaveOnExit();
+
+            yield return Load();
+            Assert.That(InScene<SaveManager>().Single().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            bell = Item(CargoBellId);
+            SalvageRecord record = World.Authority.Get(CargoBellId);
+            Assert.That(bell.NeedsExcavation, Is.False);
+            Assert.That(record.Attachments["front"], Is.EqualTo(150f));
+            Assert.That(record.EffectiveLoadKg, Is.EqualTo(800f));
+            carrier.GiveBalloon(500f);
+            yield return Face(bell);
+            yield return PressInteract();
+            Assert.That(inventory.LastMessage, Is.EqualTo("Kapasite yetersiz: 650/800 kg"));
+            Assert.That(carrier.BalloonCapacityKg, Is.EqualTo(500f));
+            Assert.That(record.Attachments.Count, Is.EqualTo(1));
+
+            carrier.GiveBalloon(1000f);
+            yield return PressInteract();
+            Assert.That(carrier.BalloonCapacityKg, Is.Zero);
+            Assert.That(record.Status, Is.EqualTo(SalvageStatus.Lifting));
+            Assert.That(record.BalloonCapacityKg, Is.EqualTo(1150f));
+            for (int frame = 0; frame < 900 && record.Status == SalvageStatus.Lifting; frame++)
+                yield return null;
+            Assert.That(record.Status, Is.EqualTo(SalvageStatus.Surfaced));
+            Assert.That(bell.transform.position.x, Is.EqualTo(bell.HomePosition.x).Within(0.1f));
+            yield return Face(bell);
+            yield return PressInteract();
+            Assert.That(record.Status, Is.EqualTo(SalvageStatus.Carried));
+            yield return MoveHeldLoadToBoat(bell);
+            Assert.That(World.Economy.Cargo.Single().Value, Is.EqualTo(1600));
+            BoatTerminal sales = Terminal(BoatTerminalKind.Sales);
+            yield return AtTerminal(sales);
+            Assert.That(sales.SellAll(inventory), Is.EqualTo(1600));
+            InScene<SaveManager>().Single().SaveOnExit();
+
+            yield return Load();
+            Assert.That(World.Authority.Get(CargoBellId).IsGone, Is.True);
+            Assert.That(Item(CargoBellId).gameObject.activeSelf, Is.False);
+            Assert.That(World.Economy.Cargo, Is.Empty);
+            Assert.That(World.Economy.Balance, Is.EqualTo(1600));
+            Assert.That(Item(ShipPartId).NeedsExcavation && Item(CargoCrateId).NeedsExcavation, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator AnnexEntranceOpensAfterFullClearanceAndRelicsSellOnceAcrossReloads()
+        {
+            const string entranceId = "entrance.ruin.ancient_annex";
+            yield return Load();
+            var entrance = InScene<ExcavatedEntrance>().Single();
+            Assert.That(entrance.Id, Is.EqualTo(entranceId));
+            Assert.That(entrance.Opened, Is.False);
+            Assert.That(entrance.GetPrompt(inventory), Does.StartWith("Girişi kazarak aç"));
+            Vector3 door = entrance.transform.position;
+            Vector3 outside = door + new Vector3(0f, 1.14f, -1.35f);
+            Assert.That(Physics.Raycast(outside, Vector3.forward, out RaycastHit closedHit, 2.5f), Is.True);
+            Assert.That(closedHit.collider.GetComponentInParent<ExcavatedEntrance>(), Is.SameAs(entrance));
+            Assert.That(carrier.TryGrab(Item(AnnexMaskId)), Is.EqualTo(SalvageResult.Unavailable));
+            Assert.That(carrier.TryGrab(Item(AnnexIdolId)), Is.EqualTo(SalvageResult.Unavailable));
+
+            var site = entrance.Site;
+            Vector3 cut = entrance.Footprint.center;
+            Assert.That(site.Dig(cut + Vector3.left * 0.6f, 0.26f, 0.24f).Result, Is.EqualTo(DigResult.Dug));
+            site.RebuildAll();
+            Assert.That(entrance.Opened, Is.False, "A narrow first cut does not clear the doorway.");
+            var boat = InScene<BoatSedimentProcessor>().Single();
+            for (int pass = 0; pass < 18 && !entrance.Opened; pass++)
+            {
+                if (site.Dig(cut, 1.55f, 0.42f).Result == DigResult.Full)
+                    Assert.That(boat.Deposit(inventory), Is.Positive);
+                site.RebuildAll();
+            }
+            Assert.That(entrance.Opened, Is.True);
+            Physics.SyncTransforms();
+            AssertRoute("ancient annex", point => door + point,
+                ("approach", new Vector3(0f, 1.55f, -1.35f)),
+                ("threshold", new Vector3(0f, 1.14f, 0f)),
+                ("room", new Vector3(0f, 1.14f, 2.45f)));
+            var saves = InScene<SaveManager>().Single();
+            saves.SaveOnExit();
+            string path = Path.Combine(saveRoot, saves.WorldId, SaveFileStore.MainFile);
+            var saved = SaveData.ParseJson(File.ReadAllText(path));
+            Assert.That(saved.excavationRegions.Single(region => region.regionId == site.RegionId).exposed, Does.Contain(entranceId));
+
+            yield return Load();
+            Assert.That(InScene<SaveManager>().Single().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(InScene<ExcavatedEntrance>().Single().Opened, Is.True);
+            foreach (string id in new[] { AnnexMaskId, AnnexIdolId })
+            {
+                var relic = Item(id);
+                Assert.That(relic.GetComponent<Collider>().bounds.min.y,
+                    Is.EqualTo(door.y + 0.88f).Within(0.04f), "The relic stays on the interior shelf.");
+                yield return FaceCollider(relic.GetComponent<Collider>(), Vector3.back);
+                Assert.That(interactor.Current, Is.SameAs(relic), id);
+                yield return PressInteract();
+                Assert.That(carrier.Held, Is.SameAs(relic), id);
+                yield return MoveHeldLoadToBoat(relic);
+            }
+            BoatTerminal sales = Terminal(BoatTerminalKind.Sales);
+            yield return AtTerminal(sales);
+            Assert.That(sales.SellAll(inventory), Is.EqualTo(700));
+            InScene<SaveManager>().Single().SaveOnExit();
+
+            yield return Load();
+            Assert.That(InScene<ExcavatedEntrance>().Single().Opened, Is.True);
+            Assert.That(World.Authority.Get(AnnexMaskId).IsGone && World.Authority.Get(AnnexIdolId).IsGone, Is.True);
+            Assert.That(Item(AnnexMaskId).gameObject.activeSelf || Item(AnnexIdolId).gameObject.activeSelf, Is.False);
+            Assert.That(World.Economy.Balance, Is.EqualTo(700));
+            Assert.That(World.Economy.Cargo, Is.Empty);
+        }
+
+        [UnityTest]
+        public IEnumerator SchemaSixKeepsDeliveredCannonPriceAndSoldStatueGone()
+        {
+            yield return Load();
+            string path = WriteSchemaSixFixture(save =>
+            {
+                save.recoveredSalvage = new[] { CannonId, StarterStatueId };
+                save.economy.balance = 700;
+                save.economy.cargo = new[]
+                {
+                    new CargoSaveData { id = CannonId, definitionId = "salvage.def.bronze_cannon", value = 1100 }
+                };
+            });
+            yield return Load();
+            var saves = InScene<SaveManager>().Single();
+            Assert.That(saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(Item(CannonId).gameObject.activeSelf || Item(StarterStatueId).gameObject.activeSelf, Is.False);
+            Assert.That(World.Economy.Cargo.Single().Value, Is.EqualTo(1100));
+            BoatTerminal sales = Terminal(BoatTerminalKind.Sales);
+            yield return AtTerminal(sales);
+            Assert.That(sales.SellAll(inventory), Is.EqualTo(1100));
+            saves.SaveOnExit();
+            Assert.That(File.Exists(Path.Combine(Path.GetDirectoryName(path), SaveFileStore.OlderSchemaFile(6))), Is.True);
+
+            yield return Load();
+            Assert.That(World.Economy.Balance, Is.EqualTo(1800));
+            Assert.That(World.Economy.Cargo, Is.Empty);
+            Assert.That(World.Authority.Get(CannonId).IsGone && World.Authority.Get(StarterStatueId).IsGone, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator SchemaSixScalarCannonKeepsRisingAndMovedStatueKeepsItsDropSpot()
+        {
+            yield return Load();
+            Vector3 cannon = Item(CannonId).transform.position + Vector3.up * 4f;
+            var moved = new Vector3(7f, -19f, -84f);
+            WriteSchemaSixFixture(save =>
+            {
+                save.salvagePositions = new[]
+                {
+                    new SalvagePositionSaveData { id = CannonId, x = cannon.x, y = cannon.y, z = cannon.z, floating = 1, balloonKg = 1000f },
+                    new SalvagePositionSaveData { id = StarterStatueId, x = moved.x, y = moved.y, z = moved.z }
+                };
+            });
+            yield return Load();
+            var saves = InScene<SaveManager>().Single();
+            Assert.That(saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            SalvageRecord record = World.Authority.Get(CannonId);
+            Assert.That(record.Status, Is.EqualTo(SalvageStatus.Lifting));
+            Assert.That(record.BalloonCapacityKg, Is.EqualTo(1000f));
+            Assert.That(record.Attachments, Is.Empty);
+            Assert.That(Item(CannonId).NeedsExcavation, Is.False);
+            Assert.That(Item(StarterStatueId).NeedsExcavation, Is.False);
+            Assert.That(Item(StarterStatueId).transform.position.x, Is.EqualTo(moved.x));
+            Assert.That(Item(StarterStatueId).transform.position.z, Is.EqualTo(moved.z));
+            saves.SaveOnExit();
+            yield return Load();
+            Assert.That(World.Authority.Get(CannonId).Status, Is.EqualTo(SalvageStatus.Lifting));
+            Assert.That(Item(StarterStatueId).transform.position.x, Is.EqualTo(moved.x));
+            Assert.That(Item(StarterStatueId).transform.position.z, Is.EqualTo(moved.z));
+        }
+
+        private IEnumerator PressInteract()
+        {
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.E));
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return null;
+        }
+
+        private void DigOperation(SalvageObject item)
+        {
+            var burial = item.GetComponent<BuriedExcavationObject>();
+            var boat = InScene<BoatSedimentProcessor>().Single();
+            Bounds bounds = item.GetComponent<Collider>().bounds;
+            float radius = Mathf.Max(bounds.extents.x, bounds.extents.z) + 0.35f;
+            for (int cut = 0; cut < 20 && !burial.IsExposed; cut++)
+            {
+                if (burial.Site.Dig(bounds.center, radius, 0.55f).Result == DigResult.Full)
+                    Assert.That(boat.Deposit(inventory), Is.Positive);
+                burial.Site.RebuildAll();
+            }
+            Assert.That(burial.IsExposed, Is.True, $"{item.SalvageId}: {burial.ExposureFraction:P0} exposed");
+        }
+
+        private string WriteSchemaSixFixture(Action<SaveData> arrange)
+        {
+            var saves = InScene<SaveManager>().Single();
+            saves.SaveOnExit();
+            string path = Path.Combine(saveRoot, saves.WorldId, SaveFileStore.MainFile);
+            SaveData fixture = SaveData.ParseJson(File.ReadAllText(path));
+            fixture.schemaVersion = 6;
+            fixture.excavationRegions = fixture.excavationRegions.Where(region => region.regionId == "excavation.coral_gardens.west_cache").ToArray();
+            fixture.expedition.pois = fixture.expedition.pois.Where(poi => !poi.poiId.StartsWith("poi.operation_", StringComparison.Ordinal)).ToArray();
+            arrange(fixture);
+            File.WriteAllText(path, JsonUtility.ToJson(fixture));
+            return path;
         }
 
         // The whole prototype loop from a fresh save, through normal play only: no money, gear or progress is granted.
@@ -1288,6 +1657,11 @@ namespace Atlantis.Tests.PlayMode
             interactor.Interact();
             yield return null;
             Assert.That(World.Authority.Get(load.SalvageId).Status, Is.EqualTo(SalvageStatus.Carried));
+            yield return MoveHeldLoadToBoat(load);
+        }
+
+        private IEnumerator MoveHeldLoadToBoat(SalvageObject load)
+        {
             Teleport(SalvageZoneCenter() + new Vector3(-1.8f, 0f, 0f));
             // Teleporting the diver leaves the carried load following at at most 8 m/s.
             float distance = Vector3.Distance(load.transform.position, carrier.HoldPoint);

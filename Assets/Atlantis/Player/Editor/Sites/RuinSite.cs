@@ -28,13 +28,52 @@ namespace Atlantis.Player.Editor
             ("Ruin_GateTerrace", GateTerrace), ("Ruin_Gate", Gate), ("Ruin_Colossus", Colossus),
             ("Ruin_ColossusHead", ColossusHead), ("Ruin_Sanctum", Sanctum), ("Ruin_SideHall", SideHall),
             ("Ruin_Rubble", Rubble), ("Ruin_Glowcaps", Glowcaps),
+            ("Ruin_AncientAnnex", AncientAnnex), ("Ruin_AnnexSandPlug", AnnexSandPlug),
         };
 
         // Gate line and sanctum radius in the local frame (also used by the review camera poses).
         internal const float GateZ = -22f;
         internal const float SanctumOuterRadius = 8f;
+        private static readonly Vector3 AnnexFloorCenter = new(0f, -0.48f, 2.85f);
+        private static readonly Vector3 AnnexFloorSize = new(5.28f, 0.96f, 5.8f);
+        private static readonly Vector3 AnnexShelfSize = new(0.85f, 0.08f, 0.80f);
 
         private static Vector3 Ground3(Terrain terrain, Vector2 xz) => ExpeditionAreaBuilder.Ground3(terrain, xz);
+
+        internal static Vector3 AnnexOrigin(Terrain terrain)
+        {
+            Vector2 at = ExpeditionAreaBuilder.RuinCenter + new Vector2(24f, 10f);
+            // Set the floor just above the terrain across the interior, including beyond the cut.
+            float y = Ground3(terrain, at).y;
+            for (float z = 0f; z <= 6f; z += 0.5f)
+            for (float x = -2.75f; x <= 2.75f; x += 0.5f)
+                y = Mathf.Max(y, Ground3(terrain, at + new Vector2(x, z)).y);
+            return new Vector3(at.x, y + 0.12f, at.y);
+        }
+
+        internal static void AnnexLights(Transform parent)
+        {
+            Light(parent, "Annex Entry Light", parent.TransformPoint(new Vector3(0f, 1.9f, 1.65f)), 1.4f, 4.2f);
+            Light(parent, "Annex Relic Light", parent.TransformPoint(new Vector3(0f, 2.05f, 4.35f)), 2.1f, 4.8f,
+                new Color(1f, 0.73f, 0.48f));
+        }
+
+        internal static void AddAnnexRelicSupports(GameObject room)
+        {
+            // Separate support colliders let the salvage rest ray find the shelves and floor beneath the roof.
+            AddSupport(AnnexFloorCenter, AnnexFloorSize);
+            AddSupport(AnnexShelfCenter(-1), AnnexShelfSize);
+            AddSupport(AnnexShelfCenter(1), AnnexShelfSize);
+
+            void AddSupport(Vector3 center, Vector3 size)
+            {
+                var support = room.AddComponent<BoxCollider>();
+                support.center = center;
+                support.size = size;
+            }
+        }
+
+        private static Vector3 AnnexShelfCenter(int side) => new(side * 1.27f, 0.84f, 4.10f);
 
         internal static Transform Build(Transform reef, Terrain terrain, Vector2 center)
         {
@@ -115,13 +154,14 @@ namespace Atlantis.Player.Editor
             capsule.center = new Vector3(0f, capsule.height * 0.5f, 0f);
         }
 
-        private static void Light(Transform parent, string name, Vector3 position, float intensity, float range)
+        private static void Light(Transform parent, string name, Vector3 position, float intensity, float range,
+            Color? tint = null)
         {
             var light = new GameObject(name).AddComponent<UnityEngine.Light>();
             light.transform.SetParent(parent, true);
             light.transform.position = position;
             light.type = LightType.Point;
-            light.color = new Color(0.4f, 0.95f, 0.85f);
+            light.color = tint ?? new Color(0.4f, 0.95f, 0.85f);
             light.intensity = intensity;
             light.range = range;
             light.shadows = LightShadows.None;
@@ -355,6 +395,43 @@ namespace Atlantis.Player.Editor
             }
             Moss(b, 2.9f, 3.62f, 10f, 0.8f);
             Moss(b, -1.9f, 2.4f, 3f, 0.5f);
+        }
+
+        private static void AncientAnnex(MeshBuilder b)
+        {
+            b.Box(Matrix4x4.Translate(AnnexFloorCenter), AnnexFloorSize, "StoneAncientDark");
+            b.Box(At(0, 1.54f, 5.52f), new Vector3(5.3f, 3.08f, 0.50f), "StoneAncient");
+            for (int side = -1; side <= 1; side += 2)
+            {
+                b.Box(At(side * 2.41f, 1.54f, 2.84f), new Vector3(0.46f, 3.08f, 5.78f), "StoneAncient");
+                for (int row = 0; row < 4; row++)
+                    b.Box(At(side * 1.66f, 0.385f + row * 0.77f, 0.08f),
+                        new Vector3(1.54f, 0.77f, 0.60f), row % 2 == 0 ? "StoneAncientDark" : "StoneAncient");
+                b.Box(At(side * 0.99f, 1.10f, -0.31f), new Vector3(0.18f, 2.2f, 0.18f), "StoneAncientDark");
+                b.Box(At(side * 1.27f, 0.41f, 4.10f), new Vector3(0.73f, 0.82f, 0.68f), "StoneAncientDark");
+                b.Box(Matrix4x4.Translate(AnnexShelfCenter(side)), AnnexShelfSize, "StoneAncient");
+            }
+            b.Box(At(0, 2.58f, -0.04f), new Vector3(2.74f, 0.72f, 0.77f), "StoneAncient");
+            b.Box(At(0, 2.59f, -0.433f), new Vector3(2.10f, 0.30f, 0.025f), "StoneAncientDark");
+            b.Box(At(0, 3.05f, 2.85f), new Vector3(5.51f, 0.43f, 6.03f), "StoneAncientDark");
+            for (int i = 0; i < 5; i++)
+                b.Box(At(0, 3.28f, 0.5f + i * 1.16f), new Vector3(5.28f, 0.17f, 0.72f), "StoneAncient");
+            var marks = new System.Random(63);
+            Script(b, At(0, 2.58f, -0.46f, 0f, 180f, 0f), marks, 8);
+            b.Box(At(0, 1.72f, 5.24f), new Vector3(2.84f, 1.42f, 0.06f), "StoneAncientDark");
+            b.Torus(At(0, 1.79f, 5.18f, 90f, 0f, 0f), 0.49f, 0.044f, 20, 5, "GlyphDim");
+            b.Sphere(At(0, 1.79f, 5.16f), new Vector3(0.12f, 0.12f, 0.045f), 10, 6, "GlyphDim");
+            foreach (float x in new[] { -0.98f, 0.98f })
+                for (int row = 0; row < 3; row++)
+                    Script(b, At(x, 1.38f + row * 0.35f, 5.18f, 0f, 180f, 0f), marks, 3);
+        }
+
+        private static void AnnexSandPlug(MeshBuilder b)
+        {
+            b.Extrude(At(0, 0, -0.2f), P(-0.91f, 0f, 0.91f, 0f, 0.91f, 2.14f, 0.40f, 2.12f,
+                -0.13f, 2.17f, -0.47f, 2.11f, -0.91f, 2.14f), 0.25f, "Sand");
+            b.Box(At(-0.44f, 0.64f, -0.36f, 9f, 0f, 8f), new Vector3(0.62f, 0.42f, 0.17f), "Sand");
+            b.Box(At(0.36f, 0.43f, -0.35f, -6f, 0f, -11f), new Vector3(0.84f, 0.33f, 0.19f), "Sand");
         }
 
         // A short line of carved marks in the frame's XY plane (strokes, half rings, dots), centred on the origin.

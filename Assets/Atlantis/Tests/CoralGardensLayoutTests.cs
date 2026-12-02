@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Atlantis.Core;
 using Atlantis.Creatures;
 using Atlantis.Player;
 using Atlantis.Player.Editor;
@@ -60,6 +61,100 @@ namespace Atlantis.Tests.EditMode
                 Object.DestroyImmediate(floor);
                 Object.DestroyImmediate(data);
             }
+        }
+
+        [TestCase(CoralGardensExcavationBuilder.CannonId, 2, 2, 1)]
+        [TestCase(CoralGardensExcavationBuilder.StatueId, 3, 3, 2)]
+        [TestCase(CoralGardensExcavationBuilder.ShipPartId, 3, 4, 1)]
+        [TestCase(CoralGardensExcavationBuilder.CargoCrateId, 3, 4, 2)]
+        [TestCase(CoralGardensExcavationBuilder.CargoBellId, 3, 4, 2)]
+        public void OperationFootprintStartsBuriedAndCanMeetExposureThreshold(string id, int chunksX, int chunksZ, int sockets)
+        {
+            string path = Scenes + "Prototype_CoralGardens.unity";
+            Scene scene = SceneManager.GetSceneByPath(path);
+            bool opened = !scene.isLoaded;
+            if (opened)
+                scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+            try
+            {
+                SalvageObject load = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<SalvageObject>())
+                    .Single(item => item.SalvageId == id);
+                var burial = load.GetComponent<BuriedExcavationObject>();
+                Assert.That(burial, Is.Not.Null, "Rebuild Prototype_CoralGardens to author the operation.");
+                Assert.That(load.Definition.liftSockets.Length, Is.EqualTo(sockets));
+                using var burialData = new SerializedObject(burial);
+                using var siteData = new SerializedObject(burial.Site);
+                Assert.That(siteData.FindProperty("chunksX").intValue, Is.EqualTo(chunksX));
+                Assert.That(siteData.FindProperty("chunksZ").intValue, Is.EqualTo(chunksZ));
+                Assert.That(siteData.FindProperty("spacingMm").intValue, Is.EqualTo(125));
+                int[] heights = Samples(siteData, "baseHeightsMm"), floors = Samples(siteData, "floorHeightsMm");
+                Bounds footprint = burialData.FindProperty("liftFootprint").boundsValue;
+                Vector3 min = load.transform.TransformPoint(footprint.min) - burial.Site.transform.position;
+                Vector3 max = load.transform.TransformPoint(footprint.max) - burial.Site.transform.position;
+                int top = Mathf.RoundToInt(max.y * 1000f);
+                Assert.That(new ExcavationGrid(chunksX, chunksZ, 125, heights, floors)
+                    .ExposedFraction(min.x, min.z, max.x, max.z, top), Is.LessThan(0.6f));
+                Assert.That(new ExcavationGrid(chunksX, chunksZ, 125, floors, floors)
+                    .ExposedFraction(min.x, min.z, max.x, max.z, top), Is.GreaterThanOrEqualTo(0.6f));
+
+                if (burial.Site.RegionId == CoralGardensExcavationBuilder.CargoRegionId)
+                {
+                    var hull = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<MeshCollider>())
+                        .Single(collider => collider.sharedMesh != null && collider.sharedMesh.name == MerchantWreckSite.HullModel);
+                    Physics.SyncTransforms();
+                    Bounds body = load.GetComponent<Collider>().bounds;
+                    Vector3 start = new(body.center.x, body.max.y + 0.05f, body.center.z);
+                    var hits = Physics.BoxCastAll(start, new Vector3(body.extents.x, 0.03f, body.extents.z),
+                        Vector3.up, Quaternion.identity, -start.y + 1f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                    Assert.That(hits.Any(hit => hit.collider == hull), Is.False, "Cargo must rise beside the hull.");
+                }
+            }
+            finally
+            {
+                if (opened)
+                    EditorSceneManager.CloseScene(scene, removeScene: true);
+            }
+        }
+
+        [Test]
+        public void AnnexEntranceFootprintStartsClosedAndCanBeClearedFully()
+        {
+            string path = Scenes + "Prototype_CoralGardens.unity";
+            Scene scene = SceneManager.GetSceneByPath(path);
+            bool opened = !scene.isLoaded;
+            if (opened)
+                scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+            try
+            {
+                var entrance = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<ExcavatedEntrance>()).Single();
+                Assert.That(entrance.Id, Is.EqualTo(CoralGardensExcavationBuilder.AnnexEntranceId));
+                Assert.That(entrance.GetComponentInChildren<BoxCollider>().size.y, Is.GreaterThan(1.8f));
+                using var siteData = new SerializedObject(entrance.Site);
+                Assert.That(siteData.FindProperty("chunksX").intValue, Is.EqualTo(2));
+                Assert.That(siteData.FindProperty("chunksZ").intValue, Is.EqualTo(2));
+                int[] heights = Samples(siteData, "baseHeightsMm"), floors = Samples(siteData, "floorHeightsMm");
+                Vector3 min = entrance.Footprint.min - entrance.Site.transform.position;
+                Vector3 max = entrance.Footprint.max - entrance.Site.transform.position;
+                int threshold = Mathf.RoundToInt(max.y * 1000f);
+                Assert.That(new ExcavationGrid(2, 2, 125, heights, floors)
+                    .ExposedFraction(min.x, min.z, max.x, max.z, threshold), Is.LessThan(1f));
+                Assert.That(new ExcavationGrid(2, 2, 125, floors, floors)
+                    .ExposedFraction(min.x, min.z, max.x, max.z, threshold), Is.EqualTo(1f));
+            }
+            finally
+            {
+                if (opened)
+                    EditorSceneManager.CloseScene(scene, removeScene: true);
+            }
+        }
+
+        private static int[] Samples(SerializedObject data, string property)
+        {
+            SerializedProperty array = data.FindProperty(property);
+            var samples = new int[array.arraySize];
+            for (int i = 0; i < samples.Length; i++)
+                samples[i] = array.GetArrayElementAtIndex(i).intValue;
+            return samples;
         }
 
         [Test]

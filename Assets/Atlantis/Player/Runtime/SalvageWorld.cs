@@ -59,7 +59,8 @@ namespace Atlantis.Player
         internal void Register(SalvageObject item)
         {
             if (Authority.Get(item.SalvageId) == null)
-                Authority.Register(item.SalvageId, item.Definition.requiredLiftKg, item.Definition.methods);
+                Authority.Register(item.SalvageId, item.Definition.requiredLiftKg, item.Definition.methods,
+                    item.Definition.liftSockets?.Select(socket => socket.id));
             else if (FindObject(item.SalvageId) != null)
                 return; // a second live object must never share a record
             objects[item.SalvageId] = item;
@@ -149,21 +150,27 @@ namespace Atlantis.Player
         public SalvagePositionSaveData[] CapturePositions() => objects.Values
             .Where(item => item != null && !item.Spawned && Authority.Get(item.SalvageId) is { IsGone: false } record &&
                 (record.BalloonCapacityKg > 0f || item.TowedPositionChanged ||
-                    (item.transform.position - item.HomePosition).sqrMagnitude > 0.25f))
+                    (!item.NeedsExcavation && (item.transform.position - item.HomePosition).sqrMagnitude >
+                        (item.HasLiftSockets ? 0.0001f : 0.25f))))
             .Select(item =>
             {
                 SalvageRecord record = Authority.Get(item.SalvageId);
-                int floating = record.BalloonCapacityKg <= 0f ? 0 : record.Status == SalvageStatus.Lifting ? 1 : 2;
+                int floating = !record.IsFloating || record.BalloonCapacityKg <= 0f
+                    ? 0 : record.Status == SalvageStatus.Lifting ? 1 : 2;
+                var attachments = record.Attachments.Count == 0 ? null : record.Attachments
+                    .Select(entry => new BalloonAttachmentSaveData { socketId = entry.Key, capacityKg = entry.Value }).ToArray();
                 return new SalvagePositionSaveData
                 {
                     id = item.SalvageId, x = item.transform.position.x, y = item.transform.position.y,
-                    z = item.transform.position.z, floating = floating, balloonKg = record.BalloonCapacityKg
+                    z = item.transform.position.z, floating = floating, attachments = attachments,
+                    balloonKg = attachments == null ? record.BalloonCapacityKg : 0f
                 };
             }).ToArray();
 
         // Older saves have no economy block: their delivered loads become unsold cargo, nothing is paid out.
         public void RestoreSave(IEnumerable<string> recovered, EconomySaveData economy,
-            ExpeditionSaveData expedition = null, SalvagePositionSaveData[] positions = null, string[] goals = null)
+            ExpeditionSaveData expedition = null, SalvagePositionSaveData[] positions = null, string[] goals = null,
+            bool legacyOperationPositions = false, ExcavationSaveData[] savedRegions = null)
         {
             Goals.Restore(goals);
             Economy.Restore(economy);
@@ -179,7 +186,7 @@ namespace Atlantis.Player
 
                     bool collected = (item.Definition.methods & SalvageTransport.Inventory) != 0;
                     Authority.MarkGone(id, collected ? SalvageStatus.Collected : SalvageStatus.Delivered);
-                    if (!collected && economy == null)
+                    if (!collected && economy == null && !item.HasLiftSockets)
                         RecordDelivery(item);
                     if (item.TryGetComponent(out BuriedExcavationObject _))
                         item.gameObject.SetActive(false);
@@ -189,7 +196,25 @@ namespace Atlantis.Player
             foreach (SalvagePositionSaveData saved in positions ?? Array.Empty<SalvagePositionSaveData>())
                 if (FindObject(saved.id) is { Spawned: false, AccessBlocked: false } item && !Authority.Get(saved.id).IsGone)
                 {
-                    if (saved.floating > 0 && !Authority.RestoreFloating(saved.id, saved.balloonKg, surfaced: saved.floating == 2))
+                    if (saved.attachments?.Length > 0)
+                    {
+                        if (item.NeedsExcavation || !Authority.RestoreAttachments(saved.id, saved.attachments, saved.floating))
+                            continue;
+                    }
+                    else
+                    {
+                        if (saved.floating > 0 && !Authority.RestoreFloating(saved.id, saved.balloonKg, surfaced: saved.floating == 2))
+                            continue;
+                        if (item.NeedsExcavation)
+                        {
+                            var burial = item.GetComponent<BuriedExcavationObject>();
+                            // A load already moved before its excavation region was authored keeps that progress.
+                            if (legacyOperationPositions || saved.floating > 0 ||
+                                savedRegions?.Any(region => region.regionId == burial.Site.RegionId) != true)
+                                burial.RestoreLegacyExposure();
+                        }
+                    }
+                    if (item.NeedsExcavation)
                         continue;
                     item.RestorePosition(new Vector3(saved.x, saved.y, saved.z));
                 }

@@ -28,6 +28,8 @@ namespace Atlantis.Presentation
         private Vector2 inventoryScroll;
         private (string Step, int Expedition, bool Underway, bool Skipped, bool RecoverBag, bool Gamepad)? goalState;
         private string goalText;
+        private (string Binding, string Text) interactionPromptState;
+        private string interactionPrompt;
         private GUIStyle label;
         private GUIStyle prompt;
 
@@ -128,11 +130,19 @@ namespace Atlantis.Presentation
             float y = Screen.height - 115f * scale;
             if (!string.IsNullOrEmpty(currentPrompt))
             {
-                string binding = interactor.Current is ResourceNode && input?.CanUseResourceShortcut == true
-                    ? $"{Hint("E", "A")} {Hint("Sol fare", "RT")}"
-                    : Hint("E", "A");
-                GUI.Box(new Rect(x, y, width, 40f * scale),
-                    $"{binding} {currentPrompt}", prompt);
+                string binding = interactor.Current switch
+                {
+                    ExcavatedEntrance or SalvageObject { NeedsExcavation: true } => Hint("Sol fare", "RT"),
+                    ResourceNode when input?.CanUseResourceShortcut == true => Hint("E Sol fare", "A RT"),
+                    _ => Hint("E", "A")
+                };
+                var promptState = (binding, currentPrompt);
+                if (promptState != interactionPromptState)
+                {
+                    interactionPromptState = promptState;
+                    interactionPrompt = $"{binding} {currentPrompt}";
+                }
+                GUI.Box(new Rect(x, y, width, 40f * scale), interactionPrompt, prompt);
             }
             // Dig progress sits right above the prompt while aiming at a pinpointed mound.
             if (interactor != null && interactor.Current is BuriedSalvage buried &&

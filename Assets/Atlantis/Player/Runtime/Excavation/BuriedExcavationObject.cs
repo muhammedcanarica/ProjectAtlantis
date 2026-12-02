@@ -17,6 +17,8 @@ namespace Atlantis.Player
         [SerializeField] private ExcavationLoot loot;
         [SerializeField] private float authoredDepth;
         [SerializeField, Min(0.1f)] private float liftClearance = 1.5f;
+        [SerializeField] private Bounds liftFootprint;
+        [SerializeField] private GameObject surfaceSand;
 
         [SerializeField] private ExcavationRock[] coveringRocks;
         [SerializeField] private string legacyBuriedId;
@@ -34,6 +36,22 @@ namespace Atlantis.Player
         public bool Pinpointed { get; private set; }
         public bool CanDetect => isActiveAndEnabled && !IsExposed;
         public SalvageDefinition Definition => salvage != null ? salvage.Definition : null;
+        public float ExposureFraction { get; private set; }
+        private Bounds ExposureBounds
+        {
+            get
+            {
+                if (liftFootprint.size == Vector3.zero)
+                    return body.bounds;
+                var bounds = new Bounds(transform.TransformPoint(liftFootprint.center), Vector3.zero);
+                for (int x = -1; x <= 1; x += 2)
+                for (int y = -1; y <= 1; y += 2)
+                for (int z = -1; z <= 1; z += 2)
+                    bounds.Encapsulate(transform.TransformPoint(liftFootprint.center +
+                        Vector3.Scale(liftFootprint.extents, new Vector3(x, y, z))));
+                return bounds;
+            }
+        }
         public float RemainingDepth(Vector3 surface) => Mathf.Max(0f, surface.y - body.bounds.max.y);
         public Vector3 DetectorPosition
         {
@@ -75,6 +93,12 @@ namespace Atlantis.Player
             legacyRequiredWork = work;
         }
 
+        public void ConfigureLiftFootprint(Bounds footprint, GameObject sand = null)
+        {
+            liftFootprint = footprint;
+            surfaceSand = sand;
+        }
+
         public static float LegacyDepth(float depth, int progress, int requiredWork) =>
             depth * (1f - Mathf.Clamp01(progress / (float)Mathf.Max(1, requiredWork)));
 
@@ -97,7 +121,7 @@ namespace Atlantis.Player
             body = GetComponent<Collider>();
             if (loot != ExcavationLoot.None && site != null && site.Profile != null)
                 transform.position += Vector3.down * (site.Profile.LootDepth(loot) - authoredDepth);
-            salvage.enabled = false;
+            salvage.enabled = salvage.HasLiftSockets;
             if (SalvageWorld.Find(gameObject.scene) is SalvageWorld world)
             {
                 if (!string.IsNullOrEmpty(legacyBuriedId))
@@ -129,8 +153,11 @@ namespace Atlantis.Player
             CancelInvoke(nameof(Evaluate));
             Unsubscribe();
             IsExposed = Pinpointed = false;
+            ExposureFraction = 0f;
+            if (surfaceSand != null)
+                surfaceSand.SetActive(true);
             pinpointAfter = Time.time + 0.75f;
-            salvage.enabled = false;
+            salvage.enabled = salvage.HasLiftSockets;
             if (isActiveAndEnabled)
             {
                 site.ChunksRebuilt += Evaluate;
@@ -152,12 +179,15 @@ namespace Atlantis.Player
                 return;
             }
 
-            Bounds footprint = body.bounds;
-            float top = footprint.max.y;
-            if (!site.Contains(footprint.center) || !site.IsPublished(footprint) ||
-                site.ExposedFraction(footprint, top) < ExposureThreshold)
+            Bounds exposure = ExposureBounds;
+            if (!site.Contains(exposure.center) || !site.IsPublished(exposure))
+                return;
+            ExposureFraction = site.ExposedFraction(exposure, exposure.max.y);
+            if (ExposureFraction < ExposureThreshold)
                 return;
 
+            Bounds footprint = body.bounds;
+            float top = footprint.max.y;
             Vector3 halfExtents = new(footprint.extents.x, CastSkin, footprint.extents.z);
             Vector3 start = new(footprint.center.x, top + 2f * CastSkin, footprint.center.z);
             Vector3 end = start + Vector3.up * liftClearance;
@@ -200,6 +230,9 @@ namespace Atlantis.Player
         private void Open()
         {
             IsExposed = true;
+            ExposureFraction = 1f;
+            if (surfaceSand != null)
+                surfaceSand.SetActive(false);
             salvage.enabled = true;
             CancelInvoke(nameof(Evaluate));
             Unsubscribe();
@@ -208,10 +241,18 @@ namespace Atlantis.Player
                 Invoke(nameof(LiftIfBuried), 0f);
         }
 
+        internal void RestoreLegacyExposure()
+        {
+            site.MarkExposed(salvage.SalvageId);
+            Open();
+        }
+
         // A save from another region layout keeps the exposure but not the hole, and a saved drop spot may point
         // into the undug ground; the object is lifted onto the surface so it stays takeable.
         private void LiftIfBuried()
         {
+            if (SalvageWorld.Find(gameObject.scene)?.Authority.Get(salvage.SalvageId)?.IsFloating == true)
+                return;
             if (site.TryGroundHeight(body.bounds.center, out float ground) && body.bounds.min.y < ground)
                 transform.position += Vector3.up * (ground - body.bounds.min.y);
             salvage.ResetGroundRest();

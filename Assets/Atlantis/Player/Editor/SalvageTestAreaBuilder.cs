@@ -79,12 +79,16 @@ namespace Atlantis.Player.Editor
             area.position = new Vector3(-32f, -14f, -72f);
             area.gameObject.AddComponent<SalvageWorld>();
 
+            SalvageDefinition starterStatue = Definition("OperationStatue", "salvage.def.operation_statue", "Antik heykel",
+                "Kaideni kumdan çıkar ve iki uçtan balon bağla.", 400f, SalvageWeightClass.Massive, 1100, 400f,
+                SalvageTransport.Balloon, null);
             foreach ((string id, string file, Vector2 xz) in Placements)
-                Place(area, terrain, definitions[file], file, id, xz);
+                Place(area, terrain, id == CoralGardensExcavationBuilder.StatueId ? starterStatue : definitions[file], file, id, xz);
             foreach ((string id, string file, Vector2 xz) in SpawnPoints)
                 SpawnPoint(area, terrain, definitions, file, id, xz);
 
             EnsureContentLists(content, definitions.Values, Upgrades());
+            EnsureContentLists(content, new[] { starterStatue }, Array.Empty<EquipmentUpgradeDefinition>());
             return (area, definitions, Boat(area, refillMarker));
         }
 
@@ -226,12 +230,12 @@ namespace Atlantis.Player.Editor
 
         // Gameplay root (collider + components) with the model as a child, so art can change without touching
         // ids, weights or interaction. Small finds get a generous collider so they are easy to aim at.
-        internal static GameObject Visual(Transform parent, Terrain terrain, string kind, Vector2 xz)
+        internal static GameObject Visual(Transform parent, Terrain terrain, string kind, Vector2 xz, float? authoredYaw = null)
         {
             var root = new GameObject(kind);
             root.transform.SetParent(parent, false);
             root.transform.position = new Vector3(xz.x, Ground(terrain, xz) + 0.02f, xz.y);
-            float yaw = Mathf.Abs(xz.x * 37.1f + xz.y * 11.3f) % 360f;
+            float yaw = authoredYaw ?? Mathf.Abs(xz.x * 37.1f + xz.y * 11.3f) % 360f;
             GameObject model = ModelKit.Place("Loot_" + kind, root.transform, Vector3.zero, new Vector3(0f, yaw, 0f));
             model.name = "Model";
             // World bounds of the rotated model, expressed in the (unrotated) root's space for the collider.

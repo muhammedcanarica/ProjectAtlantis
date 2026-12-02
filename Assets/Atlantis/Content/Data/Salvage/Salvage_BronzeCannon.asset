@@ -14,12 +14,17 @@ MonoBehaviour:
   m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.SalvageDefinition
   id: salvage.def.bronze_cannon
   displayName: Bronz gemi topu
-  description: "Ticaret gemisinin bronz topu. Ancak b\xFCy\xFCk bir balonla kalkar."
-  weightKg: 650
-  weightClass: 3
-  baseValue: 1100
-  requiredLiftKg: 650
+  description: "Ticaret gemisinin bronz topu. Kumdan \xE7\u0131kar ve \xFCst\xFCne
+    balon ba\u011Fla."
+  weightKg: 140
+  weightClass: 2
+  baseValue: 500
+  requiredLiftKg: 140
   methods: 8
   isStoryItem: 0
   isMetal: 1
+  liftSockets:
+  - id: top
+    localPosition: {x: 0, y: 0.99, z: 0}
+    localEulerAngles: {x: 0, y: 279.22357, z: 0}
   inventoryItemId: 

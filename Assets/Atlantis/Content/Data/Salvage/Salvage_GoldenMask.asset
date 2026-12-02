@@ -1,0 +1,27 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9932e6f9261570947b63f0cdf6811def, type: 3}
+  m_Name: Salvage_GoldenMask
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.SalvageDefinition
+  id: salvage.def.golden_mask
+  displayName: "Alt\u0131n maske"
+  description: "G\xF6m\xFCl\xFC odadan \xE7\u0131kar\u0131lan a\u011F\u0131r, yald\u0131zl\u0131
+    maske."
+  weightKg: 30
+  weightClass: 1
+  baseValue: 350
+  requiredLiftKg: 30
+  methods: 2
+  isStoryItem: 0
+  isMetal: 0
+  liftSockets: []
+  inventoryItemId: 

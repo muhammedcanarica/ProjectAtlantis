@@ -40,7 +40,8 @@ namespace Atlantis.Player
                     string value = item.Definition.isStoryItem
                         ? "hikâye eşyası, satılamaz"
                         : $"tahmini değer {item.Definition.baseValue}, satış terminalinden sat";
-                    reporter.Report($"Kargoya alındı: {item.Definition.displayName} ({value})", changed: true);
+                    string phase = item.HasLiftSockets ? "Teslim edildi" : "Kargoya alındı";
+                    reporter.Report($"{phase}: {item.Definition.displayName} ({value})", changed: true);
                     reporter.RequestSave();
                 }
             }

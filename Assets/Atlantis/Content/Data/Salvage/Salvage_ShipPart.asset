@@ -23,4 +23,8 @@ MonoBehaviour:
   methods: 12
   isStoryItem: 0
   isMetal: 1
+  liftSockets:
+  - id: top
+    localPosition: {x: 0, y: 0.94, z: 0}
+    localEulerAngles: {x: 0, y: 346.2079, z: 0}
   inventoryItemId: 

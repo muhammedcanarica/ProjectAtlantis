@@ -1,8 +1,17 @@
+using System;
 using Atlantis.Core;
 using UnityEngine;
 
 namespace Atlantis.Player
 {
+    [Serializable]
+    public struct LiftSocket
+    {
+        public string id;
+        public Vector3 localPosition;
+        public Vector3 localEulerAngles;
+    }
+
     // Read-only salvage data. Runtime state lives in SalvageAuthority records.
     [CreateAssetMenu(menuName = "Atlantis/Salvage Definition")]
     public sealed class SalvageDefinition : ScriptableObject
@@ -17,6 +26,7 @@ namespace Atlantis.Player
         public SalvageTransport methods;
         public bool isStoryItem;
         public bool isMetal;
+        public LiftSocket[] liftSockets;
         [Tooltip("Bag item granted when collected (Inventory method only).")]
         public string inventoryItemId;
 

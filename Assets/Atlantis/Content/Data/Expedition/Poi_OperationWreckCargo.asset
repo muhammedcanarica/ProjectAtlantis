@@ -1,0 +1,23 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 216c65368203d374ead69bc64a452343, type: 3}
+  m_Name: Poi_OperationWreckCargo
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.PointOfInterestDefinition
+  id: poi.operation_wreck_cargo
+  displayName: "Bat\u0131\u011F\u0131n g\xF6m\xFCl\xFC kargosu"
+  kind: 1
+  description: "Sancak taraf\u0131ndaki ayr\u0131 kum ceplerinden \xFC\xE7 y\xFCk\xFC
+    \xE7\u0131kar."
+  requiredClue: {fileID: 0}
+  startsLocated: 0
+  requiredUpgrade: {fileID: 0}
+  requiredUpgradeLevel: 1

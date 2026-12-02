@@ -601,6 +601,13 @@ namespace Atlantis.Persistence
                 BalloonLiftRequirements = fixedSalvage.Where(item => item.Definition != null &&
                     (item.Definition.methods & SalvageTransport.Balloon) != 0)
                     .ToDictionary(item => item.SalvageId, item => item.Definition.requiredLiftKg),
+                SalvageSockets = fixedSalvage.Where(item => item.HasLiftSockets)
+                    .ToDictionary(item => item.SalvageId,
+                        item => (IReadOnlyCollection<string>)item.Definition.liftSockets.Select(socket => socket.id).ToArray()),
+                SocketExcavationRegions = fixedSalvage.Where(item => item.HasLiftSockets)
+                    .Select(item => (item.SalvageId, burial: item.GetComponent<BuriedExcavationObject>()))
+                    .Where(item => item.burial != null && item.burial.Site != null)
+                    .ToDictionary(item => item.SalvageId, item => item.burial.Site.RegionId),
                 IsExcavationValid = data => Array.Find(excavationSites, site => site.RegionId == data.regionId)
                     ?.IsValidSave(data, shared: true) ?? true,
                 IsPlayerProgressionValid = (save, player) =>
@@ -733,7 +740,7 @@ namespace Atlantis.Persistence
             var recovered = (save.recoveredSalvage ?? Array.Empty<string>())
                 .Union(save.economy?.cargo?.Select(item => item.id) ?? Enumerable.Empty<string>());
             salvageWorld?.RestoreSave(recovered, save.economy, save.expedition, save.salvagePositions,
-                save.goals);
+                save.goals, save.MigratedFromBeforeSchemaSeven, save.excavationRegions);
             if (save.MigratedFromBeforeSchemaSix && excavationTool != null && excavationTool.VacuumUpgrade != null)
             {
                 var upgrade = excavationTool.VacuumUpgrade;

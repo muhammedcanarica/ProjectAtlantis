@@ -37,6 +37,96 @@ namespace Atlantis.Tests.EditMode
             Assert.That(loaded.worldClock, Is.EqualTo(12.5));
         }
 
+        [Test]
+        public void SchemaSevenRoundTripsPartialAndFullLiftSocketsAndRejectsBadAttachments()
+        {
+            const string id = "salvage.operation", regionId = "operation";
+            var save = Snapshot();
+            var validator = Validator();
+            validator.BalloonLiftRequirements = new Dictionary<string, float> { [id] = 400f };
+            validator.SalvageSockets = new Dictionary<string, IReadOnlyCollection<string>>
+                { [id] = new[] { "front", "back" } };
+            validator.SocketExcavationRegions = new Dictionary<string, string> { [id] = regionId };
+            save.excavationRegions = new[] { Region(regionId).Capture(new SedimentStock(1000), new[] { id }, shared: true) };
+            save.salvagePositions = new[]
+            {
+                new SalvagePositionSaveData
+                {
+                    id = id, x = 2f, y = -22f, z = 3f,
+                    attachments = new[] { new BalloonAttachmentSaveData { socketId = "front", capacityKg = 150f } }
+                }
+            };
+            save = SaveData.ParseJson(JsonUtility.ToJson(save));
+            var pose = save.salvagePositions.Single();
+            Assert.That(save.schemaVersion, Is.EqualTo(7));
+            Assert.That(validator.Validate(save), Is.Empty);
+            Assert.That(pose.attachments.Single().socketId, Is.EqualTo("front"));
+            Assert.That(pose.attachments.Single().capacityKg, Is.EqualTo(150f));
+
+            var authority = new SalvageAuthority();
+            var load = authority.Register(id, 400f, SalvageTransport.Balloon, new[] { "front", "back" });
+            Assert.That(authority.RestoreAttachments(id, pose.attachments, pose.floating), Is.True);
+            Assert.That(load.Status, Is.EqualTo(SalvageStatus.InWorld));
+
+            var second = new BalloonAttachmentSaveData { socketId = "back", capacityKg = 500f };
+            pose.attachments = pose.attachments.Append(second).ToArray();
+            pose.floating = 1;
+            Assert.That(validator.Validate(SaveData.ParseJson(JsonUtility.ToJson(save))), Is.Empty);
+            second.socketId = "missing";
+            Assert.That(validator.Validate(save), Does.Contain("Invalid expedition"));
+            second.socketId = "front";
+            Assert.That(validator.Validate(save), Does.Contain("Invalid expedition"));
+            second.socketId = "back";
+            second.capacityKg = float.PositiveInfinity;
+            Assert.That(validator.Validate(save), Does.Contain("Invalid expedition"));
+            second.capacityKg = 150f;
+            Assert.That(validator.Validate(save), Does.Contain("Invalid expedition"));
+            second.capacityKg = 500f;
+            save.excavationRegions[0].exposed = Array.Empty<string>();
+            Assert.That(validator.Validate(save), Does.Contain("Invalid expedition"));
+        }
+
+        [Test]
+        public void SchemaSixFixturesKeepRecoveryIdsCargoPricesAndFloatingOrMovedPoses()
+        {
+            const string cannon = "salvage.wreck.bronze_cannon.01", statue = "salvage.ancient_statue.01";
+            var save = Snapshot();
+            save.schemaVersion = 6;
+            save.recoveredSalvage = new[] { cannon, statue };
+            save.economy = new EconomySaveData
+            {
+                balance = 700,
+                cargo = new[] { new CargoSaveData { id = cannon, definitionId = "salvage.def.bronze_cannon", value = 1100 } },
+                upgrades = Array.Empty<UpgradeLevelSaveData>(),
+                spawnPoints = Array.Empty<SpawnPointSaveData>()
+            };
+            var validator = Validator();
+            validator.SalvageDefinitions = new HashSet<string> { "salvage.def.bronze_cannon" };
+            validator.BalloonLiftRequirements = new Dictionary<string, float> { [cannon] = 140f, [statue] = 400f };
+            var recovered = SaveData.Migrate(SaveData.ParseJson(JsonUtility.ToJson(save)));
+            Assert.That(validator.Validate(recovered), Is.Empty);
+            Assert.That(recovered.MigratedFromBeforeSchemaSeven, Is.True);
+            Assert.That(recovered.MigratedFromBeforeSchemaSix, Is.False);
+            Assert.That(recovered.recoveredSalvage, Is.EquivalentTo(new[] { cannon, statue }));
+            Assert.That(recovered.economy.balance, Is.EqualTo(700));
+            Assert.That(recovered.economy.cargo.Single().value, Is.EqualTo(1100));
+
+            save.recoveredSalvage = Array.Empty<string>();
+            save.economy = null;
+            save.salvagePositions = new[]
+            {
+                new SalvagePositionSaveData { id = cannon, x = 38f, y = -15f, z = -69f, floating = 1, balloonKg = 1000f },
+                new SalvagePositionSaveData { id = statue, x = 7f, y = -19f, z = -84f }
+            };
+            var moved = SaveData.Migrate(SaveData.ParseJson(JsonUtility.ToJson(save)));
+            Assert.That(validator.Validate(moved), Is.Empty);
+            Assert.That(moved.salvagePositions[0].balloonKg, Is.EqualTo(1000f));
+            Assert.That(moved.salvagePositions[0].floating, Is.EqualTo(1));
+            Assert.That(moved.salvagePositions[0].attachments, Is.Null.Or.Empty);
+            Assert.That((moved.salvagePositions[1].x, moved.salvagePositions[1].y, moved.salvagePositions[1].z),
+                Is.EqualTo((7f, -19f, -84f)));
+        }
+
         [TestCase(2)]
         [TestCase(3)]
         [TestCase(4)]

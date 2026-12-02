@@ -31,6 +31,8 @@ namespace Atlantis.Core
         public IReadOnlyDictionary<string, float> CutBarrierDurations { get; set; }
         public IReadOnlyDictionary<string, string> SalvageBarriers { get; set; }
         public IReadOnlyDictionary<string, float> BalloonLiftRequirements { get; set; }
+        public IReadOnlyDictionary<string, IReadOnlyCollection<string>> SalvageSockets { get; set; }
+        public IReadOnlyDictionary<string, string> SocketExcavationRegions { get; set; }
         // Null when the scene has no excavation region; the block is then carried over unchanged.
         public Func<ExcavationSaveData, bool> IsExcavationValid { get; set; }
         public ISet<string> SedimentOutputs { get; set; }
@@ -105,7 +107,7 @@ namespace Atlantis.Core
             if (!EquipmentRules.ValidBarriers(save.cutBarriers, CutBarrierDurations) || !ValidBarrierLoot(save))
                 errors.Add("Invalid cut barriers");
 
-            if (!ValidExpedition(save.expedition) || !ValidPositions(save.salvagePositions) ||
+            if (!ValidExpedition(save.expedition) || !ValidPositions(save) ||
                 (save.goals != null && !ValidIds(save.goals, new HashSet<string>(OperationGoals.Steps))))
                 errors.Add("Invalid expedition");
 
@@ -205,13 +207,26 @@ namespace Atlantis.Core
         }
 
         // Positions are only applied to known fixed salvage; here they must be finite and inside the world.
-        private bool ValidPositions(SalvagePositionSaveData[] positions) =>
-            positions == null || (Unique(positions.Select(point => point?.id)) &&
-                positions.All(point => float.IsFinite(point.x) && float.IsFinite(point.y) && float.IsFinite(point.z) &&
-                    point.floating >= 0 && point.floating <= 2 && float.IsFinite(point.balloonKg) && point.balloonKg >= 0f &&
-                    (point.floating == 0 || (point.balloonKg > 0f && BalloonLiftRequirements != null &&
-                        BalloonLiftRequirements.TryGetValue(point.id, out float lift) && point.balloonKg >= lift)) &&
-                    Math.Abs(point.x) < 5000f && Math.Abs(point.y) < 5000f && Math.Abs(point.z) < 5000f));
+        private bool ValidPositions(SaveData save) =>
+            save.salvagePositions == null || (Unique(save.salvagePositions.Select(point => point?.id)) &&
+                save.salvagePositions.All(point => Math.Abs(point.x) < 5000f && Math.Abs(point.y) < 5000f &&
+                    Math.Abs(point.z) < 5000f && ValidBalloon(point, save.excavationRegions)));
+
+        private bool ValidBalloon(SalvagePositionSaveData point, ExcavationSaveData[] regions)
+        {
+            if (point.floating < 0 || point.floating > 2 || !float.IsFinite(point.balloonKg) || point.balloonKg < 0f)
+                return false;
+            // JsonUtility may write a missing optional array as an empty array.
+            if (point.attachments == null || point.attachments.Length == 0)
+                return point.floating == 0 || (point.balloonKg > 0f && BalloonLiftRequirements != null &&
+                    BalloonLiftRequirements.TryGetValue(point.id, out float lift) && point.balloonKg >= lift);
+
+            return point.balloonKg == 0f && SalvageSockets != null && SalvageSockets.TryGetValue(point.id, out var sockets) &&
+                BalloonLiftRequirements != null && BalloonLiftRequirements.TryGetValue(point.id, out float required) &&
+                SalvageAuthority.ValidAttachments(sockets, required, point.attachments, point.floating, out _) &&
+                (SocketExcavationRegions == null || !SocketExcavationRegions.TryGetValue(point.id, out string regionId) ||
+                    regions?.Any(region => region?.regionId == regionId && region.exposed?.Contains(point.id) == true) == true);
+        }
 
         private bool ValidAmounts(ItemAmount[] items, int capacity) =>
             items != null && Unique(items.Select(item => item.itemId)) &&

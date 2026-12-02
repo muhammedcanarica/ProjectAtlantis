@@ -292,5 +292,16 @@ namespace Atlantis.Core
         public int floating;
         [DataMember]
         public float balloonKg;
+        [DataMember(EmitDefaultValue = false)]
+        public BalloonAttachmentSaveData[] attachments;
+    }
+
+    [Serializable, DataContract]
+    public sealed class BalloonAttachmentSaveData
+    {
+        [DataMember(IsRequired = true)]
+        public string socketId;
+        [DataMember(IsRequired = true)]
+        public float capacityKg;
     }
 }

@@ -191,8 +191,7 @@ namespace Atlantis.Tests.EditMode
             Assert.That(content.salvage.Length, Is.GreaterThanOrEqualTo(5));
         }
 
-        // Balance guard rails (P6): every method of recovery must earn something, no single small find may
-        // out-earn carrying, and every paid upgrade must unlock a recovery the previous level could not do.
+        // Carry upgrades and the first paid balloon unlock more recoveries in this operation set.
         [Test]
         public void EconomyBalanceKeepsEveryRecoveryMethodWorthwhile()
         {
@@ -201,7 +200,7 @@ namespace Atlantis.Tests.EditMode
             int coin = Find("salvage.def.gold_coin").baseValue, chest = Find("salvage.def.treasure_chest").baseValue;
             Assert.That(coin * 4, Is.LessThan(chest), "Carrying a chest pays more than picking up a handful of coins.");
             Assert.That(Find("salvage.def.heavy_metal").baseValue, Is.GreaterThan(chest));
-            Assert.That(Find("salvage.def.ancient_statue").baseValue,
+            Assert.That(Find("salvage.def.operation_statue").baseValue,
                 Is.GreaterThan(content.FindUpgrade(UpgradeStat.BalloonCapacity).At(2).price), "Balloon II pays back on one statue.");
             Assert.That(Find("salvage.def.ancient_ring").baseValue, Is.GreaterThan(chest), "Rare buried finds are exciting.");
 
@@ -211,11 +210,14 @@ namespace Atlantis.Tests.EditMode
 
             float[] carry = content.FindUpgrade(UpgradeStat.CarryCapacity).levels.Select(level => level.value).ToArray();
             float[] balloon = content.FindUpgrade(UpgradeStat.BalloonCapacity).levels.Select(level => level.value).ToArray();
-            foreach (float[] track in new[] { carry, balloon })
-                for (int level = 1; level < track.Length; level++)
-                    Assert.That(content.salvage.Any(item => item.requiredLiftKg > track[level - 1] && item.requiredLiftKg <= track[level] &&
-                        (item.methods & (track == carry ? SalvageTransport.Carry | SalvageTransport.CoopCarry : SalvageTransport.Balloon)) != 0),
-                        Is.True, $"Level {level + 1} must open a new recovery.");
+            for (int level = 1; level < carry.Length; level++)
+                Assert.That(content.salvage.Any(item => item.requiredLiftKg > carry[level - 1] && item.requiredLiftKg <= carry[level] &&
+                    (item.methods & (SalvageTransport.Carry | SalvageTransport.CoopCarry)) != 0),
+                    Is.True, $"Carry level {level + 1} must open a new recovery.");
+            SalvageDefinition statue = Find("salvage.def.operation_statue");
+            int sockets = statue.liftSockets.Length;
+            Assert.That(balloon[0] * sockets, Is.LessThan(statue.requiredLiftKg));
+            Assert.That(balloon[0] * (sockets - 1) + balloon[1], Is.GreaterThanOrEqualTo(statue.requiredLiftKg));
 
             int starting = 4 * coin + 3 * chest;
             Assert.That(starting, Is.GreaterThanOrEqualTo(content.upgrades.Where(upgrade => upgrade.MaxLevel > 1)

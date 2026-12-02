@@ -23,7 +23,7 @@ namespace Atlantis.Player.Editor
         internal static readonly Vector2 RuinCenter = new(-80f, 60f);
 
         internal static Transform Build(Transform reef, Transform lootArea, Terrain terrain, GameContent content, Shader lit,
-            Dictionary<string, SalvageDefinition> salvage)
+            Dictionary<string, SalvageDefinition> salvage, out Transform merchantHull)
         {
             if (!AssetDatabase.IsValidFolder(ExpeditionFolder))
                 AssetDatabase.CreateFolder(DataFolder, "Expedition");
@@ -40,10 +40,29 @@ namespace Atlantis.Player.Editor
             salvage["AncientCeramic"] = SalvageTestAreaBuilder.Definition("AncientCeramic", "salvage.def.ancient_ceramic",
                 "Antik seramik", "Sağlam kalmış eski bir amfora.", 8f, SalvageWeightClass.Medium, 110, 8f,
                 SalvageTransport.Carry, null);
-            // Balloon III target: too heavy for Balloon II, worth the investment.
-            salvage["BronzeCannon"] = SalvageTestAreaBuilder.Definition("BronzeCannon", "salvage.def.bronze_cannon",
-                "Bronz gemi topu", "Ticaret gemisinin bronz topu. Ancak büyük bir balonla kalkar.", 650f,
-                SalvageWeightClass.Massive, 1100, 650f, SalvageTransport.Balloon, null);
+            const string cannonDescription = "Ticaret gemisinin bronz topu. Kumdan çıkar ve üstüne balon bağla.";
+            SalvageDefinition cannon = SalvageTestAreaBuilder.Definition("BronzeCannon", "salvage.def.bronze_cannon",
+                "Bronz gemi topu", cannonDescription, 140f, SalvageWeightClass.Heavy, 500, 140f, SalvageTransport.Balloon, null);
+            // Upgrade the pre-D04 asset in place so saved cargo keeps its definition ID.
+            cannon.description = cannonDescription;
+            cannon.weightKg = cannon.requiredLiftKg = 140f;
+            cannon.weightClass = SalvageWeightClass.Heavy;
+            cannon.baseValue = 500;
+            EditorUtility.SetDirty(cannon);
+            salvage["BronzeCannon"] = cannon;
+            salvage["BoundCargoCrate"] = SalvageTestAreaBuilder.Definition("BoundCargoCrate", "salvage.def.bound_cargo_crate",
+                "Halatlı kargo sandığı", "Batığın kuşaklı yük sandığı. İki kaldırma bağlantısı var.", 480f,
+                SalvageWeightClass.Massive, 900, 480f, SalvageTransport.Balloon, null);
+            salvage["BronzeBell"] = SalvageTestAreaBuilder.Definition("BronzeBell", "salvage.def.bronze_bell",
+                "Büyük bronz çan", "Kumdan çıkan, oyma kuşaklı büyük gemi çanı.", 800f,
+                SalvageWeightClass.Massive, 1600, 800f, SalvageTransport.Balloon, null);
+            salvage["BronzeBell"].isMetal = true;
+            salvage["GoldenMask"] = SalvageTestAreaBuilder.Definition("GoldenMask", "salvage.def.golden_mask",
+                "Altın maske", "Gömülü odadan çıkarılan ağır, yaldızlı maske.", 30f,
+                SalvageWeightClass.Medium, 350, 30f, SalvageTransport.Carry, null);
+            salvage["JeweledIdol"] = SalvageTestAreaBuilder.Definition("JeweledIdol", "salvage.def.jeweled_idol",
+                "Mücevherli idol", "Gömülü odanın renkli taşlarla bezeli küçük heykeli.", 30f,
+                SalvageWeightClass.Medium, 350, 30f, SalvageTransport.Carry, null);
 
             SalvageTestAreaBuilder.EnsureContentLists(content, salvage.Values, new[]
             {
@@ -86,7 +105,7 @@ namespace Atlantis.Player.Editor
 
 
             Transform merchant = Ship(reef, terrain, "Eski ticaret gemisi", MerchantWreckSite.HullModel, WreckCenter,
-                MerchantWreckSite.Yaw, 1f, out Transform merchantHull);
+                MerchantWreckSite.Yaw, 1f, out merchantHull);
             MerchantWreckSite.Dress(merchant, merchantHull, terrain);
             Point(merchant, wreck, log, 16f);
             Loot(merchant, terrain, salvage, "wreck", merchantHull, MerchantWreckSite.Loot);
@@ -114,6 +133,132 @@ namespace Atlantis.Player.Editor
 
             SeabedDetails.Build(reef, terrain);
             return buried;
+        }
+
+        internal static void AddHeavyOperation(SalvageObject load, ExcavationSite site, WorldBoundary boundary, float burialDepth)
+        {
+            bool cannon = load.SalvageId == CoralGardensExcavationBuilder.CannonId;
+            Transform anchor = OperationPoint(load.transform.parent, load.transform.position,
+                cannon ? "OperationCannon" : "OperationStatue", cannon ? "poi.operation_cannon" : "poi.operation_statue",
+                cannon ? "Gömülü gemi topu" : "Gömülü taş heykel", cannon ? "TOP" : "HEYKEL",
+                cannon ? PoiKind.BuriedTreasure : PoiKind.AncientRuin, load.Definition.description);
+            BuryLoad(load, anchor, site, boundary, burialDepth, cannon ? 0.13f : 0.08f,
+                cannon ? 0.99f : 0.50f, cannon ? 0f : 0.48f, cannon ? 1.6f : 0.6f);
+        }
+
+        internal static void AddWreckCargoOperation(Terrain terrain, ExcavationSite site, WorldBoundary boundary,
+            Transform merchant, SalvageObject shipPart, Dictionary<string, SalvageDefinition> definitions)
+        {
+            Transform anchor = OperationPoint(merchant, Ground3(terrain, CoralGardensExcavationBuilder.CargoCenter),
+                "OperationWreckCargo", "poi.operation_wreck_cargo", "Batığın gömülü kargosu", "BATIK KARGOSU",
+                PoiKind.Shipwreck, "Sancak tarafındaki ayrı kum ceplerinden üç yükü çıkar.");
+            shipPart.transform.position = Ground3(terrain, CoralGardensExcavationBuilder.ShipPartCenter) + Vector3.up * 0.02f;
+            BuryLoad(shipPart, anchor, site, boundary, 0.42f, 0.11f, 0.94f, 0f, 1.6f);
+            Cargo("BoundCargoCrate", CoralGardensExcavationBuilder.CargoCrateId, CoralGardensExcavationBuilder.CargoCrateCenter,
+                0.50f, 0.13f, 1.22f, 0.61f, 1.6f);
+            Cargo("BronzeBell", CoralGardensExcavationBuilder.CargoBellId, CoralGardensExcavationBuilder.CargoBellCenter,
+                0.60f, 0.14f, 0.46f, 0.94f, 0.45f);
+
+            void Cargo(string model, string id, Vector2 at, float depth, float exposure, float socketY, float socketOffset,
+                float floatDepthAboveBody)
+            {
+                GameObject item = Salvage(anchor, terrain, definitions[model], model, id, at);
+                BuryLoad(item.GetComponent<SalvageObject>(), anchor, site, boundary, depth, exposure,
+                    socketY, socketOffset, floatDepthAboveBody);
+                item.SetActive(true);
+            }
+        }
+
+        internal static void AddAncientAnnex(Terrain terrain, ExcavationSite site, Vector3 origin,
+            Dictionary<string, SalvageDefinition> definitions)
+        {
+            Transform anchor = OperationPoint(site.transform, origin, "OperationAncientAnnex", "poi.operation_ancient_annex",
+                "Gömülü antik oda", "GÖMÜLÜ ODA", PoiKind.AncientRuin,
+                "Kumun örttüğü alçak eşiği aç ve taş raflardaki iki eseri tekneye taşı.");
+            GameObject room = ModelKit.Place("Ruin_AncientAnnex", anchor, Vector3.zero, Vector3.zero);
+            room.AddComponent<MeshCollider>().sharedMesh = room.GetComponent<MeshFilter>().sharedMesh;
+            RuinSite.AddAnnexRelicSupports(room);
+            room.isStatic = true;
+            ModelKit.Place("Ruin_Glowcaps", anchor, new Vector3(-1.7f, 0.04f, 3.85f), Vector3.zero, 0.62f);
+            RuinSite.AnnexLights(anchor);
+
+            var entrance = new GameObject("Excavated entrance").AddComponent<ExcavatedEntrance>();
+            entrance.transform.SetParent(anchor, false);
+            GameObject plug = ModelKit.Place("Ruin_AnnexSandPlug", entrance.transform, Vector3.zero, Vector3.zero);
+            var solid = plug.AddComponent<BoxCollider>();
+            solid.size = new Vector3(1.78f, 2.20f, 0.30f);
+            solid.center = new Vector3(0f, 1.10f, -0.12f);
+            entrance.Configure(site, CoralGardensExcavationBuilder.AnnexEntranceId, plug,
+                new Bounds(origin + new Vector3(0f, 0.16f, -0.20f), new Vector3(1.68f, 0f, 1.10f)));
+
+            Relic("GoldenMask", CoralGardensExcavationBuilder.AnnexMaskId, new Vector3(-1.26f, 0.89f, 4.10f), 185f);
+            Relic("JeweledIdol", CoralGardensExcavationBuilder.AnnexIdolId, new Vector3(1.28f, 0.89f, 4.10f), 165f);
+
+            void Relic(string model, string id, Vector3 local, float yaw)
+            {
+                Vector3 at = origin + local;
+                GameObject item = Salvage(anchor, terrain, definitions[model], model, id, new Vector2(at.x, at.z), yaw);
+                item.transform.position = at;
+                item.GetComponent<SalvageObject>().SealBehindEntrance(entrance);
+                item.SetActive(true);
+            }
+        }
+
+        private static Transform OperationPoint(Transform parent, Vector3 origin, string file, string id, string label,
+            string buoyLabel, PoiKind kind, string description)
+        {
+            var anchor = new GameObject(label).transform;
+            anchor.SetParent(parent, false);
+            anchor.position = origin;
+            Point(anchor, Poi(file, id, label, kind, description, null, startsLocated: false), null, 10f);
+            var buoy = ModelKit.Place("Marker_HeavySalvage", anchor, Vector3.zero, Vector3.zero);
+            buoy.transform.position = new Vector3(origin.x, 0f, origin.z);
+            ModelKit.Label(buoy.transform, buoyLabel, new Vector3(0f, 1.38f, 0f), 180f,
+                new Color(1f, 0.88f, 0.35f), 0.38f);
+            return anchor;
+        }
+
+        private static void BuryLoad(SalvageObject load, Transform anchor, ExcavationSite site, WorldBoundary boundary,
+            float depth, float exposureY, float socketY, float socketOffset, float floatDepthAboveBody)
+        {
+            Vector3 origin = load.transform.position;
+            load.transform.SetParent(anchor, true);
+            load.transform.position = origin - Vector3.up * depth;
+            var box = load.GetComponent<BoxCollider>();
+            var burial = load.gameObject.AddComponent<BuriedExcavationObject>();
+            burial.Configure(site);
+            GameObject sand = ModelKit.Place("Dig_SandMound", load.transform,
+                new Vector3(box.center.x, depth - 0.06f, box.center.z), Vector3.zero);
+            sand.transform.localScale = new Vector3(box.size.x * 0.72f, 0.60f, box.size.z * 0.72f);
+            burial.ConfigureLiftFootprint(new Bounds(new Vector3(box.center.x, exposureY, box.center.z),
+                new Vector3(box.size.x * 0.86f, 0f, box.size.z * 0.86f)), sand);
+
+            float yaw = load.transform.Find("Model").localEulerAngles.y;
+            load.Definition.liftSockets = socketOffset == 0f
+                ? new[] { Socket("top", yaw) }
+                : new[] { Socket("front", yaw), Socket("back", yaw + 180f) };
+            EditorUtility.SetDirty(load.Definition);
+
+            var filled = new GameObject[load.Definition.liftSockets.Length];
+            for (int i = 0; i < filled.Length; i++)
+            {
+                LiftSocket socket = load.Definition.liftSockets[i];
+                var marker = ModelKit.Place("Gear_LiftSocket", load.transform, socket.localPosition, socket.localEulerAngles);
+                filled[i] = ModelKit.Place("Gear_LiftSocketLatch", marker.transform, Vector3.zero, Vector3.zero);
+                filled[i].SetActive(false);
+            }
+            // West of each load is open surface water, clear of the buoy and the boat.
+            load.ConfigureLiftOperation(boundary, new Vector2(origin.x - 3f, origin.z), filled);
+            using var serialized = new SerializedObject(load);
+            serialized.FindProperty("floatDepth").floatValue = box.size.y + floatDepthAboveBody;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+
+            LiftSocket Socket(string socketId, float direction) => new()
+            {
+                id = socketId,
+                localPosition = Vector3.up * socketY + Quaternion.Euler(0f, direction, 0f) * Vector3.forward * socketOffset,
+                localEulerAngles = new Vector3(0f, direction, 0f)
+            };
         }
 
         private static void BuildEquipmentUsePoints(Transform reef, Terrain terrain,
@@ -310,9 +455,9 @@ namespace Atlantis.Player.Editor
 
         // Builds the salvage object inactive so it can also be hidden inside a dig until excavated.
         private static GameObject Salvage(Transform parent, Terrain terrain, SalvageDefinition definition, string kind, string id,
-            Vector2 xz)
+            Vector2 xz, float? yaw = null)
         {
-            GameObject item = SalvageTestAreaBuilder.Visual(parent, terrain, kind, xz);
+            GameObject item = SalvageTestAreaBuilder.Visual(parent, terrain, kind, xz, yaw);
             item.name = $"{definition.displayName} ({id})";
             item.SetActive(false);
             SalvageTestAreaBuilder.SetupLoot(item.AddComponent<SalvageObject>(), definition, id);

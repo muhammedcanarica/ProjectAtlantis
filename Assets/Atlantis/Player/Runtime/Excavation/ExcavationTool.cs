@@ -460,8 +460,11 @@ namespace Atlantis.Player
             if (hitSite == null && definition.kind == ExcavationToolKind.Jet && fullToolSet &&
                 collider.GetComponentInParent<EquipmentPracticeStatue>() is EquipmentPracticeStatue statue)
                 hitSite = statue.Patch;
-            if (hitSite == null && collider.GetComponentInParent<BuriedExcavationObject>() is BuriedExcavationObject buried)
+            if (hitSite == null && collider.GetComponentInParent<BuriedExcavationObject>() is BuriedExcavationObject buried &&
+                (!buried.IsExposed || buried.Definition?.liftSockets is not { Length: > 0 }))
                 hitSite = buried.Site;
+            if (hitSite == null && collider.GetComponentInParent<ExcavatedEntrance>() is { Opened: false } entrance)
+                hitSite = entrance.Site;
             if (hitSite == null && rock != null)
                 hitSite = rock.GetComponentInParent<ExcavationSite>();
             if (hitSite == null || hitSite.State == null || !hitSite.isActiveAndEnabled ||

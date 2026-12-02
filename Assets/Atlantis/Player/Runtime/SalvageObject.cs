@@ -8,6 +8,7 @@ namespace Atlantis.Player
     public sealed class SalvageObject : MonoBehaviour, IInteractable
     {
         private const float TowGroundClearance = 0.035f;
+        private const float LiftInflationSeconds = 0.8f;
 
         [SerializeField] private SalvageDefinition definition;
         [SerializeField] private string salvageId;
@@ -20,6 +21,10 @@ namespace Atlantis.Player
         [SerializeField] private GameObject balloonPrefab;
         [SerializeField] private bool towable;
         [SerializeField] private CuttableBarrier accessBarrier;
+        [SerializeField] private ExcavatedEntrance accessEntrance;
+        [SerializeField] private GameObject[] filledSocketMarkers;
+        [SerializeField] private WorldBoundary recoveryBoundary;
+        [SerializeField] private Vector2 surfaceRecoveryPoint;
 
         // Visual hook: a load let go by its carriers has settled on the seabed.
         public static event Action<SalvageObject> Landed;
@@ -28,12 +33,23 @@ namespace Atlantis.Player
         internal bool TowedPositionChanged { get; set; }
 
         private Collider body;
+        private BuriedExcavationObject burial;
         private SalvageWorld world;
         private Vector3 followVelocity;
         private float? settleY;
         private SalvageStatus lastStatus = SalvageStatus.InWorld;
         private GameObject balloon;
+        private GameObject[] socketBalloons;
+        private int displayedAttachments = -1;
+        private float liftStartsAt;
+        private float nextRecoveryCheck;
         private RaycastHit[] groundHits = new RaycastHit[16];
+        private string infoText;
+        private int displayedExposure = -1;
+        private string excavationPrompt;
+        private (SalvageStatus Status, float Offered, float Attached, int Sockets, bool Holding,
+            float Lift, int Carriers, float SharedLift) actionPromptState;
+        private string actionPrompt;
 
         public SalvageDefinition Definition => definition;
         public string SalvageId => salvageId;
@@ -43,7 +59,10 @@ namespace Atlantis.Player
         public float SurfaceRestY => waterSurfaceY - floatDepth;
         public bool Towable => towable && definition != null && definition.weightClass >= SalvageWeightClass.Heavy;
         public CuttableBarrier AccessBarrier => accessBarrier;
-        public bool AccessBlocked => accessBarrier != null && !accessBarrier.Opened;
+        public bool AccessBlocked => (accessBarrier != null && !accessBarrier.Opened) ||
+            (accessEntrance != null && !accessEntrance.Opened);
+        public bool HasLiftSockets => definition != null && definition.liftSockets?.Length > 0;
+        public bool NeedsExcavation => HasLiftSockets && burial != null && !burial.IsExposed;
         internal Bounds Footprint => body.bounds;
 
         private SalvageRecord Record => world != null ? world.Authority.Get(salvageId) : null;
@@ -52,8 +71,10 @@ namespace Atlantis.Player
         {
             get
             {
+                if (infoText != null)
+                    return infoText;
                 string story = definition.isStoryItem ? "\nHikâye eşyası — satılamaz" : string.Empty;
-                return $"{definition.displayName.ToUpperInvariant()}\nAğırlık: {definition.weightKg:0.#} kg\n" +
+                return infoText = $"{definition.displayName.ToUpperInvariant()}\nAğırlık: {definition.weightKg:0.#} kg\n" +
                     $"Tahmini değer: {definition.baseValue}\nGerekli ekipman: {definition.EquipmentHint}{story}";
             }
         }
@@ -61,6 +82,7 @@ namespace Atlantis.Player
         private void Awake()
         {
             body = GetComponent<Collider>();
+            burial = GetComponent<BuriedExcavationObject>();
             if (definition == null || string.IsNullOrWhiteSpace(salvageId))
             {
                 Debug.LogError("SalvageObject requires a definition and a stable id.", this);
@@ -75,7 +97,7 @@ namespace Atlantis.Player
                 enabled = false;
                 return;
             }
-            if (Towable)
+            if (Towable && !HasLiftSockets)
             {
                 Physics.SyncTransforms();
                 if (TryTowPosition(transform.position, body.bounds, world.Seabed, out Vector3 corrected))
@@ -91,6 +113,11 @@ namespace Atlantis.Player
         {
             settleY = null;
             followVelocity = Vector3.zero;
+            if (HasLiftSockets && Record?.IsFloating == true)
+            {
+                transform.position = position;
+                return;
+            }
             Seabed seabed = world != null ? world.Seabed : null;
             if (Towable)
             {
@@ -158,6 +185,37 @@ namespace Atlantis.Player
 
         public void SetTowable() => towable = true;
         public void SealBehind(CuttableBarrier barrier) => accessBarrier = barrier;
+        public void SealBehindEntrance(ExcavatedEntrance entrance) => accessEntrance = entrance;
+
+        public void ConfigureLiftOperation(WorldBoundary boundary, Vector2 recoveryPoint, GameObject[] filledMarkers)
+        {
+            recoveryBoundary = boundary;
+            surfaceRecoveryPoint = recoveryPoint;
+            filledSocketMarkers = filledMarkers;
+        }
+
+        internal string SelectFreeSocket()
+        {
+            if (HasLiftSockets && Record is { } record)
+                foreach (LiftSocket socket in definition.liftSockets)
+                    if (!record.Attachments.ContainsKey(socket.id))
+                        return socket.id;
+            return null;
+        }
+
+        private string ExcavationPrompt
+        {
+            get
+            {
+                int percent = Mathf.FloorToInt(burial.ExposureFraction * 100f);
+                if (displayedExposure != percent)
+                {
+                    displayedExposure = percent;
+                    excavationPrompt = $"Önce kazarak çıkar: %{percent:00} açık";
+                }
+                return excavationPrompt;
+            }
+        }
 
         public string GetPrompt(PlayerInventory inventory)
         {
@@ -166,9 +224,21 @@ namespace Atlantis.Player
                 return string.Empty;
             if (record.TowOwner != null)
                 return "Vinç halatı bağlı";
+            if (NeedsExcavation)
+                return ExcavationPrompt;
+            if (HasLiftSockets && record.Status == SalvageStatus.Lifting && Time.time < liftStartsAt)
+                return "Şişiriliyor";
 
             inventory.TryGetComponent(out SalvageCarrier carrier);
-            return ActionText(record, carrier, definition);
+            var state = (record.Status, carrier?.BalloonCapacityKg ?? 0f, record.BalloonCapacityKg,
+                record.Attachments.Count, carrier?.Held == this, carrier?.LiftCapacityKg ?? 0f,
+                record.Carriers.Count, record.CarryCapacityKg);
+            if (actionPrompt == null || state != actionPromptState)
+            {
+                actionPromptState = state;
+                actionPrompt = ActionText(record, carrier, definition);
+            }
+            return actionPrompt;
         }
 
         public static string ActionText(SalvageRecord record, SalvageCarrier carrier, SalvageDefinition definition)
@@ -179,6 +249,19 @@ namespace Atlantis.Player
                 return record.Status == SalvageStatus.Held ? $"Bırak ({name}) — ikinci dalgıç bekleniyor" : $"Bırak ({name})";
             if ((record.Methods & SalvageTransport.Inventory) != 0)
                 return $"Topla: {name}";
+            if (record.SocketIds.Count > 0)
+            {
+                if (record.Status == SalvageStatus.Lifting)
+                    return $"Yükseliyor · {name}";
+                if (record.Status == SalvageStatus.Surfaced)
+                    return $"Yüzeyde: tekneye çek · {name}";
+                float offered = carrier?.BalloonCapacityKg ?? 0f;
+                string action = offered <= 0f ? "Tekne rafından balon al" :
+                    record.Attachments.Count + 1 == record.SocketIds.Count &&
+                    record.BalloonCapacityKg + offered < record.RequiredLiftKg
+                        ? CapacityMessage(record, offered) : "Balon bağla";
+                return $"{action} · {SocketProgress(record)}";
+            }
             if (record.Status == SalvageStatus.Lifting)
                 return $"{name} yüzeye çıkıyor";
             if (record.Status == SalvageStatus.Surfaced)
@@ -228,6 +311,13 @@ namespace Atlantis.Player
             // The authority would also reject it, but distance is only known on this side.
             if (inventory.TryGetComponent(out PlayerInteractor interactor) && !interactor.IsInRange(body))
                 return;
+            if (NeedsExcavation)
+            {
+                carrier.Report(ExcavationPrompt);
+                return;
+            }
+            if (HasLiftSockets && record.Status == SalvageStatus.Lifting)
+                return;
 
             SalvageResult result;
             if ((record.Methods & SalvageTransport.Inventory) != 0)
@@ -242,8 +332,15 @@ namespace Atlantis.Player
 
         private static bool UsesBalloon(SalvageRecord record, SalvageCarrier carrier) =>
             (record.Methods & SalvageTransport.Balloon) != 0 &&
-            ((record.Methods & (SalvageTransport.Carry | SalvageTransport.CoopCarry)) == 0 ||
+            (record.SocketIds.Count > 0 || (record.Methods & (SalvageTransport.Carry | SalvageTransport.CoopCarry)) == 0 ||
                 carrier?.BalloonCapacityKg >= record.RequiredLiftKg);
+
+        private static string SocketProgress(SalvageRecord record) =>
+            $"Bağlantı {record.Attachments.Count}/{record.SocketIds.Count} · " +
+            $"{record.BalloonCapacityKg:0}/{record.RequiredLiftKg:0} kg · gereken {record.RequiredLiftKg:0} kg";
+
+        private static string CapacityMessage(SalvageRecord record, float offered) =>
+            $"Kapasite yetersiz: {record.BalloonCapacityKg + offered:0}/{record.RequiredLiftKg:0} kg";
 
         internal SalvageResult Collect(SalvageWorld world, SalvageCarrier carrier, PlayerInventory inventory)
         {
@@ -269,6 +366,8 @@ namespace Atlantis.Player
             switch (result)
             {
                 case SalvageResult.Success:
+                    if (HasLiftSockets && record.Status == SalvageStatus.InWorld)
+                        return SocketProgress(record);
                     return record.Status switch
                     {
                         SalvageStatus.Collected => $"Toplandı: {name}",
@@ -279,11 +378,15 @@ namespace Atlantis.Player
                 case SalvageResult.InsufficientCapacity:
                     if ((record.Methods & SalvageTransport.Inventory) != 0)
                         return "Çanta dolu";
+                    if (HasLiftSockets && carrier.BalloonCapacityKg > 0f)
+                        return CapacityMessage(record, carrier.BalloonCapacityKg);
                     return (record.Methods & SalvageTransport.Balloon) != 0 && carrier.BalloonCapacityKg <= 0f
                         ? "Önce kaldırma balonu al"
                         : "Yetersiz kaldırma kapasitesi";
                 case SalvageResult.AlreadyHolding:
                     return "Elin dolu — önce taşıdığını bırak";
+                case SalvageResult.SocketOccupied:
+                    return "Bu bağlantı dolu";
                 case SalvageResult.Unavailable:
                     return $"{name} şu an alınamaz";
                 case SalvageResult.WrongMethod:
@@ -305,8 +408,16 @@ namespace Atlantis.Player
                 return;
             }
 
+            if (NeedsExcavation)
+                return;
             if (record.Status != lastStatus)
                 OnStatusChanged(record.Status);
+            if (HasLiftSockets)
+            {
+                RefreshSocketVisuals(record);
+                if (record.IsFloating && RecoverStrandedLoad(record))
+                    return;
+            }
 
             float dt = Time.deltaTime;
             switch (record.Status)
@@ -317,6 +428,8 @@ namespace Atlantis.Player
                         followSmoothTime, 8f, dt);
                     break;
                 case SalvageStatus.Lifting:
+                    if (Time.time < liftStartsAt)
+                        break;
                     float y = Mathf.MoveTowards(transform.position.y, SurfaceRestY, liftSpeed * dt);
                     transform.position = new Vector3(transform.position.x, y, transform.position.z);
                     if (Mathf.Approximately(y, SurfaceRestY))
@@ -343,9 +456,13 @@ namespace Atlantis.Player
             settleY = null;
             // A carried load must not shove its own carriers around.
             body.isTrigger = status == SalvageStatus.Carried;
-            bool floating = status == SalvageStatus.Lifting || status == SalvageStatus.Surfaced ||
-                (status == SalvageStatus.Carried && Record?.BalloonCapacityKg > 0f);
-            if (floating && balloon == null)
+            bool floating = Record?.IsFloating == true;
+            if (status == SalvageStatus.Lifting && HasLiftSockets)
+            {
+                liftStartsAt = Time.time + (Record.Attachments.Count > 0 ? LiftInflationSeconds : 0f);
+                nextRecoveryCheck = liftStartsAt + 1.5f;
+            }
+            if (floating && Record.Attachments.Count == 0 && balloon == null)
                 balloon = CreateBalloon();
             if (balloon != null)
                 balloon.SetActive(floating);
@@ -365,7 +482,7 @@ namespace Atlantis.Player
             }
             Vector3 center = count > 0 ? sum / count : transform.position;
             // Towed floating loads stay at the surface.
-            if (record.BalloonCapacityKg > 0f)
+            if (record.IsFloating)
                 center.y = SurfaceRestY;
             return center;
         }
@@ -530,20 +647,77 @@ namespace Atlantis.Player
         private static bool IsExcavationGround(Collider collider, Seabed seabed) =>
             ExcavationSite.OwnerOf(collider) != null || (seabed != null && seabed.IsTransition(collider));
 
-        private GameObject CreateBalloon()
+        private void RefreshSocketVisuals(SalvageRecord record)
         {
+            if (displayedAttachments == record.Attachments.Count)
+                return;
+            displayedAttachments = record.Attachments.Count;
+            socketBalloons ??= new GameObject[definition.liftSockets.Length];
+            for (int i = 0; i < socketBalloons.Length; i++)
+            {
+                LiftSocket socket = definition.liftSockets[i];
+                bool filled = record.Attachments.ContainsKey(socket.id);
+                if (filledSocketMarkers != null && i < filledSocketMarkers.Length && filledSocketMarkers[i] != null)
+                    filledSocketMarkers[i].SetActive(filled);
+                if (filled && socketBalloons[i] == null)
+                {
+                    Vector3 offset = Vector3.up * 0.35f;
+                    if (socketBalloons.Length > 1)
+                        offset += Quaternion.Euler(socket.localEulerAngles) * Vector3.forward * 0.6f;
+                    var anchor = new GameObject($"Lift socket {socket.id}").transform;
+                    anchor.SetParent(transform, false);
+                    anchor.localPosition = socket.localPosition;
+                    socketBalloons[i] = CreateBalloon(anchor, offset);
+                }
+                if (socketBalloons[i] != null)
+                    socketBalloons[i].SetActive(filled);
+            }
+        }
+
+        private bool RecoverStrandedLoad(SalvageRecord record)
+        {
+            Vector3 position = transform.position;
+            bool outside = !float.IsFinite(position.x) || !float.IsFinite(position.y) || !float.IsFinite(position.z) ||
+                position.y < HomePosition.y - 4f || position.y > waterSurfaceY + 1f ||
+                (recoveryBoundary != null && !recoveryBoundary.Contains(position, 1f));
+            if (!outside)
+            {
+                if (Time.time < nextRecoveryCheck)
+                    return false;
+                nextRecoveryCheck = Time.time + 1f;
+                Physics.SyncTransforms();
+                if (TowPoseClear(body.bounds))
+                    return false;
+            }
+
+            foreach (SalvageCarrier carrier in world.Carriers)
+                if (carrier.Held == this)
+                    carrier.Release();
+            Vector2 recovery = recoveryBoundary != null ? surfaceRecoveryPoint : new Vector2(HomePosition.x, HomePosition.z);
+            transform.position = new Vector3(recovery.x, SurfaceRestY, recovery.y);
+            followVelocity = Vector3.zero;
+            if (record.Status == SalvageStatus.Lifting)
+                world.Authority.MarkSurfaced(salvageId);
+            return true;
+        }
+
+        private GameObject CreateBalloon(Transform socketAnchor = null, Vector3 offset = default)
+        {
+            Transform parent = socketAnchor != null ? socketAnchor : transform;
             if (balloonPrefab != null)
             {
-                GameObject bag = Instantiate(balloonPrefab, transform);
+                GameObject bag = Instantiate(balloonPrefab, parent);
                 bag.name = "Lift Balloon";
-                bag.transform.localPosition = Vector3.up * (body.bounds.max.y - transform.position.y + 0.35f);
+                bag.transform.localPosition = socketAnchor != null ? offset :
+                    Vector3.up * (body.bounds.max.y - transform.position.y + 0.35f);
                 return bag;
             }
             GameObject sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             sphere.name = "Lift Balloon";
             Destroy(sphere.GetComponent<Collider>());
-            sphere.transform.SetParent(transform, false);
-            sphere.transform.localPosition = Vector3.up * (body.bounds.extents.y / Mathf.Max(0.01f, transform.lossyScale.y) + 1.2f);
+            sphere.transform.SetParent(parent, false);
+            sphere.transform.localPosition = socketAnchor != null ? offset + Vector3.up * 0.85f :
+                Vector3.up * (body.bounds.extents.y / Mathf.Max(0.01f, transform.lossyScale.y) + 1.2f);
             sphere.transform.localScale = new Vector3(1.4f, 1.8f, 1.4f) / Mathf.Max(0.01f, transform.lossyScale.x);
             Renderer renderer = sphere.GetComponent<Renderer>();
             Shader shader = Shader.Find("Universal Render Pipeline/Lit");

@@ -1,0 +1,32 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9932e6f9261570947b63f0cdf6811def, type: 3}
+  m_Name: Salvage_OperationStatue
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.SalvageDefinition
+  id: salvage.def.operation_statue
+  displayName: Antik heykel
+  description: "Kaideni kumdan \xE7\u0131kar ve iki u\xE7tan balon ba\u011Fla."
+  weightKg: 400
+  weightClass: 3
+  baseValue: 1100
+  requiredLiftKg: 400
+  methods: 8
+  isStoryItem: 0
+  isMetal: 0
+  liftSockets:
+  - id: front
+    localPosition: {x: -0.033483073, y: 0.5, z: -0.47883075}
+    localEulerAngles: {x: 0, y: 184, z: 0}
+  - id: back
+    localPosition: {x: 0.033483002, y: 0.5, z: 0.47883075}
+    localEulerAngles: {x: 0, y: 364, z: 0}
+  inventoryItemId: 

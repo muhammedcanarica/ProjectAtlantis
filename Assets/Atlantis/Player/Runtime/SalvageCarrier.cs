@@ -150,7 +150,7 @@ namespace Atlantis.Player
             SalvageWorld world = SalvageWorld.Find(gameObject.scene);
             if (world == null || item == null)
                 return SalvageResult.UnknownObject;
-            if (item.AccessBlocked)
+            if (item.AccessBlocked || item.NeedsExcavation)
                 return SalvageResult.Unavailable;
 
             SalvageResult result = world.Authority.TryGrab(PlayerId, item.SalvageId, liftCapacityKg);
@@ -164,19 +164,24 @@ namespace Atlantis.Player
             return result;
         }
 
-        public SalvageResult TryAttachBalloon(SalvageObject item)
+        public SalvageResult TryAttachBalloon(SalvageObject item, string socketId = null)
         {
             SalvageWorld world = SalvageWorld.Find(gameObject.scene);
             if (world == null || item == null)
                 return SalvageResult.UnknownObject;
-            if (item.AccessBlocked)
+            if (item.AccessBlocked || item.NeedsExcavation)
                 return SalvageResult.Unavailable;
             if (BalloonCapacityKg <= 0f)
                 return SalvageResult.InsufficientCapacity;
 
-            SalvageResult result = world.Authority.TryAttachBalloon(PlayerId, item.SalvageId, BalloonCapacityKg);
+            socketId ??= item.SelectFreeSocket();
+            SalvageResult result = world.Authority.TryAttachBalloon(PlayerId, item.SalvageId, BalloonCapacityKg, socketId);
             if (result == SalvageResult.Success)
+            {
                 BalloonCapacityKg = 0f;
+                if (item.HasLiftSockets)
+                    inventory?.RequestSave();
+            }
             return result;
         }
 

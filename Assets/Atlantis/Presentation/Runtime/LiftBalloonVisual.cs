@@ -97,16 +97,18 @@ namespace Atlantis.Presentation
                 return;
             record ??= SalvageWorld.Find(load.gameObject.scene)?.Authority.Get(load.SalvageId);
             bool lifting = record?.Status == SalvageStatus.Lifting;
-            bool surfaced = record?.Status == SalvageStatus.Surfaced;
+            bool socketed = transform.parent != load.transform;
+            bool surfaced = record?.Status == SalvageStatus.Surfaced || (socketed && record?.IsFloating == true && !lifting);
+            bool inflatingOnAttach = lifting || (socketed && !surfaced);
             if (!posed)
             {
                 // The gameplay component sets the bag's offset after Instantiate returns.
                 restPosition = transform.localPosition;
-                age = lifting ? 0f : inflateSeconds;
+                age = inflatingOnAttach ? 0f : inflateSeconds;
                 phase = Time.time * 1.55f;
                 posed = true;
                 rope.enabled = ropeMaterial != null;
-                if (lifting)
+                if (inflatingOnAttach)
                     SoundRequested?.Invoke(transform.position, false);
             }
 
@@ -123,7 +125,8 @@ namespace Atlantis.Presentation
             transform.localRotation = restRotation * Quaternion.Euler(3.5f * Mathf.Sin(phase * 0.73f) * sway, 0f,
                 5f * Mathf.Sin(phase) * sway);
 
-            Vector3 anchor = load.transform.TransformPoint(restPosition - Vector3.up * 0.35f);
+            Vector3 anchor = socketed ? transform.parent.position :
+                load.transform.TransformPoint(restPosition - Vector3.up * 0.35f);
             Vector3 harness = transform.TransformPoint(Vector3.up * 0.02f);
             rope.SetPosition(0, anchor);
             rope.SetPosition(1, Vector3.Lerp(anchor, harness, 0.5f) +
@@ -133,7 +136,7 @@ namespace Atlantis.Presentation
             if (bubbleMaterial != null)
             {
                 ParticleSystem.EmissionModule emission = bubbles.emission;
-                emission.rateOverTime = lifting ? Mathf.Lerp(7f, 18f, fill) : 0f;
+                emission.rateOverTime = lifting ? Mathf.Lerp(7f, 18f, fill) : socketed && fill < 1f ? 7f : 0f;
                 if (sawLift && surfaced)
                     SurfaceBurst();
             }

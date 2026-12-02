@@ -97,18 +97,23 @@ namespace Atlantis.Player.Editor
             player.AddComponent<SalvageCarrier>();
             player.AddComponent<DiverInstruments>().Configure(Placeholder("SonarPulse"));
             player.AddComponent<DiverEquipment>();
-            Transform cache = ExpeditionAreaBuilder.Build(reef, salvage.Area, terrain, content, lit, salvage.Definitions);
+            Transform cache = ExpeditionAreaBuilder.Build(reef, salvage.Area, terrain, content, lit, salvage.Definitions,
+                out Transform merchantHull);
             DressCamp(reef, terrain);
             var terrainData = terrain.terrainData;
             var originalHoles = terrainData.GetHoles(0, 0, terrainData.holesResolution, terrainData.holesResolution);
-            string stripPath = CoralGardensExcavationBuilder.TransitionPath;
-            Mesh strip = AssetDatabase.LoadAssetAtPath<Mesh>(stripPath);
-            Mesh stripSnapshot = strip != null ? UnityEngine.Object.Instantiate(strip) : null;
+            var strips = CoralGardensExcavationBuilder.TransitionPaths.Select(path =>
+            {
+                Mesh mesh = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+                return (path, mesh, snapshot: mesh != null ? UnityEngine.Object.Instantiate(mesh) : null);
+            }).ToArray();
             try
             {
-                ExcavationSite patch = CoralGardensExcavationBuilder.Build(reef, terrain, player, salvage.Area, boundary, lit, content);
-                var buried = ExpeditionAreaBuilder.BuildCacheLoot(cache, terrain, salvage.Definitions, patch);
-                AddPlayerVisuals(player, salvage.Area, buried);
+                ExcavationSite patch = CoralGardensExcavationBuilder.Build(reef, terrain, player, salvage.Area, boundary,
+                    lit, content, merchantHull, salvage.Definitions);
+                ExpeditionAreaBuilder.BuildCacheLoot(cache, terrain, salvage.Definitions, patch);
+                var buried = reef.GetComponentsInChildren<BuriedExcavationObject>(true);
+                AddPlayerVisuals(player, salvage.Area, buried, reef.GetComponentInChildren<ExcavatedEntrance>());
 
                 var saveManager = new GameObject("Save Manager").AddComponent<SaveManager>();
                 using var serializedSave = new SerializedObject(saveManager);
@@ -128,21 +133,25 @@ namespace Atlantis.Player.Editor
                 terrainData.SetHoles(0, 0, originalHoles);
                 EditorUtility.SetDirty(terrainData);
                 AssetDatabase.SaveAssetIfDirty(terrainData);
-                if (stripSnapshot != null)
+                foreach (var (path, mesh, snapshot) in strips)
                 {
-                    stripSnapshot.name = strip.name;
-                    EditorUtility.CopySerialized(stripSnapshot, strip);
-                    EditorUtility.SetDirty(strip);
-                    AssetDatabase.SaveAssetIfDirty(strip);
+                    if (snapshot != null)
+                    {
+                        snapshot.name = mesh.name;
+                        EditorUtility.CopySerialized(snapshot, mesh);
+                        EditorUtility.SetDirty(mesh);
+                        AssetDatabase.SaveAssetIfDirty(mesh);
+                    }
+                    else if (AssetDatabase.LoadAssetAtPath<Mesh>(path) != null)
+                        AssetDatabase.DeleteAsset(path);
                 }
-                else if (AssetDatabase.LoadAssetAtPath<Mesh>(stripPath) != null)
-                    AssetDatabase.DeleteAsset(stripPath);
                 throw;
             }
             finally
             {
-                if (stripSnapshot != null)
-                    UnityEngine.Object.DestroyImmediate(stripSnapshot);
+                foreach (var (_, _, snapshot) in strips)
+                    if (snapshot != null)
+                        UnityEngine.Object.DestroyImmediate(snapshot);
             }
 
             SetFirstBuildScene();
@@ -194,7 +203,8 @@ namespace Atlantis.Player.Editor
         }
 
         // Purely visual player parts: target highlight, event effects and the first-person gear.
-        private static void AddPlayerVisuals(GameObject player, Transform salvageArea, BuriedExcavationObject[] buried)
+        private static void AddPlayerVisuals(GameObject player, Transform salvageArea, BuriedExcavationObject[] buried,
+            ExcavatedEntrance entrance)
         {
             player.AddComponent<Atlantis.Presentation.InteractionHighlight>();
             player.AddComponent<Atlantis.Presentation.AmbientAudio>();
@@ -202,10 +212,11 @@ namespace Atlantis.Player.Editor
             Transform cradle = salvageArea.Find("Salvage Delivery Zone/Delivery Cradle");
             player.AddComponent<Atlantis.Presentation.SalvageEffects>().Configure(ModelKit.FxMaterial("Sand", new Color(0.75f, 0.68f, 0.52f)),
                 ModelKit.FxMaterial("Glow", new Color(1f, 0.85f, 0.45f)), cradle != null ? new[] { cradle.GetComponent<Renderer>() } : null);
-            AddEquipmentVisuals(player, buried);
+            AddEquipmentVisuals(player, buried, entrance);
         }
 
-        internal static void AddEquipmentVisuals(GameObject player, BuriedExcavationObject[] buried)
+        internal static void AddEquipmentVisuals(GameObject player, BuriedExcavationObject[] buried,
+            ExcavatedEntrance entrance = null)
         {
             Transform view = player.GetComponentInChildren<Camera>().transform;
             var gear = new GameObject("First Person Gear").transform;
@@ -233,7 +244,7 @@ namespace Atlantis.Player.Editor
             player.AddComponent<Atlantis.Presentation.ExcavationEffects>().Configure(buried, viewModel,
                 AssetDatabase.LoadAssetAtPath<Material>(materials + "Fx_Sand.mat"),
                 AssetDatabase.LoadAssetAtPath<Material>(materials + "Fx_Bubble.mat"),
-                AssetDatabase.LoadAssetAtPath<Mesh>(ModelKit.ModelFolder + "/Meshes/Wreck_ImpactRock.asset"));
+                AssetDatabase.LoadAssetAtPath<Mesh>(ModelKit.ModelFolder + "/Meshes/Wreck_ImpactRock.asset"), entrance);
         }
 
         private static void BuildContents(Transform reef, Terrain terrain, GameContent content, CreatureDefinition manta,

@@ -688,7 +688,7 @@ namespace Atlantis.Tests.PlayMode
             carrier.Release();
             SalvageObject cannon = world.FindObject("salvage.wreck.bronze_cannon.01");
             carrier.GiveBalloon(cannon.Definition.requiredLiftKg);
-            Assert.That(carrier.TryAttachBalloon(cannon), Is.EqualTo(SalvageResult.Success));
+            Assert.That(carrier.TryAttachBalloon(cannon), Is.EqualTo(SalvageResult.Unavailable));
             Assert.That(world.Authority.TryBeginTow(carrier.PlayerId, cannon.SalvageId), Is.False);
         }
 
@@ -861,7 +861,7 @@ namespace Atlantis.Tests.PlayMode
         public IEnumerator WestCacheRaycastsAndCapsuleCrossTheTerrainStripAndPatch()
         {
             yield return Load(Prototype);
-            var site = InScene<ExcavationSite>().Single();
+            var site = player.GetComponent<ExcavationTool>().HomeSite;
             var seabed = InScene<Seabed>().Single();
             var terrain = InScene<Terrain>().Single();
             var strip = InScene<MeshCollider>().Single(collider => collider.name == "West Cache Seabed Transition");
@@ -1148,7 +1148,7 @@ namespace Atlantis.Tests.PlayMode
             void AddSecondPatch(Scene loaded)
             {
                 var roots = loaded.GetRootGameObjects();
-                var home = roots.SelectMany(root => root.GetComponentsInChildren<ExcavationSite>()).Single();
+                var home = roots.SelectMany(root => root.GetComponentsInChildren<ExcavationTool>()).Single().HomeSite;
                 var seabed = roots.SelectMany(root => root.GetComponentsInChildren<Seabed>()).Single();
                 var terrain = roots.SelectMany(root => root.GetComponentsInChildren<Terrain>()).Single();
                 Assert.That(seabed.TryGetSeabedHeight(origin, out float terrainY), Is.True);
@@ -1203,7 +1203,8 @@ namespace Atlantis.Tests.PlayMode
             string path = Path.Combine(saveRoot, Saves.WorldId, SaveFileStore.MainFile);
             var saved = SaveData.ParseJson(File.ReadAllText(path));
             Assert.That(saved.excavationRegions.Select(region => region.regionId),
-                Is.EquivalentTo(new[] { tool.HomeSite.RegionId, id }));
+                Is.EquivalentTo(InScene<ExcavationSite>().Where(site => site.gameObject.activeInHierarchy)
+                    .Select(site => site.RegionId)));
             Assert.That(saved.playerStates.Single().sediment.carriedGrams, Is.EqualTo(grams));
 
             yield return Load(Prototype, AddUnwiredPatch);
@@ -1232,6 +1233,8 @@ namespace Atlantis.Tests.PlayMode
         {
             yield return Load(Prototype);
             var home = player.GetComponent<ExcavationTool>().HomeSite;
+            string[] authoredRegions = InScene<ExcavationSite>().Where(site => site.gameObject.activeInHierarchy)
+                .Select(site => site.RegionId).ToArray();
             foreach (string id in new[] { "excavation.test.late", home.RegionId })
             {
                 var root = new GameObject("Late test patch " + id);
@@ -1254,7 +1257,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(home.Dig(new Vector3(-85.75f, 0f, -39.75f), 0.5f, 0.15f).Result, Is.EqualTo(DigResult.Dug));
             Saves.SaveOnExit();
             var snapshot = SaveData.ParseJson(File.ReadAllText(Path.Combine(saveRoot, Saves.WorldId, SaveFileStore.MainFile)));
-            Assert.That(snapshot.excavationRegions.Select(region => region.regionId), Is.EqualTo(new[] { home.RegionId }));
+            Assert.That(snapshot.excavationRegions.Select(region => region.regionId), Is.EquivalentTo(authoredRegions));
             Assert.That(SedimentSaveData.Balances(snapshot.excavationRegions, snapshot.playerStates[0].sediment,
                 snapshot.sedimentProcessing), Is.True);
         }

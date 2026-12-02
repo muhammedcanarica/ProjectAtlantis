@@ -151,6 +151,57 @@ namespace Atlantis.Tests.EditMode
         }
 
         [Test]
+        public void LiftSocketsRequireEachAttachmentAndEnoughCombinedCapacity()
+        {
+            var load = authority.Register("operation", 400f, SalvageTransport.Balloon, new[] { "front", "back" });
+            Assert.That(authority.TryAttachBalloon(Host, load.Id, 150f, "missing"), Is.EqualTo(SalvageResult.UnknownSocket));
+            Assert.That(authority.TryAttachBalloon(Host, load.Id, 150f, "front"), Is.EqualTo(SalvageResult.Success));
+            Assert.That(load.Status, Is.EqualTo(SalvageStatus.InWorld));
+            Assert.That(load.EffectiveLoadKg, Is.EqualTo(400f));
+            Assert.That(authority.TryAttachBalloon(Host, load.Id, 500f, "front"), Is.EqualTo(SalvageResult.SocketOccupied));
+            Assert.That(authority.TryAttachBalloon(Host, load.Id, 150f, "back"), Is.EqualTo(SalvageResult.InsufficientCapacity));
+            Assert.That(load.Attachments.Count, Is.EqualTo(1));
+            Assert.That(load.BalloonCapacityKg, Is.EqualTo(150f));
+            Assert.That(authority.TryDeliver(load.Id), Is.False);
+            Assert.That(authority.TryAttachBalloon(Host, load.Id, 500f, "back"), Is.EqualTo(SalvageResult.Success));
+            Assert.That(load.Status, Is.EqualTo(SalvageStatus.Lifting));
+            Assert.That(load.EffectiveLoadKg, Is.Zero);
+            Assert.That(load.BalloonCapacityKg, Is.EqualTo(650f));
+            Assert.That(authority.MarkSurfaced(load.Id), Is.True);
+            Assert.That(authority.TryGrab(Host, load.Id, 1f), Is.EqualTo(SalvageResult.Success));
+            Assert.That(authority.Release(Host), Is.EqualTo(SalvageResult.Success));
+            Assert.That(load.Status, Is.EqualTo(SalvageStatus.Surfaced));
+        }
+
+        [Test]
+        public void ZeroLiftSocketsUseTheOriginalSingleBalloonPath()
+        {
+            var load = authority.Register("legacy", 400f, SalvageTransport.Balloon, Array.Empty<string>());
+            Assert.That(authority.TryAttachBalloon(Host, load.Id, 150f), Is.EqualTo(SalvageResult.InsufficientCapacity));
+            Assert.That(load.BalloonCapacityKg, Is.Zero);
+            Assert.That(authority.TryAttachBalloon(Host, load.Id, 500f), Is.EqualTo(SalvageResult.Success));
+            Assert.That(load.Attachments, Is.Empty);
+            Assert.That(load.Status, Is.EqualTo(SalvageStatus.Lifting));
+        }
+
+        [TestCase(150f, 500f, SalvageResult.InsufficientCapacity)]
+        [TestCase(150f, 1000f, SalvageResult.Success)]
+        [TestCase(500f, 500f, SalvageResult.Success)]
+        public void BronzeBellUsesBothSocketsAndTheirCombinedCapacity(float first, float second, SalvageResult expected)
+        {
+            var load = authority.Register("bell", 800f, SalvageTransport.Balloon, new[] { "front", "back" });
+            Assert.That(authority.TryAttachBalloon(Host, load.Id, first, "front"), Is.EqualTo(SalvageResult.Success));
+            Assert.That(load.IsFloating, Is.False);
+            Assert.That(authority.TryAttachBalloon(Host, load.Id, second, "back"), Is.EqualTo(expected));
+            Assert.That(load.IsFloating, Is.EqualTo(expected == SalvageResult.Success));
+            if (expected != SalvageResult.Success)
+            {
+                Assert.That(load.Attachments.Count, Is.EqualTo(1));
+                Assert.That(load.BalloonCapacityKg, Is.EqualTo(first));
+            }
+        }
+
+        [Test]
         public void OperationGoalsAreOrderFreeMilestones()
         {
             var goals = new OperationGoals();
@@ -186,6 +237,12 @@ namespace Atlantis.Tests.EditMode
         [TestCase("HeavyMetal", 80f, 220, SalvageTransport.CoopCarry | SalvageTransport.Balloon, SalvageWeightClass.Heavy)]
         [TestCase("ShipPart", 120f, 380, SalvageTransport.CoopCarry | SalvageTransport.Balloon, SalvageWeightClass.Heavy)]
         [TestCase("AncientStatue", 400f, 700, SalvageTransport.Balloon, SalvageWeightClass.Massive)]
+        [TestCase("BronzeCannon", 140f, 500, SalvageTransport.Balloon, SalvageWeightClass.Heavy)]
+        [TestCase("OperationStatue", 400f, 1100, SalvageTransport.Balloon, SalvageWeightClass.Massive)]
+        [TestCase("BoundCargoCrate", 480f, 900, SalvageTransport.Balloon, SalvageWeightClass.Massive)]
+        [TestCase("BronzeBell", 800f, 1600, SalvageTransport.Balloon, SalvageWeightClass.Massive)]
+        [TestCase("GoldenMask", 30f, 350, SalvageTransport.Carry, SalvageWeightClass.Medium)]
+        [TestCase("JeweledIdol", 30f, 350, SalvageTransport.Carry, SalvageWeightClass.Medium)]
         public void TestDefinitionsMatchTheBrief(string file, float weight, int value, SalvageTransport method,
             SalvageWeightClass weightClass)
         {

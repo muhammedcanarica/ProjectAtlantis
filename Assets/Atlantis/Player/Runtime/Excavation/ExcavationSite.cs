@@ -720,6 +720,9 @@ namespace Atlantis.Player
                         if (validateExposedIds)
                             exposedIds.Remove(item.GetComponent<SalvageObject>().SalvageId);
                     }
+                foreach (var entrance in GetComponentsInChildren<ExcavatedEntrance>(true))
+                    if (entrance.Site == this)
+                        exposedIds.Remove(entrance.Id);
                 if (validateExposedIds && exposedIds.Count > 0)
                     return false;
             }

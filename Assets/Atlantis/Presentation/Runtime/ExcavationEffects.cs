@@ -10,6 +10,7 @@ namespace Atlantis.Presentation
     {
         private const int SuctionParticleCap = 160;
         [SerializeField] private BuriedExcavationObject[] buriedItems;
+        [SerializeField] private ExcavatedEntrance excavatedEntrance;
         [SerializeField] private DiverViewModel viewModel;
         [SerializeField] private Material sandMaterial;
 
@@ -28,13 +29,14 @@ namespace Atlantis.Presentation
         private float chipSize = 0.085f;
 
         public void Configure(BuriedExcavationObject[] buried, DiverViewModel gear, Material sand,
-            Material water = null, Mesh stone = null)
+            Material water = null, Mesh stone = null, ExcavatedEntrance entrance = null)
         {
             buriedItems = buried;
             viewModel = gear;
             sandMaterial = sand;
             waterMaterial = water;
             stoneMesh = stone;
+            excavatedEntrance = entrance;
         }
 
         private void Awake()
@@ -132,6 +134,8 @@ namespace Atlantis.Presentation
                 foreach (BuriedExcavationObject buried in buriedItems)
                     if (buried != null)
                         buried.Revealed += OnRevealed;
+            if (excavatedEntrance != null)
+                excavatedEntrance.Revealed += OnRevealed;
             tool.Dug += OnDug;
             tool.WorkingChanged += OnWorkingChanged;
         }
@@ -142,6 +146,8 @@ namespace Atlantis.Presentation
                 foreach (BuriedExcavationObject buried in buriedItems)
                     if (buried != null)
                         buried.Revealed -= OnRevealed;
+            if (excavatedEntrance != null)
+                excavatedEntrance.Revealed -= OnRevealed;
             tool.Dug -= OnDug;
             tool.WorkingChanged -= OnWorkingChanged;
             OnWorkingChanged(false);
