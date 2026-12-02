@@ -10,6 +10,7 @@ namespace Atlantis.Player
     public sealed class PlayerInputReader : MonoBehaviour
     {
         public const int ProfilePauseOption = 4;
+        public const float EquipmentWheelDeadZone = 0.3f;
         [SerializeField] private InputActionAsset actions;
         [SerializeField] private PlayerSwimController swim;
         [SerializeField] private FirstPersonLook look;
@@ -34,18 +35,28 @@ namespace Atlantis.Player
         private bool miniGame;
         private bool miniGamePaused;
         private int selectedRow, pauseRow;
-        private Vector2 wheelPointer;
-        private bool wheelAwaitingRelease;
+        private bool wheelAwaitingRelease, mouseToolPress;
+        private int wheelProbeSlot = -1;
 
         public bool IsEquipmentWheelOpen { get; private set; }
         internal bool WheelCapturesInput => IsEquipmentWheelOpen || wheelAwaitingRelease;
         public int HighlightedEquipmentSlot { get; private set; }
+        public Vector2 EquipmentWheelPointer { get; private set; }
         public int EquipmentSlotCount => excavation != null ? excavation.EquipmentSlotCount : 0;
         public string EquipmentSlotName(int slot) => excavation.EquipmentSlotName(slot);
+        public void HoldEquipmentWheelForProbe(int slot) => wheelProbeSlot = slot;
         public static Vector2 EquipmentSlotDirection(int slot, int count)
         {
             float angle = Mathf.PI * 2f * slot / count;
             return new Vector2(Mathf.Sin(angle), Mathf.Cos(angle));
+        }
+
+        public static int EquipmentSlotFromDirection(Vector2 direction, int count, int currentSlot)
+        {
+            if (count < 2 || direction.sqrMagnitude < EquipmentWheelDeadZone * EquipmentWheelDeadZone)
+                return currentSlot;
+            float turns = Mathf.Atan2(direction.x, direction.y) / (2f * Mathf.PI);
+            return (Mathf.RoundToInt(turns * count) + count) % count;
         }
 
         public PlayerMenu Menu => miniGamePaused ? PlayerMenu.Pause : activeMenu;
@@ -239,6 +250,14 @@ namespace Atlantis.Player
 
         private void Update()
         {
+            if (wheelProbeSlot >= 0)
+            {
+                ClearInput();
+                IsEquipmentWheelOpen = true;
+                HighlightedEquipmentSlot = wheelProbeSlot;
+                EquipmentWheelPointer = EquipmentSlotDirection(wheelProbeSlot, EquipmentSlotCount);
+                return;
+            }
             if (menuChangeFrame == Time.frameCount)
                 return;
 
@@ -305,12 +324,14 @@ namespace Atlantis.Player
                 return true;
             }
 
-            bool held = keyHeld && excavation != null && excavation.CanSelectEquipment && EquipmentSlotCount > 1;
-            if (!held)
+            if (!keyHeld || excavation == null || !excavation.CanSelectEquipment || EquipmentSlotCount <= 1)
             {
                 if (!IsEquipmentWheelOpen)
                     return false;
-                CommitEquipmentWheel();
+                if (keyHeld)
+                    IsEquipmentWheelOpen = false;
+                else
+                    CommitEquipmentWheel();
                 return true;
             }
 
@@ -318,25 +339,15 @@ namespace Atlantis.Player
             {
                 IsEquipmentWheelOpen = true;
                 HighlightedEquipmentSlot = excavation.EquipmentSlot;
-                wheelPointer = Vector2.zero;
+                EquipmentWheelPointer = Vector2.zero;
             }
             ClearInput();
             bool gamepad = equipmentWheel.activeControl?.device is Gamepad;
-            Vector2 direction;
-            if (gamepad)
-                direction = analogLook?.ReadValue<Vector2>() ?? Vector2.zero;
-            else
-            {
-                wheelPointer = Vector2.ClampMagnitude(wheelPointer + lookDelta.ReadValue<Vector2>() * 0.05f, 1f);
-                direction = wheelPointer;
-            }
-            if (direction.sqrMagnitude >= 0.09f)
-            {
-                float angle = Mathf.Atan2(direction.x, direction.y) / (2f * Mathf.PI);
-                HighlightedEquipmentSlot = (Mathf.RoundToInt(angle * EquipmentSlotCount) + EquipmentSlotCount) %
-                    EquipmentSlotCount;
-            }
-            if (!gamepad && Pressed(useTool))
+            EquipmentWheelPointer = gamepad ? analogLook?.ReadValue<Vector2>() ?? Vector2.zero :
+                Vector2.ClampMagnitude(EquipmentWheelPointer + lookDelta.ReadValue<Vector2>() * 0.05f, 1f);
+            int centerSlot = gamepad ? HighlightedEquipmentSlot : excavation.EquipmentSlot;
+            HighlightedEquipmentSlot = EquipmentSlotFromDirection(EquipmentWheelPointer, EquipmentSlotCount, centerSlot);
+            if (!gamepad && Pressed(useTool) && mouseToolPress)
             {
                 wheelAwaitingRelease = true;
                 CommitEquipmentWheel();
@@ -431,6 +442,8 @@ namespace Atlantis.Player
         private void TrackDevice(InputAction.CallbackContext context)
         {
             InputAction action = context.action;
+            if (action == useTool)
+                mouseToolPress = context.control.device is Mouse mouse && context.control == mouse.leftButton;
             bool used = action == save || (!HasMenu && action != navigate && action != submit &&
                 action != back && action != cancel && action != shallower && action != deeper && action != mark &&
                 (action != mapAction || MapAvailable) && (action != cycleExcavationTool || excavation != null) &&

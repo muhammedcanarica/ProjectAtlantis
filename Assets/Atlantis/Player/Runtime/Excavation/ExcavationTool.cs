@@ -49,11 +49,13 @@ namespace Atlantis.Player
 
         private PlayerInputReader input;
         private PlayerVitals vitals;
+        private PlayerInventory inventory;
         private readonly ShovelStroke shovelStroke = new();
         private ExcavationToolDefinition[] tools;
         private int diverToolCount;
         private OperationEconomy economy;
         private bool fullToolSet, vacuumAvailable;
+        private string vacuumLockReason;
         private int selectedTool;
         private bool pressed, acceptedHold;
         private double nextUse = double.NegativeInfinity;
@@ -117,8 +119,10 @@ namespace Atlantis.Player
         {
             input = GetComponent<PlayerInputReader>();
             vitals = GetComponent<PlayerVitals>();
+            inventory = GetComponent<PlayerInventory>();
             equipment = GetComponent<DiverEquipment>();
             economy = SalvageWorld.Find(gameObject.scene)?.Economy;
+            vacuumLockReason = $"Terminal: {vacuumUpgrade?.At(2)?.price ?? 0}";
             ConfigureAvailableTools(EquipmentPlayground.IsPlayground(gameObject.scene));
         }
 
@@ -127,7 +131,7 @@ namespace Atlantis.Player
             fullToolSet = allTools;
             vacuumAvailable = allTools || vacuumUpgrade == null || economy?.Level(vacuumUpgrade.id) >= 2;
             tools = Array.FindAll(allTools ? new[] { shovel, vacuum, jet, drill } :
-                new[] { shovel, vacuumAvailable ? vacuum : null },
+                new[] { shovel, vacuum },
                 definition => definition != null);
             diverToolCount = equipment == null ? 0 : allTools ? (int)DiverTool.Winch : (int)DiverTool.Detector;
             selectedTool = 0;
@@ -138,11 +142,11 @@ namespace Atlantis.Player
 
         private void RefreshVacuum()
         {
-            if (fullToolSet || vacuumUpgrade == null || vacuumAvailable == (economy.Level(vacuumUpgrade.id) >= 2))
+            if (fullToolSet || vacuumUpgrade == null)
                 return;
-            string previous = SelectedToolId;
-            ConfigureAvailableTools(false);
-            RestoreSelectedTool(previous);
+            vacuumAvailable = economy.Level(vacuumUpgrade.id) >= 2;
+            if (!vacuumAvailable && ActiveTool?.kind == ExcavationToolKind.Vacuum)
+                SetExcavationTool(0);
         }
 
         private void OnEnable()
@@ -167,7 +171,8 @@ namespace Atlantis.Player
 
         private void Start()
         {
-            probe = ExcavationProbe.FromCommandLine(site, tools);
+            probe = ExcavationProbe.FromCommandLine(site, vacuumAvailable ? tools :
+                Array.FindAll(tools, definition => definition.kind != ExcavationToolKind.Vacuum));
             if (probe?.Tool != null)
                 SelectExcavationTool(Array.IndexOf(tools, probe.Tool));
         }
@@ -176,13 +181,43 @@ namespace Atlantis.Player
 
         public bool SwitchTool()
         {
-            if (EquipmentSlotCount < 2)
-                return false;
-            return SelectEquipmentSlot((EquipmentSlot + 1) % EquipmentSlotCount);
+            int current = EquipmentSlot;
+            for (int offset = 1; offset < EquipmentSlotCount; offset++)
+            {
+                int candidate = (current + offset) % EquipmentSlotCount;
+                if (!IsLockedSlot(candidate))
+                    return SelectEquipmentSlot(candidate);
+            }
+            return false;
         }
 
         public string EquipmentSlotName(int slot) => slot < tools.Length ? tools[slot].displayName :
             DiverEquipment.ToolName((DiverTool)(slot - tools.Length + 1));
+
+        public EquipmentKind EquipmentSlotKind(int slot)
+        {
+            if (slot < tools.Length)
+                return tools[slot].kind switch
+                {
+                    ExcavationToolKind.Vacuum => EquipmentKind.Vacuum,
+                    ExcavationToolKind.Jet => EquipmentKind.Jet,
+                    ExcavationToolKind.Drill => EquipmentKind.Drill,
+                    _ => EquipmentKind.Shovel
+                };
+            return (DiverTool)(slot - tools.Length + 1) switch
+            {
+                DiverTool.Detector => EquipmentKind.Detector,
+                DiverTool.Scanner => EquipmentKind.Scanner,
+                DiverTool.Magnet => EquipmentKind.Magnet,
+                DiverTool.Cutter => EquipmentKind.Cutter,
+                _ => EquipmentKind.Winch
+            };
+        }
+
+        public string EquipmentSlotLockReason(int slot) => IsLockedSlot(slot) ? vacuumLockReason : null;
+
+        private bool IsLockedSlot(int slot) => !vacuumAvailable && slot >= 0 && slot < tools.Length &&
+            tools[slot].kind == ExcavationToolKind.Vacuum;
 
         public bool SelectEquipmentSlot(int slot)
         {
@@ -191,6 +226,11 @@ namespace Atlantis.Player
             if (slot < 0 || slot >= EquipmentSlotCount)
             {
                 SelectExcavationTool(0);
+                return false;
+            }
+            if (IsLockedSlot(slot))
+            {
+                inventory?.Report($"Vakum kilitli · {EquipmentSlotLockReason(slot)}");
                 return false;
             }
             if (slot == EquipmentSlot)
@@ -228,7 +268,7 @@ namespace Atlantis.Player
         private void SelectExcavationTool(int index)
         {
             equipment?.Select(DiverTool.Excavation);
-            SetExcavationTool(index);
+            SetExcavationTool(IsLockedSlot(index) ? 0 : index);
         }
 
         internal void SetExcavationTool(int index)
@@ -318,7 +358,7 @@ namespace Atlantis.Player
             acceptedHold = (probeUse || input.IsUseToolHeld) && (acceptedHold || press);
             AimPoint = point;
             if (press && Target != ExcavationTarget.Diggable)
-                GetComponent<PlayerInventory>()?.Report(TargetHint(Target));
+                inventory?.Report(TargetHint(Target));
             if (Site == null)
                 return;
             if (ActiveTool.mode == ExcavationToolMode.Press)
@@ -388,10 +428,36 @@ namespace Atlantis.Player
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
                 return ExcavationTarget.Outside;
 
+            ExcavationTarget result = DescribeAim(hit, ActiveTool, out rock, out owner);
+            if (owner != null)
+            {
+                point = hit.point;
+                AimNormal = hit.normal;
+            }
+            return result;
+        }
+
+        internal ExcavationTarget InspectAim(RaycastHit hit, EquipmentKind kind)
+        {
+            ExcavationToolDefinition definition = kind switch
+            {
+                EquipmentKind.Shovel => shovel,
+                EquipmentKind.Vacuum when vacuumAvailable => vacuum,
+                EquipmentKind.Jet when fullToolSet => jet,
+                EquipmentKind.Drill when fullToolSet => drill,
+                _ => null
+            };
+            return definition != null && view != null ? DescribeAim(hit, definition, out _, out _) : ExcavationTarget.Outside;
+        }
+
+        private ExcavationTarget DescribeAim(RaycastHit hit, ExcavationToolDefinition definition,
+            out ExcavationRock rock, out ExcavationSite owner)
+        {
+            owner = null;
             Collider collider = hit.collider;
             rock = collider.GetComponentInParent<ExcavationRock>();
             ExcavationSite hitSite = ExcavationSite.OwnerOf(collider);
-            if (hitSite == null && ActiveTool.kind == ExcavationToolKind.Jet && EquipmentPlayground.IsPlayground(gameObject.scene) &&
+            if (hitSite == null && definition.kind == ExcavationToolKind.Jet && fullToolSet &&
                 collider.GetComponentInParent<EquipmentPracticeStatue>() is EquipmentPracticeStatue statue)
                 hitSite = statue.Patch;
             if (hitSite == null && collider.GetComponentInParent<BuriedExcavationObject>() is BuriedExcavationObject buried)
@@ -403,14 +469,12 @@ namespace Atlantis.Player
                 return ExcavationTarget.Outside;
 
             owner = hitSite;
-            point = hit.point;
-            AimNormal = hit.normal;
-            if (hit.distance > ActiveTool.Reach(owner.UsesArcadeMasks))
+            if (hit.distance > definition.Reach(owner.UsesArcadeMasks))
                 return ExcavationTarget.TooFar;
             if (rock != null)
                 return owner.IsLocked ? ExcavationTarget.Locked :
-                    ActiveTool.kind == ExcavationToolKind.Drill ? ExcavationTarget.Diggable : ExcavationTarget.HardLayer;
-            return Describe(owner.Preview(point, ActiveTool, view.forward));
+                    definition.kind == ExcavationToolKind.Drill ? ExcavationTarget.Diggable : ExcavationTarget.HardLayer;
+            return Describe(owner.Preview(hit.point, definition, view.forward));
         }
 
         private static ExcavationTarget Describe(DigResult result) => result switch

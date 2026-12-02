@@ -39,13 +39,16 @@ namespace Atlantis.Player
         private PlayerVitals vitals;
         private SalvageCarrier carrier;
         private ExcavationTool excavation;
+        private DiverInstruments instruments;
+        private PlayerInteractor interactor;
         private Transform view;
         private SalvageObject magnetItem, towed;
         private SalvageWorld towWorld;
         private Bounds towShape;
         private bool pressed, usingTool, probeUse, cutDirty, towMoved;
-        private float nextScan, contactsUntil, nextHint;
+        private float nextScan, contactsUntil, nextHint, nextAimHint;
         private bool wasActive;
+        private RaycastHit aimedSurface;
 
         public DiverTool Selected { get; private set; }
         public IReadOnlyList<GroundContact> Contacts => contacts;
@@ -59,6 +62,8 @@ namespace Atlantis.Player
         public Vector3 CutPoint { get; private set; }
         public string ContextHint { get; private set; }
         public bool HasValidTarget { get; private set; }
+        public EquipmentKind? AimedEquipment { get; private set; }
+        public string AimHint { get; private set; }
         public int OpenedBarriers { get; private set; }
         public int TowAttachments { get; private set; }
         public int TowReleases { get; private set; }
@@ -78,6 +83,8 @@ namespace Atlantis.Player
             vitals = GetComponent<PlayerVitals>();
             carrier = GetComponent<SalvageCarrier>();
             excavation = GetComponent<ExcavationTool>();
+            instruments = GetComponent<DiverInstruments>();
+            interactor = GetComponent<PlayerInteractor>();
             view = GetComponentInChildren<Camera>().transform;
         }
 
@@ -190,6 +197,129 @@ namespace Atlantis.Player
             HasValidTarget = valid;
         }
 
+        private void LateUpdate()
+        {
+            if (excavation == null || !excavation.isActiveAndEnabled || !input.isActiveAndEnabled ||
+                input.HasMenu || vitals.Vitals?.IsDead != false)
+            {
+                SetAimHint(null, null);
+                aimedSurface = default;
+                nextAimHint = 0f;
+                return;
+            }
+            if (input.WheelCapturesInput || Time.time < nextAimHint)
+                return;
+            nextAimHint = Time.time + 0.1f;
+            RefreshAimHint();
+        }
+
+        private void RefreshAimHint()
+        {
+            SetAimHint(null, null);
+            aimedSurface = default;
+            SalvageWorld world = SalvageWorld.Find(gameObject.scene);
+            if (carrier != null && interactor?.Current is SalvageObject salvage && !salvage.AccessBlocked &&
+                world?.Authority.Get(salvage.SalvageId) is { Status: SalvageStatus.InWorld, TowOwner: null } load &&
+                (load.Methods & SalvageTransport.Balloon) != 0 &&
+                ((load.Methods & (SalvageTransport.Carry | SalvageTransport.CoopCarry)) == 0 ||
+                    carrier.LiftCapacityKg < load.RequiredLiftKg && load.Carriers.Count == 0))
+            {
+                SetAimHint(EquipmentKind.LiftBalloon, carrier.BalloonCapacityKg <= 0f
+                    ? "Balon gerekli · tekne rafından al"
+                    : carrier.BalloonCapacityKg < load.RequiredLiftKg
+                        ? "Bu yük için daha güçlü balon al" : "Balonu bağla, yükü yüzeye çıkar");
+                return;
+            }
+
+            bool aimed = Physics.Raycast(view.position, view.forward, out RaycastHit hit, ScannerRange,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) && hit.collider.gameObject.scene == gameObject.scene;
+            if (aimed)
+                aimedSurface = hit;
+            if (aimed && Allows(DiverTool.Cutter) && hit.distance <= CutterRange &&
+                hit.collider.GetComponentInParent<CuttableBarrier>() is { Opened: false })
+                SetAimHint(EquipmentKind.Cutter, "Metal kapıyı kes");
+            else if (aimed && world != null && hit.collider.GetComponentInParent<SalvageObject>() is SalvageObject item &&
+                TrySuggestSalvage(world, item, hit.distance))
+                return;
+            else if (instruments?.DetectorTarget is { } signal &&
+                IsPointingAt(signal.DetectorPosition))
+                SetAimHint(EquipmentKind.Detector, "Metal sinyali · bip sesini izle");
+            else if (aimed && Allows(DiverTool.Scanner) && world != null && TrySuggestBuried(world, hit.point))
+                return;
+            else if (aimed && hit.collider.GetComponentInParent<EquipmentPracticeStatue>() != null &&
+                excavation.InspectAim(hit, EquipmentKind.Jet) == ExcavationTarget.Diggable)
+                SetAimHint(EquipmentKind.Jet, "Heykeldeki tortuyu yıka");
+            else if (aimed && excavation.InspectAim(hit, EquipmentKind.Vacuum) == ExcavationTarget.Diggable)
+                SetAimHint(EquipmentKind.Vacuum, "Yumuşak kumu geniş alanda em");
+            else if (aimed && excavation.InspectAim(hit, EquipmentKind.Shovel) == ExcavationTarget.Diggable)
+                SetAimHint(EquipmentKind.Shovel, "Yumuşak kumu kaz");
+            else if (aimed && excavation.InspectAim(hit, EquipmentKind.Drill) == ExcavationTarget.Diggable)
+                SetAimHint(EquipmentKind.Drill, "Sert zemini kır");
+        }
+
+        private bool TrySuggestBuried(SalvageWorld world, Vector3 surface)
+        {
+            // Match the surface being aimed at. The scanner still owns the approximate contact, size and depth.
+            float nearest = 1f;
+            float detectorRange = instruments != null ? instruments.DetectorRange : 0f;
+            EquipmentKind? suggested = null;
+            foreach (IMetalDetectorTarget target in world.DetectorTargets)
+            {
+                if (!target.CanDetect || target is not Component component ||
+                    (component.transform.position - surface).sqrMagnitude > 9f)
+                    continue;
+                Vector3 point = target.DetectorPosition;
+                float distance = (point - surface).sqrMagnitude;
+                if (distance > nearest)
+                    continue;
+                SalvageDefinition definition = BuriedDefinition(target);
+                bool scan = definition != null && EquipmentRules.CanScan(definition.weightClass, exposed: false) &&
+                    (point - view.position).sqrMagnitude <= ScannerRange * ScannerRange;
+                bool metal = target is BuriedSalvage mound ? mound.ContainsMetal : definition?.isMetal == true;
+                if (scan)
+                    suggested = EquipmentKind.Scanner;
+                else if (metal && (point - transform.position).sqrMagnitude <= detectorRange * detectorRange)
+                    suggested = EquipmentKind.Detector;
+                else
+                    continue;
+                nearest = distance;
+            }
+            if (!suggested.HasValue)
+                return false;
+            SetAimHint(suggested, suggested == EquipmentKind.Scanner
+                ? "Boyut ve derinlik için zemini tara" : "Metal sinyali · bip sesini izle");
+            return true;
+        }
+
+        private bool IsPointingAt(Vector3 point) => Vector3.Dot(view.forward, (point - view.position).normalized) >= 0.8f;
+
+        private bool TrySuggestSalvage(SalvageWorld world, SalvageObject item, float distance)
+        {
+            if (Allows(DiverTool.Winch) && distance <= TowAttachRange && item.isActiveAndEnabled && item.Towable && !item.AccessBlocked &&
+                world.Authority.Get(item.SalvageId) is { Status: SalvageStatus.InWorld, TowOwner: null })
+                SetAimHint(EquipmentKind.Winch, "Halatla bağla ve ağır yükü çek");
+            else if (Allows(DiverTool.Magnet) && distance <= MagnetRange && CanMagnetPull(world, item))
+                SetAimHint(EquipmentKind.Magnet, "Küçük metal parçayı çek");
+            return AimedEquipment.HasValue;
+        }
+
+        private void SetAimHint(EquipmentKind? kind, string hint)
+        {
+            AimedEquipment = kind;
+            AimHint = hint;
+        }
+
+        public string WheelTargetHint(EquipmentKind kind)
+        {
+            if (AimedEquipment == kind)
+                return AimHint;
+            if (HasValidTarget && excavation.EquipmentSlotKind(excavation.EquipmentSlot) == kind)
+                return ContextHint;
+            return (kind is EquipmentKind.Shovel or EquipmentKind.Vacuum or EquipmentKind.Jet or EquipmentKind.Drill) &&
+                aimedSurface.collider != null && excavation.InspectAim(aimedSurface, kind) == ExcavationTarget.Diggable
+                ? "Kazılabilir zemin" : null;
+        }
+
         private void Scan(SalvageWorld world)
         {
             if (Time.time < nextScan)
@@ -204,12 +334,7 @@ namespace Atlantis.Player
                 IMetalDetectorTarget buried = targets[i];
                 if (!buried.CanDetect)
                     continue;
-                SalvageDefinition definition = buried switch
-                {
-                    BuriedSalvage mound => mound.Definition,
-                    BuriedExcavationObject item => item.Definition,
-                    _ => null
-                };
+                SalvageDefinition definition = BuriedDefinition(buried);
                 if (definition == null || !EquipmentRules.CanScan(definition.weightClass, exposed: false))
                     continue;
                 Vector3 surface = buried.DetectorPosition;
@@ -224,6 +349,13 @@ namespace Atlantis.Player
             if (contacts.Count == 0)
                 inventory.Report("Tarama konisinde büyük gömülü nesne yok");
         }
+
+        private static SalvageDefinition BuriedDefinition(IMetalDetectorTarget target) => target switch
+        {
+            BuriedSalvage mound => mound.Definition,
+            BuriedExcavationObject item => item.Definition,
+            _ => null
+        };
 
         public bool CanMagnetPull(SalvageWorld world, SalvageObject item) =>
             item != null && item.isActiveAndEnabled && !item.AccessBlocked && item.Definition != null &&

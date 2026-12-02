@@ -62,6 +62,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(world.Economy.Balance, Is.Zero);
             Assert.That(dig.HasVacuum, Is.False);
             Assert.That(dig.ActiveTool, Is.SameAs(dig.Shovel));
+            Assert.That(dig.EquipmentSlotLockReason(1), Is.EqualTo("Terminal: 500"));
             var shop = InScene<BoatTerminal>().Single(terminal => terminal.Kind == BoatTerminalKind.Shop);
             var sales = InScene<BoatTerminal>().Single(terminal => terminal.Kind == BoatTerminalKind.Sales);
             yield return AimAt(shop.GetComponent<Collider>(), shop);
@@ -102,6 +103,8 @@ namespace Atlantis.Tests.PlayMode
             AssertVacuumRow("500", "Satın al");
             Assert.That(shop.Buy(inventory, dig.VacuumUpgrade), Is.EqualTo(EconomyResult.Success));
             AssertVacuumRow("Sahip", null);
+            Assert.That(dig.EquipmentSlotLockReason(1), Is.Null);
+            Assert.That(dig.EquipmentSlotKind(2), Is.EqualTo(EquipmentKind.Detector));
             Assert.That(world.Economy.Balance, Is.Zero);
 
             FreezeForEquipment();
@@ -211,7 +214,8 @@ namespace Atlantis.Tests.PlayMode
             FreezeForEquipment();
             var dig = vitals.GetComponent<ExcavationTool>();
             Assert.That(Gear, Is.Not.Null, "Regenerate Coral Gardens with PrototypeCoralGardensBuilder.Build(false).");
-            Assert.That(dig.EquipmentSlotCount, Is.EqualTo(2));
+            Assert.That(dig.EquipmentSlotCount, Is.EqualTo(3));
+            Assert.That(dig.EquipmentSlotLockReason(1), Is.EqualTo("Terminal: 500"));
             for (int cycle = 0; cycle < 2; cycle++)
             {
                 AssertEquipmentSlot(dig, cycle);
@@ -258,6 +262,56 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator WheelClickAndReleaseRejectLockedVacuumWithTerminalPrice()
+        {
+            yield return Load(Prototype);
+            FreezeForEquipment();
+            var dig = vitals.GetComponent<ExcavationTool>();
+            yield return Tap(Key.R);
+            Assert.That(dig.EquipmentSlotKind(dig.EquipmentSlot), Is.EqualTo(EquipmentKind.Detector));
+            Assert.That(dig.SelectEquipmentSlot(1), Is.False);
+            Assert.That(inventory.LastMessage, Does.Contain("Terminal: 500"));
+
+            foreach (bool click in new[] { true, false })
+            {
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Z));
+                yield return null;
+                Assert.That(reader.IsEquipmentWheelOpen, Is.True);
+                Assert.That(reader.HighlightedEquipmentSlot, Is.EqualTo(2));
+
+                Vector2 direction = PlayerInputReader.EquipmentSlotDirection(1, 3);
+                InputSystem.QueueStateEvent(mouse, new MouseState { delta = direction * 40f });
+                yield return null;
+                Assert.That(reader.HighlightedEquipmentSlot, Is.EqualTo(1));
+                if (click)
+                {
+                    InputSystem.QueueStateEvent(mouse, new MouseState { delta = -direction * 20f });
+                    yield return null;
+                    Assert.That(reader.HighlightedEquipmentSlot, Is.EqualTo(2));
+                    InputSystem.QueueStateEvent(mouse, new MouseState { delta = direction * 40f });
+                    yield return null;
+                    Assert.That(reader.HighlightedEquipmentSlot, Is.EqualTo(1));
+                }
+                inventory.Report("Bekleniyor");
+                if (click)
+                {
+                    InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
+                    InputSystem.QueueStateEvent(mouse, new MouseState());
+                }
+                else
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+                Assert.That(reader.IsEquipmentWheelOpen, Is.False);
+                Assert.That(dig.EquipmentSlot, Is.EqualTo(2));
+                Assert.That(inventory.LastMessage, Does.Contain("Terminal: 500"));
+
+                InputSystem.QueueStateEvent(mouse, new MouseState());
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+            }
+        }
+
+        [UnityTest]
         public IEnumerator MainAndPlaygroundExposeTheirToolSetsAndHiddenSavedSelectionFallsBackToShovel()
         {
             yield return Load(Prototype);
@@ -275,19 +329,19 @@ namespace Atlantis.Tests.PlayMode
             yield return Tap(Key.E);
             Assert.That(vitals.GetComponent<SalvageCarrier>().BalloonCapacityKg, Is.Positive);
             tools.Add("Lift balloon");
-            Assert.That(tools, Is.EqualTo(new[] { dig.Shovel.displayName,
+            Assert.That(tools, Is.EqualTo(new[] { dig.Shovel.displayName, dig.Vacuum.displayName,
                 DiverEquipment.ToolName(DiverTool.Detector), "Sonar", "Lift balloon" }));
 
             foreach (var hidden in new[] { DiverTool.Scanner, DiverTool.Magnet, DiverTool.Cutter, DiverTool.Winch })
             {
-                Assert.That(dig.SelectEquipmentSlot(1), Is.True);
+                Assert.That(dig.SelectEquipmentSlot(2), Is.True);
                 Gear.Select(hidden);
                 Assert.That(Gear.Selected, Is.EqualTo(DiverTool.Excavation));
                 Assert.That(dig.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Shovel));
             }
             foreach (var hidden in new[] { ExcavationToolKind.Vacuum, ExcavationToolKind.Jet, ExcavationToolKind.Drill })
             {
-                Assert.That(dig.SelectEquipmentSlot(1), Is.True);
+                Assert.That(dig.SelectEquipmentSlot(2), Is.True);
                 Assert.That(dig.SelectForEquipmentProbe(hidden), Is.True);
                 Assert.That(dig.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Shovel));
             }
@@ -328,6 +382,8 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(dig.EquipmentSlotCount, Is.EqualTo(EquipmentPlayground.StationCount));
             for (int slot = 0; slot < dig.EquipmentSlotCount; slot++)
             {
+                Assert.That(dig.EquipmentSlotLockReason(slot), Is.Null);
+                Assert.That(dig.EquipmentSlotKind(slot), Is.EqualTo((EquipmentKind)slot));
                 Assert.That(dig.SelectEquipmentSlot(slot), Is.True);
                 Assert.That(dig.SelectedToolId, Is.EqualTo(slot < 4
                     ? ((ExcavationToolKind)slot).ToString() : ((DiverTool)(slot - 3)).ToString()));

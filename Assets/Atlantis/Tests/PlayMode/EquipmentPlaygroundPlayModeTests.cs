@@ -159,6 +159,9 @@ namespace Atlantis.Tests.PlayMode
             yield return null;
             Assert.That(reader.UsesGamepad, Is.True);
             Assert.That(reader.HighlightedEquipmentSlot, Is.EqualTo(7));
+            InputSystem.QueueStateEvent(pad, new GamepadState { rightTrigger = 1f }.WithButton(GamepadButton.DpadDown));
+            yield return null;
+            Assert.That(reader.HighlightedEquipmentSlot, Is.EqualTo(7), "The stick can recenter before releasing the D-pad.");
             InputSystem.QueueStateEvent(pad, new GamepadState());
             yield return null;
             Assert.That(dig.EquipmentSlot, Is.EqualTo(7));

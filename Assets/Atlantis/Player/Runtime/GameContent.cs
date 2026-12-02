@@ -3,6 +3,8 @@ using UnityEngine;
 
 namespace Atlantis.Player
 {
+    public enum EquipmentKind { Shovel, Vacuum, Jet, Drill, Detector, Scanner, Magnet, Cutter, Winch, Sonar, LiftBalloon }
+
     [System.Serializable]
     public sealed class JournalEntry
     {
@@ -18,6 +20,10 @@ namespace Atlantis.Player
         public JournalEntry[] journalEntries;
         public SalvageDefinition[] salvage;
         public EquipmentUpgradeDefinition[] upgrades;
+        [SerializeField] private Texture2D[] equipmentIcons;
+
+        public Texture2D EquipmentIcon(EquipmentKind kind) => equipmentIcons != null &&
+            (int)kind >= 0 && (int)kind < equipmentIcons.Length ? equipmentIcons[(int)kind] : null;
 
         public static IReadOnlyDictionary<string, (string Goal, string Hint)> TutorialSteps { get; } =
             new Dictionary<string, (string, string)>

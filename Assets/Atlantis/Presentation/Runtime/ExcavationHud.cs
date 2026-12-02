@@ -11,22 +11,20 @@ namespace Atlantis.Presentation
         private static readonly Color Sediment = new(0.93f, 0.72f, 0.37f);
 
         private readonly GUIContent row = new();
+        private readonly EquipmentWheelHud wheel = new();
         private ExcavationTool tool;
         private PlayerInputReader input;
-        private ExcavationToolDefinition displayedTool;
-        private bool displayedGamepad;
+        private GameContent content;
         private long displayedGrams = -1, displayedCapacity = -1;
-        private string usage, amount, displayedHint;
+        private string amount, displayedHint;
         private string hintText;
         private bool hintGamepad;
-        private GUIContent[] wheelLabels;
-        private Vector2[] wheelDirections;
+        private EquipmentKind hintedKind, holdingKind;
         private PlayerVitals vitals;
         private DiverEquipment equipment;
         private DiverInstruments instruments;
-        private (DiverTool Tool, bool Gamepad) displayedEquipment;
         private (DiverTool Tool, int Value) displayedEquipmentStatus;
-        private string equipmentTitle, equipmentStatus;
+        private string equipmentStatus;
         [SerializeField] private BoatSedimentProcessor sedimentProcessor;
         private long displayedBoatGrams = -1;
         private string boatAmount;
@@ -41,6 +39,7 @@ namespace Atlantis.Presentation
         {
             tool = GetComponent<ExcavationTool>();
             input = GetComponent<PlayerInputReader>();
+            content = GetComponent<PlayerInventory>()?.Content;
             vitals = GetComponent<PlayerVitals>();
             equipment = GetComponent<DiverEquipment>();
             instruments = GetComponent<DiverInstruments>();
@@ -53,33 +52,40 @@ namespace Atlantis.Presentation
 
             if (input.IsEquipmentWheelOpen)
             {
-                DrawWheel();
+                int depth = GUI.depth;
+                GUI.depth = -20;
+                wheel.Draw(input, tool, equipment, content);
+                GUI.depth = depth;
                 return;
             }
+            wheel.Close();
             ExcavationSite site = tool.Site;
             ExcavationToolDefinition active = tool.ActiveTool;
-            if (input.HasMenu || !tool.isActiveAndEnabled ||
-                active == null || site == null || site.Stock == null || vitals.Vitals?.IsDead == true)
+            if (input.HasMenu || !tool.isActiveAndEnabled || active == null || vitals.Vitals?.IsDead == true)
                 return;
 
+            float scale = HudStyle.Scale;
+            float margin = 16f * scale;
+            float width = Mathf.Min(340f * scale, Screen.width * 0.36f);
+            GUIStyle panel = HudStyle.Panel;
+            float textWidth = width - panel.padding.horizontal;
+            float usageHeight = 48f * scale;
+            int slot = tool.EquipmentSlot;
+            EquipmentKind current = tool.EquipmentSlotKind(slot);
+            string name = tool.EquipmentSlotName(slot);
+            if (site == null || site.Stock == null)
+            {
+                float chipHeight = usageHeight + panel.padding.vertical;
+                Rect bounds = new(margin, Screen.height - chipHeight - margin, width, chipHeight);
+                GUI.Box(bounds, GUIContent.none, panel);
+                wheel.DrawChip(new Rect(bounds.x + panel.padding.left, bounds.y + panel.padding.top, textWidth, usageHeight),
+                    scale, input, content, current, name);
+                return;
+            }
             SedimentStock stock = site.Stock;
             bool collects = tool.HomeSite != null && tool.HomeSite.IsOceanPatch || active.CollectsSediment;
             long grams = collects ? stock.Grams : site.State.DispersedGrams;
             long capacity = collects ? stock.CapacityGrams : 0L;
-            if (displayedTool != active || displayedGamepad != input.UsesGamepad)
-            {
-                displayedTool = active;
-                displayedGamepad = input.UsesGamepad;
-                string action = active.mode == ExcavationToolMode.Hold ? "Basılı tut" : "Bas / basılı tut";
-                string purpose = active.kind switch
-                {
-                    ExcavationToolKind.Vacuum => "Kumu em",
-                    ExcavationToolKind.Jet => "İnce tortuyu yıka",
-                    ExcavationToolKind.Drill => "Sert zemini kır",
-                    _ => "Kumu kaz"
-                };
-                usage = $"{active.displayName} · {purpose}\n{input.Hint("Sol tık", "RT")} {action} · {WheelBinding()} Aletler";
-            }
             if (displayedGrams != grams || displayedCapacity != capacity)
             {
                 displayedGrams = grams;
@@ -91,12 +97,7 @@ namespace Atlantis.Presentation
                     ? $"Tortu {Format(grams)} / {Format(capacity)} {unit}"
                     : $"Dağıtılan tortu {Format(grams)} {unit}";
             }
-            float scale = HudStyle.Scale;
-            float margin = 16f * scale;
-            float width = Mathf.Min(340f * scale, Screen.width * 0.36f);
             float availableHeight = Screen.height - 2f * margin;
-            GUIStyle panel = HudStyle.Panel;
-            float textWidth = width - panel.padding.horizontal;
             if (textWidth <= 0f || availableHeight <= 0f)
                 return;
 
@@ -107,26 +108,14 @@ namespace Atlantis.Presentation
                 2 => "Çatlak 2/2",
                 _ => tool.TargetHint(tool.Target)
             };
-            string title = ShowDigHint ? usage : active.displayName;
             float equipmentProgress = -1f;
             if (equipment != null && equipment.Selected != DiverTool.Excavation)
             {
                 equipmentProgress = UpdateEquipmentText(equipment.Selected);
-                title = equipmentTitle;
                 target = equipmentStatus;
             }
-            string validHint = equipment != null && equipment.Selected != DiverTool.Excavation
-                ? equipment.HasValidTarget ? equipment.ContextHint : null
-                : tool.Target != ExcavationTarget.Diggable ? null : active.kind switch
-                {
-                    ExcavationToolKind.Vacuum => "Em: kum",
-                    ExcavationToolKind.Jet => "Yıka: ince tortu",
-                    ExcavationToolKind.Drill => "Kır: sert zemin",
-                    _ => "Kaz: kum"
-                };
-            if (!string.IsNullOrEmpty(validHint))
-                DrawUseHint(validHint);
-            float usageHeight = MeasureRow(title);
+            if (ShowDigHint)
+                DrawContextHint(current);
             float targetHeight = MeasureRow(target);
             float amountHeight = MeasureRow(amount);
             float gap = 4f * scale, barHeight = collects ? 8f * scale : 0f;
@@ -159,7 +148,8 @@ namespace Atlantis.Presentation
             GUI.BeginGroup(new Rect(margin, Screen.height - height - margin, width, height));
             GUI.Box(new Rect(0f, 0f, width, height), GUIContent.none, panel);
             float y = panel.padding.top;
-            DrawRow(title, usageHeight);
+            wheel.DrawChip(new Rect(panel.padding.left, y, textWidth, usageHeight), scale, input, content, current, name);
+            y += usageHeight + gap;
             DrawRow(target, targetHeight);
             if (equipmentProgress >= 0f)
             {
@@ -191,22 +181,6 @@ namespace Atlantis.Presentation
 
         private float UpdateEquipmentText(DiverTool selected)
         {
-            var toolKey = (selected, input.UsesGamepad);
-            if (displayedEquipment != toolKey)
-            {
-                displayedEquipment = toolKey;
-                string use = input.Hint("Sol tık", "RT");
-                string wheel = WheelBinding();
-                equipmentTitle = selected switch
-                {
-                    DiverTool.Detector => $"Metal dedektörü · Gömülü metali bul\nOtomatik · {wheel} Aletler",
-                    DiverTool.Scanner => $"Zemin tarayıcı · Boyut ve derinlik\n{use} Tara · {wheel} Aletler",
-                    DiverTool.Magnet => $"Manyetik toplayıcı · Küçük metalleri çek\n{use} Basılı tut · {wheel} Aletler",
-                    DiverTool.Cutter => $"Metal kesici · Metal kapıyı aç\n{use} Basılı tut · {wheel} Aletler",
-                    _ => $"Halatlı çekici · Ağır yükü sürükle\n{use} Bağla / bırak · {wheel} Aletler"
-                };
-            }
-
             float fill = -1f;
             int value = -1;
             switch (selected)
@@ -259,52 +233,52 @@ namespace Atlantis.Presentation
                 : $"{name} · %{percent} · {sedimentProcessor.Format(batch.Grams)}";
         }
 
-        private string WheelBinding() => input.Hint("Z", "D-pad ↓");
-
-        private void DrawUseHint(string hint)
+        private void DrawContextHint(EquipmentKind current)
         {
-            if (hint != displayedHint || input.UsesGamepad != hintGamepad)
+            EquipmentKind suggested = equipment?.AimedEquipment ?? current;
+            string hint = equipment?.AimHint;
+            bool digging = current is EquipmentKind.Shovel or EquipmentKind.Vacuum or EquipmentKind.Jet or EquipmentKind.Drill;
+            bool bothFitSand = (suggested is EquipmentKind.Shovel or EquipmentKind.Vacuum) &&
+                (current is EquipmentKind.Shovel or EquipmentKind.Vacuum);
+            if (digging && tool.Target == ExcavationTarget.Diggable && (hint == null || bothFitSand))
+            {
+                suggested = current;
+                hint = current switch
+                {
+                    EquipmentKind.Vacuum => "Yumuşak kumu em",
+                    EquipmentKind.Jet => "İnce tortuyu yıka",
+                    EquipmentKind.Drill => "Sert zemini kır",
+                    _ => "Yumuşak kumu kaz"
+                };
+            }
+            else if (hint == null && equipment?.HasValidTarget == true)
+                hint = equipment.ContextHint;
+            if (hint != null)
+                DrawUseHint(current, suggested, hint);
+        }
+
+        private void DrawUseHint(EquipmentKind current, EquipmentKind suggested, string hint)
+        {
+            if (hint != displayedHint || input.UsesGamepad != hintGamepad || current != holdingKind || suggested != hintedKind)
             {
                 displayedHint = hint;
                 hintGamepad = input.UsesGamepad;
-                hintText = $"{input.Hint("Sol tık", "RT")} {hint}";
+                holdingKind = current;
+                hintedKind = suggested;
+                string use = EquipmentWheelHud.Use(input, suggested);
+                string binding = EquipmentWheelHud.WheelBinding(input);
+                hintText = suggested switch
+                {
+                    EquipmentKind.LiftBalloon => $"{hint} {use}",
+                    EquipmentKind.Detector when current != suggested => $"Metal sinyali · dedektörü seç {binding}",
+                    _ when current != suggested => $"{EquipmentWheelHud.ShortName(suggested)} seç {binding} · {hint} {use}",
+                    _ => $"{hint} · {use}"
+                };
             }
             row.text = hintText;
             GUIStyle panel = HudStyle.Panel;
             Vector2 size = panel.CalcSize(row);
             GUI.Box(new Rect((Screen.width - size.x) * 0.5f, Screen.height * 0.55f, size.x, size.y), row, panel);
-        }
-
-        private void DrawWheel()
-        {
-            int count = input.EquipmentSlotCount;
-            if (wheelLabels == null || wheelLabels.Length != count)
-            {
-                wheelLabels = new GUIContent[count];
-                wheelDirections = new Vector2[count];
-                for (int i = 0; i < count; i++)
-                {
-                    wheelLabels[i] = new GUIContent(input.EquipmentSlotName(i));
-                    wheelDirections[i] = PlayerInputReader.EquipmentSlotDirection(i, count);
-                }
-            }
-            float radiusX = Mathf.Min(Screen.width * 0.32f, 240f * HudStyle.Scale);
-            float radiusY = Mathf.Min(Screen.height * 0.32f, 162f * HudStyle.Scale);
-            Vector2 center = new(Screen.width * 0.5f, Screen.height * 0.5f);
-            GUIStyle panel = HudStyle.Panel;
-            Color color = GUI.color;
-            for (int i = 0; i < count; i++)
-            {
-                GUI.color = i == input.HighlightedEquipmentSlot ? Sediment : color;
-                Vector2 offset = Vector2.Scale(wheelDirections[i], new Vector2(radiusX, -radiusY));
-                Vector2 size = panel.CalcSize(wheelLabels[i]);
-                Rect bounds = new(center + offset - size * 0.5f, size);
-                GUI.Box(bounds, wheelLabels[i], panel);
-            }
-            GUI.color = color;
-            row.text = input.UsesGamepad ? "Sağ çubuk · D-pad ↓ bırak" : "Fareyle seç · Tıkla / Z bırak";
-            Vector2 instructionSize = panel.CalcSize(row);
-            GUI.Box(new Rect(center - instructionSize * 0.5f, instructionSize), row, panel);
         }
 
         private static void DrawBar(Rect bar, float fraction)

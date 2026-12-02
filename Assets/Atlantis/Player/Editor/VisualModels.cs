@@ -30,7 +30,7 @@ namespace Atlantis.Player.Editor
                 ("Decor_CoralBranch", CoralBranch), ("Decor_CoralBrain", CoralBrain), ("Decor_CoralFan", CoralFan),
                 ("Decor_Seaweed", Seaweed), ("Decor_Shell", Shell), ("Decor_Plank", Plank), ("Decor_Barrel", Barrel),
                 // Diver gear (first-person view models and the lift balloon)
-                ("Gear_Sonar", SonarDevice), ("Gear_Detector", MetalDetector),
+                ("Gear_Sonar", SonarDevice), ("Gear_Detector", b => MetalDetector(b, forIcon: false)),
                 ("Gear_FoldedBalloon", FoldedBalloon), ("Gear_LiftBalloon", LiftBalloon),
                 ("Gear_OxygenTank", OxygenTank), ("Gear_Fins", Fins), ("Gear_CarryHarness", CarryHarness),
                 // Older harvest nodes and dig sites
@@ -612,17 +612,18 @@ namespace Atlantis.Player.Editor
             b.Cylinder(At(0, 0f, -0.08f), 0.025f, 0.025f, 0.04f, 8, "Rubber");
         }
 
-        private static void MetalDetector(MeshBuilder b)
+        internal static void MetalDetector(MeshBuilder b, bool forIcon)
         {
-            b.Cylinder(TRS(new Vector3(0, 0.02f, 0.1f), new Vector3(70, 0, 0), Vector3.one), 0.012f, 0.012f, 0.55f, 6, "Steel");
+            // The icon shows the exposed shaft joining the back rim of the coil.
+            b.Cylinder(At(0f, 0.02f, 0.1f, forIcon ? 93f : 70f), 0.012f, 0.012f, forIcon ? 0.43f : 0.55f, 6, "Steel");
             b.Torus(At(0, 0.0f, 0.62f), 0.1f, 0.015f, 16, 5, "ShopOrange");
             b.Box(At(0, 0.04f, 0.1f), new Vector3(0.07f, 0.05f, 0.1f), "Iron");
             b.Box(At(0, 0.067f, 0.1f), new Vector3(0.05f, 0.004f, 0.06f), "ScreenOrange");
         }
 
-        private static void Shovel(MeshBuilder b)
+        internal static void Shovel(MeshBuilder b, bool forIcon)
         {
-            ToolTube(b, new(0f, 0.035f, 0.055f), 0.023f, 0.56f, "Iron");
+            ToolTube(b, new(0f, 0.035f, forIcon ? -0.19f : 0.055f), 0.023f, forIcon ? 0.65f : 0.56f, "Iron");
             ToolTube(b, new(0f, 0.035f, 0f), 0.034f, 0.16f, "Rubber");
             b.Torus(At(0f, 0.035f, -0.26f), 0.075f, 0.017f, 8, 4, "ShopOrange");
             b.Box(At(0f, 0.035f, -0.314f), new Vector3(0.12f, 0.045f, 0.043f), "Rubber");
@@ -652,7 +653,7 @@ namespace Atlantis.Player.Editor
         {
             foreach ((string name, Action<MeshBuilder> build) in new (string, Action<MeshBuilder>)[]
             {
-                ("Gear_Shovel", Shovel), ("Gear_SandPump", SandPump), ("Gear_VacuumHose", VacuumHose),
+                ("Gear_Shovel", b => Shovel(b, forIcon: false)), ("Gear_SandPump", SandPump), ("Gear_VacuumHose", VacuumHose),
                 ("Gear_WaterJet", WaterJet),
                 ("Gear_Drill", HydraulicDrill), ("Gear_DrillBit", DrillBit), ("Gear_GroundScanner", GroundScanner),
                 ("Gear_Magnet", Magnet), ("Gear_Cutter", Cutter), ("Gear_Winch", Winch),

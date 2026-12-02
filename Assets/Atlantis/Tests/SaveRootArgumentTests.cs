@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using Atlantis.Persistence;
+using Atlantis.Player;
 using NUnit.Framework;
 
 namespace Atlantis.Tests.EditMode
@@ -64,6 +65,33 @@ namespace Atlantis.Tests.EditMode
                 new[] { "-atlantisSaveRoot", isolated, "-atlantisFpsProbe", "15" }, fallback), Is.EqualTo(isolated));
             Assert.That(Directory.Exists(fallback), Is.False);
             Assert.That(Directory.Exists(isolated), Is.False);
+        }
+
+        [Test]
+        public void WheelProbeRejectsInvalidSceneSlotsAndRequiresAnExplicitSaveRoot()
+        {
+            const string flag = SceneArgument.WheelProbeArgument;
+            var coral = new[] { flag, "1" };
+            var playground = new[] { flag, "4" };
+            Assert.That(SceneArgument.TryParseWheelProbe(coral, 3, out int coralSlot), Is.True);
+            Assert.That(coralSlot, Is.EqualTo(1));
+            Assert.That(SceneArgument.TryParseWheelProbe(playground, 9, out int playgroundSlot), Is.True);
+            Assert.That(playgroundSlot, Is.EqualTo(4));
+            Assert.That(SceneArgument.TryParseWheelProbe(Array.Empty<string>(), 0, out int absent), Is.True);
+            Assert.That(absent, Is.EqualTo(-1));
+            Assert.That(SceneArgument.TryParseWheelProbe(playground, 3, out _), Is.False);
+            Assert.That(SceneArgument.TryParseWheelProbe(coral, 0, out _), Is.False);
+            Assert.That(SceneArgument.TryParseWheelProbe(new[] { flag, "-1" }, 9, out _), Is.False);
+            Assert.That(SceneArgument.TryParseWheelProbe(new[] { flag }, 9, out _), Is.False);
+            Assert.That(SceneArgument.TryParseWheelProbe(new[] { flag + "=1" }, 9, out _), Is.False);
+            Assert.That(SceneArgument.TryParseWheelProbe(new[] { flag, "1", flag, "2" }, 9, out _), Is.False);
+
+            string fallback = Path.Combine(testDirectory, "saves");
+            string isolated = Path.Combine(testDirectory, "wheel");
+            Assert.That(SaveManager.ResolveSaveRoot(coral, fallback), Is.Null);
+            Assert.That(SaveManager.ResolveSaveRoot(new[] { flag + "=1" }, fallback), Is.Null);
+            Assert.That(SaveManager.ResolveSaveRoot(new[] { flag, "1", "-atlantisSaveRoot", isolated }, fallback),
+                Is.EqualTo(isolated));
         }
 
         [Test]

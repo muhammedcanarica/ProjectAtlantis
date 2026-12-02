@@ -84,3 +84,15 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 685a09c7f605d1949a994718bc0bb328, type: 2}
   - {fileID: 11400000, guid: cc354314fbc782e47b1680b556caeb79, type: 2}
   - {fileID: 11400000, guid: d0210518064567cf0d384dc5871dcb0a, type: 2}
+  equipmentIcons:
+  - {fileID: 2800000, guid: a9fb4ac12ebcd524aadf2ebd419d8800, type: 3}
+  - {fileID: 2800000, guid: 031bef84b121e664d9888e5e6beb8d09, type: 3}
+  - {fileID: 2800000, guid: c9ba13c8d19b9c742bbc629444dee38b, type: 3}
+  - {fileID: 2800000, guid: 5f44e226751404842ba5c82e96f1017e, type: 3}
+  - {fileID: 2800000, guid: e05767a1a028c17458ce20727d623a4a, type: 3}
+  - {fileID: 2800000, guid: ac41a427ba13e85419fed2cb2b552677, type: 3}
+  - {fileID: 2800000, guid: 46ef3fe83480f884c9324034314af5c6, type: 3}
+  - {fileID: 2800000, guid: 28973cb8255d2ba4bb8cb5661c4a6855, type: 3}
+  - {fileID: 2800000, guid: dd8822c857390634585fb9c9a7c8fd43, type: 3}
+  - {fileID: 2800000, guid: 67fd473d16297584d93992cdb86ed62a, type: 3}
+  - {fileID: 2800000, guid: 24f725fbdd2978a4aa11bf270a5534b8, type: 3}

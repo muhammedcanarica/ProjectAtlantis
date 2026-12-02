@@ -1,0 +1,251 @@
+using System;
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+using Object = UnityEngine.Object;
+
+namespace Atlantis.Player.Editor
+{
+    public static class EquipmentIconBaker
+    {
+        private const int Size = 256;
+        private const int RenderSize = Size * 2;
+        private const float FrameFill = 0.8f;
+        private const string ContentFolder = "Assets/Atlantis/Content";
+        private const string IconFolder = ContentFolder + "/UI/Icons";
+        public const string ContentPath = ContentFolder + "/Data/GameContent.asset";
+
+        public static string IconPath(EquipmentKind kind) => $"{IconFolder}/Tool_{kind}.png";
+
+        [MenuItem("Atlantis/Bake Equipment Icons")]
+        public static void Bake()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+                throw new InvalidOperationException("Bake Equipment Icons in Edit Mode.");
+
+            GameContent content = AssetDatabase.LoadAssetAtPath<GameContent>(ContentPath);
+            if (content == null)
+                throw new InvalidOperationException($"Missing {ContentPath}.");
+
+            var kinds = (EquipmentKind[])Enum.GetValues(typeof(EquipmentKind));
+            var pngs = new byte[kinds.Length][];
+            var preview = new PreviewRenderUtility();
+            var target = new RenderTexture(RenderSize, RenderSize, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear)
+                { hideFlags = HideFlags.HideAndDontSave };
+            var readback = new Texture2D(RenderSize, RenderSize, TextureFormat.RGBA32, false, true);
+            RenderTexture previous = RenderTexture.active;
+            try
+            {
+                if (!target.Create())
+                    throw new InvalidOperationException("Could not create the equipment icon render target.");
+                Camera camera = preview.camera;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.orthographic = true;
+                camera.allowHDR = false;
+                camera.allowMSAA = false;
+                camera.nearClipPlane = 0.05f;
+                camera.aspect = 1f;
+                camera.GetUniversalAdditionalCameraData().renderPostProcessing = false;
+                var request = new UniversalRenderPipeline.SingleCameraRequest { destination = target };
+                if (!RenderPipeline.SupportsRenderRequest(camera, request))
+                    throw new InvalidOperationException("The icon baker needs an active URP renderer.");
+
+                Light[] lights = preview.lights;
+                SetLight(lights[0], new Vector3(42f, 205f, 0f), new Color(1f, 0.94f, 0.83f), 1.65f);
+                SetLight(lights[1], new Vector3(24f, 45f, 0f), new Color(0.63f, 0.85f, 1f), 0.95f);
+
+                foreach (EquipmentKind kind in kinds)
+                {
+                    GameObject model = PlaceModel(preview, ModelName(kind));
+                    Mesh iconMesh = null;
+                    try
+                    {
+                        iconMesh = RepairShaftForIcon(model, kind);
+                        if (kind == EquipmentKind.Vacuum)
+                            AddPart(preview, model.transform, "Gear_VacuumHose", new Vector3(0f, 0.102f, 0.185f));
+                        if (kind == EquipmentKind.Drill)
+                            AddPart(preview, model.transform, "Gear_DrillBit", new Vector3(0f, 0.075f, 0.249f));
+                        Frame(camera, model);
+                        Color32[] dark = Render(Color.black);
+                        Color32[] light = Render(Color.white);
+                        pngs[(int)kind] = Encode(kind, dark, light);
+                    }
+                    finally
+                    {
+                        Object.DestroyImmediate(model);
+                        if (iconMesh != null)
+                            Object.DestroyImmediate(iconMesh);
+                    }
+                }
+
+                Color32[] Render(Color background)
+                {
+                    camera.backgroundColor = background;
+                    RenderPipeline.SubmitRenderRequest(camera, request);
+                    RenderTexture.active = target;
+                    readback.ReadPixels(new Rect(0, 0, RenderSize, RenderSize), 0, 0, false);
+                    return readback.GetPixels32();
+                }
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                preview.Cleanup();
+                Object.DestroyImmediate(readback);
+                Object.DestroyImmediate(target);
+            }
+
+            if (!AssetDatabase.IsValidFolder(ContentFolder + "/UI"))
+                AssetDatabase.CreateFolder(ContentFolder, "UI");
+            if (!AssetDatabase.IsValidFolder(IconFolder))
+                AssetDatabase.CreateFolder(ContentFolder + "/UI", "Icons");
+
+            using var serialized = new SerializedObject(content);
+            SerializedProperty icons = serialized.FindProperty("equipmentIcons");
+            icons.arraySize = kinds.Length;
+            foreach (EquipmentKind kind in kinds)
+            {
+                string path = IconPath(kind);
+                File.WriteAllBytes(path, pngs[(int)kind]);
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+                importer.textureType = TextureImporterType.Sprite;
+                importer.spriteImportMode = SpriteImportMode.Single;
+                importer.alphaSource = TextureImporterAlphaSource.FromInput;
+                importer.alphaIsTransparency = true;
+                importer.sRGBTexture = true;
+                importer.textureCompression = TextureImporterCompression.Uncompressed;
+                importer.mipmapEnabled = false;
+                importer.wrapMode = TextureWrapMode.Clamp;
+                importer.SaveAndReimport();
+                Texture2D texture = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+                if (texture == null)
+                    throw new InvalidOperationException($"Could not load the baked icon at {path}.");
+                icons.GetArrayElementAtIndex((int)kind).objectReferenceValue = texture;
+            }
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            AssetDatabase.SaveAssetIfDirty(content);
+            Debug.Log($"Baked {kinds.Length} equipment icons in {IconFolder}.", content);
+        }
+
+        private static void SetLight(Light light, Vector3 euler, Color color, float intensity)
+        {
+            light.transform.rotation = Quaternion.Euler(euler);
+            light.color = color;
+            light.intensity = intensity;
+            light.shadows = LightShadows.None;
+            light.enabled = true;
+        }
+
+        private static GameObject PlaceModel(PreviewRenderUtility preview, string name)
+        {
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>($"{ModelKit.ModelFolder}/{name}.prefab");
+            if (prefab == null)
+                throw new InvalidOperationException($"Missing equipment model {name}.");
+            return preview.InstantiatePrefabInScene(prefab);
+        }
+
+        private static void AddPart(PreviewRenderUtility preview, Transform model, string name, Vector3 position)
+        {
+            Transform part = PlaceModel(preview, name).transform;
+            part.SetParent(model, false);
+            part.localPosition = position;
+        }
+
+        private static Mesh RepairShaftForIcon(GameObject model, EquipmentKind kind)
+        {
+            if (kind is not (EquipmentKind.Shovel or EquipmentKind.Detector))
+                return null;
+            // Use the same recipe and material slots as the prefab, with the shaft fitted for this preview instance.
+            var builder = new MeshBuilder();
+            if (kind == EquipmentKind.Shovel)
+                VisualModels.Shovel(builder, forIcon: true);
+            else
+                VisualModels.MetalDetector(builder, forIcon: true);
+            Mesh mesh = builder.ToMesh(model.name);
+            model.GetComponent<MeshFilter>().sharedMesh = mesh;
+            return mesh;
+        }
+
+        private static void Frame(Camera camera, GameObject model)
+        {
+            Quaternion rotation = Quaternion.LookRotation(new Vector3(-1.05f, -0.78f, -1.12f));
+            Quaternion inverse = Quaternion.Inverse(rotation);
+            Vector3 min = Vector3.positiveInfinity, max = Vector3.negativeInfinity;
+            foreach (MeshRenderer renderer in model.GetComponentsInChildren<MeshRenderer>())
+            {
+                if (!renderer.enabled || !renderer.TryGetComponent(out MeshFilter filter) || filter.sharedMesh == null)
+                    continue;
+                Matrix4x4 toCameraSpace = Matrix4x4.Rotate(inverse) * filter.transform.localToWorldMatrix;
+                foreach (Vector3 vertex in filter.sharedMesh.vertices)
+                {
+                    Vector3 projected = toCameraSpace.MultiplyPoint3x4(vertex);
+                    min = Vector3.Min(min, projected);
+                    max = Vector3.Max(max, projected);
+                }
+            }
+            if (float.IsPositiveInfinity(min.x))
+                throw new InvalidOperationException($"No mesh in {model.name}.");
+            Vector3 size = max - min;
+            Vector3 center = rotation * ((max + min) * 0.5f);
+            float distance = size.z + 2f;
+            camera.transform.SetPositionAndRotation(center - rotation * Vector3.forward * distance, rotation);
+            camera.farClipPlane = distance + size.z + 1f;
+            camera.orthographicSize = Mathf.Max(size.x, size.y) / (2f * FrameFill);
+        }
+
+        private static byte[] Encode(EquipmentKind kind, Color32[] dark, Color32[] light)
+        {
+            // Recover coverage from two backgrounds so the result also works with URP renderers that discard alpha.
+            var pixels = new Color32[Size * Size];
+            bool linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
+            int opaque = 0;
+            for (int y = 0; y < Size; y++)
+            for (int x = 0; x < Size; x++)
+            {
+                Color sum = Color.clear;
+                for (int dy = 0; dy < 2; dy++)
+                for (int dx = 0; dx < 2; dx++)
+                {
+                    int index = (y * 2 + dy) * RenderSize + x * 2 + dx;
+                    Color black = dark[index], white = light[index];
+                    black.a = 1f - Mathf.Clamp01((white.r - black.r + white.g - black.g + white.b - black.b) / 3f);
+                    sum += black;
+                }
+                if (sum.a <= 0.005f)
+                    continue;
+                Color color = sum / sum.a;
+                if (linear)
+                    color = color.gamma;
+                color.a = sum.a / 4f;
+                pixels[y * Size + x] = color;
+                if (color.a >= 0.95f)
+                    opaque++;
+            }
+
+            if (opaque < 100 || pixels[0].a != 0 || pixels[^1].a != 0 || pixels[Size - 1].a != 0 || pixels[^Size].a != 0)
+                throw new InvalidOperationException($"Preview for {kind} did not produce a model on a clear background.");
+            var icon = new Texture2D(Size, Size, TextureFormat.RGBA32, false);
+            try
+            {
+                icon.SetPixels32(pixels);
+                icon.Apply();
+                return icon.EncodeToPNG();
+            }
+            finally
+            {
+                Object.DestroyImmediate(icon);
+            }
+        }
+
+        private static string ModelName(EquipmentKind kind) => kind switch
+        {
+            EquipmentKind.Vacuum => "Gear_SandPump",
+            EquipmentKind.Jet => "Gear_WaterJet",
+            EquipmentKind.Scanner => "Gear_GroundScanner",
+            _ => $"Gear_{kind}"
+        };
+    }
+}

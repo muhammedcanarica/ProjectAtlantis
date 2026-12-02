@@ -239,7 +239,7 @@ namespace Atlantis.Persistence
 
         private static bool IsProbeRun(string[] args) => Array.IndexOf(args, FpsProbeArgument) >= 0 ||
             Array.IndexOf(args, "-atlantisDigProbe") >= 0 || Array.IndexOf(args, SedimentLoopProbe.Argument) >= 0 ||
-            Array.IndexOf(args, SceneArgument.EquipmentProbeArgument) >= 0 ||
+            Array.IndexOf(args, SceneArgument.EquipmentProbeArgument) >= 0 || SceneArgument.RequestsWheelProbe(args) ||
             Array.Exists(args, arg => arg != null && (arg.StartsWith(SedimentLoopProbe.Argument + "=", StringComparison.Ordinal) ||
                 arg.StartsWith(SceneArgument.EquipmentProbeArgument + "=", StringComparison.Ordinal)));
 
@@ -283,6 +283,14 @@ namespace Atlantis.Persistence
                 return;
             }
 
+            if (!SceneArgument.TryParseWheelProbe(args, input != null ? input.EquipmentSlotCount : 0, out int wheelSlot))
+            {
+                Debug.LogError($"{SceneArgument.WheelProbeArgument} requires one zero-based equipment slot in this scene.", this);
+                return;
+            }
+            if (wheelSlot >= 0)
+                input.HoldEquipmentWheelForProbe(wheelSlot);
+
             if (input != null)
             {
                 input.ManualSavePressed += SaveFromInput;
@@ -298,7 +306,8 @@ namespace Atlantis.Persistence
                     bool probe = IsProbeRun(args);
                     string probeName = Array.IndexOf(args, FpsProbeArgument) >= 0 ? "FPS" :
                         Array.IndexOf(args, SedimentLoopProbe.Argument) >= 0 ? "Sediment" :
-                        Array.IndexOf(args, SceneArgument.EquipmentProbeArgument) >= 0 ? "Equipment" : "Dig";
+                        Array.IndexOf(args, SceneArgument.EquipmentProbeArgument) >= 0 ? "Equipment" :
+                        wheelSlot >= 0 ? "Wheel" : "Dig";
                     ReportSaveDisabled(probe ? "Ölçüm oturumunda kayıt kapalı."
                         : "Geçersiz kayıt dizini. Bu oturumda kayıt kapalı.");
                     if (probe)

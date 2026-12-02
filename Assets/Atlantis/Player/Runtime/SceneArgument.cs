@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -11,6 +12,27 @@ namespace Atlantis.Player
         public const string CaptureArgument = "-atlantisCapture";
         public const string SedimentProbeArgument = "-atlantisSedimentProbe";
         public const string EquipmentProbeArgument = "-atlantisEquipmentProbe";
+        public const string WheelProbeArgument = "-atlantisWheelProbe";
+
+        public static bool RequestsWheelProbe(string[] args) => Array.Exists(args, IsWheelProbeArgument);
+
+        public static bool TryParseWheelProbe(string[] args, int slotCount, out int slot)
+        {
+            slot = -1;
+            int index = Array.FindIndex(args, IsWheelProbeArgument);
+            if (index < 0)
+                return true;
+            if (args[index] != WheelProbeArgument || index + 1 >= args.Length ||
+                Array.FindLastIndex(args, IsWheelProbeArgument) != index ||
+                !int.TryParse(args[index + 1], NumberStyles.None, CultureInfo.InvariantCulture, out int requested) ||
+                requested >= slotCount)
+                return false;
+            slot = requested;
+            return true;
+        }
+
+        private static bool IsWheelProbeArgument(string arg) => arg == WheelProbeArgument ||
+            arg?.StartsWith(WheelProbeArgument + "=", StringComparison.Ordinal) == true;
 
         public static bool RequestsCaptureMarks(string[] args)
         {
