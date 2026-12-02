@@ -23,6 +23,14 @@ namespace Atlantis.Player
             regions = patches;
         }
 
+        internal ExcavationSite ExcavationAt(Vector3 point)
+        {
+            foreach (Region region in regions)
+                if (region.patch.isActiveAndEnabled && region.patch.Contains(point))
+                    return region.patch;
+            return null;
+        }
+
         public bool TryGetSeabedHeight(Vector3 point, out float y)
         {
             y = default;

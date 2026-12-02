@@ -23,13 +23,13 @@ namespace Atlantis.Player.Editor
         private static void BuildFromMenu() => Build(confirm: true);
 
         [MenuItem("Atlantis/Build Large Dig Variant/16 m")]
-        private static void BuildSmallLargeDig() => Build(confirm: true, largeDigEdge: 16);
+        private static void BuildSmallLargeDig() => Build(confirm: false, largeDigEdge: 16);
 
         [MenuItem("Atlantis/Build Large Dig Variant/32 m")]
-        private static void BuildMediumLargeDig() => Build(confirm: true, largeDigEdge: 32);
+        private static void BuildMediumLargeDig() => Build(confirm: false, largeDigEdge: 32);
 
         [MenuItem("Atlantis/Build Large Dig Variant/64 m")]
-        private static void BuildFullLargeDig() => Build(confirm: true, largeDigEdge: 64);
+        private static void BuildFullLargeDig() => Build(confirm: false, largeDigEdge: 64);
 
         [MenuItem("Atlantis/Set Prototype_CoralGardens as First Build Scene")]
         public static void SetFirstBuildScene()

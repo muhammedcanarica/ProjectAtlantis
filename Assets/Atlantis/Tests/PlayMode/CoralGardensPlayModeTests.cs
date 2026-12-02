@@ -1194,10 +1194,10 @@ namespace Atlantis.Tests.PlayMode
             ExcavationSite site = RequireLargeDig();
             site.ColliderCookBudgetPerFrame = 2;
             ExcavationGrid grid = site.State.Grid;
-            Vector3 probe = new(-76f, 0f, 4.5f);
+            Vector3 probe = new(-76f, 0f, 25f); // Clear of the kelp footings that constrain the new wall slope.
             Assert.That(site.TryGroundHeight(probe, out float originalY), Is.True);
             int lastCooks = site.ColliderCookCount;
-            for (int i = 0; i < 15; i++)
+            for (int i = 0; i < 24; i++)
             {
                 Vector3 world = probe + Vector3.right * (i % 2 == 0 ? -0.4f : 0.4f);
                 site.DigWide(world);
@@ -1210,6 +1210,7 @@ namespace Atlantis.Tests.PlayMode
                 AssertFrame();
             }
             Assert.That(site.HasPendingRebuilds, Is.False);
+            Assert.That(site.MaxRenderMeshesPreparedPerFrame, Is.InRange(1, 2));
             Assert.That(site.TryPublishedGroundHeight(new Ray(probe, Vector3.down), out float dugY), Is.True);
             Assert.That(originalY - dugY, Is.EqualTo(4f).Within(0.002f));
             Assert.That(site.Stock.Grams, Is.EqualTo(600_000));
@@ -1238,13 +1239,17 @@ namespace Atlantis.Tests.PlayMode
                 MeshCollider west = site.transform.Find($"Excavation Chunk {x - 1},{z}").GetComponent<MeshCollider>();
                 MeshCollider east = site.transform.Find($"Excavation Chunk {x},{z}").GetComponent<MeshCollider>();
                 Vector3[] a = west.sharedMesh.vertices, b = east.sharedMesh.vertices;
-                Vector3[] renderA = west.GetComponent<MeshFilter>().sharedMesh.vertices;
-                Vector3[] renderB = east.GetComponent<MeshFilter>().sharedMesh.vertices;
+                Mesh westRender = west.GetComponent<MeshFilter>().sharedMesh;
+                Mesh eastRender = east.GetComponent<MeshFilter>().sharedMesh;
+                Vector3[] renderA = westRender.vertices, renderB = eastRender.vertices;
+                Vector3[] normalsA = westRender.normals, normalsB = eastRender.normals;
                 for (int row = 0; row <= ExcavationGrid.ChunkCells; row++)
                 {
                     const int side = ExcavationGrid.ChunkCells + 1;
                     Assert.That(a[row * side + side - 1].y, Is.EqualTo(b[row * side].y));
                     Assert.That(renderA[row * side + side - 1].y, Is.EqualTo(renderB[row * side].y));
+                    Assert.That(renderA[row * side + side - 1].y, Is.EqualTo(a[row * side + side - 1].y).Within(0.00001f));
+                    Assert.That(normalsA[row * side + side - 1], Is.EqualTo(normalsB[row * side]));
                 }
             }
         }
@@ -1305,25 +1310,66 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator LargeDigHoardNeedsDeepClearanceAndKeepsBalloonAttachmentOnReload()
+        public IEnumerator EquippedVacuumUncoversLargeDigHoardAndKeepsBalloonAttachmentOnReload()
         {
             const string id = "salvage.large_dig.hoard.01";
-            yield return Load(Prototype);
+            yield return Load(Prototype, EnableAllToolsForFixture);
+            FreezeForEquipment();
             var site = RequireLargeDig();
             var world = SalvageWorld.Find();
             SalvageObject hoard = world.FindObject(id);
+            var burial = hoard.GetComponent<BuriedExcavationObject>();
             var carrier = player.GetComponent<SalvageCarrier>();
-            Vector3 point = hoard.GetComponent<Collider>().bounds.center;
+            Bounds loadBounds = hoard.GetComponent<Collider>().bounds;
+            Vector3 point = loadBounds.center;
+            var tool = player.GetComponent<ExcavationTool>();
+            Assert.That(tool.SwitchTool(), Is.True);
+            Assert.That(tool.ActiveTool, Is.SameAs(tool.Vacuum));
+            Assert.That(site.TryGroundHeight(point, out float originalY), Is.True);
             carrier.GiveBalloon(250f);
-            for (int i = 0; i < 9; i++)
-                Assert.That(site.DigWide(point).Result, Is.EqualTo(DigResult.Dug));
-            site.RebuildAll();
+            AimAtSand();
+            yield return null;
+            Assert.That(tool.Target, Is.EqualTo(ExcavationTarget.Diggable));
+            Assert.That(tool.DisplaySite, Is.SameAs(site));
+            InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
+            for (int i = 0; i < 900 && CurrentDepth() < 2.7f; i++)
+            {
+                if (i % 15 == 0) AimAtSand();
+                yield return null;
+            }
+            Assert.That(CurrentDepth(), Is.InRange(2.7f, 2.75f));
+            Assert.That(tool.ShowOverflowNotice, Is.True);
             Assert.That(carrier.TryAttachBalloon(hoard, "front"), Is.EqualTo(SalvageResult.Unavailable));
 
-            for (int i = 0; i < 5; i++)
-                Assert.That(site.DigWide(point).Result, Is.EqualTo(DigResult.Dug));
-            site.RebuildAll();
-            Assert.That(hoard.GetComponent<BuriedExcavationObject>().ExposureFraction, Is.EqualTo(1f));
+            // Put a solid obstruction inside the lift sweep and away from the vacuum's aim.
+            var blocker = new GameObject("Hoard lift clearance blocker").AddComponent<BoxCollider>();
+            blocker.transform.SetParent(hoard.transform, worldPositionStays: true);
+            blocker.transform.position = new Vector3(point.x + loadBounds.extents.x * 0.75f, loadBounds.max.y + 0.75f, point.z);
+            blocker.size = Vector3.one * 0.2f;
+            Physics.SyncTransforms();
+            for (int i = 0; i < 350 && burial.ExposureFraction < 1f; i++)
+            {
+                if (i % 15 == 0) AimAtSand();
+                yield return null;
+            }
+            InputSystem.QueueStateEvent(mouse, new MouseState());
+            for (int i = 0; i < 120 && (i == 0 || site.HasPendingRebuilds); i++)
+                yield return null;
+            Assert.That(site.HasPendingRebuilds, Is.False, "The last excavation group must publish.");
+            Assert.That(burial.ExposureFraction, Is.EqualTo(1f));
+            Assert.That(carrier.TryAttachBalloon(hoard, "front"), Is.EqualTo(SalvageResult.Unavailable),
+                "A solid obstruction still blocks the fully uncovered load.");
+
+            blocker.enabled = false;
+            Place(new Vector3(point.x, loadBounds.max.y + 1.5f, point.z));
+            Vector3 liftStart = new(point.x, loadBounds.max.y + 0.03f, point.z);
+            var liftExtents = new Vector3(loadBounds.extents.x, 0.015f, loadBounds.extents.z);
+            Assert.That(Physics.BoxCast(liftStart, liftExtents, Vector3.up, out RaycastHit hit, Quaternion.identity,
+                1.5f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore), Is.True);
+            Assert.That(hit.collider, Is.SameAs(player), "The diver must be standing in the lift sweep.");
+            for (int i = 0; i < 90 && !burial.IsExposed; i++)
+                yield return null;
+            Assert.That(burial.IsExposed, Is.True, "The diver alone must not keep the published load buried.");
             Assert.That(carrier.TryAttachBalloon(hoard, "front"), Is.EqualTo(SalvageResult.Success));
             Assert.That(world.Authority.Get(id).Status, Is.EqualTo(SalvageStatus.InWorld));
             Saves.SaveOnExit();
@@ -1338,6 +1384,39 @@ namespace Atlantis.Tests.PlayMode
             carrier.GiveBalloon(250f);
             Assert.That(carrier.TryAttachBalloon(hoard, "back"), Is.EqualTo(SalvageResult.Success));
             Assert.That(world.Authority.Get(id).Status, Is.EqualTo(SalvageStatus.Lifting));
+
+            float CurrentDepth()
+            {
+                Assert.That(site.TryGroundHeight(point, out float y), Is.True);
+                return originalY - y;
+            }
+
+            void AimAtSand()
+            {
+                // Follow the cut as it deepens so the next tick stays within the equipped vacuum's reach.
+                Vector3 aim = point + Vector3.left * 0.2f;
+                site.TryGroundHeight(aim, out aim.y);
+                PlaceEye(aim + new Vector3(0f, 2.1f, -0.4f), aim);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator LargeDigShovelAndVacuumReachTheAuthoredFloor()
+        {
+            yield return Load(Prototype);
+            var site = RequireLargeDig();
+            var tool = player.GetComponent<ExcavationTool>();
+            Check(tool.Shovel, new Vector3(-83f, 0f, 23f), 24);
+            Check(tool.Vacuum, new Vector3(-69f, 0f, 23f), 410);
+
+            void Check(ExcavationToolDefinition definition, Vector3 point, int strokes)
+            {
+                Assert.That(site.TryGroundHeight(point, out float original), Is.True);
+                for (int i = 0; i < strokes; i++)
+                    site.Dig(point, definition);
+                Assert.That(site.TryGroundHeight(point, out float cut), Is.True);
+                Assert.That(original - cut, Is.EqualTo(4f).Within(0.001f));
+            }
         }
 
         [UnityTest]

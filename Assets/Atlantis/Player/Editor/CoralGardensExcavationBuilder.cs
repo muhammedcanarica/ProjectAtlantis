@@ -454,7 +454,7 @@ namespace Atlantis.Player.Editor
         }
 
         internal static int LargeDigDepthMm(int inset) =>
-            Mathf.RoundToInt(Mathf.SmoothStep(0f, 4000f, inset * Spacing / 8f));
+            Mathf.RoundToInt(Mathf.SmoothStep(0f, ExcavationSite.LargeDigDepthMm, inset * Spacing / 8f));
 
         private static Mesh BuildStrip(Terrain terrain, Rect hole, Rect patch, RectInt holeCells, int cellsX, int cellsZ, int[] heights,
             Mesh mesh, string path, string name)

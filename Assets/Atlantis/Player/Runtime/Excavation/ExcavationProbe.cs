@@ -556,6 +556,7 @@ namespace Atlantis.Player
                 double meshAverage = site.TotalRenderMeshMs / Math.Max(1, site.RenderMeshUpdateCount);
                 double cookAverage = site.TotalColliderMs / Math.Max(1, site.ColliderCookCount);
                 Debug.Log(FormattableString.Invariant($"[ExcavationProbe] region={site.RegionId} gridVersion={site.State.GridVersion} mode={mode} seconds={Math.Clamp(elapsed - WarmUpSeconds, 0d, duration):F3} attempts={attempts} digs={digs} dugGrams={grams} carriedGrams={carriedGrams} discardedGrams={discardedGrams} chunksPublished={site.RebuildCount} avgMeshRebuildMs={meshAverage:F3} maxMeshRebuildMs={site.MaxRenderMeshMs:F3} colliderCooks={site.ColliderCookCount} cookBudget={site.ColliderCookBudgetPerFrame} maxColliderCooksPerFrame={site.MaxColliderCooksPerFrame} avgColliderCookMs={cookAverage:F3} maxColliderCookMs={site.MaxColliderMs:F3}"));
+                Debug.Log(FormattableString.Invariant($"[ExcavationProbe] region={site.RegionId} maxPublishFrameMs={site.MaxPublishFrameMs:F3} maxPublishSwapMs={site.MaxPublishSwapMs:F3} maxRenderPreparationsPerFrame={site.MaxRenderMeshesPreparedPerFrame}"));
                 if (elapsed >= WarmUpSeconds + duration)
                     regionCompleted(site);
                 return;

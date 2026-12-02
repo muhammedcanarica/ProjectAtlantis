@@ -63,12 +63,14 @@ namespace Atlantis.Player
         private ExcavationProbe probe;
         private double overflowNoticeUntil;
         private ExcavationSite targetSite;
+        private WorldBoundary boundary;
         private SedimentStock sharedStock;
         private DiverEquipment equipment;
         private bool probeUse;
 
         public ExcavationSite HomeSite => site;
         public ExcavationSite Site => targetSite != null ? targetSite : site;
+        public ExcavationSite DisplaySite => RegionProbeSite ?? targetSite ?? boundary?.ExcavationAt(transform.position) ?? site;
         public SedimentStock Stock => sharedStock;
         internal SedimentStock GetSharedStock(long capacityGrams) =>
             sharedStock ??= new SedimentStock(site != null ? site.ConfiguredCapacityGrams : capacityGrams);
@@ -91,7 +93,9 @@ namespace Atlantis.Player
         public Vector3 AimNormal { get; private set; } = Vector3.up;
         public bool HasDigProbe => probe?.DrivesTool == true;
         public bool HasPendingDigProbe => probe?.IsPending == true;
-        public bool ShowOverflowNotice => Time.unscaledTimeAsDouble < overflowNoticeUntil;
+        public bool ShowOverflowNotice => DisplaySite is { DiscardsOverflow: true } region && region.Stock?.Free == 0 &&
+            (RegionProbeSite != null || equipment == null || equipment.Selected == DiverTool.Excavation) &&
+            (Target == ExcavationTarget.Diggable || Time.unscaledTimeAsDouble < overflowNoticeUntil);
         public ExcavationSite RegionProbeSite => probe?.RegionProbe == true ? probe.Site : null;
         public int ProbeCaptureSeconds => probe?.CaptureSeconds ?? -1;
         public Vector3 ProbePoint => probe?.Point ?? default;
@@ -120,6 +124,7 @@ namespace Atlantis.Player
 
         private void Awake()
         {
+            TryGetComponent(out boundary);
             input = GetComponent<PlayerInputReader>();
             vitals = GetComponent<PlayerVitals>();
             inventory = GetComponent<PlayerInventory>();
@@ -337,7 +342,12 @@ namespace Atlantis.Player
             {
                 probe.Tick(Time.unscaledDeltaTime);
                 if (probe.RegionProbe)
+                {
+                    AimPoint = probe.Point;
+                    Target = probe.Running ? ExcavationTarget.Diggable : ExcavationTarget.Outside;
+                    ShowDiscardedSediment(probe.LastDig);
                     return;
+                }
                 if (probe.Tool != null && site.State != null && view != null)
                 {
                     Target = FindTarget(out _, out _, out _);
@@ -440,12 +450,17 @@ namespace Atlantis.Player
         {
             ExcavationSite site = Site;
             DigOutcome outcome = rock != null ? site.DrillRock(rock) : site.Dig(point, ActiveTool, view.forward);
-            if (outcome.DiscardedGrams > 0)
-                overflowNoticeUntil = Time.unscaledTimeAsDouble + 2.5d;
+            ShowDiscardedSediment(outcome);
             Target = outcome.Result == DigResult.Dug
                 ? Describe(site.Preview(point, ActiveTool, view.forward)) : Describe(outcome.Result);
             if (outcome.Result == DigResult.RockHit || (outcome.Result == DigResult.Dug && outcome.ChangedSamples > 0))
                 Dug?.Invoke(ActiveTool, outcome, point);
+        }
+
+        private void ShowDiscardedSediment(DigOutcome outcome)
+        {
+            if (outcome.DiscardedGrams > 0)
+                overflowNoticeUntil = Time.unscaledTimeAsDouble + 2.5d;
         }
 
         private ExcavationTarget FindTarget(out Vector3 point, out ExcavationRock rock, out ExcavationSite owner)

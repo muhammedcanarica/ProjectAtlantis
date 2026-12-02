@@ -20,6 +20,7 @@ namespace Atlantis.Player
         // C's tile-aligned hard band changes the authored layout. Earlier C data stays pending.
         private const int ArcadeGridVersion = 3;
         private const float MaxSandGap = 0.18f; // One full shovel bite, even when several digs publish together.
+        private const double LargeDigPreparationBudgetMs = 1.5d;
         private const int SamplesPerChunkSide = ExcavationGrid.ChunkCells + 1;
         private static readonly VertexAttributeDescriptor[] SandLayout =
         {
@@ -28,6 +29,7 @@ namespace Atlantis.Player
             new(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 2)
         };
         public const string LargeDigRegionId = "excavation.coral_gardens.large_dig";
+        public const int LargeDigDepthMm = 4000;
 
         private static int loadedSceneHandle;
         private static long sceneLoadedAt;
@@ -75,6 +77,10 @@ namespace Atlantis.Player
         private readonly HashSet<string> exposed = new();
         private readonly List<int> rebuildBatch = new(4);
         private int bakedInBatch;
+        private int preparedRenderCount;
+        private int[] publishedLargeHeights, stagedLargeHeights;
+        private List<int> stagedRenderBatch;
+        private bool[] stagedRenderFlags;
         private bool[] publishedThisPass;
         private bool scopedRefresh;
         private int[] triangles;
@@ -94,8 +100,9 @@ namespace Atlantis.Player
 
         private sealed class Chunk
         {
-            public Mesh CollisionMesh, StagedCollisionMesh, RenderMesh;
+            public Mesh CollisionMesh, StagedCollisionMesh, RenderMesh, StagedRenderMesh;
             public MeshCollider Collider;
+            public MeshFilter Filter;
             public Vector3[] Samples, RenderVertices, RenderNormals;
             public Vector2[] SampleDepthUv, RenderDepthUv;
             public SandVertex[] SandVertices;
@@ -126,6 +133,8 @@ namespace Atlantis.Player
         public string RegionId => regionId;
         public bool IsOceanPatch => oceanTerrain != null;
         public bool DiscardsOverflow => discardOverflow;
+        public bool IsLargeDig => regionId == LargeDigRegionId;
+        private bool UsesStagedSand => UsesArcadeMasks && IsLargeDig;
         private bool HasTestProfiles => gameObject.scene.name == DigProfileArgument.SceneName &&
             balancedProfile != null && arcadeProfile != null;
         internal long ConfiguredCapacityGrams =>
@@ -145,6 +154,9 @@ namespace Atlantis.Player
         public int RebuildCount { get; private set; }
         public double MaxRebuildMs { get; private set; }
         public double MaxFrameRebuildMs { get; private set; }
+        public double MaxPublishFrameMs { get; private set; }
+        public double MaxPublishSwapMs { get; private set; }
+        public int MaxRenderMeshesPreparedPerFrame { get; private set; }
         public int MaxChunksPerFrame { get; private set; }
         public bool HasPendingRebuilds => State != null && (chunks == null || rebuildBatch.Count > 0 || State.Grid.DirtyCount > 0);
         public double FirstSurfaceSceneMs { get; private set; }
@@ -164,6 +176,8 @@ namespace Atlantis.Player
         internal void ResetRebuildTimings()
         {
             LastRebuildMs = TotalRebuildMs = MaxRebuildMs = MaxFrameRebuildMs = 0;
+            MaxPublishFrameMs = MaxPublishSwapMs = 0;
+            MaxRenderMeshesPreparedPerFrame = 0;
             RebuildCount = MaxChunksPerFrame = 0;
             ColliderCookCount = MaxColliderCooksPerFrame = SandInterpolationFrames = MaxSandVerticesPerFrame = RenderMeshUpdateCount = 0;
             TotalColliderMs = MaxColliderMs = TotalSandInterpolationMs = MaxSandInterpolationMs = 0;
@@ -352,6 +366,8 @@ namespace Atlantis.Player
                 DestroyMesh(chunk.CollisionMesh);
                 DestroyMesh(chunk.StagedCollisionMesh);
                 DestroyMesh(chunk.RenderMesh);
+                if (chunk.StagedRenderMesh != null)
+                    DestroyMesh(chunk.StagedRenderMesh);
             }
         }
 
@@ -438,7 +454,11 @@ namespace Atlantis.Player
         public DigOutcome DigWide(Vector3 world)
         {
             Vector3 local = ToLocal(world);
-            return Dig(world, new DigBrush(local.x, local.z, 3f, 0.3f, mask: DigMask.Disc, falloffWidth: 0.25f), 0);
+            // Limit each new cut against the previous surface. The rim recedes as subsequent ticks lower it.
+            var brush = IsLargeDig
+                ? new DigBrush(local.x, local.z, 2.5f, 0.3f, mask: DigMask.Disc, falloffWidth: 0.75f, wallSlopePercent: 170)
+                : new DigBrush(local.x, local.z, 3f, 0.3f, mask: DigMask.Disc, falloffWidth: 0.25f);
+            return Dig(world, brush, 0);
         }
 
         public DigOutcome Dig(Vector3 world, ExcavationToolDefinition definition, Vector3 direction = default)
@@ -521,7 +541,8 @@ namespace Atlantis.Player
             var axis = new Vector2(direction.x, direction.z).normalized;
             if (axis == Vector2.zero)
                 axis = Vector2.up;
-            return UsesArcadeMasks ? definition.ArcadeBrush(x, z, axis.x, axis.y) :
+            return UsesArcadeMasks ? definition.ArcadeBrush(x, z, axis.x, axis.y,
+                IsLargeDig && definition.CollectsSediment ? LargeDigDepthMm : null) :
                 definition.Brush(x, z, State.DensityKgPerM3, axis.x, axis.y);
         }
 
@@ -681,10 +702,10 @@ namespace Atlantis.Player
 
             double now = Time.unscaledTimeAsDouble;
             float duration = UsesArcadeMasks ? Profile.SandTransitionSeconds : 0f;
-            long start = Stopwatch.GetTimestamp();
+            long frameStarted = Stopwatch.GetTimestamp();
             if (settling)
                 AdvanceSand(now, duration);
-            double sandMs = ElapsedMs(start);
+            double sandMs = ElapsedMs(frameStarted);
 
             bool published = false;
             if (publishing)
@@ -698,7 +719,7 @@ namespace Atlantis.Player
                 MaxFrameRebuildMs = Math.Max(MaxFrameRebuildMs, TotalRebuildMs - msBefore);
             }
 
-            start = Stopwatch.GetTimestamp();
+            long start = Stopwatch.GetTimestamp();
             if (renderUpdates?.Count > 0)
                 MaxSandVerticesPerFrame = Math.Max(MaxSandVerticesPerFrame, UploadSandMeshes());
             if (settling || IsSandSettling)
@@ -710,10 +731,13 @@ namespace Atlantis.Player
             }
             if (published)
                 RefreshChangedFootprints();
+            MaxPublishFrameMs = Math.Max(MaxPublishFrameMs, ElapsedMs(frameStarted));
         }
 
         private bool PublishDigs(int groupBudget, int cookBudget, double now, float duration)
         {
+            if (UsesStagedSand)
+                return PublishLargeDigs(groupBudget, cookBudget);
             ExcavationGrid grid = State.Grid;
             bool published = false;
             while (groupBudget > 0 && cookBudget > 0)
@@ -742,6 +766,113 @@ namespace Atlantis.Player
                 published = true;
             }
             return published;
+        }
+
+        private bool PublishLargeDigs(int groupBudget, int cookBudget)
+        {
+            var grid = State.Grid;
+            long started = Stopwatch.GetTimestamp();
+            bool unlimited = cookBudget == int.MaxValue;
+            int prepared = 0, rendersThisFrame = 0;
+            int renderBudget = unlimited ? int.MaxValue : cookBudget;
+            bool published = false;
+            while (groupBudget > 0 && HasTime())
+            {
+                if (rebuildBatch.Count == 0)
+                {
+                    if (!grid.TryTakeDirtyBatch(rebuildBatch))
+                        break;
+                    // Copy packed rows so later commands can continue editing the authority while the group cooks.
+                    Array.Copy(publishedLargeHeights, stagedLargeHeights, publishedLargeHeights.Length);
+                    foreach (int index in rebuildBatch)
+                    {
+                        grid.CopyChunkHeightsTo(index, stagedLargeHeights);
+                        chunks[index].StagedRevision = grid.Revision(index);
+                        QueueStagedRender(index);
+                    }
+                }
+
+                while (HasTime())
+                {
+                    bool canCook = cookBudget > 0 && bakedInBatch < rebuildBatch.Count;
+                    // Upload alongside cooking. Normal-only neighbours can follow the geometry owners.
+                    if (rendersThisFrame < renderBudget && preparedRenderCount < stagedRenderBatch.Count &&
+                        (!canCook || preparedRenderCount < bakedInBatch))
+                    {
+                        int index = stagedRenderBatch[preparedRenderCount++];
+                        PrepareLargeRender(index, stagedLargeHeights, chunks[index].StagedRenderMesh);
+                        rendersThisFrame++;
+                    }
+                    else if (canCook)
+                    {
+                        int index = rebuildBatch[bakedInBatch++];
+                        ReadChunkHeights(index, grid, stagedLargeHeights);
+                        QueueStagedNormalNeighbours(index, grid);
+                        BakeChunk(chunks[index]);
+                        cookBudget--;
+                    }
+                    else
+                        break;
+                    prepared++;
+                }
+                if (bakedInBatch != rebuildBatch.Count || preparedRenderCount != stagedRenderBatch.Count || !HasTime())
+                    break;
+
+                long swapStarted = Stopwatch.GetTimestamp();
+                foreach (int index in rebuildBatch)
+                {
+                    long startedSwap = Stopwatch.GetTimestamp();
+                    SwapCollider(index);
+                    RecordRebuild(startedSwap);
+                }
+                foreach (int index in stagedRenderBatch)
+                {
+                    Chunk chunk = chunks[index];
+                    (chunk.RenderMesh, chunk.StagedRenderMesh) = (chunk.StagedRenderMesh, chunk.RenderMesh);
+                    chunk.Filter.sharedMesh = chunk.RenderMesh;
+                    stagedRenderFlags[index] = false;
+                }
+                (publishedLargeHeights, stagedLargeHeights) = (stagedLargeHeights, publishedLargeHeights);
+                MaxPublishSwapMs = Math.Max(MaxPublishSwapMs, ElapsedMs(swapStarted));
+                stagedRenderBatch.Clear();
+                rebuildBatch.Clear();
+                bakedInBatch = preparedRenderCount = 0;
+                groupBudget--;
+                published = true;
+                if (cookBudget == 0)
+                    break;
+            }
+            MaxRenderMeshesPreparedPerFrame = Math.Max(MaxRenderMeshesPreparedPerFrame, rendersThisFrame);
+            return published;
+
+            bool HasTime() => unlimited || prepared == 0 || ElapsedMs(started) < LargeDigPreparationBudgetMs;
+        }
+
+        private void QueueStagedRender(int index)
+        {
+            if (stagedRenderFlags[index])
+                return;
+            stagedRenderFlags[index] = true;
+            stagedRenderBatch.Add(index);
+        }
+
+        private void QueueStagedNormalNeighbours(int index, ExcavationGrid grid)
+        {
+            const int cells = ExcavationGrid.ChunkCells;
+            int cx = index % grid.ChunksX, cz = index / grid.ChunksX;
+            int x = cx * cells, z = cz * cells;
+            if (cx > 0 && LineChanged(grid.Index(x + 1, z), grid.SamplesX)) QueueStagedRender(index - 1);
+            if (cx < grid.ChunksX - 1 && LineChanged(grid.Index(x + cells - 1, z), grid.SamplesX)) QueueStagedRender(index + 1);
+            if (cz > 0 && LineChanged(grid.Index(x, z + 1), 1)) QueueStagedRender(index - grid.ChunksX);
+            if (cz < grid.ChunksZ - 1 && LineChanged(grid.Index(x, z + cells - 1), 1)) QueueStagedRender(index + grid.ChunksX);
+
+            bool LineChanged(int start, int stride)
+            {
+                for (int i = 0; i <= cells; i++, start += stride)
+                    if (publishedLargeHeights[start] != stagedLargeHeights[start])
+                        return true;
+                return false;
+            }
         }
 
         private void RefreshChangedFootprints()
@@ -920,12 +1051,23 @@ namespace Atlantis.Player
             ushort[] sandIndices = null;
             if (smooth)
             {
-                sand = new SandSample[grid.SamplesX * grid.SamplesZ];
-                for (int z = 0; z < grid.SamplesZ; z++)
-                for (int x = 0; x < grid.SamplesX; x++)
-                    sand[grid.Index(x, z)].Height = sand[grid.Index(x, z)].Target = grid.HeightMm(x, z) / 1000f;
-                settlingSamples = new List<int>(sand.Length);
-                renderUpdates = new List<int>(chunks.Length);
+                if (UsesStagedSand)
+                {
+                    publishedLargeHeights = new int[grid.SamplesX * grid.SamplesZ];
+                    stagedLargeHeights = new int[publishedLargeHeights.Length];
+                    grid.CopyHeightsTo(publishedLargeHeights);
+                    stagedRenderBatch = new List<int>(chunks.Length);
+                    stagedRenderFlags = new bool[chunks.Length];
+                }
+                else
+                {
+                    sand = new SandSample[grid.SamplesX * grid.SamplesZ];
+                    for (int z = 0; z < grid.SamplesZ; z++)
+                    for (int x = 0; x < grid.SamplesX; x++)
+                        sand[grid.Index(x, z)].Height = sand[grid.Index(x, z)].Target = grid.HeightMm(x, z) / 1000f;
+                    settlingSamples = new List<int>(sand.Length);
+                    renderUpdates = new List<int>(chunks.Length);
+                }
                 sandIndices = new ushort[triangles.Length];
                 for (int i = 0; i < sandIndices.Length; i++)
                     sandIndices[i] = (ushort)triangles[i];
@@ -982,20 +1124,31 @@ namespace Atlantis.Player
                 // MeshCollider takes an existing MeshFilter's mesh on creation. Add it first and let
                 // the initial publish assign the separate collision mesh explicitly.
                 chunk.Collider = go.AddComponent<MeshCollider>();
+                // Large dig vertices are unique in XZ and every triangle has a fixed positive XZ area.
+                if (UsesStagedSand)
+                    chunk.Collider.cookingOptions &= ~(MeshColliderCookingOptions.EnableMeshCleaning |
+                        MeshColliderCookingOptions.WeldColocatedVertices);
                 long colliderStart = Stopwatch.GetTimestamp();
                 chunk.Collider.sharedMesh = chunk.CollisionMesh;
                 RecordColliderCook(colliderStart);
-                go.AddComponent<MeshFilter>().sharedMesh = chunk.RenderMesh;
+                chunk.Filter = go.AddComponent<MeshFilter>();
+                chunk.Filter.sharedMesh = chunk.RenderMesh;
                 MeshRenderer renderer = go.AddComponent<MeshRenderer>();
                 renderer.sharedMaterial = depthMaterial != null ? depthMaterial : surfaceMaterial;
                 if (IsOceanPatch)
                     renderer.shadowCastingMode = ShadowCastingMode.Off;
                 chunks[index] = chunk;
-                if (smooth)
+                if (UsesStagedSand)
+                {
+                    chunk.StagedRenderMesh = new Mesh { name = go.name + " Staged Surface" };
+                    ConfigureSandMesh(chunk.StagedRenderMesh, sandIndices, chunk.RenderMesh.bounds);
+                    PrepareLargeRender(index, publishedLargeHeights, chunk.RenderMesh);
+                }
+                else if (smooth)
                     QueueSandMesh(index, 0, 0, n - 1, n - 1);
                 RecordRebuild(start);
             }
-            if (smooth)
+            if (sand != null)
                 UploadSandMeshes();
         }
 
@@ -1029,21 +1182,26 @@ namespace Atlantis.Player
                 minMm = Math.Min(minMm, grid.FloorMm(gx, gz));
                 maxMm = Math.Max(maxMm, grid.BaseMm(gx, gz));
             }
-            chunk.RenderMesh.SetVertexBufferParams(n * n, SandLayout);
-            chunk.RenderMesh.SetVertexBufferData(chunk.SandVertices, 0, 0, chunk.SandVertices.Length);
-            chunk.RenderMesh.SetIndexBufferParams(indices.Length, IndexFormat.UInt16);
-            chunk.RenderMesh.SetIndexBufferData(indices, 0, 0, indices.Length);
             // Each transition stays inside the authored floor/base envelope. Set it once for render culling.
             float edge = ExcavationGrid.ChunkCells * grid.Spacing;
             var bounds = new Bounds();
             bounds.SetMinMax(new Vector3(0f, minMm / 1000f, 0f), new Vector3(edge, maxMm / 1000f, edge));
-            chunk.RenderMesh.subMeshCount = 1;
-            chunk.RenderMesh.SetSubMesh(0, new SubMeshDescriptor(0, indices.Length)
+            ConfigureSandMesh(chunk.RenderMesh, indices, bounds);
+        }
+
+        private static void ConfigureSandMesh(Mesh mesh, ushort[] indices, Bounds bounds)
+        {
+            const int n = SamplesPerChunkSide;
+            mesh.SetVertexBufferParams(n * n, SandLayout);
+            mesh.SetIndexBufferParams(indices.Length, IndexFormat.UInt16);
+            mesh.SetIndexBufferData(indices, 0, 0, indices.Length);
+            mesh.subMeshCount = 1;
+            mesh.SetSubMesh(0, new SubMeshDescriptor(0, indices.Length)
             {
                 bounds = bounds,
                 vertexCount = n * n
             }, MeshUpdateFlags.DontRecalculateBounds);
-            chunk.RenderMesh.bounds = bounds;
+            mesh.bounds = bounds;
         }
 
         private void SnapshotChunk(int index, ExcavationGrid grid)
@@ -1056,6 +1214,50 @@ namespace Atlantis.Player
             for (int z = 0; z < n; z++)
             for (int x = 0; x < n; x++)
                 chunk.Samples[z * n + x].y = grid.HeightMm(ox + x, oz + z) / 1000f;
+        }
+
+        private void ReadChunkHeights(int index, ExcavationGrid grid, int[] heights)
+        {
+            const int n = SamplesPerChunkSide;
+            int ox = index % grid.ChunksX * ExcavationGrid.ChunkCells;
+            int oz = index / grid.ChunksX * ExcavationGrid.ChunkCells;
+            Vector3[] vertices = chunks[index].Samples;
+            for (int z = 0; z < n; z++)
+            {
+                int row = grid.Index(ox, oz + z);
+                for (int x = 0; x < n; x++)
+                    vertices[z * n + x].y = heights[row + x] / 1000f;
+            }
+        }
+
+        private void PrepareLargeRender(int index, int[] heights, Mesh mesh)
+        {
+            long started = Stopwatch.GetTimestamp();
+            var grid = State.Grid;
+            const int n = SamplesPerChunkSide;
+            int ox = index % grid.ChunksX * ExcavationGrid.ChunkCells;
+            int oz = index / grid.ChunksX * ExcavationGrid.ChunkCells;
+            int stride = grid.SamplesX;
+            float normalScale = 0.0005f / grid.Spacing;
+            SandVertex[] vertices = chunks[index].SandVertices;
+            for (int z = 0; z < n; z++)
+            {
+                int gz = oz + z;
+                int row = grid.Index(ox, gz);
+                bool outerRow = gz == 0 || gz == grid.CellsZ;
+                for (int x = 0; x < n; x++)
+                {
+                    int gx = ox + x, sample = row + x;
+                    ref SandVertex vertex = ref vertices[z * n + x];
+                    vertex.Position.y = heights[sample] / 1000f;
+                    if (outerRow || gx == 0 || gx == grid.CellsX)
+                        continue; // Preserve the terrain normal where the patch meets the seam strip.
+                    vertex.Normal = new Vector3((heights[sample - 1] - heights[sample + 1]) * normalScale,
+                        1f, (heights[sample - stride] - heights[sample + stride]) * normalScale).normalized;
+                }
+            }
+            mesh.SetVertexBufferData(vertices, 0, 0, vertices.Length, flags: MeshUpdateFlags.DontNotifyMeshUsers);
+            RecordRenderMeshUpdate(started);
         }
 
         private void BakeChunk(Chunk chunk)
@@ -1086,9 +1288,7 @@ namespace Atlantis.Player
         private void PublishChunk(int index, double now, float duration)
         {
             long start = Stopwatch.GetTimestamp();
-            Chunk chunk = chunks[index];
-            (chunk.CollisionMesh, chunk.StagedCollisionMesh) = (chunk.StagedCollisionMesh, chunk.CollisionMesh);
-            chunk.Collider.sharedMesh = chunk.CollisionMesh;
+            Chunk chunk = SwapCollider(index);
             var grid = State.Grid;
             int ox = index % grid.ChunksX * ExcavationGrid.ChunkCells;
             int oz = index / grid.ChunksX * ExcavationGrid.ChunkCells;
@@ -1103,9 +1303,17 @@ namespace Atlantis.Player
                 for (int x = 0; x < n; x++)
                     RetargetSand(ox + x, oz + z, chunk.Samples[z * n + x].y, now, duration);
 
+            RecordRebuild(start);
+        }
+
+        private Chunk SwapCollider(int index)
+        {
+            Chunk chunk = chunks[index];
+            (chunk.CollisionMesh, chunk.StagedCollisionMesh) = (chunk.StagedCollisionMesh, chunk.CollisionMesh);
+            chunk.Collider.sharedMesh = chunk.CollisionMesh;
             chunk.BuiltRevision = chunk.StagedRevision;
             publishedThisPass[index] = true;
-            RecordRebuild(start);
+            return chunk;
         }
 
         private void RecordRebuild(long start)

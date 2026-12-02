@@ -264,6 +264,18 @@ namespace Atlantis.Core
         }
 
         internal int[] CopyHeights() => (int[])heightMm.Clone();
+        public void CopyHeightsTo(int[] destination) => Array.Copy(heightMm, destination, heightMm.Length);
+
+        public void CopyChunkHeightsTo(int chunk, int[] destination)
+        {
+            int x = chunk % ChunksX * ChunkCells;
+            int z = chunk / ChunksX * ChunkCells;
+            for (int row = z; row <= z + ChunkCells; row++)
+            {
+                int start = Index(x, row);
+                Array.Copy(heightMm, start, destination, start, ChunkCells + 1);
+            }
+        }
         internal void RestoreDrops(int[] drops)
         {
             touched.Clear();

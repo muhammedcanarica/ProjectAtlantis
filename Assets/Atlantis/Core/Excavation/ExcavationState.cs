@@ -17,6 +17,7 @@ namespace Atlantis.Core
         public readonly int SurfaceLimitMm;
         public readonly DigMask Mask;
         public readonly float FalloffWidth;
+        public readonly int WallSlopePercent;
 
         // Scoop and strip feather across the nominal edge. The vacuum keeps its entire original disc.
         public float OuterRadius => Radius + (Mask == DigMask.Disc ? FalloffWidth : FalloffWidth * 0.5f);
@@ -25,7 +26,7 @@ namespace Atlantis.Core
         public DigBrush(float x, float z, float radius, float depth, double targetGrams = 0,
             float radiusGrowthPerMetre = 0f, bool disperses = false, bool cutsHardLayer = false,
             float axisX = 0f, float axisZ = 1f, float aspect = 1f, int surfaceLimitMm = 0, DigMask mask = DigMask.Legacy,
-            float falloffWidth = 0f)
+            float falloffWidth = 0f, int wallSlopePercent = 0)
         {
             X = x;
             Z = z;
@@ -41,6 +42,7 @@ namespace Atlantis.Core
             SurfaceLimitMm = surfaceLimitMm;
             Mask = mask;
             FalloffWidth = mask is DigMask.Scoop or DigMask.Disc or DigMask.Strip ? Math.Max(0f, falloffWidth) : 0f;
+            WallSlopePercent = wallSlopePercent;
         }
     }
 
@@ -502,6 +504,8 @@ namespace Atlantis.Core
 
         private void PlanDepth(DigBrush brush, float radius, int x0, int z0, int x1, int z1)
         {
+            int wallStepMm = Grid.SpacingMm * brush.WallSlopePercent / 100;
+            int wallDiagonalStepMm = (int)(wallStepMm * Math.Sqrt(2));
             for (int z = z0; z <= z1; z++)
             for (int x = x0; x <= x1; x++)
             {
@@ -517,6 +521,8 @@ namespace Atlantis.Core
                     continue;
 
                 int room = CutLimit(brush, x, z, brush.Mask == DigMask.Legacy && brush.Disperses);
+                if (wallStepMm > 0)
+                    room = Math.Min(room, Grid.ReposeDropLimitMm(x, z, wallStepMm, wallDiagonalStepMm));
                 if (room <= 0)
                     continue;
                 int drop = Math.Min(requested, room);

@@ -170,8 +170,16 @@ namespace Atlantis.Player
 
         private void EvaluateChangedFootprint()
         {
-            if (site.WasPublishedInCurrentRefresh(ExposureBounds))
+            if (site.WasPublishedInCurrentRefresh(ClearanceFootprint(ExposureBounds, body.bounds)))
                 Evaluate();
+        }
+
+        private static Bounds ClearanceFootprint(Bounds exposure, Bounds bodyFootprint)
+        {
+            // The authored exposure samples can cover less ground than the body sweep.
+            exposure.Encapsulate(bodyFootprint);
+            exposure.Expand(new Vector3(2f * CastSkin, 0f, 2f * CastSkin));
+            return exposure;
         }
 
         private void Evaluate()
@@ -189,23 +197,24 @@ namespace Atlantis.Player
             }
 
             Bounds exposure = ExposureBounds;
-            if (!site.Contains(exposure.center) || !site.IsPublished(exposure))
+            Bounds footprint = body.bounds;
+            if (!site.Contains(exposure.center) || !site.IsPublished(ClearanceFootprint(exposure, footprint)))
                 return;
             ExposureFraction = site.ExposedFraction(exposure, exposure.max.y);
             if (ExposureFraction < (requireFullClearance ? 1f : ExposureThreshold))
                 return;
 
-            Bounds footprint = body.bounds;
             float top = footprint.max.y;
             Vector3 halfExtents = new(footprint.extents.x, CastSkin, footprint.extents.z);
             Vector3 start = new(footprint.center.x, top + 2f * CastSkin, footprint.center.z);
             Vector3 end = start + Vector3.up * liftClearance;
             // The reverse sweep also checks the front faces of the heightfield above the chest.
-            bool goesInBag = (salvage.Definition.methods & SalvageTransport.Inventory) != 0;
-            if (PathBlocked(start, halfExtents, Vector3.up, goesInBag) ||
-                PathBlocked(end, halfExtents, Vector3.down, goesInBag))
+            // The diver clearing or connecting a socket can be directly in the sweep.
+            bool ignoreDiver = salvage.HasLiftSockets || (salvage.Definition.methods & SalvageTransport.Inventory) != 0;
+            if (PathBlocked(start, halfExtents, Vector3.up, ignoreDiver) ||
+                PathBlocked(end, halfExtents, Vector3.down, ignoreDiver))
             {
-                // Uncovered but blocked (diver, carried load): no further dig may come, so check again shortly.
+                // A blocker can move without any further digging or publication.
                 CancelInvoke(nameof(Evaluate));
                 Invoke(nameof(Evaluate), BlockedRetrySeconds);
                 return;
@@ -216,16 +225,15 @@ namespace Atlantis.Player
             Revealed?.Invoke(new Vector3(footprint.center.x, top, footprint.center.z));
         }
 
-        private bool PathBlocked(Vector3 start, Vector3 halfExtents, Vector3 direction, bool goesInBag)
+        private bool PathBlocked(Vector3 start, Vector3 halfExtents, Vector3 direction, bool ignoreDiver)
         {
             if (!Physics.BoxCast(start, halfExtents, direction, out RaycastHit first, Quaternion.identity,
                     liftClearance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
                 return false;
-            if (!goesInBag || !IsDiver(first.collider))
+            if (!ignoreDiver || !IsDiver(first.collider))
                 return true;
 
-            // A diver hovering over a hand pickup does not need space to lift a physical load.
-            // Other solids still block the path, including anything behind the diver.
+            // Check for solids behind the diver as well.
             int count = Physics.BoxCastNonAlloc(start, halfExtents, direction, ClearanceHits, Quaternion.identity,
                 liftClearance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
             if (count == ClearanceHits.Length)

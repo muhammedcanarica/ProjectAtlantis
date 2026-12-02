@@ -370,7 +370,7 @@ namespace Atlantis.Presentation
 
         private void DrawFirstDiveHint(SalvageWorld world, float margin)
         {
-            if (excavation.HasVacuum || exploration.Tutorial.Skipped || input?.HasMenu == true ||
+            if (excavation.HasVacuum || excavation.ShowOverflowNotice || exploration.Tutorial.Skipped || input?.HasMenu == true ||
                 world.GetComponent<BoatSedimentProcessor>() is not BoatSedimentProcessor boat)
                 return;
             int price = excavation.VacuumUpgrade.At(2).price;

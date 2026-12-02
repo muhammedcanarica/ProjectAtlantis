@@ -1028,6 +1028,36 @@ namespace Atlantis.Tests.EditMode
         }
 
         [Test]
+        public void WideWallSlopeReachesFourMetresAndKeepsExactMass()
+        {
+            ExcavationState state = Make(4, 4, floorMm: -4000, spacing: 125, profileId: "C", density: 1000, overflow: true);
+            var stock = new SedimentStock(600_000);
+            for (int i = 0; i < 24; i++)
+            {
+                var brush = new DigBrush(8f + (i % 2 == 0 ? -0.4f : 0.4f), 8f, 2.5f, 0.3f,
+                    mask: DigMask.Disc, falloffWidth: 0.75f, wallSlopePercent: 170);
+                state.Dig(state.NextCommandId, brush, stock);
+            }
+            ExcavationGrid grid = state.Grid;
+            Assert.That(grid.HeightMm(64, 64), Is.EqualTo(-4000));
+            int maxStep = 0;
+            int maxDiagonal = 0;
+            for (int z = 0; z < grid.CellsZ; z++)
+            for (int x = 0; x < grid.CellsX; x++)
+            {
+                int y = grid.HeightMm(x, z);
+                int edge = System.Math.Max(System.Math.Abs(y - grid.HeightMm(x + 1, z)),
+                    System.Math.Abs(y - grid.HeightMm(x, z + 1)));
+                maxStep = System.Math.Max(maxStep, edge);
+                maxDiagonal = System.Math.Max(maxDiagonal, System.Math.Abs(y - grid.HeightMm(x + 1, z + 1)));
+            }
+            Assert.That(maxStep, Is.LessThanOrEqualTo(212));
+            Assert.That(maxDiagonal, Is.LessThanOrEqualTo(299));
+            AssertMassConserved(state, stock.Grams + stock.DispersedGrams);
+            Assert.That(state.IsValid(state.Capture(stock, null, shared: true), shared: true), Is.True);
+        }
+
+        [Test]
         public void FloorStopsTheDigAndFurtherDigsYieldNothing()
         {
             ExcavationState state = Make(floorMm: -400);

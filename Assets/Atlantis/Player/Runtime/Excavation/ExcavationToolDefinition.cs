@@ -50,7 +50,7 @@ namespace Atlantis.Player
         public int ArcadeTicksPerStage => arcade.ticksPerStage;
         public float Reach(bool arcadeMasks) => arcadeMasks && arcade.reach > 0f ? arcade.reach : reach;
 
-        public DigBrush ArcadeBrush(float x, float z, float axisX = 0f, float axisZ = 1f)
+        public DigBrush ArcadeBrush(float x, float z, float axisX = 0f, float axisZ = 1f, int? depthLimitMm = null)
         {
             if (kind == ExcavationToolKind.Drill)
             {
@@ -67,7 +67,7 @@ namespace Atlantis.Player
                 _ => DigMask.Strip
             };
             return new DigBrush(x, z, arcade.radius, arcade.depth, disperses: !CollectsSediment,
-                axisX: axisX, axisZ: axisZ, aspect: arcade.aspect, surfaceLimitMm: arcade.surfaceLimitMm, mask: mask,
+                axisX: axisX, axisZ: axisZ, aspect: arcade.aspect, surfaceLimitMm: depthLimitMm ?? arcade.surfaceLimitMm, mask: mask,
                 falloffWidth: arcade.falloffWidth);
         }
 

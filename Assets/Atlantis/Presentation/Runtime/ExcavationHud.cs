@@ -62,7 +62,7 @@ namespace Atlantis.Presentation
                 return;
             }
             wheel.Close();
-            ExcavationSite site = tool.Site;
+            ExcavationSite site = tool.DisplaySite;
             ExcavationToolDefinition active = tool.ActiveTool;
             if (input.HasMenu || !tool.isActiveAndEnabled || active == null || vitals.Vitals?.IsDead == true)
                 return;
@@ -112,16 +112,21 @@ namespace Atlantis.Presentation
                 _ => tool.TargetHint(tool.Target)
             };
             float equipmentProgress = -1f;
-            if (equipment != null && equipment.Selected != DiverTool.Excavation)
+            if (tool.ShowOverflowNotice)
+                target = "Tortu dolu · fazla kum atılıyor";
+            else if (equipment != null && equipment.Selected != DiverTool.Excavation)
             {
                 equipmentProgress = UpdateEquipmentText(equipment.Selected);
                 target = equipmentStatus;
             }
-            else if (tool.ShowOverflowNotice)
-                target = "Tortu dolu · fazla kum atılıyor";
+            const string largeDigName = "Geniş kazı alanı";
+            bool largeDig = site.IsLargeDig;
+            if (largeDig && target == tool.TargetHint(ExcavationTarget.Outside))
+                target = string.Empty;
             if (ShowDigHint)
                 DrawContextHint(current);
-            float targetHeight = MeasureRow(target);
+            float regionHeight = largeDig ? MeasureRow(largeDigName) : 0f;
+            float targetHeight = string.IsNullOrEmpty(target) ? 0f : MeasureRow(target);
             float amountHeight = MeasureRow(amount);
             float gap = 4f * scale, barHeight = collects ? 8f * scale : 0f;
             float boatHeight = 0f, manualHeight = 0f, sluiceHeight = 0f;
@@ -143,6 +148,8 @@ namespace Atlantis.Presentation
             }
             float height = panel.padding.vertical + usageHeight + targetHeight + amountHeight +
                 barHeight + (collects ? 3f : 2f) * gap;
+            if (largeDig) height += regionHeight + gap;
+            if (targetHeight == 0f) height -= gap;
             if (equipmentProgress >= 0f)
                 height += 8f * scale + gap;
             if (boatHeight > 0f) height += boatHeight + gap;
@@ -155,7 +162,8 @@ namespace Atlantis.Presentation
             float y = panel.padding.top;
             wheel.DrawChip(new Rect(panel.padding.left, y, textWidth, usageHeight), scale, input, content, current, name);
             y += usageHeight + gap;
-            DrawRow(target, targetHeight);
+            if (largeDig) DrawRow(largeDigName, regionHeight);
+            if (targetHeight > 0f) DrawRow(target, targetHeight);
             if (equipmentProgress >= 0f)
             {
                 DrawBar(new Rect(panel.padding.left, y, textWidth, 8f * scale), equipmentProgress);
