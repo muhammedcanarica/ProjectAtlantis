@@ -24,9 +24,9 @@ MonoBehaviour:
   isMetal: 0
   liftSockets:
   - id: front
-    localPosition: {x: -0.033483073, y: 0.5, z: -0.47883075}
-    localEulerAngles: {x: 0, y: 184, z: 0}
+    localPosition: {x: -0.59853846, y: 2.07, z: 0.04185398}
+    localEulerAngles: {x: 0, y: 274, z: 0}
   - id: back
-    localPosition: {x: 0.033483002, y: 0.5, z: 0.47883075}
-    localEulerAngles: {x: 0, y: 364, z: 0}
+    localPosition: {x: 0.59853846, y: 2.07, z: -0.041853905}
+    localEulerAngles: {x: 0, y: 454, z: 0}
   inventoryItemId: 

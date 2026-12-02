@@ -190,6 +190,74 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator DownwardCarryDropAndOldBuriedPoseRecoverAboveOrdinaryTerrain()
+        {
+            yield return Load();
+            const string id = "salvage.treasure_chest.01";
+            SalvageObject chest = Item(id);
+            yield return Face(chest);
+            yield return PressInteract();
+            Assert.That(carrier.Held, Is.SameAs(chest));
+
+            Vector3 bed = new(9f, 0f, -92f);
+            Assert.That(InScene<ExcavationSite>().Any(site => site.Contains(bed)), Is.False);
+            var terrain = InScene<Terrain>().Single();
+            float Ground(Vector3 point) => terrain.transform.position.y + terrain.SampleHeight(point);
+            bed.y = Ground(bed);
+            Vector3 eye = view.transform.position - player.transform.position;
+            Teleport(bed + Vector3.up * 2.22f - eye);
+            look.SetView(0f, 85f);
+            yield return Seconds(2.4f);
+            Physics.SyncTransforms();
+            Vector3 heldPose = chest.transform.position;
+            var body = chest.GetComponent<Collider>();
+            // Player collision keeps the held load above the bed here, so the buried case is forced through the saved pose below.
+            Vector3 buriedPose = new(heldPose.x, Ground(heldPose) - 0.35f, heldPose.z);
+
+            yield return PressInteract();
+            Assert.That(World.Authority.Get(id).Status, Is.EqualTo(SalvageStatus.InWorld));
+            Physics.SyncTransforms();
+            Assert.That(body.bounds.min.y, Is.GreaterThanOrEqualTo(Ground(buriedPose) - 0.015f));
+            Assert.That(Vector2.Distance(new Vector2(chest.transform.position.x, chest.transform.position.z),
+                new Vector2(buriedPose.x, buriedPose.z)), Is.LessThan(2.5f), "A normal drop lands near where it was released.");
+            yield return Face(chest);
+            Assert.That(interactor.Current, Is.SameAs(chest));
+
+            var saves = InScene<SaveManager>().Single();
+            saves.SaveOnExit();
+            string path = Path.Combine(saveRoot, saves.WorldId, SaveFileStore.MainFile);
+            SaveData fixture = SaveData.ParseJson(File.ReadAllText(path));
+            var position = fixture.salvagePositions.Single(item => item.id == id);
+            position.x = buriedPose.x;
+            position.y = buriedPose.y;
+            position.z = buriedPose.z;
+            File.WriteAllText(path, JsonUtility.ToJson(fixture));
+
+            yield return Load();
+            Assert.That(InScene<SaveManager>().Single().LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            terrain = InScene<Terrain>().Single();
+            chest = Item(id);
+            body = chest.GetComponent<Collider>();
+            Physics.SyncTransforms();
+            Assert.That(body.bounds.min.y, Is.GreaterThanOrEqualTo(Ground(buriedPose) - 0.015f));
+            Bounds recoveredBounds = body.bounds;
+            yield return Face(chest);
+            Assert.That(interactor.Current, Is.SameAs(chest));
+            yield return PressInteract();
+            Assert.That(carrier.Held, Is.SameAs(chest));
+            carrier.Release();
+            yield return null;
+
+            // The old drop has no body-sized room above it once an overhang occupies the repaired pose.
+            var blocker = new GameObject("Closed drop clearance");
+            blocker.transform.position = recoveredBounds.center;
+            blocker.AddComponent<BoxCollider>().size = recoveredBounds.size * 0.9f;
+            chest.RestorePosition(buriedPose);
+            Vector3 fromHome = chest.transform.position - chest.HomePosition;
+            Assert.That(new Vector2(fromHome.x, fromHome.z).sqrMagnitude, Is.LessThan(0.0004f));
+        }
+
+        [UnityTest]
         public IEnumerator ChestReleasedBesideWreckBulkheadSettlesOnDeckAndReloadsThere()
         {
             yield return Load();
@@ -1162,6 +1230,11 @@ namespace Atlantis.Tests.PlayMode
             SalvageObject cannon = Item(CannonId);
             var buried = cannon.GetComponent<BuriedExcavationObject>();
             Assert.That(cannon.NeedsExcavation, Is.True);
+            Transform sandBanks = cannon.transform.Find("Burial sand banks");
+            Transform readySocket = cannon.GetComponentsInChildren<Transform>(true)
+                .Single(child => child.name == "Gear_LiftSocketReady");
+            Assert.That(sandBanks.gameObject.activeSelf, Is.True);
+            Assert.That(readySocket.gameObject.activeSelf, Is.False);
             yield return AtTerminal(InScene<LiftBalloonRack>().Single());
             yield return PressInteract();
             Assert.That(carrier.BalloonCapacityKg, Is.EqualTo(150f));
@@ -1194,7 +1267,10 @@ namespace Atlantis.Tests.PlayMode
 
             yield return Face(cannon);
             Assert.That(interactor.CurrentPrompt, Does.StartWith("Balon bağla").And.Contain("0/1"));
+            Assert.That(sandBanks.gameObject.activeSelf, Is.False);
+            Assert.That(readySocket.gameObject.activeSelf, Is.True);
             yield return PressInteract();
+            Assert.That(readySocket.gameObject.activeSelf, Is.False);
             SalvageRecord record = World.Authority.Get(CannonId);
             Assert.That(record.Status, Is.EqualTo(SalvageStatus.Lifting));
             Assert.That(record.Attachments["top"], Is.EqualTo(150f));
@@ -1339,7 +1415,7 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator AnnexEntranceOpensAfterFullClearanceAndRelicsSellOnceAcrossReloads()
+        public IEnumerator AnnexOpensWithShovelAimedAtPlugAndRelicsSellOnceAcrossReloads()
         {
             const string entranceId = "entrance.ruin.ancient_annex";
             yield return Load();
@@ -1355,16 +1431,40 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(carrier.TryGrab(Item(AnnexIdolId)), Is.EqualTo(SalvageResult.Unavailable));
 
             var site = entrance.Site;
-            Vector3 cut = entrance.Footprint.center;
-            Assert.That(site.Dig(cut + Vector3.left * 0.6f, 0.26f, 0.24f).Result, Is.EqualTo(DigResult.Dug));
-            site.RebuildAll();
-            Assert.That(entrance.Opened, Is.False, "A narrow first cut does not clear the doorway.");
+            var tool = player.GetComponent<ExcavationTool>();
+            Assert.That(tool.ActiveTool, Is.SameAs(tool.Shovel));
+            operationMouse = InputSystem.AddDevice<Mouse>();
+            actions.devices = new InputDevice[] { keyboard, operationMouse };
+            float step = site.State.Grid.Spacing;
+            int left = Mathf.CeilToInt(site.ToLocal(entrance.Footprint.min).x / step);
+            int right = Mathf.FloorToInt(site.ToLocal(entrance.Footprint.max).x / step);
+            AimAtColumn(left);
+            yield return null;
+            long before = site.State.LastCommandId;
+            InputSystem.QueueStateEvent(operationMouse, new MouseState().WithButton(MouseButton.Left));
+            for (int frame = 0; frame < 45 && site.State.LastCommandId == before; frame++)
+                yield return null;
+            InputSystem.QueueStateEvent(operationMouse, new MouseState());
+            yield return null;
+            Assert.That(site.State.LastCommandId, Is.GreaterThan(before), "The first cut comes from the normal shovel input.");
+            Assert.That(entrance.Opened, Is.False, "One shovel stroke does not clear the doorway.");
+
             var boat = InScene<BoatSedimentProcessor>().Single();
-            for (int pass = 0; pass < 18 && !entrance.Opened; pass++)
+            for (int column = left; column <= right && !entrance.Opened; column++)
             {
-                if (site.Dig(cut, 1.55f, 0.42f).Result == DigResult.Full)
-                    Assert.That(boat.Deposit(inventory), Is.Positive);
-                site.RebuildAll();
+                AimAtColumn(column);
+                yield return null;
+                InputSystem.QueueStateEvent(operationMouse, new MouseState().WithButton(MouseButton.Left));
+                int quietFrames = 0;
+                for (int frame = 0; frame < 900 && !entrance.Opened && quietFrames < 3; frame++)
+                {
+                    if (tool.Target == ExcavationTarget.Full)
+                        Assert.That(boat.Deposit(inventory), Is.Positive);
+                    quietFrames = tool.Target is ExcavationTarget.Diggable or ExcavationTarget.Full ? 0 : quietFrames + 1;
+                    yield return null;
+                }
+                InputSystem.QueueStateEvent(operationMouse, new MouseState());
+                yield return null;
             }
             Assert.That(entrance.Opened, Is.True);
             Physics.SyncTransforms();
@@ -1403,6 +1503,14 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(Item(AnnexMaskId).gameObject.activeSelf || Item(AnnexIdolId).gameObject.activeSelf, Is.False);
             Assert.That(World.Economy.Balance, Is.EqualTo(700));
             Assert.That(World.Economy.Cargo, Is.Empty);
+
+            void AimAtColumn(int column)
+            {
+                Vector3 eye = new(site.transform.position.x + column * step, outside.y, outside.z);
+                Teleport(eye - (view.transform.position - player.transform.position));
+                look.SetView(0f, 0f);
+                Physics.SyncTransforms();
+            }
         }
 
         [UnityTest]

@@ -22,6 +22,7 @@ namespace Atlantis.Player
         [SerializeField] private bool towable;
         [SerializeField] private CuttableBarrier accessBarrier;
         [SerializeField] private ExcavatedEntrance accessEntrance;
+        [SerializeField] private GameObject[] readySocketMarkers;
         [SerializeField] private GameObject[] filledSocketMarkers;
         [SerializeField] private WorldBoundary recoveryBoundary;
         [SerializeField] private Vector2 surfaceRecoveryPoint;
@@ -130,32 +131,47 @@ namespace Atlantis.Player
                 return;
             }
 
-            transform.position = position;
-            if (Blocked(seabed))
-            {
-                transform.position = HomePosition;
-                Physics.SyncTransforms();
-            }
-            Bounds bounds = body.bounds;
-            float support = ExcavationSupportY(bounds, seabed);
-            if (support > bounds.min.y)
-                transform.position += Vector3.up * (support - bounds.min.y);
+            PlaceGrounded(position, seabed, restoring: true);
         }
 
-        private bool Blocked(Seabed seabed)
+        private void PlaceGrounded(Vector3 position, Seabed seabed, bool restoring)
         {
-            Collider body = GetComponent<Collider>();
-            if (body == null)
-                return false;
             Physics.SyncTransforms();
-            Bounds bounds = body.bounds;
-            foreach (Collider hit in Physics.OverlapBox(bounds.center, bounds.extents * 0.85f, Quaternion.identity, ~0,
+            Bounds footprint = body.bounds;
+            if (!TryGroundPosition(position, footprint, seabed, restoring, out Vector3 corrected) &&
+                !TryGroundPosition(HomePosition, footprint, seabed, restoring: true, out corrected))
+                corrected = HomePosition;
+            if (transform.position != corrected)
+            {
+                transform.position = corrected;
+                Physics.SyncTransforms();
+            }
+        }
+
+        private bool TryGroundPosition(Vector3 position, Bounds footprint, Seabed seabed, bool restoring, out Vector3 corrected)
+        {
+            footprint.center += position - transform.position;
+            float rise = Mathf.Max(0f, SeabedSupportY(footprint, seabed) - footprint.min.y);
+            corrected = position + Vector3.up * rise;
+            if (rise <= 0f && !restoring)
+                return true;
+
+            // The floor is resolved by the support sweep. Check the whole lifted body for walls and overhangs.
+            footprint.center += Vector3.up * rise;
+            Vector3 extents = footprint.extents;
+            if (rise > 0f)
+            {
+                const float contactSkin = 0.005f;
+                footprint.center += Vector3.up * contactSkin;
+                extents.y = Mathf.Max(0.001f, extents.y - contactSkin);
+            }
+            else
+                extents *= 0.85f; // Preserve the clearance tolerance for ordinary poses beside wreck walls.
+            foreach (Collider hit in Physics.OverlapBox(footprint.center, extents, Quaternion.identity, ~0,
                          QueryTriggerInteraction.Ignore))
-                if (hit != body && hit is not TerrainCollider && !IsExcavationGround(hit, seabed) &&
-                    hit.GetComponent<CharacterController>() == null &&
-                    hit.GetComponentInParent<SalvageObject>() == null)
-                    return true;
-            return false;
+                if (hit is not TerrainCollider && !IsExcavationGround(hit, seabed) && IsSolidSupport(hit))
+                    return false;
+            return true;
         }
 
         private void OnDestroy() => world?.Unregister(this);
@@ -187,10 +203,12 @@ namespace Atlantis.Player
         public void SealBehind(CuttableBarrier barrier) => accessBarrier = barrier;
         public void SealBehindEntrance(ExcavatedEntrance entrance) => accessEntrance = entrance;
 
-        public void ConfigureLiftOperation(WorldBoundary boundary, Vector2 recoveryPoint, GameObject[] filledMarkers)
+        public void ConfigureLiftOperation(WorldBoundary boundary, Vector2 recoveryPoint,
+            GameObject[] readyMarkers, GameObject[] filledMarkers)
         {
             recoveryBoundary = boundary;
             surfaceRecoveryPoint = recoveryPoint;
+            readySocketMarkers = readyMarkers;
             filledSocketMarkers = filledMarkers;
         }
 
@@ -491,6 +509,8 @@ namespace Atlantis.Player
         {
             if (Towable && settleY == null)
                 PrepareTowRest();
+            else if (droppedFromHands && settleY == null)
+                PlaceGrounded(transform.position, world.Seabed, restoring: false);
             settleY ??= GroundRestY();
             Vector3 position = transform.position;
             float y = Mathf.MoveTowards(position.y, settleY.Value, sinkSpeed * dt);
@@ -527,7 +547,7 @@ namespace Atlantis.Player
         {
             Bounds bounds = body.bounds;
             Seabed seabed = world != null ? world.Seabed : null;
-            float support = Mathf.Max(CentreSupportY(bounds, seabed), ExcavationSupportY(bounds, seabed));
+            float support = Mathf.Max(CentreSupportY(bounds, seabed), SeabedSupportY(bounds, seabed));
             return float.IsNegativeInfinity(support) ? transform.position.y : transform.position.y + support - bounds.min.y;
         }
 
@@ -591,27 +611,25 @@ namespace Atlantis.Player
             {
                 RaycastHit contact = groundHits[i];
                 Collider hit = contact.collider;
-                if (contact.point.y <= limit && hit != body && hit is not CharacterController &&
+                if (contact.point.y <= limit && hit != body && hit is not TerrainCollider && hit is not CharacterController &&
                     !IsExcavationGround(hit, seabed) && hit.GetComponentInParent<SalvageObject>() == null)
                     best = Mathf.Max(best, contact.point.y);
             }
             return best;
         }
 
-        private float ExcavationSupportY(Bounds bounds, Seabed seabed) =>
-            FootprintSupportY(bounds, seabed, includeTerrain: false, includePlatforms: false);
+        private float SeabedSupportY(Bounds bounds, Seabed seabed) =>
+            FootprintSupportY(bounds, seabed, includePlatforms: false);
 
         internal float TowSupportY(Bounds bounds, Seabed seabed, bool includePlatforms = false) =>
-            FootprintSupportY(bounds, seabed, includeTerrain: true, includePlatforms: includePlatforms) + TowGroundClearance;
+            FootprintSupportY(bounds, seabed, includePlatforms) + TowGroundClearance;
 
-        private float FootprintSupportY(Bounds bounds, Seabed seabed, bool includeTerrain, bool includePlatforms)
+        private float FootprintSupportY(Bounds bounds, Seabed seabed, bool includePlatforms)
         {
             // Start above the load so the sweep also finds a cut rim already intersecting its footprint.
             const float halfThickness = 0.01f;
-            float startY = bounds.max.y + 50f;
-            if (includeTerrain)
-                startY = Mathf.Max(startY, waterSurfaceY + 50f);
-            float distance = includeTerrain ? Mathf.Max(250f, startY - bounds.min.y + 50f) : 250f;
+            float startY = Mathf.Max(bounds.max.y, waterSurfaceY) + 50f;
+            float distance = Mathf.Max(250f, startY - bounds.min.y + 50f);
             Vector3 origin = new(bounds.center.x, startY + halfThickness, bounds.center.z);
             Vector3 halfExtents = new(bounds.extents.x, halfThickness, bounds.extents.z);
             int count = SweepDown(origin, halfExtents, distance);
@@ -624,7 +642,7 @@ namespace Atlantis.Player
                     continue;
                 Collider hit = contact.collider;
                 float y = startY - contact.distance;
-                if (IsExcavationGround(hit, seabed) || (includeTerrain && hit is TerrainCollider) ||
+                if (IsExcavationGround(hit, seabed) || hit is TerrainCollider ||
                     (includePlatforms && y <= bounds.min.y + 0.05f && IsSolidSupport(hit)))
                     best = Mathf.Max(best, y);
             }
@@ -657,6 +675,8 @@ namespace Atlantis.Player
             {
                 LiftSocket socket = definition.liftSockets[i];
                 bool filled = record.Attachments.ContainsKey(socket.id);
+                if (readySocketMarkers != null && i < readySocketMarkers.Length && readySocketMarkers[i] != null)
+                    readySocketMarkers[i].SetActive(!filled && !record.IsFloating);
                 if (filledSocketMarkers != null && i < filledSocketMarkers.Length && filledSocketMarkers[i] != null)
                     filledSocketMarkers[i].SetActive(filled);
                 if (filled && socketBalloons[i] == null)

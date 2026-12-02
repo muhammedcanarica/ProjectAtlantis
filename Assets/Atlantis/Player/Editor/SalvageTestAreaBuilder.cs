@@ -83,7 +83,11 @@ namespace Atlantis.Player.Editor
                 "Kaideni kumdan çıkar ve iki uçtan balon bağla.", 400f, SalvageWeightClass.Massive, 1100, 400f,
                 SalvageTransport.Balloon, null);
             foreach ((string id, string file, Vector2 xz) in Placements)
-                Place(area, terrain, id == CoralGardensExcavationBuilder.StatueId ? starterStatue : definitions[file], file, id, xz);
+            {
+                bool operationStatue = id == CoralGardensExcavationBuilder.StatueId;
+                Place(area, terrain, operationStatue ? starterStatue : definitions[file],
+                    operationStatue ? "OperationStatue" : file, id, xz);
+            }
             foreach ((string id, string file, Vector2 xz) in SpawnPoints)
                 SpawnPoint(area, terrain, definitions, file, id, xz);
 

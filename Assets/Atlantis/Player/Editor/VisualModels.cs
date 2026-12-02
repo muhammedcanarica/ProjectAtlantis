@@ -13,6 +13,7 @@ namespace Atlantis.Player.Editor
         [MenuItem("Atlantis/Build Visual Models")]
         public static void BuildAll()
         {
+            ModelKit.AddColor("BurialSand", new Color(0.54f, 0.55f, 0.42f), smoothness: 0f);
             var recipes = new (string name, Action<MeshBuilder> build)[]
             {
                 // Loot
@@ -20,6 +21,7 @@ namespace Atlantis.Player.Editor
                 ("Loot_HeavyMetal", HeavyMetal), ("Loot_AncientStatue", AncientStatue), ("Loot_ShipPart", ShipPart),
                 ("Loot_SmallChest", SmallChest), ("Loot_AncientCeramic", AncientCeramic), ("Loot_AncientRing", AncientRing),
                 ("Loot_BronzeCannon", BronzeCannon),
+                ("Loot_OperationStatue", OperationStatue),
                 ("Loot_BoundCargoCrate", BoundCargoCrate), ("Loot_BronzeBell", BronzeBell),
                 ("Loot_GoldenMask", GoldenMask), ("Loot_JeweledIdol", JeweledIdol),
                 // Story items
@@ -35,11 +37,13 @@ namespace Atlantis.Player.Editor
                 ("Gear_Sonar", SonarDevice), ("Gear_Detector", b => MetalDetector(b, forIcon: false)),
                 ("Gear_FoldedBalloon", FoldedBalloon), ("Gear_LiftBalloon", LiftBalloon),
                 ("Gear_LiftSocket", LiftSocketRing), ("Gear_LiftSocketLatch", LiftSocketLatch),
+                ("Gear_LiftSocketReady", LiftSocketReady),
                 ("Marker_HeavySalvage", HeavySalvageBuoy),
                 ("Gear_OxygenTank", OxygenTank), ("Gear_Fins", Fins), ("Gear_CarryHarness", CarryHarness),
                 // Older harvest nodes and dig sites
                 ("Node_ScrapPile", ScrapPile), ("Node_FiberKelp", FiberKelp), ("Node_Crystal", CrystalCluster),
                 ("Dig_SandMound", SandMound),
+                ("Dig_OperationSandBank", OperationSandBank),
             };
             // Exploration sites own their models (one file per site, see Sites/).
             var all = new List<(string name, Action<MeshBuilder> build)>(recipes);
@@ -168,6 +172,47 @@ namespace Atlantis.Player.Editor
             Moss(b, -0.1f, 0.47f, -0.3f, 0.18f);
         }
 
+        private static void OperationStatue(MeshBuilder b)
+        {
+            b.Box(At(0, 0.15f, 0), new Vector3(1.40f, 0.30f, 1.27f), "StoneAncientDark");
+            b.Box(At(0, 0.41f, 0), new Vector3(1.24f, 0.26f, 1.10f), "StoneAncient");
+            b.Box(At(0, 0.57f, 0), new Vector3(1.30f, 0.08f, 1.16f), "StoneAncientDark");
+            foreach (float side in new[] { -1f, 1f })
+            for (int i = -2; i <= 2; i++)
+            {
+                Matrix4x4 glyph = At(i * 0.20f, 0.41f, side * 0.552f);
+                b.Box(glyph * At(0, 0, 0, 0, 0, i % 2 == 0 ? 36f : -36f),
+                    new Vector3(0.13f, 0.026f, 0.017f), "StoneAncientDark");
+                b.Box(glyph * At(0.025f, -0.042f, 0), new Vector3(0.038f, 0.018f, 0.016f), "GlyphDim");
+            }
+
+            b.Lathe(At(0, 0, 0), P(0.46f, 0.61f, 0.40f, 0.94f, 0.32f, 1.21f, 0.31f, 1.48f,
+                0.45f, 1.73f, 0.51f, 1.93f, 0.46f, 2.06f, 0.20f, 2.18f), 12, "StoneAncient");
+            b.Torus(At(0, 1.48f, 0), 0.32f, 0.046f, 14, 5, "StoneAncientDark");
+            foreach (float side in new[] { -1f, 1f })
+            {
+                b.Box(At(side * 0.48f, 1.94f, 0, 0, 0, side * 14f),
+                    new Vector3(0.28f, 0.32f, 0.51f), "StoneAncientDark");
+                b.Box(At(side * 0.49f, 1.65f, 0.03f, -15f, 0, side * 13f),
+                    new Vector3(0.20f, 0.58f, 0.30f), "StoneAncient");
+                b.Box(At(side * 0.31f, 1.52f, 0.24f, 0, 0, side * -42f),
+                    new Vector3(0.18f, 0.47f, 0.23f), "StoneAncient");
+                b.Box(At(side * 0.11f, 2.36f, 0.184f),
+                    new Vector3(0.11f, 0.035f, 0.035f), "StoneAncientDark");
+                b.Extrude(At(side * 0.23f, 2.48f, -0.018f, 0, 0, side * -19f),
+                    P(-0.09f, -0.15f, 0.12f, -0.1f, 0.13f, 0.23f, -0.05f, 0.30f), 0.28f, "StoneAncientDark");
+            }
+            b.Sphere(At(0, 2.37f, 0), new Vector3(0.22f, 0.26f, 0.19f), 12, 8, "StoneAncient");
+            b.Box(At(0, 2.29f, 0.193f, -16f, 0, 0), new Vector3(0.06f, 0.13f, 0.071f), "StoneAncient");
+            b.Torus(At(0, 2.58f, 0), 0.25f, 0.055f, 12, 5, "Bronze", 310f);
+            b.Extrude(At(-0.035f, 2.65f, 0.16f), P(-0.18f, -0.08f, 0.16f, -0.08f, 0.10f, 0.14f,
+                0.03f, 0.08f, -0.05f, 0.17f, -0.12f, 0.06f), 0.095f, "StoneAncientDark");
+            b.Box(At(0.033f, 2.68f, 0.215f, 0, 0, 37f), new Vector3(0.027f, 0.16f, 0.015f), "StoneAncient");
+            b.Box(At(0, 1.91f, 0.46f, 0, 0, 45f), new Vector3(0.24f, 0.24f, 0.05f), "Bronze");
+            b.Sphere(At(0, 1.91f, 0.502f), new Vector3(0.084f, 0.084f, 0.035f), 9, 5, "GlyphDim");
+            Moss(b, -0.45f, 0.54f, 0.24f, 0.23f);
+        }
+
         private static void ShipPart(MeshBuilder b)
         {
             // Bronze propeller on a broken shaft: unmistakably "a big piece of a ship".
@@ -220,29 +265,48 @@ namespace Atlantis.Player.Editor
 
         private static void BronzeCannon(MeshBuilder b)
         {
-            Matrix4x4 barrel = Axes(new Vector3(0, 0.68f, -1.3f), Vector3.right, Vector3.forward, Vector3.up);
-            b.Lathe(barrel, P(0f, 0f, 0.2f, 0f, 0.26f, 0.08f, 0.3f, 0.18f, 0.3f, 0.32f, 0.27f, 0.36f, 0.25f, 1.5f, 0.27f, 1.52f,
-                0.27f, 1.6f, 0.23f, 1.62f, 0.2f, 2.5f, 0.24f, 2.55f, 0.24f, 2.68f, 0.11f, 2.68f, 0.11f, 2.2f, 0f, 2.2f), 18, "Bronze");
-            b.Lathe(barrel, P(0.255f, 0.9f, 0.262f, 1.1f), 18, "Verdigris");
-            b.Lathe(barrel, P(0.272f, 0.42f, 0.292f, 0.44f, 0.292f, 0.50f, 0.268f, 0.53f), 18, "Gold");
-            b.Lathe(barrel, P(0.255f, 1.34f, 0.280f, 1.36f, 0.280f, 1.43f, 0.255f, 1.45f), 18, "Gold");
-            b.Sphere(At(0, 0.68f, -1.38f), new Vector3(0.09f, 0.09f, 0.09f), 8, 4, "Bronze");
-            b.Lathe(Axes(new Vector3(-0.42f, 0.68f, -0.4f), Vector3.up, Vector3.right, Vector3.forward), P(0.07f, 0, 0.07f, 0.84f), 8, "Bronze");
+            const float axisY = 0.95f;
+            Matrix4x4 barrel = Axes(new Vector3(0, axisY, -1.30f), Vector3.right, Vector3.forward, Vector3.up);
+            b.Lathe(barrel, P(0f, 0f, 0.23f, 0f, 0.32f, 0.12f, 0.345f, 0.28f, 0.32f, 0.43f,
+                0.30f, 0.78f, 0.27f, 1.44f, 0.23f, 2.30f, 0.245f, 2.50f, 0.30f, 2.57f,
+                0.30f, 2.69f, 0.155f, 2.69f, 0.145f, 2.30f, 0f, 2.30f), 20, "Bronze");
+            Band(0.29f, 0.36f, "Gold");
+            Band(0.91f, 0.311f, "Verdigris");
+            Band(1.63f, 0.287f, "Gold");
+            Band(2.59f, 0.316f, "Gold");
+            b.Box(At(0, 1.245f, 0), new Vector3(0.18f, 0.11f, 0.20f), "Bronze");
+            b.Sphere(At(0, axisY, -1.37f), new Vector3(0.11f, 0.11f, 0.10f), 10, 6, "Bronze");
+            b.Lathe(Axes(new Vector3(-0.48f, axisY, -0.36f), Vector3.up, Vector3.right, Vector3.forward),
+                P(0.11f, 0f, 0.11f, 0.96f), 12, "Bronze");
             foreach (float x in new[] { -0.33f, 0.33f })
-                b.Box(At(x, 0.38f, -0.5f), new Vector3(0.1f, 0.5f, 1.5f), "WoodWreck");
-            b.Box(At(0, 0.16f, -0.5f), new Vector3(0.6f, 0.12f, 1.5f), "WoodWreck");
-            foreach (float z in new[] { -1.05f, 0.05f })
-                foreach (float x in new[] { -0.45f, 0.45f })
-                {
-                    b.Lathe(Axes(new Vector3(x - 0.05f, 0.22f, z), Vector3.up, Vector3.right, Vector3.forward), P(0.22f, 0, 0.22f, 0.1f), 12, "WoodDark");
-                    Matrix4x4 rim = Axes(new Vector3(x, 0.22f, z), Vector3.up, Vector3.right, Vector3.forward);
-                    b.Lathe(rim, P(0.218f, -0.04f, 0.22f, -0.035f, 0.22f, 0.035f, 0.218f, 0.04f), 12, "Iron");
-                    float face = x + Mathf.Sign(x) * 0.052f;
-                    b.Sphere(At(face, 0.22f, z), new Vector3(0.025f, 0.055f, 0.055f), 8, 5, "Bronze");
-                    for (int spoke = 0; spoke < 3; spoke++)
-                        b.Box(At(face, 0.22f, z, spoke * 60f, 0, 0), new Vector3(0.018f, 0.035f, 0.34f), "Wood");
-                }
-            Moss(b, 0.25f, 0.62f, -0.6f, 0.16f);
+                b.Extrude(Axes(new Vector3(x, 0f, 0f), Vector3.forward, Vector3.up, Vector3.right),
+                    P(-1.14f, 0.18f, 0.65f, 0.18f, 0.58f, 0.43f, 0.23f, 0.52f,
+                        -0.05f, 0.64f, -0.34f, 0.78f, -0.84f, 0.51f, -1.14f, 0.43f), 0.14f, "WoodWreck");
+            foreach (float z in new[] { -0.93f, 0.38f })
+            {
+                b.Box(At(0, 0.25f, z), new Vector3(0.88f, 0.14f, 0.18f), "WoodDark");
+                Wheel(-0.45f, z, z > 0f ? 0.40f : 0.25f);
+                Wheel(0.45f, z, 0.26f);
+            }
+            Moss(b, 0.21f, axisY - 0.12f, -0.6f, 0.13f);
+
+            void Band(float z, float radius, string metal) =>
+                b.Lathe(barrel, P(radius - 0.025f, z - 0.05f, radius, z - 0.033f,
+                    radius, z + 0.04f, radius - 0.025f, z + 0.06f), 20, metal);
+
+            void Wheel(float x, float z, float radius)
+            {
+                Matrix4x4 axle = Axes(new Vector3(x, radius, z), Vector3.up, Vector3.right, Vector3.forward);
+                b.Lathe(axle, P(0f, -0.047f, radius - 0.025f, -0.047f, radius, -0.036f,
+                    radius, 0.036f, radius - 0.025f, 0.047f, 0f, 0.047f), 12, "WoodDark");
+                b.Lathe(axle, P(radius - 0.012f, -0.04f, radius, -0.031f, radius, 0.031f, radius - 0.012f, 0.04f),
+                    12, "Iron");
+                float face = x + Mathf.Sign(x) * 0.052f;
+                for (int spoke = 0; spoke < 3; spoke++)
+                    b.Box(At(face, radius, z, spoke * 60f, 0, 0),
+                        new Vector3(0.018f, 0.048f, radius * 1.74f), "Wood");
+                b.Sphere(At(face, radius, z), new Vector3(0.023f, 0.064f, 0.064f), 8, 5, "Bronze");
+            }
         }
 
         private static void BoundCargoCrate(MeshBuilder b)
@@ -694,6 +758,11 @@ namespace Atlantis.Player.Editor
             b.Lathe(At(0, -0.2f, 0), P(0.85f, 0f, 0.7f, 0.12f, 0.45f, 0.3f, 0.15f, 0.4f, 0f, 0.42f), 16, "Sand",
                 radiusScale: (angle, h) => 1f + 0.1f * Mathf.Sin(angle * 5f) + 0.05f * Mathf.Sin(angle * 11f));
 
+        private static void OperationSandBank(MeshBuilder b) =>
+            b.Lathe(At(0, 0, 0), P(1f, 0f, 0.92f, 0.22f, 0.72f, 0.57f, 0.43f, 0.84f, 0.17f, 0.96f, 0f, 1f),
+                10, "BurialSand", radiusScale: (angle, height) =>
+                    1f + 0.13f * Mathf.Sin(3f * angle + height) + 0.06f * Mathf.Cos(7f * angle));
+
         // ----------------------------------------------------------------------------------------- Diver gear
 
         private static void SonarDevice(MeshBuilder b)
@@ -874,12 +943,15 @@ namespace Atlantis.Player.Editor
 
         private static void LiftSocketRing(MeshBuilder b)
         {
-            b.Torus(At(0, 0.06f, 0, 90, 0, 0), 0.10f, 0.026f, 12, 5, "SafetyYellow");
+            b.Torus(At(0, 0.06f, 0, 90, 0, 0), 0.10f, 0.026f, 12, 5, "Bronze");
             b.Cylinder(At(0, 0.13f, 0), 0.025f, 0.025f, 0.12f, 7, "Rope");
         }
 
         private static void LiftSocketLatch(MeshBuilder b) =>
             b.Box(At(0, 0.06f, 0), new Vector3(0.13f, 0.13f, 0.065f), "ShopOrange");
+
+        private static void LiftSocketReady(MeshBuilder b) =>
+            b.Torus(At(0, 0.06f, 0, 90, 0, 0), 0.133f, 0.011f, 12, 6, "Glyph");
 
         private static void HeavySalvageBuoy(MeshBuilder b)
         {

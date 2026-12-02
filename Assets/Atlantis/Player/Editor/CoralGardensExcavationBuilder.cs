@@ -46,8 +46,8 @@ namespace Atlantis.Player.Editor
         private static readonly (string Name, string RegionId, string AssetPrefix, string LoadId,
             int Revision, int Chunks, float Burial)[] Operations =
         {
-            ("Cannon", "excavation.coral_gardens.cannon", "Assets/Atlantis/Content/World/Excavation_Cannon_", CannonId, 1, 2, 0.48f),
-            ("Statue", "excavation.coral_gardens.statue", "Assets/Atlantis/Content/World/Excavation_Statue_", StatueId, 1, 3, 0.38f),
+            ("Cannon", "excavation.coral_gardens.cannon", "Assets/Atlantis/Content/World/Excavation_Cannon_", CannonId, 1, 2, 0.72f),
+            ("Statue", "excavation.coral_gardens.statue", "Assets/Atlantis/Content/World/Excavation_Statue_", StatueId, 1, 3, 0.74f),
         };
 
         internal static IEnumerable<string> TransitionPaths
@@ -491,6 +491,13 @@ namespace Atlantis.Player.Editor
             material ??= new Material(lit);
             material.SetTexture("_BaseMap", texture);
             material.SetFloat("_Smoothness", CoralGardensGeometry.TerrainSmoothness);
+            if (assetPrefix != AssetPath && assetPrefix != AnnexAssets)
+            {
+                material.SetFloat("_SpecularHighlights", 0f);
+                material.SetFloat("_EnvironmentReflections", 0f);
+                material.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+                material.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
+            }
             SaveAsset(material, materialPath, newMaterial);
             return material;
         }

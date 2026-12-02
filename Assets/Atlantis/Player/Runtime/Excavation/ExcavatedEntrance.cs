@@ -36,6 +36,29 @@ namespace Atlantis.Player
                 inventory?.Report(prompt);
         }
 
+        internal bool TryResolveShovelPoint(Vector3 hit, out Vector3 point)
+        {
+            point = hit;
+            var grid = site.State.Grid;
+            Vector3 min = site.ToLocal(footprint.min), max = site.ToLocal(footprint.max);
+            float spacing = grid.Spacing;
+            int x = Mathf.Clamp(Mathf.RoundToInt(site.ToLocal(hit).x / spacing),
+                Mathf.CeilToInt(min.x / spacing), Mathf.FloorToInt(max.x / spacing));
+            int lastRow = Mathf.FloorToInt(max.z / spacing);
+            int sill = Mathf.RoundToInt(max.y * 1000f);
+            // The fixed plug hides the deeper rows. Cut the frontmost uncleared sample in the aimed column.
+            for (int z = Mathf.CeilToInt(min.z / spacing); z <= lastRow; z++)
+            {
+                int height = grid.HeightMm(x, z);
+                if (height > sill)
+                {
+                    point = site.transform.position + new Vector3(x * spacing, height / 1000f, z * spacing);
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private void OnEnable()
         {
             site.ChunksRebuilt += Evaluate;

@@ -428,12 +428,11 @@ namespace Atlantis.Player
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
                 return ExcavationTarget.Outside;
 
-            ExcavationTarget result = DescribeAim(hit, ActiveTool, out rock, out owner);
+            ExcavationTarget result = DescribeAim(hit, ActiveTool, out rock, out owner, out point);
             if (owner != null)
-            {
-                point = hit.point;
                 AimNormal = hit.normal;
-            }
+            else
+                point = default;
             return result;
         }
 
@@ -447,13 +446,14 @@ namespace Atlantis.Player
                 EquipmentKind.Drill when fullToolSet => drill,
                 _ => null
             };
-            return definition != null && view != null ? DescribeAim(hit, definition, out _, out _) : ExcavationTarget.Outside;
+            return definition != null && view != null ? DescribeAim(hit, definition, out _, out _, out _) : ExcavationTarget.Outside;
         }
 
         private ExcavationTarget DescribeAim(RaycastHit hit, ExcavationToolDefinition definition,
-            out ExcavationRock rock, out ExcavationSite owner)
+            out ExcavationRock rock, out ExcavationSite owner, out Vector3 point)
         {
             owner = null;
+            point = hit.point;
             Collider collider = hit.collider;
             rock = collider.GetComponentInParent<ExcavationRock>();
             ExcavationSite hitSite = ExcavationSite.OwnerOf(collider);
@@ -463,7 +463,8 @@ namespace Atlantis.Player
             if (hitSite == null && collider.GetComponentInParent<BuriedExcavationObject>() is BuriedExcavationObject buried &&
                 (!buried.IsExposed || buried.Definition?.liftSockets is not { Length: > 0 }))
                 hitSite = buried.Site;
-            if (hitSite == null && collider.GetComponentInParent<ExcavatedEntrance>() is { Opened: false } entrance)
+            var entrance = hitSite == null ? collider.GetComponentInParent<ExcavatedEntrance>() : null;
+            if (entrance is { Opened: false })
                 hitSite = entrance.Site;
             if (hitSite == null && rock != null)
                 hitSite = rock.GetComponentInParent<ExcavationSite>();
@@ -472,12 +473,20 @@ namespace Atlantis.Player
                 return ExcavationTarget.Outside;
 
             owner = hitSite;
-            if (hit.distance > definition.Reach(owner.UsesArcadeMasks))
+            float reach = definition.Reach(owner.UsesArcadeMasks);
+            if (hit.distance > reach)
                 return ExcavationTarget.TooFar;
             if (rock != null)
                 return owner.IsLocked ? ExcavationTarget.Locked :
                     definition.kind == ExcavationToolKind.Drill ? ExcavationTarget.Diggable : ExcavationTarget.HardLayer;
-            return Describe(owner.Preview(hit.point, definition, view.forward));
+            if (entrance is { Opened: false } && definition.kind == ExcavationToolKind.Shovel)
+            {
+                if (!entrance.TryResolveShovelPoint(hit.point, out point))
+                    return ExcavationTarget.Floor;
+                if ((point - view.position).sqrMagnitude > reach * reach)
+                    return ExcavationTarget.TooFar;
+            }
+            return Describe(owner.Preview(point, definition, view.forward));
         }
 
         private static ExcavationTarget Describe(DigResult result) => result switch
