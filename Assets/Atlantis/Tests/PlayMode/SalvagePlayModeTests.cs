@@ -211,15 +211,20 @@ namespace Atlantis.Tests.PlayMode
             Physics.SyncTransforms();
             Vector3 heldPose = chest.transform.position;
             var body = chest.GetComponent<Collider>();
-            // Player collision keeps the held load above the bed here, so the buried case is forced through the saved pose below.
+            // Player collision keeps the held load above the bed here, so the buried hold pose is forced in the release frame.
             Vector3 buriedPose = new(heldPose.x, Ground(heldPose) - 0.35f, heldPose.z);
-
-            yield return PressInteract();
-            Assert.That(World.Authority.Get(id).Status, Is.EqualTo(SalvageStatus.InWorld));
+            chest.transform.position = buriedPose;
             Physics.SyncTransforms();
-            Assert.That(body.bounds.min.y, Is.GreaterThanOrEqualTo(Ground(buriedPose) - 0.015f));
+            Assert.That(body.bounds.min.y, Is.LessThan(Ground(buriedPose) - 0.18f), "Precondition: the held collider is under the seabed.");
+
+            carrier.Release();
+            yield return null;
+            Physics.SyncTransforms();
+            Assert.That(World.Authority.Get(id).Status, Is.EqualTo(SalvageStatus.InWorld));
+            Assert.That(body.bounds.min.y, Is.GreaterThanOrEqualTo(Ground(buriedPose) - 0.015f),
+                "The first settling frame lifts a buried load clear of the seabed.");
             Assert.That(Vector2.Distance(new Vector2(chest.transform.position.x, chest.transform.position.z),
-                new Vector2(buriedPose.x, buriedPose.z)), Is.LessThan(2.5f), "A normal drop lands near where it was released.");
+                new Vector2(buriedPose.x, buriedPose.z)), Is.LessThan(0.02f), "It is lifted straight up, not moved away.");
             yield return Face(chest);
             Assert.That(interactor.Current, Is.SameAs(chest));
 
@@ -240,6 +245,8 @@ namespace Atlantis.Tests.PlayMode
             body = chest.GetComponent<Collider>();
             Physics.SyncTransforms();
             Assert.That(body.bounds.min.y, Is.GreaterThanOrEqualTo(Ground(buriedPose) - 0.015f));
+            Assert.That(Vector2.Distance(new Vector2(chest.transform.position.x, chest.transform.position.z),
+                new Vector2(buriedPose.x, buriedPose.z)), Is.LessThan(0.05f), "An unobstructed reload keeps the saved X/Z.");
             Bounds recoveredBounds = body.bounds;
             yield return Face(chest);
             Assert.That(interactor.Current, Is.SameAs(chest));
