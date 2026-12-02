@@ -83,6 +83,8 @@ Teslimat ve satış ayrı adımlardır. Satış terminalinden doğrudan satış 
 
 Başta sık ve anlamlı alımlar, sonra daha büyük yatırımlar. Kazanç yolları: tortudan mineral, küçük hazine, büyük kurtarma, isteğe bağlı sipariş ve otomasyon. Fiyatlar, ağırlıklar, kapasiteler ve ölüm cezası oranı dengelenmemiştir; eski P6 fiyatları yalnız referanstır. Para birimi şimdilik soyut oyun parasıdır.
 
+**ATL-D04 büyük kurtarma (taslak, kullanıcı kabulü bekliyor):** Coral Gardens'ta dört sabit operasyon vardır: yarı gömülü gemi topu (tek balon), antik heykel (iki bağlantı, daha güçlü balon gerekir), gömülü batık kargosu (parça parça kurtarılan gemi parçası, sandık ve büyük bronz çan) ve kumla kapalı girişi kazılınca açılan antik oda. Büyük yük önce kazıyla açığa çıkarılır, sonra balonlar bağlanır; kapasiteler toplanır. Ödüller küçük tortu satışından yüksektir ve balon yükseltmesine sebep verir. Değerler TDD §23.
+
 ## 05 | Ekipmanlar, gemiler ve otomasyon
 | Ekipman ailesi | Önerilen içerik |
 |---|---|

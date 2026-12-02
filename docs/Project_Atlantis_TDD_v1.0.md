@@ -476,3 +476,27 @@ Ekipman çarkı (Z basılı / D-pad aşağı, R döngüsü korunur): koyu perde,
 **Kullanıcı kabulü (02.12.2026).** Kullanıcı `Builds/ATL-D03.1` build'ini test etti ve beğendi (ayrıntılı manuel sonuç verilmedi). İlk deneme eski D03.0.1 başlatıcısıyla yapılmıştı; build etiketi bu karışıklığı önlemek için eklendi.
 
 Açık: kürek ve dedektörün oyun içi modellerinde parça boşluğu (yalnız ikonda düzeltildi); tam PlayMode koşusunda bir kez görülen yüzme hedefi zamanlama flakiness'i (tek başına ve sınıfla geçti); Editor Play gerçek kaydı yazar, görüntüler yalnız izole build'den alınır.
+
+## 23 | D04: büyük kurtarma operasyonları (02.12.2026)
+Mevcut kazı, taşıma, kaldırma balonu, teslim ve satış sistemleri genişletildi; karmaşık fizik yok. Bir yük `SalvageDefinition` içinde kaldırma bağlantı noktaları (socket) tanımlayabilir. Her balon bir noktayı doldurur, kapasiteler toplanır; yük ancak bütün noktalar dolu ve toplam ≥ ağırlık olduğunda yükselir. Yetersiz son bağlantı balon harcanmadan reddedilir ("Kapasite yetersiz: 300/400 kg"). Kısmen bağlı yük zeminde kalır ve bağlantılar kalıcıdır. Noktası olmayan yükler eski tek balon yolunu kullanır (ticari batıktaki heykel). Operasyon yükleri önce kazıyla açığa çıkarılmalıdır (`BuriedExcavationObject` açığa çıkma kapısı); takılan yük ulaşılabilir kurtarma noktasına döner. Bırakılan/yüklenen taşıma yükleri zemine gömülmez.
+
+| Operasyon | Yük (kg / değer) | Bağlantı | Kazı yaması |
+|---|---|---|---|
+| A · Gemi topu | 140 / 500 | 1 (ücretsiz balon yeter) | 8 × 8 m |
+| B · Antik heykel | 400 / 1.100 | 2 (Kademe II balon gerekir) | 12 × 12 m |
+| C · Batık kargosu | gemi parçası 120 / 380; sandık 480 / 900; bronz çan 800 / 1.600 | 1 / 2 / 2 | 12 × 16 m |
+| D · Gömülü antik oda | altın maske ve mücevherli idol, 30 / 350 | elle taşıma | 8 × 8 m |
+
+D'de kumla kapalı giriş, giriş izinin tamamı kazılınca açılır (kürek normal nişanla yeter); oda kaldırılmaz. Her operasyonda sonar POI'si, bayraklı yüzey şamandırası ve yanan bağlantı halkaları vardır. Toplam kazı yaması 45 parça (16'sı batı gömüsü). Kayıt şeması 7: yük başına isteğe bağlı `(socketId, capacityKg)` ve açılmış giriş kimliği; şema 6'daki teslim/satış/yüzen/taşınmış durumlar korunur, tamamlanan operasyon yeniden ödeme vermez. Değerler geçici denge değerleridir.
+
+**Doğrulama.** EditMode 366/366; PlayMode 234 test, tam koşuda 233 geçti, tek başarısız test (yeni `DownwardCarryDropAndOldBuriedPoseRecoverAboveOrdinaryTerrain`) ön koşulu gerçek çarpışmada oluşmadığı için gömülü pozu kayıt üzerinden verecek şekilde düzeltildi ve tek başına geçti. Temiz build PASS (`Builds/ATL-D04`, 40754ae). Bağımsız reviewer `reviewer-16dffe`: çift ödül/kilitlenme/kayıt bulgusu yok; 1 P2 (kalıntı zemine gömülebilir) ve 1 P3 (giriş kürekle açılmıyor) düzeltildi. Kazı öncesi görüntüler `Builds/Reports/D04` (sessiz, izole kayıt). Ajanlar: researcher-4625a9, developer-658faa (3 tur), reviewer-16dffe.
+
+| Nokta (1600×900, kazı öncesi) | Ort. FPS | %1 düşük | Draw call | p99 ms |
+|---|---|---|---|---|
+| A Top | 597 | 320 | 754 | 2,65 |
+| B Heykel | 592 | 347 | 896 | 2,56 |
+| C Batık | 553 | 303 | 1.596 | 3,01 |
+| D Oda | 578 | 337 | 170 | 2,87 |
+| Başlangıç | 630 | 341 | 100 | 2,74 |
+
+Açık: dört operasyon gerçek oyuncu girdisiyle yalnız PlayMode testlerinde tamamlandı (gerçek build içinde manuel oynanış ve kazı sonrası görüntüler kullanıcı testine kaldı); büyük kazı sırasında sürekli vakum performansı ölçülmedi; C bölgesinde draw call 1.596; top görsel olarak hâlâ orta büyüklükte. Kullanıcı kabulü bekleniyor.
