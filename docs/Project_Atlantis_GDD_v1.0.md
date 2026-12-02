@@ -23,6 +23,8 @@ Project Atlantis artık öncelikli olarak **su altı kum kazma ve makine gelişt
 - §02 ve §04 kurtarma operasyonları (D04) korunur; kazının içinde doğrudan keşif olarak yer alır.
 - Mevcut isteğe bağlı crafting ve banka kodu kayıt uyumluluğu için korunur; yeni içerikte kullanılmaz.
 
+**ATL-D05 (taslak, kullanıcı kabulü bekliyor):** Coral Gardens'ta 64×64 m, 4 m derin geniş kazı alanı. Kazılan kum yok olur; depo dolunca fazla kum atılır. Farklı derinliklerde buluntular, en derinde iki balonla kaldırılan hazine. Ölçek ve performans TDD §24.
+
 ## 01 | Vizyon ve tasarım ilkeleri
 Küçük bir dalış teknesi ve basit bir kürekle başla. Deniz tabanını kaz, tortudan değerli malzemeleri ayır, gömülü hazineleri ve batıkları kurtar. Gelirinle yeni aletler, araçlar ve gemiler satın al; tekrar eden işleri otomatikleştir. Sonunda Atlantis'in büyük kazı operasyonlarını tamamlayıp merkezindeki sarayı ortaya çıkar.
 

@@ -1339,7 +1339,15 @@ namespace Atlantis.Tests.PlayMode
             }
             Assert.That(CurrentDepth(), Is.InRange(2.7f, 2.75f));
             Assert.That(tool.ShowOverflowNotice, Is.True);
-            Assert.That(carrier.TryAttachBalloon(hoard, "front"), Is.EqualTo(SalvageResult.Unavailable));
+            // Release at 2.7 m and let that cut publish, so Unavailable comes from the published shallow surface.
+            InputSystem.QueueStateEvent(mouse, new MouseState());
+            for (int i = 0; i < 120 && (i == 0 || site.HasPendingRebuilds); i++)
+                yield return null;
+            Assert.That(site.HasPendingRebuilds, Is.False, "The 2.7 m cut must publish before the gate is checked.");
+            Assert.That(CurrentDepth(), Is.InRange(2.7f, 2.75f));
+            Assert.That(carrier.TryAttachBalloon(hoard, "front"), Is.EqualTo(SalvageResult.Unavailable),
+                "A published 2.7 m cut still leaves the hoard buried.");
+            InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
 
             // Put a solid obstruction inside the lift sweep and away from the vacuum's aim.
             var blocker = new GameObject("Hoard lift clearance blocker").AddComponent<BoxCollider>();

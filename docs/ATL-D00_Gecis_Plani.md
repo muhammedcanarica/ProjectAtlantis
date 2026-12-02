@@ -178,7 +178,7 @@ Fixture testleri (EditMode + PlayMode): dolu v2 ekonomi, tarif bonusu, kısmi ve
 | D02 Tortu ekonomisi | D01 | Envanter, kısa eleme, sabit seed, satış, çift ödül yok | `ResourceStore`, `OperationEconomy.TrySellResource` kullanılır. |
 | D03 Oynanabilir döngü | D01, D02 | İlk tekne/bölge, hazine, satış, yeni işlev açan satın alma; **kullanıcı eğlence testi** | Kapı: geçmezse D01–D03 düzenlenir. Emeklilik sıra 4–8 burada. HUD okunabilirliği tekrar puanlanır. Ek kabul: başlangıç setiyle, nadir ganimet beklemeden ilk anlamlı satın almaya ulaşılır (GDD §02). **D03.1 kullanıcı kabulü 02.12.2026** (TDD §22). |
 | D04 Kurtarma | D01 (açığa çıkma), D03 | Basit ve çoklu bağlantı, parça/bütün, solo mümkün | `SalvageAuthority` genişletilir. **D04 uygulandı 02.12.2026** (TDD §23), kullanıcı kabulü bekleniyor. |
-| D05 Büyük kazı (yeni, 02.12.2026; eski "Dünya" maddesi sonraya kaydı, GDD §00) · eski: D05 Dünya | D03 | Harita seyahati, basınç/doğal engel, kalıcı ve yenilenen alanlar | Önce aynı sahnede konum taşıma; streaming profil kanıtıyla. |
+| D05 Büyük kazı (yeni, 02.12.2026; eski "Dünya" maddesi sonraya kaydı, GDD §00; **uygulandı**, TDD §24, kullanıcı kabulü bekleniyor) · eski: D05 Dünya | D03 | Harita seyahati, basınç/doğal engel, kalıcı ve yenilenen alanlar | Önce aynı sahnede konum taşıma; streaming profil kanıtıyla. |
 | D06 Gemi / makineler | D02, D04, D05 | Satın alma/ikinci el, sürüş/uzaktan kontrol, kapasite | Araç durum makinesi TDD §06. |
 | D07 Canlılar | D05 | Mini oyun, yardımcı ve tehlikeli davranış, güvenli dönüş | Mevcut manta/köpek balığı kodu uyarlanır. |
 | D08 Otomasyon | D01, D02, D06 | Port bağlantısı, tek hat, gerçek stok, durma/bildirim, reload | Otomatik kazıcı oyuncu ile aynı kazı komutunu çağırır. |
