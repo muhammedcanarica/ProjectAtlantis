@@ -482,7 +482,7 @@ Mevcut kazı, taşıma, kaldırma balonu, teslim ve satış sistemleri genişlet
 
 | Operasyon | Yük (kg / değer) | Bağlantı | Kazı yaması |
 |---|---|---|---|
-| A · Gemi topu | 140 / 500 | 1 (ücretsiz balon yeter) | 8 × 8 m |
+| A · Gemi topu (3,63 m namlu, tekerlekli kızak, yarı gömülü) | 140 / 500 | 1 (ücretsiz balon yeter) | 8 × 8 m |
 | B · Antik heykel | 400 / 1.100 | 2 (Kademe II balon gerekir) | 12 × 12 m |
 | C · Batık kargosu | gemi parçası 120 / 380; sandık 480 / 900; bronz çan 800 / 1.600 | 1 / 2 / 2 | 12 × 16 m |
 | D · Gömülü antik oda | altın maske ve mücevherli idol, 30 / 350 | elle taşıma | 8 × 8 m |
@@ -499,4 +499,4 @@ D'de kumla kapalı giriş, giriş izinin tamamı kazılınca açılır (kürek n
 | D Oda | 578 | 337 | 170 | 2,87 |
 | Başlangıç | 630 | 341 | 100 | 2,74 |
 
-Açık: dört operasyon gerçek oyuncu girdisiyle yalnız PlayMode testlerinde tamamlandı (gerçek build içinde manuel oynanış ve kazı sonrası görüntüler kullanıcı testine kaldı); büyük kazı sırasında sürekli vakum performansı ölçülmedi; C bölgesinde draw call 1.596; top görsel olarak hâlâ orta büyüklükte. Kullanıcı kabulü bekleniyor.
+Açık: dört operasyon gerçek oyuncu girdisiyle yalnız PlayMode testlerinde tamamlandı (gerçek build içinde manuel oynanış ve kazı sonrası görüntüler kullanıcı testine kaldı); büyük kazı sırasında sürekli vakum performansı ölçülmedi; C bölgesinde draw call 1.596; kullanıcı isteğiyle top 1,35× büyütüldü ve kızağı kumdan görünecek şekilde gömüldü (a84d0cc; EditMode 366/366, PlayMode 234/234). Bu build'de tekrarlanan ölçümler oynak: A/B/C 360–400 ort. FPS, D/başlangıç 520–535, p99 ≤ 4,5 ms; değişmeyen noktalar da düştüğü için fark makine yüküne bağlandı, kesin performans karşılaştırması değildir. Kullanıcı kabulü bekleniyor.
