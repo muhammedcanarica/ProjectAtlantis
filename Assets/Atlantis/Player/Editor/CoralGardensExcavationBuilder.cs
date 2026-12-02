@@ -34,6 +34,10 @@ namespace Atlantis.Player.Editor
         internal const string AnnexRegionId = "excavation.coral_gardens.ancient_annex";
         private const string CargoAssets = "Assets/Atlantis/Content/World/Excavation_WreckCargo_";
         private const string AnnexAssets = "Assets/Atlantis/Content/World/Excavation_AncientAnnex_";
+        private const string LargeDigAssets = "Assets/Atlantis/Content/World/Excavation_LargeDig_";
+        internal const int DefaultLargeDigEdge = 64;
+        internal static readonly Vector2 LargeDigCenter = new(-76f, 7f);
+        internal static Rect LargeDigBounds(int edge) => new(LargeDigCenter - Vector2.one * (edge / 2f), Vector2.one * edge);
         internal static readonly Vector2 CargoCenter = new(55f, -70f);
         internal static readonly Vector2 ShipPartCenter = new(52.8f, -74.1f);
         internal static readonly Vector2 CargoCrateCenter = new(55.9f, -65.4f);
@@ -59,16 +63,21 @@ namespace Atlantis.Player.Editor
                     yield return operation.AssetPrefix + "Transition.asset";
                 yield return CargoAssets + "Transition.asset";
                 yield return AnnexAssets + "Transition.asset";
+                yield return LargeDigAssets + "Transition.asset";
             }
         }
 
         internal static ExcavationSite Build(Transform reef, Terrain terrain, GameObject player, Transform boatArea,
             WorldBoundary boundary, Shader lit, GameContent content, Transform merchantHull,
-            Dictionary<string, SalvageDefinition> definitions)
+            Dictionary<string, SalvageDefinition> definitions, int largeDigEdge = DefaultLargeDigEdge)
         {
+            if (largeDigEdge is not (16 or 32 or 64))
+                throw new ArgumentOutOfRangeException(nameof(largeDigEdge));
             var profile = Require<ExcavationProfile>(ToolPath + "Profile_C_SimpleArcade.asset");
             Physics.SyncTransforms();
             var structures = new List<Bounds>();
+            var largeDigFootings = new List<Bounds>();
+            Rect largeBounds = LargeDigBounds(largeDigEdge);
             foreach (var collider in reef.GetComponentsInChildren<Collider>())
                 if (!collider.isTrigger && collider.enabled && collider is not CharacterController &&
                     collider.GetComponentInParent<SalvageObject>() == null &&
@@ -78,7 +87,14 @@ namespace Atlantis.Player.Editor
                     if (footprint.min.x <= Patch.xMax && footprint.max.x >= Patch.xMin &&
                         footprint.min.z <= Patch.yMax && footprint.max.z >= Patch.yMin)
                         structures.Add(footprint);
+                    if (footprint.min.x <= largeBounds.xMax && footprint.max.x >= largeBounds.xMin &&
+                        footprint.min.z <= largeBounds.yMax && footprint.max.z >= largeBounds.yMin)
+                        largeDigFootings.Add(footprint);
                 }
+            var kelp = new List<Vector2>();
+            foreach (Transform detail in reef.Find("Seabed Details"))
+                if (detail.name == OceanLifeModels.TallKelp)
+                    kelp.Add(new Vector2(detail.position.x, detail.position.z));
             var regions = new List<Seabed.Region>
             {
                 BuildPatch("West Cache", RegionId, AssetPath, Patch, HoleCells, LayoutRevision, HardGround,
@@ -126,6 +142,13 @@ namespace Atlantis.Player.Editor
             regions.Add(annex);
             ExpeditionAreaBuilder.AddAncientAnnex(terrain, annex.patch, annexOrigin, definitions);
 
+            const string largeId = ExcavationSite.LargeDigRegionId;
+            // Each scale has a distinct grid version. A save for a different footprint stays pending.
+            var large = BuildPatch("Large Dig", largeId, LargeDigAssets, largeBounds,
+                HoleForPatch(terrain, largeBounds), largeDigEdge, default, ProtectLargeDigFooting, largeDig: true);
+            regions.Add(large);
+            ExpeditionAreaBuilder.AddLargeDig(terrain, large.patch, LargeDigCenter, boundary, definitions);
+
             var tool = player.AddComponent<ExcavationTool>();
             tool.Configure(patch, player.GetComponentInChildren<Camera>().transform,
                 Tool("Shovel"), Tool("Vacuum"), Tool("Jet"), Tool("Drill"));
@@ -140,6 +163,16 @@ namespace Atlantis.Player.Editor
             hud.ConfigureSediment(processor);
             BuildDeposit(boatArea, patch, processor);
             return patch;
+
+            bool ProtectLargeDigFooting(float x, float z)
+            {
+                float radius = SeabedDetails.KelpFootprint + Spacing;
+                var sample = new Vector2(x, z);
+                foreach (Vector2 root in kelp)
+                    if ((root - sample).sqrMagnitude <= radius * radius)
+                        return true;
+                return InFootprints(largeDigFootings, x, z);
+            }
 
             bool ProtectMerchantFooting(float x, float z)
             {
@@ -168,21 +201,22 @@ namespace Atlantis.Player.Editor
 
             Seabed.Region BuildPatch(string name, string id, string assetPrefix, Rect bounds, RectInt holeCells,
                 int revision, Rect hardGround, Func<float, float, bool> protectedFooting,
-                Func<float, float, float, float> shapeSurface = null)
+                Func<float, float, float, float> shapeSurface = null, bool largeDig = false)
             {
                 Rect hole = HoleBounds(terrain, holeCells);
                 string stripPath = assetPrefix + "Transition.asset";
                 Mesh strip = AssetDatabase.LoadAssetAtPath<Mesh>(stripPath);
                 RectInt previous = strip == null ? default : MaskFromBounds(terrain, strip.bounds);
                 int cellsX = Mathf.RoundToInt(bounds.width / Spacing), cellsZ = Mathf.RoundToInt(bounds.height / Spacing);
-                CreateHeights(terrain, bounds, cellsX, cellsZ, protectedFooting, shapeSurface, out int[] heights, out int[] floors);
+                CreateHeights(terrain, bounds, cellsX, cellsZ, protectedFooting, shapeSurface,
+                    out int[] heights, out int[] floors, largeDig);
                 Material material = BuildMaterial(terrain, hole, lit, assetPrefix);
                 var site = new GameObject(name + " Excavation").AddComponent<ExcavationSite>();
                 site.transform.SetParent(reef, false);
                 site.transform.position = new Vector3(bounds.xMin, 0f, bounds.yMin);
                 site.Configure(id, revision, cellsX / ExcavationGrid.ChunkCells, cellsZ / ExcavationGrid.ChunkCells,
                     SpacingMm, profile.DensityKgPerM3,
-                    profile.CapacityGrams, material, heights, floors);
+                    profile.CapacityGrams, material, heights, floors, overflow: largeDig);
                 site.ConfigureOcean(terrain, profile, hardGround, hole);
                 strip = BuildStrip(terrain, hole, bounds, holeCells, cellsX, cellsZ, heights, strip, stripPath, name);
                 var transition = new GameObject(name + " Seabed Transition");
@@ -216,6 +250,7 @@ namespace Atlantis.Player.Editor
             var settings = Require<BoatSedimentDefinition>(ToolPath + "Boat_Sediment.asset");
             if (settings.defaultRegion.regionId != patch.RegionId || settings.equipment != content.FindUpgrade(UpgradeStat.SedimentProcessing))
                 throw new InvalidOperationException("The sediment region and equipment must match Coral Gardens content.");
+            AddLargeDigDistribution(settings);
 
             VisualModels.BuildSedimentModels();
             var processor = boatArea.gameObject.AddComponent<BoatSedimentProcessor>();
@@ -256,6 +291,36 @@ namespace Atlantis.Player.Editor
                 root.AddComponent<SedimentStationEffects>().Configure(sluice ? null : tray, tray, sand, water,
                     ModelKit.Prefab("Mineral_Nugget"), ModelKit.Prefab("Mineral_Gem"), ModelKit.Prefab("Mineral_Coin"), content);
             }
+        }
+
+        private static void AddLargeDigDistribution(BoatSedimentDefinition settings)
+        {
+            const string path = ToolPath + "Distribution_LargeDig.asset";
+            var distribution = AssetDatabase.LoadAssetAtPath<SedimentRegionDefinition>(path);
+            if (distribution == null)
+            {
+                distribution = ScriptableObject.CreateInstance<SedimentRegionDefinition>();
+                distribution.regionId = ExcavationSite.LargeDigRegionId;
+                distribution.profile = settings.defaultRegion.profile;
+                distribution.wastePermille = 850;
+                distribution.yields = new[] { Yield("Copper", 220), Yield("Silver", 115), Yield("Gold", 45),
+                    Yield("Ruby", 12), Yield("OldCoin", 10) };
+                AssetDatabase.CreateAsset(distribution, path);
+            }
+            var regions = new List<SedimentRegionDefinition>(settings.otherRegions ?? Array.Empty<SedimentRegionDefinition>());
+            if (!regions.Contains(distribution))
+            {
+                regions.Add(distribution);
+                settings.otherRegions = regions.ToArray();
+                EditorUtility.SetDirty(settings);
+                AssetDatabase.SaveAssetIfDirty(settings);
+            }
+
+            static SedimentRegionDefinition.Entry Yield(string name, int rate) => new()
+            {
+                mineral = Require<SedimentMineralDefinition>(ToolPath + "Mineral_" + name + ".asset"),
+                unitsPerKiloLitre = rate
+            };
         }
 
         private static ParticleSystem Flow(Transform parent, string name, Vector3 position, Vector3 direction, bool water)
@@ -368,7 +433,7 @@ namespace Atlantis.Player.Editor
 
         private static void CreateHeights(Terrain terrain, Rect patch, int cellsX, int cellsZ,
             Func<float, float, bool> protectedFooting, Func<float, float, float, float> shapeSurface,
-            out int[] heights, out int[] floors)
+            out int[] heights, out int[] floors, bool largeDig = false)
         {
             heights = new int[(cellsX + 1) * (cellsZ + 1)];
             floors = new int[heights.Length];
@@ -383,10 +448,13 @@ namespace Atlantis.Player.Editor
                 if (!pinned && inset > 0 && shapeSurface != null)
                     height = shapeSurface(wx, wz, height);
                 heights[index] = Mathf.RoundToInt(1000f * height);
-                int depth = pinned ? 0 : Mathf.Min(1100, inset * 100);
+                int depth = pinned ? 0 : largeDig ? LargeDigDepthMm(inset) : Mathf.Min(1100, inset * 100);
                 floors[index] = heights[index] - depth;
             }
         }
+
+        internal static int LargeDigDepthMm(int inset) =>
+            Mathf.RoundToInt(Mathf.SmoothStep(0f, 4000f, inset * Spacing / 8f));
 
         private static Mesh BuildStrip(Terrain terrain, Rect hole, Rect patch, RectInt holeCells, int cellsX, int cellsZ, int[] heights,
             Mesh mesh, string path, string name)

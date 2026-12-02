@@ -206,6 +206,56 @@ namespace Atlantis.Player.Editor
             }
         }
 
+        internal static void AddLargeDig(Terrain terrain, ExcavationSite site, Vector2 center, WorldBoundary boundary,
+            Dictionary<string, SalvageDefinition> definitions)
+        {
+            Transform anchor = OperationPoint(site.transform, Ground3(terrain, center), "LargeDig", "poi.large_dig",
+                "Geniş kazı alanı", "KAZI ALANI", PoiKind.BuriedTreasure,
+                "Sığ sikkeler ve sandıklarla başla. Derinde antik eserler ve balonla kaldırılabilen bir hazine var.");
+            Bury("GoldCoin", "coin.01", new Vector2(-4.5f, -3.5f), 0.24f);
+            Bury("GoldCoin", "coin.02", new Vector2(4f, -3.5f), 0.37f);
+            Bury("SmallChest", "chest.01", new Vector2(-4f, 3.8f), 0.56f);
+            Bury("AncientCeramic", "ceramic.01", new Vector2(-2.8f, -2.8f), 1.15f);
+            Bury("AncientRing", "ring.01", new Vector2(0.4f, 4.2f), 1.55f);
+            Bury("SmallChest", "chest.02", new Vector2(-2f, 4.8f), 1.82f);
+
+            const string description = "Derin kumdan kazıyla çıkarılan, iki balon bağlantılı ağır hazine sandığı.";
+            var hoard = SalvageTestAreaBuilder.Definition("LargeDigHoard", "salvage.def.large_dig_hoard", "Derin hazine",
+                description, 480f, SalvageWeightClass.Massive, 1400, 480f, SalvageTransport.Balloon, null);
+            hoard.isMetal = true;
+            Vector2 at = center + new Vector2(-1.05f, -0.55f);
+            GameObject item = Salvage(anchor, terrain, hoard, "BoundCargoCrate", "salvage.large_dig.hoard.01", at, 0f);
+            // Keep the full crate footprint and flatten the model so the lid and its base both fit in the 4 m cut.
+            item.transform.Find("Model").localScale = new Vector3(1f, 0.48f, 1f);
+            var box = item.GetComponent<BoxCollider>();
+            box.size = new Vector3(box.size.x, box.size.y * 0.48f, box.size.z);
+            box.center = new Vector3(box.center.x, box.size.y / 2f, box.center.z);
+            var burial = SetBurial(item, at, 3.15f);
+            burial.ConfigureLiftFootprint(new Bounds(box.center + Vector3.up * (box.size.y / 2f - 0.06f),
+                new Vector3(box.size.x + 0.16f, 0f, box.size.z + 0.16f)), fullClearance: true);
+            ConfigureOperationLift(item.GetComponent<SalvageObject>(), boundary, Ground3(terrain, at),
+                1f, box.size.y + 0.03f, 0.52f, 1.6f, 0f);
+            AssetDatabase.SaveAssetIfDirty(hoard);
+            item.SetActive(true);
+
+            void Bury(string model, string id, Vector2 offset, float depth)
+            {
+                Vector2 xz = center + offset;
+                GameObject find = Salvage(anchor, terrain, definitions[model], model, "salvage.large_dig." + id, xz);
+                SetBurial(find, xz, depth);
+                find.SetActive(true);
+            }
+
+            BuriedExcavationObject SetBurial(GameObject find, Vector2 xz, float depth)
+            {
+                var body = find.GetComponent<BoxCollider>();
+                find.transform.position = Ground3(terrain, xz) - Vector3.up * (depth + body.center.y + body.size.y / 2f);
+                var buried = find.AddComponent<BuriedExcavationObject>();
+                buried.Configure(site, depth: depth);
+                return buried;
+            }
+        }
+
         private static Transform OperationPoint(Transform parent, Vector3 origin, string file, string id, string label,
             string buoyLabel, PoiKind kind, string description)
         {
@@ -254,7 +304,24 @@ namespace Atlantis.Player.Editor
             burial.ConfigureLiftFootprint(new Bounds(new Vector3(box.center.x, exposureY * scale, box.center.z),
                 new Vector3(box.size.x * digFootprint, 0f, box.size.z * digFootprint)), sand);
 
-            float yaw = model.localEulerAngles.y + socketYawOffset;
+            ConfigureOperationLift(load, boundary, origin, scale, socketY, socketOffset, floatDepthAboveBody,
+                model.localEulerAngles.y + socketYawOffset);
+
+            void BankOnFootprint(float x, float z, float radiusX, float radiusZ, float height, float rotation) =>
+                Bank(new Vector3(x * box.size.x, 0f, z * box.size.z),
+                    new Vector2(radiusX * box.size.x, radiusZ * box.size.z), height, rotation);
+
+            void Bank(Vector3 position, Vector2 radius, float height, float rotation)
+            {
+                GameObject bank = ModelKit.Place("Dig_OperationSandBank", sand.transform, position,
+                    new Vector3(0f, rotation, 0f));
+                bank.transform.localScale = new Vector3(radius.x, sandHeight * height * scale, radius.y);
+            }
+        }
+
+        private static void ConfigureOperationLift(SalvageObject load, WorldBoundary boundary, Vector3 origin, float scale,
+            float socketY, float socketOffset, float floatDepthAboveBody, float yaw)
+        {
             load.Definition.liftSockets = socketOffset == 0f
                 ? new[] { Socket("top", yaw) }
                 : new[] { Socket("front", yaw), Socket("back", yaw + 180f) };
@@ -274,7 +341,7 @@ namespace Atlantis.Player.Editor
             // West of each load is open surface water, clear of the buoy and the boat.
             load.ConfigureLiftOperation(boundary, new Vector2(origin.x - 3f * scale, origin.z), ready, filled);
             using var serialized = new SerializedObject(load);
-            serialized.FindProperty("floatDepth").floatValue = box.size.y + floatDepthAboveBody * scale;
+            serialized.FindProperty("floatDepth").floatValue = load.GetComponent<BoxCollider>().size.y + floatDepthAboveBody * scale;
             serialized.ApplyModifiedPropertiesWithoutUndo();
 
             LiftSocket Socket(string socketId, float direction) => new()
@@ -284,16 +351,6 @@ namespace Atlantis.Player.Editor
                 localEulerAngles = new Vector3(0f, direction, 0f)
             };
 
-            void BankOnFootprint(float x, float z, float radiusX, float radiusZ, float height, float rotation) =>
-                Bank(new Vector3(x * box.size.x, 0f, z * box.size.z),
-                    new Vector2(radiusX * box.size.x, radiusZ * box.size.z), height, rotation);
-
-            void Bank(Vector3 position, Vector2 radius, float height, float rotation)
-            {
-                GameObject bank = ModelKit.Place("Dig_OperationSandBank", sand.transform, position,
-                    new Vector3(0f, rotation, 0f));
-                bank.transform.localScale = new Vector3(radius.x, sandHeight * height * scale, radius.y);
-            }
         }
 
         private static void BuildEquipmentUsePoints(Transform reef, Terrain terrain,

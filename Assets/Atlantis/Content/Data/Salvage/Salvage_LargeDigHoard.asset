@@ -1,0 +1,33 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9932e6f9261570947b63f0cdf6811def, type: 3}
+  m_Name: Salvage_LargeDigHoard
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.SalvageDefinition
+  id: salvage.def.large_dig_hoard
+  displayName: Derin hazine
+  description: "Derin kumdan kaz\u0131yla \xE7\u0131kar\u0131lan, iki balon ba\u011Flant\u0131l\u0131
+    a\u011F\u0131r hazine sand\u0131\u011F\u0131."
+  weightKg: 480
+  weightClass: 3
+  baseValue: 1400
+  requiredLiftKg: 480
+  methods: 8
+  isStoryItem: 0
+  isMetal: 1
+  liftSockets:
+  - id: front
+    localPosition: {x: 0, y: 0.6191031, z: 0.52}
+    localEulerAngles: {x: 0, y: 0, z: 0}
+  - id: back
+    localPosition: {x: -0.000000045459842, y: 0.6191031, z: -0.52}
+    localEulerAngles: {x: 0, y: 180, z: 0}
+  inventoryItemId: 

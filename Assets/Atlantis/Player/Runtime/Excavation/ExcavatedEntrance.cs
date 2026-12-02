@@ -69,7 +69,7 @@ namespace Atlantis.Player
 
         private void Evaluate()
         {
-            if (Opened || !site.IsPublished(footprint))
+            if (Opened || !site.WasPublishedInCurrentRefresh(footprint) || !site.IsPublished(footprint))
                 return;
 
             bool restored = site.IsExposed(entranceId);

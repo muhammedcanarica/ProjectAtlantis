@@ -18,6 +18,23 @@ namespace Atlantis.Tests.EditMode
         private const string World = "Assets/Atlantis/Content/World/";
         private const string Scenes = "Assets/Atlantis/Scenes/";
 
+        [TestCase(16)]
+        [TestCase(32)]
+        [TestCase(64)]
+        public void LargeDigVariantsShareCenterAndSmoothFourMetreDepth(int edge)
+        {
+            Rect footprint = CoralGardensExcavationBuilder.LargeDigBounds(edge);
+            Assert.That(footprint.center, Is.EqualTo(new Vector2(-76f, 7f)));
+            Assert.That(footprint.width, Is.EqualTo(edge));
+            Assert.That(footprint.height, Is.EqualTo(edge));
+            Assert.That(footprint.Overlaps(CoralGardensExcavationBuilder.Patch), Is.False);
+            Assert.That(CoralGardensExcavationBuilder.LargeDigDepthMm(0), Is.Zero);
+            Assert.That(CoralGardensExcavationBuilder.LargeDigDepthMm(1), Is.LessThan(10));
+            Assert.That(CoralGardensExcavationBuilder.LargeDigDepthMm(32), Is.EqualTo(2000));
+            Assert.That(CoralGardensExcavationBuilder.LargeDigDepthMm(64), Is.EqualTo(4000));
+            Assert.That(CoralGardensExcavationBuilder.LargeDigDepthMm(96), Is.EqualTo(4000));
+        }
+
         [Test]
         public void WestCacheHoleUsesWholeTerrainCellsAndItsPatchBorderIsPinned()
         {
@@ -68,6 +85,7 @@ namespace Atlantis.Tests.EditMode
         [TestCase(CoralGardensExcavationBuilder.ShipPartId, 3, 4, 1)]
         [TestCase(CoralGardensExcavationBuilder.CargoCrateId, 3, 4, 2)]
         [TestCase(CoralGardensExcavationBuilder.CargoBellId, 3, 4, 2)]
+        [TestCase("salvage.large_dig.hoard.01", 16, 16, 2)]
         public void OperationFootprintStartsBuriedAndCanMeetExposureThreshold(string id, int chunksX, int chunksZ, int sockets)
         {
             string path = Scenes + "Prototype_CoralGardens.unity";
@@ -94,8 +112,9 @@ namespace Atlantis.Tests.EditMode
                 int top = Mathf.RoundToInt(max.y * 1000f);
                 Assert.That(new ExcavationGrid(chunksX, chunksZ, 125, heights, floors)
                     .ExposedFraction(min.x, min.z, max.x, max.z, top), Is.LessThan(0.6f));
+                float required = burialData.FindProperty("requireFullClearance").boolValue ? 1f : 0.6f;
                 Assert.That(new ExcavationGrid(chunksX, chunksZ, 125, floors, floors)
-                    .ExposedFraction(min.x, min.z, max.x, max.z, top), Is.GreaterThanOrEqualTo(0.6f));
+                    .ExposedFraction(min.x, min.z, max.x, max.z, top), Is.GreaterThanOrEqualTo(required));
 
                 if (burial.Site.RegionId == CoralGardensExcavationBuilder.CargoRegionId)
                 {

@@ -50,20 +50,25 @@ namespace Atlantis.Core
         public readonly long Grams;
         public readonly int ChangedSamples;
         public readonly double VolumeLitres;
+        public readonly long CarriedGrams, DiscardedGrams;
 
-        public DigOutcome(DigResult result, long grams = 0, int changedSamples = 0, double volumeLitres = 0)
+        public DigOutcome(DigResult result, long grams = 0, int changedSamples = 0, double volumeLitres = 0,
+            long carriedGrams = 0, long discardedGrams = 0)
         {
             Result = result;
             Grams = grams;
             ChangedSamples = changedSamples;
             VolumeLitres = volumeLitres;
+            CarriedGrams = carriedGrams;
+            DiscardedGrams = discardedGrams;
         }
     }
 
     // Shared diver sediment in grams. Region amounts retain the origin of material taken to the boat.
     public sealed class SedimentStock
     {
-        private readonly SortedDictionary<string, long> regions = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, long> regions = new(StringComparer.Ordinal);
+        private readonly HashSet<string> registeredRegions = new(StringComparer.Ordinal);
         private HashSet<ExcavationState> savedRegions;
         public long Grams { get; private set; }
         public long CapacityGrams { get; set; }
@@ -77,6 +82,12 @@ namespace Atlantis.Core
             savedRegions = new HashSet<ExcavationState>(registeredRegions);
 
         internal bool AllowsDigging(ExcavationState region) => savedRegions == null || savedRegions.Contains(region);
+
+        public void RegisterRegion(string regionId)
+        {
+            registeredRegions.Add(regionId);
+            regions.EnsureCapacity(registeredRegions.Count + regions.Count);
+        }
 
         internal void Add(string regionId, long grams)
         {
@@ -103,6 +114,7 @@ namespace Atlantis.Core
             int index = 0;
             foreach (var region in regions)
                 result[index++] = new SedimentRegionMass { regionId = region.Key, grams = region.Value };
+            Array.Sort(result, (left, right) => StringComparer.Ordinal.Compare(left.regionId, right.regionId));
             return result;
         }
 
@@ -134,6 +146,7 @@ namespace Atlantis.Core
             regions.Clear();
             foreach (var region in carriedRegions ?? Array.Empty<SedimentRegionMass>())
                 regions.Add(region.regionId, region.grams);
+            regions.EnsureCapacity(registeredRegions.Count + regions.Count);
         }
     }
 
@@ -147,8 +160,7 @@ namespace Atlantis.Core
         public const float HardTileSize = HardTileSizeMm / 1000f;
 
         private readonly (int index, float weight, int drop)[] samples;
-        // Reserve for the 1.4 m vacuum disc plus its rim at 125 mm spacing.
-        private readonly List<(int index, int heightMm)> changes = new(640);
+        private readonly List<(int index, int heightMm)> changes;
         private readonly HashSet<string> brokenRocks = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> damagedRocks = new(StringComparer.Ordinal);
         private int sampleCount;
@@ -166,6 +178,8 @@ namespace Atlantis.Core
         public string ProfileId { get; }
         public long Remainder { get; private set; }
         public long DispersedGrams { get; private set; }
+        public long RemovedGrams { get; private set; }
+        public bool DiscardOverflow { get; }
         public long LastCommandId { get; private set; }
         public int DrillStage { get; private set; }
         // A save made for another grid version is kept but not applied; digging stays off so the same sediment
@@ -173,7 +187,7 @@ namespace Atlantis.Core
         public bool Locked { get; private set; }
 
         public ExcavationState(string regionId, int gridVersion, ExcavationGrid grid, int densityKgPerM3,
-            string profileId = null, int slopePercent = 50)
+            string profileId = null, int slopePercent = 50, bool discardOverflow = false)
         {
             if (string.IsNullOrWhiteSpace(regionId) || grid == null || densityKgPerM3 <= 0 || slopePercent < 0)
                 throw new ArgumentException("A region id, a grid, a positive density and a nonnegative slope are required.");
@@ -182,6 +196,7 @@ namespace Atlantis.Core
             Grid = grid;
             DensityKgPerM3 = densityKgPerM3;
             ProfileId = profileId ?? string.Empty;
+            DiscardOverflow = discardOverflow;
             if (slopePercent > 0)
             {
                 double slopeStepMm = grid.SpacingMm * (double)slopePercent / 100;
@@ -189,6 +204,7 @@ namespace Atlantis.Core
                 maxDiagonalSlopeStepMm = Math.Max(1, (int)Math.Floor(slopeStepMm * Math.Sqrt(2)));
             }
             samples = new (int, float, int)[grid.SamplesX * grid.SamplesZ];
+            changes = new List<(int, int)>(samples.Length);
             if (ProfileId == "C")
             {
                 vacuumRemainders = new double[samples.Length];
@@ -202,8 +218,8 @@ namespace Atlantis.Core
         public long NextCommandId => LastCommandId + 1;
 
         // The perimeter is pinned. Every movable sample contributes to six triangle corners.
-        public bool HasDigCapacity(SedimentStock stock) => stock.Free > 0 &&
-            (6 * GramFactor + Remainder) / GramDenominator <= stock.Free;
+        public bool HasDigCapacity(SedimentStock stock) => DiscardOverflow || (stock.Free > 0 &&
+            (6 * GramFactor + Remainder) / GramDenominator <= stock.Free);
 
         public bool CanDig(DigBrush brush, SedimentStock stock) => Preview(brush, stock) == DigResult.Dug;
 
@@ -303,14 +319,17 @@ namespace Atlantis.Core
             double volumeLitres = (numerator - Remainder) / (double)GramDenominator / DensityKgPerM3;
             long dug = numerator / GramDenominator;
             Remainder = numerator % GramDenominator;
-            if (brush.Disperses)
+            long carried = brush.Disperses ? 0 : Math.Min(dug, stock.Free);
+            long discarded = brush.Disperses ? 0 : dug - carried;
+            long dispersed = dug - carried;
+            RemovedGrams += dug;
+            if (dispersed > 0)
             {
-                DispersedGrams += dug;
-                stock.Disperse(dug);
+                DispersedGrams += dispersed;
+                stock.Disperse(dispersed);
             }
-            else
-                stock.Add(RegionId, dug);
-            return new DigOutcome(DigResult.Dug, dug, changes.Count, volumeLitres);
+            stock.Add(RegionId, carried);
+            return new DigOutcome(DigResult.Dug, dug, changes.Count, volumeLitres, carried, discarded);
         }
 
         private DigResult Plan(long commandId, DigBrush brush, SedimentStock stock, out double scale, out long numerator)
@@ -337,7 +356,8 @@ namespace Atlantis.Core
             {
                 GetBounds(brush, radius, out int x0, out int z0, out int x1, out int z1);
                 if (byMass)
-                    PlanMass(brush, radius, commandId, brush.Disperses ? long.MaxValue : stock.Free, x0, z0, x1, z1);
+                    PlanMass(brush, radius, commandId, brush.Disperses || DiscardOverflow ? long.MaxValue : stock.Free,
+                        x0, z0, x1, z1);
                 else
                     PlanDepth(brush, radius, x0, z0, x1, z1);
             }
@@ -350,7 +370,7 @@ namespace Atlantis.Core
                     return brush.Disperses || HasDigCapacity(stock) ? DigResult.Dug : DigResult.Full;
                 return blockedByHardLayer ? DigResult.HardLayer : DigResult.NothingToDig;
             }
-            if (brush.Disperses)
+            if (brush.Disperses || DiscardOverflow)
                 return DigResult.Dug;
             if (stock.Free <= 0)
                 return DigResult.Full;
@@ -616,21 +636,20 @@ namespace Atlantis.Core
             for (int cz = 0; cz < Grid.ChunksZ; cz++)
             for (int cx = 0; cx < Grid.ChunksX; cx++)
             {
+                int index = Grid.ChunkIndex(cx, cz);
+                if (!Grid.HasDrops(index))
+                    continue;
                 var drops = new int[n * n];
-                bool any = false;
                 for (int z = 0; z < n; z++)
                 for (int x = 0; x < n; x++)
                 {
                     int gx = cx * ExcavationGrid.ChunkCells + x, gz = cz * ExcavationGrid.ChunkCells + z;
-                    int drop = Grid.BaseMm(gx, gz) - Grid.HeightMm(gx, gz);
-                    drops[z * n + x] = drop;
-                    any |= drop != 0;
+                    drops[z * n + x] = Grid.BaseMm(gx, gz) - Grid.HeightMm(gx, gz);
                 }
-                if (any)
-                    chunks.Add(new ExcavationChunkSaveData
-                    {
-                        chunkX = cx, chunkZ = cz, revision = Grid.Revision(Grid.ChunkIndex(cx, cz)), dropMm = drops
-                    });
+                chunks.Add(new ExcavationChunkSaveData
+                {
+                    chunkX = cx, chunkZ = cz, revision = Grid.Revision(index), dropMm = drops
+                });
             }
             var partial = new List<ExcavationRockSaveData>();
             foreach (var rock in damagedRocks)
@@ -655,9 +674,7 @@ namespace Atlantis.Core
                 sedimentGrams = shared ? 0 : stock?.Grams ?? 0,
                 depositedGrams = shared ? 0 : stock?.DepositedGrams ?? 0,
                 dispersedGrams = DispersedGrams,
-                removedGrams = shared ? GramsForCornerSum(Grid.CornerDropSum(0, 0, Grid.CellsX, Grid.CellsZ,
-                    i => Grid.BaseMm(i % Grid.SamplesX, i / Grid.SamplesX) -
-                        Grid.HeightMm(i % Grid.SamplesX, i / Grid.SamplesX))) : 0,
+                removedGrams = shared ? RemovedGrams : 0,
                 vacuumRemainders = fractions?.ToArray(),
                 brokenRocks = new List<string>(brokenRocks).ToArray(),
                 damagedRocks = partial.ToArray(),
@@ -666,8 +683,11 @@ namespace Atlantis.Core
             };
         }
 
-        public bool IsValid(ExcavationSaveData data, bool shared = false)
+        public bool IsValid(ExcavationSaveData data, bool shared = false) => Validate(data, shared, out _);
+
+        private bool Validate(ExcavationSaveData data, bool shared, out int[] drops)
         {
+            drops = null;
             if (IsEmpty(data))
                 return true;
             if (string.IsNullOrEmpty(data.regionId) || data.chunks == null || data.exposed == null ||
@@ -704,7 +724,8 @@ namespace Atlantis.Core
                 }
             int n = ExcavationGrid.ChunkCells + 1;
             var seen = new HashSet<int>();
-            var drops = new int[Grid.SamplesX * Grid.SamplesZ];
+            var savedDrops = new int[Grid.SamplesX * Grid.SamplesZ];
+            drops = savedDrops;
             var written = new bool[drops.Length];
             foreach (ExcavationChunkSaveData chunk in data.chunks)
             {
@@ -737,7 +758,7 @@ namespace Atlantis.Core
             long dug;
             try
             {
-                dug = checked(Grid.CornerDropSum(0, 0, Grid.CellsX, Grid.CellsZ, i => drops[i]) * GramFactor);
+                dug = checked(Grid.CornerDropSum(0, 0, Grid.CellsX, Grid.CellsZ, i => savedDrops[i]) * GramFactor);
             }
             catch (OverflowException)
             {
@@ -806,7 +827,7 @@ namespace Atlantis.Core
         {
             if (IsEmpty(data))
                 return true;
-            if (!IsValid(data, shared))
+            if (!Validate(data, shared, out int[] drops))
                 throw new ArgumentException("Invalid excavation save.");
             ResetDrill();
             if (data.regionId != RegionId || data.gridVersion != GridVersion)
@@ -822,17 +843,11 @@ namespace Atlantis.Core
             if (data.damagedRocks != null)
                 foreach (var rock in data.damagedRocks)
                     damagedRocks.Add(rock.id, rock.hits);
-            int n = ExcavationGrid.ChunkCells + 1;
-            foreach (ExcavationChunkSaveData chunk in data.chunks)
-                for (int z = 0; z < n; z++)
-                for (int x = 0; x < n; x++)
-                {
-                    int gx = chunk.chunkX * ExcavationGrid.ChunkCells + x, gz = chunk.chunkZ * ExcavationGrid.ChunkCells + z;
-                    Grid.RestoreHeight(Grid.Index(gx, gz), Grid.BaseMm(gx, gz) - chunk.dropMm[z * n + x]);
-                }
+            Grid.RestoreDrops(drops);
             LastCommandId = data.lastCommandId;
             Remainder = data.remainder;
             DispersedGrams = data.dispersedGrams;
+            RemovedGrams = shared ? data.removedGrams : data.sedimentGrams + data.depositedGrams + data.dispersedGrams;
             if (vacuumRemainders != null)
                 Array.Clear(vacuumRemainders, 0, vacuumRemainders.Length);
             if (data.vacuumRemainders?.Length > 0)
@@ -842,8 +857,6 @@ namespace Atlantis.Core
             }
             if (!shared)
                 stock?.Restore(data.sedimentGrams, data.depositedGrams, data.dispersedGrams);
-            if (data.chunks.Length > 0)
-                Grid.MarkAllDirty();
             return true;
         }
     }

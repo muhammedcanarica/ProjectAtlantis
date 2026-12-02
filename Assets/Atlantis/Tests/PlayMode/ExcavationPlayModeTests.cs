@@ -620,7 +620,7 @@ namespace Atlantis.Tests.PlayMode
             yield return LoadScene();
             Type probeType = typeof(ExcavationTool).Assembly.GetType("Atlantis.Player.ExcavationProbe", throwOnError: true);
             object probe = Activator.CreateInstance(probeType, BindingFlags.NonPublic | BindingFlags.Instance, null,
-                new object[] { site, tool.Vacuum, "vacuum", 20d, true }, null);
+                new object[] { site, tool.Vacuum, "vacuum", 20d, true, null }, null);
             MethodInfo tick = probeType.GetMethod("Tick");
             PropertyInfo capture = probeType.GetProperty("CaptureSeconds");
             PropertyInfo pending = probeType.GetProperty("IsPending");

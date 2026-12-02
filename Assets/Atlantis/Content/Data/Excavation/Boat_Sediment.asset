@@ -13,7 +13,8 @@ MonoBehaviour:
   m_Name: Boat_Sediment
   m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.BoatSedimentDefinition
   defaultRegion: {fileID: 11400000, guid: d0210e51ce2c83ea503bc0caa4ca5032, type: 2}
-  otherRegions: []
+  otherRegions:
+  - {fileID: 11400000, guid: 4764b4fea8acee84abece1af3ad6fbbf, type: 2}
   equipment: {fileID: 11400000, guid: d0210518064567cf0d384dc5871dcb0a, type: 2}
   playerLitres: 600
   storeLitres: 4800

@@ -18,6 +18,7 @@ namespace Atlantis.Player
         [SerializeField] private float authoredDepth;
         [SerializeField, Min(0.1f)] private float liftClearance = 1.5f;
         [SerializeField] private Bounds liftFootprint;
+        [SerializeField] private bool requireFullClearance;
         [SerializeField] private GameObject surfaceSand;
 
         [SerializeField] private ExcavationRock[] coveringRocks;
@@ -26,6 +27,7 @@ namespace Atlantis.Player
 
         private SalvageObject salvage;
         private Collider body;
+        private static readonly RaycastHit[] ClearanceHits = new RaycastHit[32];
         private bool subscribed;
         private float pinpointAfter;
 
@@ -93,10 +95,11 @@ namespace Atlantis.Player
             legacyRequiredWork = work;
         }
 
-        public void ConfigureLiftFootprint(Bounds footprint, GameObject sand = null)
+        public void ConfigureLiftFootprint(Bounds footprint, GameObject sand = null, bool fullClearance = false)
         {
             liftFootprint = footprint;
             surfaceSand = sand;
+            requireFullClearance = fullClearance;
         }
 
         public static float LegacyDepth(float depth, int progress, int requiredWork) =>
@@ -135,7 +138,7 @@ namespace Atlantis.Player
             if (site == null || IsExposed)
                 return;
 
-            site.ChunksRebuilt += Evaluate;
+            site.ChunksRebuilt += EvaluateChangedFootprint;
             subscribed = true;
             Evaluate();
         }
@@ -160,9 +163,15 @@ namespace Atlantis.Player
             salvage.enabled = salvage.HasLiftSockets;
             if (isActiveAndEnabled)
             {
-                site.ChunksRebuilt += Evaluate;
+                site.ChunksRebuilt += EvaluateChangedFootprint;
                 subscribed = true;
             }
+        }
+
+        private void EvaluateChangedFootprint()
+        {
+            if (site.WasPublishedInCurrentRefresh(ExposureBounds))
+                Evaluate();
         }
 
         private void Evaluate()
@@ -183,7 +192,7 @@ namespace Atlantis.Player
             if (!site.Contains(exposure.center) || !site.IsPublished(exposure))
                 return;
             ExposureFraction = site.ExposedFraction(exposure, exposure.max.y);
-            if (ExposureFraction < ExposureThreshold)
+            if (ExposureFraction < (requireFullClearance ? 1f : ExposureThreshold))
                 return;
 
             Bounds footprint = body.bounds;
@@ -217,9 +226,12 @@ namespace Atlantis.Player
 
             // A diver hovering over a hand pickup does not need space to lift a physical load.
             // Other solids still block the path, including anything behind the diver.
-            foreach (RaycastHit hit in Physics.BoxCastAll(start, halfExtents, direction, Quaternion.identity,
-                         liftClearance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
-                if (!IsDiver(hit.collider))
+            int count = Physics.BoxCastNonAlloc(start, halfExtents, direction, ClearanceHits, Quaternion.identity,
+                liftClearance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            if (count == ClearanceHits.Length)
+                return true;
+            for (int i = 0; i < count; i++)
+                if (!IsDiver(ClearanceHits[i].collider))
                     return true;
             return false;
         }
@@ -262,7 +274,7 @@ namespace Atlantis.Player
         {
             if (!subscribed)
                 return;
-            site.ChunksRebuilt -= Evaluate;
+            site.ChunksRebuilt -= EvaluateChangedFootprint;
             subscribed = false;
         }
     }

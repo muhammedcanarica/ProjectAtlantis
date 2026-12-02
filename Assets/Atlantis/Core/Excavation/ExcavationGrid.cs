@@ -16,10 +16,11 @@ namespace Atlantis.Core
         private readonly int[] hardTopMm;
         private readonly int[] heightMm;
         private readonly int[] chunkRevision;
+        private readonly int[] loweredSamples;
         private readonly long[] pendingBatch;
         private readonly Queue<int> dirty;
-        private readonly HashSet<int> touched = new();
-        private readonly HashSet<long> overlappingBatches = new();
+        private readonly HashSet<int> touched;
+        private readonly HashSet<long> overlappingBatches;
         private long lastBatch;
 
         public int CellsX { get; }
@@ -60,8 +61,11 @@ namespace Atlantis.Core
                 hardTopMm[i] = Math.Clamp(hardTopsMm?[i] ?? floorMm[i], floorMm[i], baseMm[i]);
             }
             chunkRevision = new int[ChunksX * ChunksZ];
+            loweredSamples = new int[chunkRevision.Length];
             pendingBatch = new long[chunkRevision.Length];
             dirty = new Queue<int>(chunkRevision.Length);
+            touched = new HashSet<int>(chunkRevision.Length);
+            overlappingBatches = new HashSet<long>(chunkRevision.Length);
         }
 
         public int Index(int x, int z) => z * SamplesX + x;
@@ -70,6 +74,7 @@ namespace Atlantis.Core
         public int FloorMm(int x, int z) => floorMm[Index(x, z)];
         public int HardTopMm(int x, int z) => hardTopMm[Index(x, z)];
         public int Revision(int chunk) => chunkRevision[chunk];
+        internal bool HasDrops(int chunk) => loweredSamples[chunk] > 0;
         public int ChunkIndex(int chunkX, int chunkZ) => chunkZ * ChunksX + chunkX;
 
         // Limit each new cut against the pre-cut neighbours. Lowering both ends can only make the
@@ -131,12 +136,15 @@ namespace Atlantis.Core
                 int clamped = Math.Max(floorMm[index], height);
                 if (clamped >= heightMm[index])
                     continue;
-                heightMm[index] = clamped;
-                int x = index % SamplesX, z = index / SamplesX;
-                // All chunks sharing this height sample must publish together.
-                TouchChunksOf(x, z);
+                SetHeight(index, clamped);
             }
+            QueueTouched();
+        }
 
+        private void QueueTouched()
+        {
+            if (touched.Count == 0)
+                return;
             long batch = ++lastBatch;
             overlappingBatches.Clear();
             foreach (int chunk in touched)
@@ -150,9 +158,7 @@ namespace Atlantis.Core
                 }
             }
 
-            // Rebuilds read the latest heights. Pending commands that share a chunk have to publish together.
-            // shortcut: a merged group is unbounded; player input queues one aim point per frame (<= 4 chunks),
-            // so only scripted multi-point digs in one frame grow it. Stage rebuilds across frames if that changes.
+            // Pending commands that share a chunk must be snapshotted and published together.
             if (overlappingBatches.Count > 1)
                 foreach (int chunk in dirty)
                     if (overlappingBatches.Contains(pendingBatch[chunk]))
@@ -162,11 +168,19 @@ namespace Atlantis.Core
                 QueueDirty(chunk, batch);
         }
 
-        private void TouchChunksOf(int x, int z)
+        private void SetHeight(int index, int height)
         {
+            int delta = (height < baseMm[index] ? 1 : 0) - (heightMm[index] < baseMm[index] ? 1 : 0);
+            heightMm[index] = height;
+            int x = index % SamplesX, z = index / SamplesX;
+            // All chunks sharing this sample must publish together and save the same drop.
             for (int cz = FirstChunkAt(z); cz <= LastChunkAt(z, ChunksZ); cz++)
             for (int cx = FirstChunkAt(x); cx <= LastChunkAt(x, ChunksX); cx++)
-                touched.Add(ChunkIndex(cx, cz));
+            {
+                int chunk = ChunkIndex(cx, cz);
+                touched.Add(chunk);
+                loweredSamples[chunk] += delta;
+            }
         }
 
         public bool TryTakeDirty(out int chunk, out int revision)
@@ -250,6 +264,16 @@ namespace Atlantis.Core
         }
 
         internal int[] CopyHeights() => (int[])heightMm.Clone();
-        internal void RestoreHeight(int index, int height) => heightMm[index] = Math.Max(floorMm[index], Math.Min(baseMm[index], height));
+        internal void RestoreDrops(int[] drops)
+        {
+            touched.Clear();
+            for (int i = 0; i < heightMm.Length; i++)
+            {
+                int height = baseMm[i] - drops[i];
+                if (height != heightMm[i])
+                    SetHeight(i, height);
+            }
+            QueueTouched();
+        }
     }
 }

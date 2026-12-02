@@ -18,14 +18,14 @@ namespace Atlantis.Tests.EditMode
 
         private static ExcavationState Make(int chunksX = 2, int chunksZ = 1, int baseMm = 0, int floorMm = -3000,
             int spacing = Spacing, int version = 1, ExcavationProfile profile = null, string profileId = null,
-            int? density = null, int? hardTop = null)
+            int? density = null, int? hardTop = null, bool overflow = false)
         {
             int count = (chunksX * ExcavationGrid.ChunkCells + 1) * (chunksZ * ExcavationGrid.ChunkCells + 1);
             var grid = new ExcavationGrid(chunksX, chunksZ, spacing, Enumerable.Repeat(baseMm, count).ToArray(),
                 Enumerable.Repeat(floorMm, count).ToArray(),
                 hardTop.HasValue ? Enumerable.Repeat(hardTop.Value, count).ToArray() : null);
             return new ExcavationState("region.test", version, grid, density ?? profile?.DensityKgPerM3 ?? Density,
-                profileId, profile?.SlopePercent ?? 50);
+                profileId, profile?.SlopePercent ?? 50, overflow);
         }
 
         // Exact invariant: everything dug (grams × denominator + remainder) equals the triangle volume of the
@@ -920,6 +920,111 @@ namespace Atlantis.Tests.EditMode
             }
             Assert.That(dirty, Is.EquivalentTo(new[] { 0, 1 }));
             AssertMassConserved(state, stock.Grams);
+        }
+
+        [Test]
+        public void LargeDigBudgetKeepsNineChunkSnapshotAtomicDuringAnotherDig()
+        {
+            const int samples = 4 * ExcavationGrid.ChunkCells + 1;
+            var root = new GameObject("Dig publisher fixture");
+            try
+            {
+                var site = root.AddComponent<ExcavationSite>();
+                site.Configure("region.budget", 1, 4, 4, 125, 1000, 1, null,
+                    new int[samples * samples], Enumerable.Repeat(-4000, samples * samples).ToArray(), overflow: true);
+                site.ColliderCookBudgetPerFrame = 2;
+                site.Initialize();
+                var frame = typeof(ExcavationSite).GetMethod("LateUpdate",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                var grid = site.State.Grid;
+                MeshCollider west = root.transform.Find("Excavation Chunk 0,1").GetComponent<MeshCollider>();
+                MeshCollider east = root.transform.Find("Excavation Chunk 1,1").GetComponent<MeshCollider>();
+                Mesh original = west.sharedMesh;
+                Assert.That(site.DigWide(new Vector3(6f, 0f, 6f)).Result, Is.EqualTo(DigResult.Dug));
+                float firstEdge = grid.HeightMm(32, 48) / 1000f;
+                int lastCooks = site.ColliderCookCount;
+                int lastPublishes = site.RebuildCount;
+                for (int i = 0; i < 5; i++)
+                {
+                    frame.Invoke(site, null);
+                    Assert.That(site.ColliderCookCount - lastCooks, Is.InRange(1, 2));
+                    lastCooks = site.ColliderCookCount;
+                    if (i < 4)
+                    {
+                        Assert.That(west.sharedMesh, Is.SameAs(original));
+                        Assert.That(site.RebuildCount, Is.EqualTo(lastPublishes));
+                    }
+                    if (i == 0)
+                        Assert.That(site.DigWide(new Vector3(4f, 0f, 6f)).Result, Is.EqualTo(DigResult.Dug));
+                }
+                Assert.That(site.RebuildCount - lastPublishes, Is.EqualTo(9));
+                Assert.That(site.HasPendingRebuilds, Is.True);
+                AssertSharedEdge(firstEdge);
+                float secondEdge = grid.HeightMm(32, 48) / 1000f;
+                Assert.That(secondEdge, Is.LessThan(firstEdge));
+                for (int i = 0; i < 8 && site.HasPendingRebuilds; i++)
+                {
+                    frame.Invoke(site, null);
+                    Assert.That(site.ColliderCookCount - lastCooks, Is.InRange(1, 2));
+                    lastCooks = site.ColliderCookCount;
+                }
+                Assert.That(site.HasPendingRebuilds, Is.False);
+                AssertSharedEdge(secondEdge);
+
+                void AssertSharedEdge(float expected)
+                {
+                    const int side = ExcavationGrid.ChunkCells + 1;
+                    Assert.That(west.sharedMesh.vertices[16 * side + 32].y, Is.EqualTo(expected).Within(0.00001f));
+                    Assert.That(east.sharedMesh.vertices[16 * side].y, Is.EqualTo(expected).Within(0.00001f));
+                    Assert.That(west.GetComponent<MeshFilter>().sharedMesh.bounds,
+                        Is.EqualTo(west.sharedMesh.bounds));
+                    Assert.That(site.BuiltRevision(grid.ChunkIndex(3, 3)), Is.Zero);
+                }
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void SparseCaptureAndRestoreQueueOnlyChangedChunksIncludingSharedSamples()
+        {
+            ExcavationState source = Make(8, 8, spacing: 125);
+            var stock = new SedimentStock(long.MaxValue);
+            ExcavationSaveData clean = source.Capture(stock, null, shared: true);
+            Assert.That(clean.chunks, Is.Empty);
+            source.Dig(1, new DigBrush(4f, 2f, 0.15f, 0.05f), stock);
+            ExcavationSaveData snapshot = source.Capture(stock, null, shared: true);
+            Assert.That(snapshot.chunks.Select(chunk => (chunk.chunkX, chunk.chunkZ)), Is.EqualTo(new[] { (0, 0), (1, 0) }));
+            var restored = Make(8, 8, spacing: 125);
+            Assert.That(restored.Restore(snapshot, stock, shared: true), Is.True);
+            Assert.That(restored.Grid.DirtyCount, Is.EqualTo(2));
+            while (restored.Grid.TryTakeDirty(out _, out _)) { }
+            Assert.That(restored.Restore(snapshot, stock, shared: true), Is.True);
+            Assert.That(restored.Grid.DirtyCount, Is.Zero);
+            Assert.That(restored.Restore(clean, stock, shared: true), Is.True);
+            Assert.That(restored.Grid.DirtyCount, Is.EqualTo(2));
+            Assert.That(restored.Capture(stock, null, shared: true).chunks, Is.Empty);
+        }
+
+        [Test]
+        public void OverflowRegionKeepsDiggingAndBalancesCarriedAndDiscardedExactly()
+        {
+            ExcavationState state = Make(2, 2, spacing: 125, profileId: "C", density: 1000, overflow: true);
+            var stock = new SedimentStock(600_000);
+            var brush = new DigBrush(4f, 4f, 3f, 0.3f, mask: DigMask.Disc);
+            DigOutcome first = state.Dig(1, brush, stock);
+            DigOutcome second = state.Dig(2, brush, stock);
+            Assert.That(first.CarriedGrams, Is.EqualTo(600_000));
+            Assert.That(first.DiscardedGrams, Is.Positive);
+            Assert.That(second.CarriedGrams, Is.Zero);
+            Assert.That(second.DiscardedGrams, Is.Positive);
+            Assert.That(first.Grams + second.Grams, Is.EqualTo(stock.Grams + stock.DispersedGrams));
+            AssertMassConserved(state, state.RemovedGrams);
+            ExcavationSaveData save = state.Capture(stock, null);
+            var restored = Make(2, 2, spacing: 125, profileId: "C", density: 1000, overflow: true);
+            Assert.That(restored.Restore(save, new SedimentStock(600_000)), Is.True);
+            Assert.That(restored.DispersedGrams, Is.EqualTo(first.DiscardedGrams + second.DiscardedGrams));
+            ExcavationState ordinary = Make(2, 2, spacing: 125, profileId: "C", density: 1000);
+            Assert.That(ordinary.Dig(1, brush, stock).Result, Is.EqualTo(DigResult.Full));
         }
 
         [Test]

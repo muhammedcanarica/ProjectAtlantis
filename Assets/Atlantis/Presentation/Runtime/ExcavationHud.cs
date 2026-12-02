@@ -117,6 +117,8 @@ namespace Atlantis.Presentation
                 equipmentProgress = UpdateEquipmentText(equipment.Selected);
                 target = equipmentStatus;
             }
+            else if (tool.ShowOverflowNotice)
+                target = "Tortu dolu · fazla kum atılıyor";
             if (ShowDigHint)
                 DrawContextHint(current);
             float targetHeight = MeasureRow(target);

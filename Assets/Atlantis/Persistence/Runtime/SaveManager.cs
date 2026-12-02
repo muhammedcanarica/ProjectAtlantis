@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using Atlantis.Core;
 using Atlantis.Creatures;
 using Atlantis.Player;
@@ -9,7 +10,6 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
 using System.Runtime.InteropServices;
-using System.Text;
 using Microsoft.Win32.SafeHandles;
 #endif
 
@@ -289,6 +289,9 @@ namespace Atlantis.Persistence
                 return;
             }
             bool wheelProbe = wheelSlot >= 0;
+            bool digProbe = Array.IndexOf(args, "-atlantisDigProbe") >= 0;
+            bool regionDigProbe = ExcavationTool.RequestsRegionDigProbe(args);
+            bool readOnly = wheelProbe || digProbe;
             if (wheelProbe)
                 input.HoldEquipmentWheelForProbe(wheelSlot);
 
@@ -301,7 +304,7 @@ namespace Atlantis.Persistence
             string resolvedRoot = null;
             try
             {
-                string root = resolvedRoot = ResolveSaveRoot(args, defaultRoot, worldId, wheelProbe ? null : testRoot);
+                string root = resolvedRoot = ResolveSaveRoot(args, defaultRoot, worldId, readOnly ? null : testRoot);
                 if (root == null)
                 {
                     bool probe = IsProbeRun(args);
@@ -312,8 +315,8 @@ namespace Atlantis.Persistence
                     ReportSaveDisabled(probe ? "Ölçüm oturumunda kayıt kapalı."
                         : "Geçersiz kayıt dizini. Bu oturumda kayıt kapalı.");
                     if (probe)
-                        Debug.Log(wheelProbe
-                            ? $"[SaveManager] Wheel probe requires an isolated {SaveRootArgument} for captures. World saves are read-only."
+                        Debug.Log(readOnly
+                            ? $"[SaveManager] {probeName} probe requires an isolated {SaveRootArgument}. World saves are read-only."
                             : $"[SaveManager] {probeName} probe saves are disabled. Pass {SaveRootArgument} with an isolated absolute path to enable them.", this);
                     else
                         Debug.LogWarning($"{SaveRootArgument} requires an absolute directory isolated from the live save tree. Saving is disabled.", this);
@@ -329,7 +332,7 @@ namespace Atlantis.Persistence
                     throw new InvalidDataException("Invalid save world ID.");
 
                 string worldDirectory = Path.Combine(root, worldId);
-                if (!wheelProbe && !string.Equals(root, defaultRoot, StringComparison.Ordinal))
+                if (!readOnly && !string.Equals(root, defaultRoot, StringComparison.Ordinal))
                     Directory.CreateDirectory(worldDirectory);
 
                 nodes = InScene<ResourceNode>();
@@ -348,12 +351,16 @@ namespace Atlantis.Persistence
                     throw new InvalidDataException("All active excavation regions must use the local player's sediment stock.");
                 SaveValidator validator = MakeValidator();
                 var loadStore = new SaveFileStore(worldDirectory, save => JsonUtility.ToJson(save),
-                    SaveData.ParseJson, save => validator.Validate(save).Count == 0, readOnly: wheelProbe);
-                store = wheelProbe ? null : loadStore;
+                    SaveData.ParseJson, save => validator.Validate(save).Count == 0, readOnly: readOnly);
+                store = readOnly ? null : loadStore;
                 var loadWatch = System.Diagnostics.Stopwatch.StartNew();
                 LoadResult = loadStore.Load(out SaveData data);
                 if (data != null)
                     Restore(data);
+                else
+                    foreach (ExcavationSite site in excavationSites)
+                        if (site.IsOceanPatch)
+                            site.RebuildAll();
                 // Measurement runs only: load time and save size for the performance report.
                 if (Array.IndexOf(args, FpsProbeArgument) >= 0)
                 {
@@ -375,7 +382,9 @@ namespace Atlantis.Persistence
                         inventory.Report("Kayıt bozuk — korundu, yeni oyun");
                         break;
                 }
-                GameViewCapture.TryStart(this, args, root, excavationTool?.HomeSite);
+                if (regionDigProbe && LoadResult != SaveLoadResult.NewerVersion)
+                    excavationTool?.StartRegionDigProbe(args, excavationSites, site => ReportDigProbeSave(site, worldDirectory));
+                GameViewCapture.TryStart(this, args, root, excavationTool?.RegionProbeSite ?? excavationTool?.HomeSite);
             }
             catch (Exception error) when (IsSaveError(error))
             {
@@ -395,6 +404,22 @@ namespace Atlantis.Persistence
             }
             SedimentLoopProbe.TryStart(this, args, inventory, sedimentProcessor, store != null ? resolvedRoot : null);
             EquipmentProbe.TryStart(this, args, inventory, store != null ? resolvedRoot : null);
+        }
+
+        private void ReportDigProbeSave(ExcavationSite site, string worldDirectory)
+        {
+            try
+            {
+                string loadedFile = LoadResult == SaveLoadResult.LoadedBackup ? SaveFileStore.BackupFile : SaveFileStore.MainFile;
+                string path = Path.Combine(worldDirectory, loadedFile);
+                long saveFileBytes = File.Exists(path) ? new FileInfo(path).Length : 0;
+                int snapshotBytes = Encoding.UTF8.GetByteCount(JsonUtility.ToJson(Capture()));
+                Debug.Log(FormattableString.Invariant($"[ExcavationProbe] region={site.RegionId} load={LoadResult} coldLoadSceneToPublishMs={site.FirstSurfaceSceneMs:F3} saveFileBytes={saveFileBytes} postRunSnapshotBytes={snapshotBytes} worldSaveReadOnly=true"));
+            }
+            catch (Exception error) when (IsSaveError(error))
+            {
+                Debug.LogWarning($"[ExcavationProbe] Could not measure the save: {error.Message}", this);
+            }
         }
 
         private void ReportSaveDisabled(string reason)

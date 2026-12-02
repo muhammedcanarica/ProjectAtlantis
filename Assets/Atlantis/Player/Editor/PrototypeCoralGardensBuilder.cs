@@ -22,6 +22,15 @@ namespace Atlantis.Player.Editor
         [MenuItem("Atlantis/Build Prototype_CoralGardens Scene")]
         private static void BuildFromMenu() => Build(confirm: true);
 
+        [MenuItem("Atlantis/Build Large Dig Variant/16 m")]
+        private static void BuildSmallLargeDig() => Build(confirm: true, largeDigEdge: 16);
+
+        [MenuItem("Atlantis/Build Large Dig Variant/32 m")]
+        private static void BuildMediumLargeDig() => Build(confirm: true, largeDigEdge: 32);
+
+        [MenuItem("Atlantis/Build Large Dig Variant/64 m")]
+        private static void BuildFullLargeDig() => Build(confirm: true, largeDigEdge: 64);
+
         [MenuItem("Atlantis/Set Prototype_CoralGardens as First Build Scene")]
         public static void SetFirstBuildScene()
         {
@@ -37,8 +46,12 @@ namespace Atlantis.Player.Editor
                 EditorBuildSettings.scenes = ordered;
         }
 
-        public static void Build(bool confirm)
+        public static void Build(bool confirm) => Build(confirm, CoralGardensExcavationBuilder.DefaultLargeDigEdge);
+
+        public static void Build(bool confirm, int largeDigEdge)
         {
+            if (largeDigEdge is not (16 or 32 or 64))
+                throw new ArgumentOutOfRangeException(nameof(largeDigEdge));
             if (EditorApplication.isPlayingOrWillChangePlaymode || PrefabStageUtility.GetCurrentPrefabStage() != null)
                 throw new InvalidOperationException("Build Prototype_CoralGardens in Edit Mode with Prefab Mode closed.");
 
@@ -50,7 +63,7 @@ namespace Atlantis.Player.Editor
             }
 
             if (confirm && !EditorUtility.DisplayDialog("Build Prototype_CoralGardens Scene",
-                    "This will replace the contents of Prototype_CoralGardens.", "Rebuild", "Cancel"))
+                    $"This will replace the contents of Prototype_CoralGardens with a {largeDigEdge} m large dig.", "Rebuild", "Cancel"))
                 return;
 
             // Models are regenerated from code first, so a rebuild can never bring back old placeholders.
@@ -110,7 +123,7 @@ namespace Atlantis.Player.Editor
             try
             {
                 ExcavationSite patch = CoralGardensExcavationBuilder.Build(reef, terrain, player, salvage.Area, boundary,
-                    lit, content, merchantHull, salvage.Definitions);
+                    lit, content, merchantHull, salvage.Definitions, largeDigEdge);
                 ExpeditionAreaBuilder.BuildCacheLoot(cache, terrain, salvage.Definitions, patch);
                 var buried = reef.GetComponentsInChildren<BuriedExcavationObject>(true);
                 AddPlayerVisuals(player, salvage.Area, buried, reef.GetComponentInChildren<ExcavatedEntrance>());

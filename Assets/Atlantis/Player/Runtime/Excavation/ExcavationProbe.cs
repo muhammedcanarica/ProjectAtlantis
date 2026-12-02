@@ -23,15 +23,19 @@ namespace Atlantis.Player
         private readonly string mode;
         private readonly double duration, interval;
         private readonly bool arcadeProgress, captureProgress, arcadeSweep;
+        private readonly Action<ExcavationSite> regionCompleted;
         private readonly (ExcavationLoot Kind, Vector3 Aim, Vector3[] Vertices)[] discoveryTargets;
         private int[] startingHeights;
         private double elapsed, litres, nextUse;
         private int digs, attempts, deposits, nextVacuumMark;
         private int nextArcadeMark, tilesBroken;
         private long grams, minGrams = long.MaxValue, maxGrams, managedBytesAtStart;
+        private long carriedGrams, discardedGrams;
         private bool started, reported, arcadeWorkFinished, initialCapturePending;
 
         public ExcavationToolDefinition Tool => definition;
+        public ExcavationSite Site => site;
+        public bool RegionProbe => regionCompleted != null;
         public DigOutcome LastDig { get; private set; }
         public Vector3 Point { get; private set; }
         public bool IsPending => !reported;
@@ -42,23 +46,29 @@ namespace Atlantis.Player
 
         public void SetInitialCapturePending(bool pending) => initialCapturePending = captureProgress && pending;
 
-        private ExcavationProbe(ExcavationSite site, ExcavationToolDefinition definition, string mode, double duration, bool capture)
+        private ExcavationProbe(ExcavationSite site, ExcavationToolDefinition definition, string mode, double duration, bool capture,
+            Action<ExcavationSite> regionCompleted = null)
         {
             this.site = site;
             this.definition = definition;
             this.mode = mode;
+            this.regionCompleted = regionCompleted;
             arcadeProgress = site.UsesArcadeMasks && (mode is "shovel" or "vacuum" or "jet" or "drill" ||
                 (site.IsOceanPatch && capture && mode is "sweep" or "progress"));
-            arcadeSweep = site.UsesArcadeMasks && mode == "sweep";
+            arcadeSweep = site.UsesArcadeMasks && mode == "sweep" && !RegionProbe;
             captureProgress = arcadeProgress && capture;
             this.duration = captureProgress ? ArcadeMarks[^1] : duration;
-            interval = Math.Max(0.01, site.IntervalSeconds(definition));
+            interval = mode == "wide" ? 0.10d : Math.Max(0.01, site.IntervalSeconds(definition));
             if (arcadeProgress || arcadeSweep)
                 interval = Math.Round(interval, 5);
             nextUse = mode == "shovel" ? interval * ExcavationTool.ShovelBiteProgress : 0;
-            Point = GroundPoint(mode == "sweep" && site.IsOceanPatch ? new Vector3(5f, 0f, 5f) :
-                ToolOffset(definition.kind));
+            Point = GroundPoint(RegionProbe ? RegionSweepOffset(0f) : mode == "sweep" && site.IsOceanPatch
+                ? new Vector3(5f, 0f, 5f) : ToolOffset(definition.kind));
         }
+
+        internal static ExcavationProbe ForRegion(ExcavationSite site, ExcavationToolDefinition vacuum,
+            string[] args, string mode, Action<ExcavationSite> completed) =>
+            new(site, vacuum, mode, DurationFromArgs(args, SweepSeconds), capture: false, regionCompleted: completed);
 
         private ExcavationProbe(ExcavationSite site, ExcavationToolDefinition[] tools, bool discovery)
         {
@@ -103,7 +113,7 @@ namespace Atlantis.Player
         {
             string[] args = Environment.GetCommandLineArgs();
             int dig = Array.IndexOf(args, "-atlantisDigProbe");
-            if (site == null || dig < 0)
+            if (site == null || dig < 0 || ExcavationTool.RequestsRegionDigProbe(args))
                 return null;
 
             string mode = dig + 1 < args.Length ? args[dig + 1] : string.Empty;
@@ -137,11 +147,16 @@ namespace Atlantis.Player
             double duration = site.UsesArcadeMasks && mode == "sweep" ? SweepSeconds :
                 site.UsesArcadeMasks && mode is "shovel" or "vacuum" or "jet" or "drill" ? ArcadeMarks[^1] :
                 mode == "shovel" ? 10d * site.IntervalSeconds(tool) : 30d;
+            return new ExcavationProbe(site, tool, mode, DurationFromArgs(args, duration), capture);
+        }
+
+        private static double DurationFromArgs(string[] args, double fallback)
+        {
             int fps = Array.IndexOf(args, "-atlantisFpsProbe");
             if (fps >= 0 && fps + 1 < args.Length && double.TryParse(args[fps + 1], NumberStyles.Float,
                     CultureInfo.InvariantCulture, out double seconds) && seconds > 0 && seconds <= 600)
-                duration = seconds;
-            return new ExcavationProbe(site, tool, mode, duration, capture);
+                return seconds;
+            return fallback;
         }
 
         public void Tick(float delta)
@@ -205,7 +220,7 @@ namespace Atlantis.Player
             if (mode == "vacuum")
                 while (nextVacuumMark < VacuumMarks.Length && VacuumMarks[nextVacuumMark] <= measured)
                     ReportPit($"seconds={VacuumMarks[nextVacuumMark++]}");
-            if (running >= duration && !site.HasPendingRebuilds && (!arcadeSweep || !site.IsSandSettling))
+            if (running >= duration && !site.HasPendingRebuilds && (!(arcadeSweep || RegionProbe) || !site.IsSandSettling))
             {
                 if (mode is "jet" or "drill")
                 {
@@ -235,15 +250,15 @@ namespace Atlantis.Player
 
         private void Sample(float seconds)
         {
-            Vector3 offset = mode == "sweep"
+            Vector3 offset = RegionProbe ? RegionSweepOffset(seconds) : mode == "sweep"
                 ? SweepOffset(seconds)
                 : ToolOffset(definition.kind);
             Vector3 point = GroundPoint(offset);
             Point = point;
             attempts++;
             int previousStage = site.State.DrillStage;
-            DigOutcome result = site.Dig(point, definition, Vector3.forward);
-            if (result.Result == DigResult.Full && !site.UsesArcadeMasks)
+            DigOutcome result = mode == "wide" ? site.DigWide(point) : site.Dig(point, definition, Vector3.forward);
+            if (result.Result == DigResult.Full && !site.UsesArcadeMasks && !RegionProbe)
             {
                 site.Stock.DepositAll();
                 deposits++;
@@ -258,6 +273,8 @@ namespace Atlantis.Player
                     digs++;
                 }
                 grams += result.Grams;
+                carriedGrams += result.CarriedGrams;
+                discardedGrams += result.DiscardedGrams;
                 litres += result.VolumeLitres;
             }
             if (arcadeProgress && definition.kind == ExcavationToolKind.Drill)
@@ -272,6 +289,16 @@ namespace Atlantis.Player
 
             if (!arcadeProgress && mode == "shovel" && attempts is 1 or 5 or 10)
                 ReportPit($"strokes={attempts}");
+        }
+
+        private Vector3 RegionSweepOffset(float seconds)
+        {
+            var grid = site.State.Grid;
+            float sizeX = grid.CellsX * grid.Spacing, sizeZ = grid.CellsZ * grid.Spacing;
+            float progress = Mathf.Clamp01(seconds / (float)duration);
+            float lane = Mathf.PingPong(progress * 4f, 1f);
+            return new Vector3(Mathf.Lerp(sizeX * 0.18f, sizeX * 0.82f, lane), 0f,
+                Mathf.Lerp(sizeZ * 0.18f, sizeZ * 0.82f, progress));
         }
 
         private Vector3 SweepOffset(float seconds)
@@ -524,6 +551,15 @@ namespace Atlantis.Player
             reported = true;
             if (definition == null)
                 return;
+            if (RegionProbe)
+            {
+                double meshAverage = site.TotalRenderMeshMs / Math.Max(1, site.RenderMeshUpdateCount);
+                double cookAverage = site.TotalColliderMs / Math.Max(1, site.ColliderCookCount);
+                Debug.Log(FormattableString.Invariant($"[ExcavationProbe] region={site.RegionId} gridVersion={site.State.GridVersion} mode={mode} seconds={Math.Clamp(elapsed - WarmUpSeconds, 0d, duration):F3} attempts={attempts} digs={digs} dugGrams={grams} carriedGrams={carriedGrams} discardedGrams={discardedGrams} chunksPublished={site.RebuildCount} avgMeshRebuildMs={meshAverage:F3} maxMeshRebuildMs={site.MaxRenderMeshMs:F3} colliderCooks={site.ColliderCookCount} cookBudget={site.ColliderCookBudgetPerFrame} maxColliderCooksPerFrame={site.MaxColliderCooksPerFrame} avgColliderCookMs={cookAverage:F3} maxColliderCookMs={site.MaxColliderMs:F3}"));
+                if (elapsed >= WarmUpSeconds + duration)
+                    regionCompleted(site);
+                return;
+            }
             if (site.UsesArcadeMasks)
                 site.ResetDrill();
             int rebuilds = site.RebuildCount;

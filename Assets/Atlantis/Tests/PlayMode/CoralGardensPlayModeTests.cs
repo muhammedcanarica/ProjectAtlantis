@@ -1187,6 +1187,160 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator LargeDigWideBrushCrossesChunkSeamsToFourMetresAndDiverCanExit()
+        {
+            yield return Load(Prototype);
+            FreezeForEquipment();
+            ExcavationSite site = RequireLargeDig();
+            site.ColliderCookBudgetPerFrame = 2;
+            ExcavationGrid grid = site.State.Grid;
+            Vector3 probe = new(-76f, 0f, 4.5f);
+            Assert.That(site.TryGroundHeight(probe, out float originalY), Is.True);
+            int lastCooks = site.ColliderCookCount;
+            for (int i = 0; i < 15; i++)
+            {
+                Vector3 world = probe + Vector3.right * (i % 2 == 0 ? -0.4f : 0.4f);
+                site.DigWide(world);
+                yield return null;
+                AssertFrame();
+            }
+            for (int i = 0; i < 100 && site.HasPendingRebuilds; i++)
+            {
+                yield return null;
+                AssertFrame();
+            }
+            Assert.That(site.HasPendingRebuilds, Is.False);
+            Assert.That(site.TryPublishedGroundHeight(new Ray(probe, Vector3.down), out float dugY), Is.True);
+            Assert.That(originalY - dugY, Is.EqualTo(4f).Within(0.002f));
+            Assert.That(site.Stock.Grams, Is.EqualTo(600_000));
+            Assert.That(site.State.DispersedGrams, Is.Positive);
+
+            // Enter below the original surface, swim across the chunk seam, then ascend out of the pit.
+            Place(new Vector3(probe.x - 0.5f, originalY + 1f, probe.z));
+            player.Move(Vector3.down * 3f);
+            Assert.That(player.transform.position.y, Is.LessThan(originalY - 1.5f));
+            Assert.That(player.Move(Vector3.right).HasFlag(CollisionFlags.Sides), Is.False);
+            Assert.That(player.transform.position.x, Is.GreaterThan(probe.x));
+            player.Move(Vector3.up * 3f);
+            Assert.That(player.transform.position.y, Is.GreaterThan(originalY));
+
+            void AssertFrame()
+            {
+                Assert.That(site.ColliderCookCount - lastCooks, Is.InRange(0, 2));
+                lastCooks = site.ColliderCookCount;
+                for (int i = -2; i <= 2; i++)
+                {
+                    Vector3 adjacent = probe + Vector3.right * (i * grid.Spacing / 4f);
+                    Assert.That(site.TryPublishedGroundHeight(new Ray(adjacent, Vector3.down), out _), Is.True);
+                }
+                Vector3 local = site.ToLocal(probe);
+                int x = Mathf.RoundToInt(local.x / 4f), z = Mathf.FloorToInt(local.z / 4f);
+                MeshCollider west = site.transform.Find($"Excavation Chunk {x - 1},{z}").GetComponent<MeshCollider>();
+                MeshCollider east = site.transform.Find($"Excavation Chunk {x},{z}").GetComponent<MeshCollider>();
+                Vector3[] a = west.sharedMesh.vertices, b = east.sharedMesh.vertices;
+                Vector3[] renderA = west.GetComponent<MeshFilter>().sharedMesh.vertices;
+                Vector3[] renderB = east.GetComponent<MeshFilter>().sharedMesh.vertices;
+                for (int row = 0; row <= ExcavationGrid.ChunkCells; row++)
+                {
+                    const int side = ExcavationGrid.ChunkCells + 1;
+                    Assert.That(a[row * side + side - 1].y, Is.EqualTo(b[row * side].y));
+                    Assert.That(renderA[row * side + side - 1].y, Is.EqualTo(renderB[row * side].y));
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator LargeDigSaveRestoresPublishedGeometryAndKeepsStarterCoinCollected()
+        {
+            const string coinId = "salvage.large_dig.coin.01";
+            yield return Load(Prototype);
+            FreezeForEquipment();
+            ExcavationSite site = RequireLargeDig();
+            var world = SalvageWorld.Find();
+            SalvageObject coin = world.FindObject(coinId);
+            var burial = coin.GetComponent<BuriedExcavationObject>();
+            Vector3 focus = coin.GetComponent<Collider>().bounds.center;
+            Assert.That(burial.IsExposed, Is.False);
+            for (int i = 0; i < 3; i++)
+                Assert.That(site.DigWide(focus).Result, Is.EqualTo(DigResult.Dug));
+            site.RebuildAll();
+            Assert.That(burial.IsExposed, Is.True);
+            yield return AimAt(coin.GetComponent<Collider>(), coin);
+            coin.Interact(inventory);
+            Assert.That(world.Authority.Get(coinId).Status, Is.EqualTo(SalvageStatus.Collected));
+            string itemId = coin.Definition.inventoryItemId;
+            Assert.That(inventory.State.Bag.Count(itemId), Is.EqualTo(1));
+            coin.Interact(inventory);
+            Assert.That(inventory.State.Bag.Count(itemId), Is.EqualTo(1));
+            var ray = new Ray(new Vector3(focus.x, 0f, focus.z), Vector3.down);
+            Assert.That(site.TryPublishedGroundHeight(ray, out float cutY), Is.True);
+            Saves.SaveOnExit();
+            var snapshot = SaveData.ParseJson(File.ReadAllText(Path.Combine(saveRoot, WorldId, SaveFileStore.MainFile)));
+            var savedRegion = snapshot.excavationRegions.Single(region => region.regionId == site.RegionId);
+            Assert.That(savedRegion.chunks.Length, Is.InRange(1, 9));
+            Assert.That(SedimentSaveData.Balances(snapshot.excavationRegions, snapshot.playerStates[0].sediment,
+                snapshot.sedimentProcessing), Is.True);
+
+            yield return Load(Prototype);
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            site = RequireLargeDig();
+            Assert.That(site.TryPublishedGroundHeight(ray, out float restoredY), Is.True);
+            Assert.That(restoredY, Is.EqualTo(cutY).Within(0.001f));
+            Assert.That(site.ColliderCookCount, Is.EqualTo(site.State.Grid.ChunksX * site.State.Grid.ChunksZ));
+            Assert.That(site.HasPendingRebuilds, Is.False);
+            Assert.That(site.IsExposed(coinId), Is.True);
+            world = SalvageWorld.Find();
+            Assert.That(world.Authority.Get(coinId).Status, Is.EqualTo(SalvageStatus.Collected));
+            Assert.That(world.FindObject(coinId).gameObject.activeSelf, Is.False);
+            Assert.That(inventory.State.Bag.Count(itemId), Is.EqualTo(1));
+        }
+
+        private ExcavationSite RequireLargeDig()
+        {
+            ExcavationSite site = InScene<ExcavationSite>().SingleOrDefault(candidate => candidate.RegionId == ExcavationSite.LargeDigRegionId);
+            Assert.That(site, Is.Not.Null, "Rebuild Prototype_CoralGardens with the 64 m Large Dig variant.");
+            Assert.That(site.State.Grid.ChunksX, Is.EqualTo(16));
+            Assert.That(site.UsesArcadeMasks && site.DiscardsOverflow, Is.True);
+            return site;
+        }
+
+        [UnityTest]
+        public IEnumerator LargeDigHoardNeedsDeepClearanceAndKeepsBalloonAttachmentOnReload()
+        {
+            const string id = "salvage.large_dig.hoard.01";
+            yield return Load(Prototype);
+            var site = RequireLargeDig();
+            var world = SalvageWorld.Find();
+            SalvageObject hoard = world.FindObject(id);
+            var carrier = player.GetComponent<SalvageCarrier>();
+            Vector3 point = hoard.GetComponent<Collider>().bounds.center;
+            carrier.GiveBalloon(250f);
+            for (int i = 0; i < 9; i++)
+                Assert.That(site.DigWide(point).Result, Is.EqualTo(DigResult.Dug));
+            site.RebuildAll();
+            Assert.That(carrier.TryAttachBalloon(hoard, "front"), Is.EqualTo(SalvageResult.Unavailable));
+
+            for (int i = 0; i < 5; i++)
+                Assert.That(site.DigWide(point).Result, Is.EqualTo(DigResult.Dug));
+            site.RebuildAll();
+            Assert.That(hoard.GetComponent<BuriedExcavationObject>().ExposureFraction, Is.EqualTo(1f));
+            Assert.That(carrier.TryAttachBalloon(hoard, "front"), Is.EqualTo(SalvageResult.Success));
+            Assert.That(world.Authority.Get(id).Status, Is.EqualTo(SalvageStatus.InWorld));
+            Saves.SaveOnExit();
+
+            yield return Load(Prototype);
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            world = SalvageWorld.Find();
+            hoard = world.FindObject(id);
+            carrier = player.GetComponent<SalvageCarrier>();
+            Assert.That(hoard.NeedsExcavation, Is.False);
+            Assert.That(world.Authority.Get(id).Attachments.Count, Is.EqualTo(1));
+            carrier.GiveBalloon(250f);
+            Assert.That(carrier.TryAttachBalloon(hoard, "back"), Is.EqualTo(SalvageResult.Success));
+            Assert.That(world.Authority.Get(id).Status, Is.EqualTo(SalvageStatus.Lifting));
+        }
+
+        [UnityTest]
         public IEnumerator UnwiredPatchSharesPlayerStockAndBothRegionsSurviveReload()
         {
             const string id = "excavation.test.unwired";

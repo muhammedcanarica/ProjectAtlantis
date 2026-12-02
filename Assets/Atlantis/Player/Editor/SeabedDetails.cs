@@ -10,7 +10,7 @@ namespace Atlantis.Player.Editor
         private const float InteractionClearance = 3f;
         private const float WreckClearance = 12f;
         private const float RuinClearance = 40f;
-        private const float KelpFootprint = 2.4f;
+        internal const float KelpFootprint = 2.4f;
 
         private readonly Terrain terrain;
         private readonly Transform root;

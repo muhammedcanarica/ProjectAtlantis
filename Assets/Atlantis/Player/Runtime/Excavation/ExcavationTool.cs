@@ -61,6 +61,7 @@ namespace Atlantis.Player
         private double nextUse = double.NegativeInfinity;
         private Gamepad rumblingPad;
         private ExcavationProbe probe;
+        private double overflowNoticeUntil;
         private ExcavationSite targetSite;
         private SedimentStock sharedStock;
         private DiverEquipment equipment;
@@ -90,6 +91,8 @@ namespace Atlantis.Player
         public Vector3 AimNormal { get; private set; } = Vector3.up;
         public bool HasDigProbe => probe?.DrivesTool == true;
         public bool HasPendingDigProbe => probe?.IsPending == true;
+        public bool ShowOverflowNotice => Time.unscaledTimeAsDouble < overflowNoticeUntil;
+        public ExcavationSite RegionProbeSite => probe?.RegionProbe == true ? probe.Site : null;
         public int ProbeCaptureSeconds => probe?.CaptureSeconds ?? -1;
         public Vector3 ProbePoint => probe?.Point ?? default;
         public void SetProbeInitialCapturePending(bool pending) => probe?.SetInitialCapturePending(pending);
@@ -175,6 +178,30 @@ namespace Atlantis.Player
                 Array.FindAll(tools, definition => definition.kind != ExcavationToolKind.Vacuum));
             if (probe?.Tool != null)
                 SelectExcavationTool(Array.IndexOf(tools, probe.Tool));
+        }
+
+        public static bool RequestsRegionDigProbe(string[] args)
+        {
+            int index = Array.IndexOf(args, "-atlantisDigProbe");
+            return index >= 0 && index + 1 < args.Length && (args[index + 1] == "wide" ||
+                (args[index + 1] == "sweep" && index + 2 < args.Length && !args[index + 2].StartsWith("-", StringComparison.Ordinal)));
+        }
+
+        public bool StartRegionDigProbe(string[] args, ExcavationSite[] sites, Action<ExcavationSite> completed)
+        {
+            if (!RequestsRegionDigProbe(args))
+                return false;
+            int index = Array.IndexOf(args, "-atlantisDigProbe");
+            string id = index + 2 < args.Length && !args[index + 2].StartsWith("-", StringComparison.Ordinal)
+                ? args[index + 2] : ExcavationSite.LargeDigRegionId;
+            ExcavationSite target = Array.Find(sites, candidate => candidate.RegionId == id);
+            if (target == null || target.IsLocked || vacuum == null)
+            {
+                Debug.LogError($"[ExcavationProbe] Region '{id}' is missing, locked or has no vacuum definition.");
+                return false;
+            }
+            probe = ExcavationProbe.ForRegion(target, vacuum, args, args[index + 1], completed);
+            return true;
         }
 
         private void OnApplicationQuit() => probe?.Report();
@@ -309,6 +336,8 @@ namespace Atlantis.Player
             if (probe != null)
             {
                 probe.Tick(Time.unscaledDeltaTime);
+                if (probe.RegionProbe)
+                    return;
                 if (probe.Tool != null && site.State != null && view != null)
                 {
                     Target = FindTarget(out _, out _, out _);
@@ -411,6 +440,8 @@ namespace Atlantis.Player
         {
             ExcavationSite site = Site;
             DigOutcome outcome = rock != null ? site.DrillRock(rock) : site.Dig(point, ActiveTool, view.forward);
+            if (outcome.DiscardedGrams > 0)
+                overflowNoticeUntil = Time.unscaledTimeAsDouble + 2.5d;
             Target = outcome.Result == DigResult.Dug
                 ? Describe(site.Preview(point, ActiveTool, view.forward)) : Describe(outcome.Result);
             if (outcome.Result == DigResult.RockHit || (outcome.Result == DigResult.Dug && outcome.ChangedSamples > 0))
