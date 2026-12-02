@@ -3,6 +3,26 @@
 
 Durum: Tasarım yönü onaylandı; sayısal denge ve içerik ayrıntıları prototipte doğrulanacak. Bu belge yeni tasarım için ana GDD'dir. Eski kurtarma tasarımıyla çelişen konularda bu belge esas alınmalıdır. Kaynak kod henüz bu tasarıma geçirilmedi.
 
+## 00 | Tasarım yönü güncellemesi (ATL-D05, 02.12.2026, kullanıcı kararı)
+Project Atlantis artık öncelikli olarak **su altı kum kazma ve makine geliştirme** oyunudur. Aşağıdaki maddeler kesinleşmiştir ve bu belgenin eski maddeleriyle çelişirse esas alınır:
+
+- Ana mekanik kum kazmadır; ana motivasyon devasa kazılar ve güçlü makinelerdir.
+- Kazılan kum kalıcı olarak yok olur. Kumun kendisi değersizdir; içindeki malzemeler değerlidir.
+- Eleme (tortudan malzeme) ve doğrudan keşif (kazıda açığa çıkan nesne) birlikte bulunur.
+- Kazı alanları ilerledikçe açılır.
+- Makine ve gemi satın alma/yükseltme; manuel kazıdan otomasyona geçiş; depo, hortum ve otomatik taşıma; basit elemeden modüler işleme sistemine geçiş.
+- Oksijen ve basınç hafiftir (ceza değil, sınır).
+- Final: Atlantis'i ortaya çıkarmak.
+- Yok: üs inşası, koleksiyon, crafting, dayanıklılık.
+
+**Çelişen eski maddeler (silinmedi, bu bölüm esas):**
+- §01 tür tanımı "keşif odaklı incremental kazı ve kurtarma simülasyonu" → kurtarma ikincil; ana eksen kazı + makine.
+- §01 "Her büyük yatırım yeni bir eylem ... açmalıdır" korunur, ancak büyük yatırımlar öncelikle kazı makineleri, taşıma ve işleme hattıdır.
+- §03 hassas temizlik (fırça, basınçlı su) ve §05 ek el aletleri → ana döngüde değil; D03.1'den beri yalnız eğitim alanında.
+- §07 oksijen/sağlık/basınç "korunur" → hafif tutulur; derinlik ilerlemesi makine/ekipmanla açılır.
+- §02 ve §04 kurtarma operasyonları (D04) korunur; kazının içinde doğrudan keşif olarak yer alır.
+- Mevcut isteğe bağlı crafting ve banka kodu kayıt uyumluluğu için korunur; yeni içerikte kullanılmaz.
+
 ## 01 | Vizyon ve tasarım ilkeleri
 Küçük bir dalış teknesi ve basit bir kürekle başla. Deniz tabanını kaz, tortudan değerli malzemeleri ayır, gömülü hazineleri ve batıkları kurtar. Gelirinle yeni aletler, araçlar ve gemiler satın al; tekrar eden işleri otomatikleştir. Sonunda Atlantis'in büyük kazı operasyonlarını tamamlayıp merkezindeki sarayı ortaya çıkar.
 
