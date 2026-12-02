@@ -10,6 +10,8 @@ namespace Atlantis.Player.Editor
     // Regenerating is deterministic, so rebuilding the scene never brings back the old placeholders.
     public static class VisualModels
     {
+        internal const float BronzeCannonScale = 1.35f;
+
         [MenuItem("Atlantis/Build Visual Models")]
         public static void BuildAll()
         {
@@ -280,13 +282,14 @@ namespace Atlantis.Player.Editor
                 P(0.11f, 0f, 0.11f, 0.96f), 12, "Bronze");
             foreach (float x in new[] { -0.33f, 0.33f })
                 b.Extrude(Axes(new Vector3(x, 0f, 0f), Vector3.forward, Vector3.up, Vector3.right),
-                    P(-1.14f, 0.18f, 0.65f, 0.18f, 0.58f, 0.43f, 0.23f, 0.52f,
-                        -0.05f, 0.64f, -0.34f, 0.78f, -0.84f, 0.51f, -1.14f, 0.43f), 0.14f, "WoodWreck");
+                    P(-1.14f, 0.16f, 0.69f, 0.16f, 0.66f, 0.46f, 0.43f, 0.76f,
+                        -0.11f, 0.84f, -0.53f, 0.82f, -0.86f, 0.72f, -1.14f, 0.47f), 0.18f, "WoodWreck");
             foreach (float z in new[] { -0.93f, 0.38f })
             {
-                b.Box(At(0, 0.25f, z), new Vector3(0.88f, 0.14f, 0.18f), "WoodDark");
-                Wheel(-0.45f, z, z > 0f ? 0.40f : 0.25f);
-                Wheel(0.45f, z, 0.26f);
+                float radius = z > 0f ? 0.41f : 0.44f;
+                b.Box(At(0, radius, z), new Vector3(0.88f, 0.14f, 0.18f), "WoodDark");
+                Wheel(-0.45f, z, radius);
+                Wheel(0.45f, z, radius);
             }
             Moss(b, 0.21f, axisY - 0.12f, -0.6f, 0.13f);
 

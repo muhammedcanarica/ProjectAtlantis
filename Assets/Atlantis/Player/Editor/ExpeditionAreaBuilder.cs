@@ -142,7 +142,7 @@ namespace Atlantis.Player.Editor
                 cannon ? "OperationCannon" : "OperationStatue", cannon ? "poi.operation_cannon" : "poi.operation_statue",
                 cannon ? "Gömülü gemi topu" : "Gömülü taş heykel", cannon ? "TOP" : "HEYKEL",
                 cannon ? PoiKind.BuriedTreasure : PoiKind.AncientRuin, load.Definition.description);
-            // Release around the carriage without requiring the starter diver to clear its deepest wheel.
+            // Release around the carriage. The barrel overhang does not add to the area that must be dug.
             BuryLoad(load, anchor, site, boundary, burialDepth, cannon ? 0.36f : 0.20f,
                 cannon ? 1.31f : 2.07f, cannon ? 0f : 0.60f, cannon ? 1.6f : 0.6f,
                 sandHeight: cannon ? 0.45f : 1.24f, socketYawOffset: cannon ? 0f : 90f);
@@ -228,18 +228,33 @@ namespace Atlantis.Player.Editor
             load.transform.SetParent(anchor, true);
             load.transform.position = origin - Vector3.up * depth;
             var box = load.GetComponent<BoxCollider>();
+            Transform model = load.transform.Find("Model");
+            float scale = model.localScale.x;
+            bool cannon = load.SalvageId == CoralGardensExcavationBuilder.CannonId;
             var burial = load.gameObject.AddComponent<BuriedExcavationObject>();
             burial.Configure(site);
             var sand = new GameObject("Burial sand banks");
             sand.transform.SetParent(load.transform, false);
-            sand.transform.localPosition = new Vector3(box.center.x, depth - 0.19f, box.center.z);
-            Bank(-0.15f, 0.09f, 0.55f, 0.53f, 1f, 0f);
-            Bank(0.38f, 0.16f, 0.36f, 0.33f, 0.68f, 21f);
-            Bank(0.08f, -0.36f, 0.32f, 0.32f, 0.61f, -19f);
-            burial.ConfigureLiftFootprint(new Bounds(new Vector3(box.center.x, exposureY, box.center.z),
-                new Vector3(box.size.x * 0.86f, 0f, box.size.z * 0.86f)), sand);
+            sand.transform.localPosition = new Vector3(box.center.x, depth - 0.19f * scale, box.center.z);
+            if (cannon)
+            {
+                sand.transform.localRotation = model.localRotation;
+                // Leave the two axles visible on either side of the banks between them.
+                Bank(new Vector3(-0.82f, 0f, -0.23f) * scale, new Vector2(0.60f, 0.42f) * scale, 1f, -10f);
+                Bank(new Vector3(0.84f, 0f, -0.23f) * scale, new Vector2(0.57f, 0.40f) * scale, 0.75f, 12f);
+                Bank(new Vector3(0f, 0f, 0.86f) * scale, new Vector2(0.43f, 0.39f) * scale, 0.65f, -8f);
+            }
+            else
+            {
+                BankOnFootprint(-0.15f, 0.09f, 0.55f, 0.53f, 1f, 0f);
+                BankOnFootprint(0.38f, 0.16f, 0.36f, 0.33f, 0.68f, 21f);
+                BankOnFootprint(0.08f, -0.36f, 0.32f, 0.32f, 0.61f, -19f);
+            }
+            float digFootprint = cannon ? 0.68f : 0.86f;
+            burial.ConfigureLiftFootprint(new Bounds(new Vector3(box.center.x, exposureY * scale, box.center.z),
+                new Vector3(box.size.x * digFootprint, 0f, box.size.z * digFootprint)), sand);
 
-            float yaw = load.transform.Find("Model").localEulerAngles.y + socketYawOffset;
+            float yaw = model.localEulerAngles.y + socketYawOffset;
             load.Definition.liftSockets = socketOffset == 0f
                 ? new[] { Socket("top", yaw) }
                 : new[] { Socket("front", yaw), Socket("back", yaw + 180f) };
@@ -257,24 +272,27 @@ namespace Atlantis.Player.Editor
                 filled[i].SetActive(false);
             }
             // West of each load is open surface water, clear of the buoy and the boat.
-            load.ConfigureLiftOperation(boundary, new Vector2(origin.x - 3f, origin.z), ready, filled);
+            load.ConfigureLiftOperation(boundary, new Vector2(origin.x - 3f * scale, origin.z), ready, filled);
             using var serialized = new SerializedObject(load);
-            serialized.FindProperty("floatDepth").floatValue = box.size.y + floatDepthAboveBody;
+            serialized.FindProperty("floatDepth").floatValue = box.size.y + floatDepthAboveBody * scale;
             serialized.ApplyModifiedPropertiesWithoutUndo();
 
             LiftSocket Socket(string socketId, float direction) => new()
             {
                 id = socketId,
-                localPosition = Vector3.up * socketY + Quaternion.Euler(0f, direction, 0f) * Vector3.forward * socketOffset,
+                localPosition = (Vector3.up * socketY + Quaternion.Euler(0f, direction, 0f) * Vector3.forward * socketOffset) * scale,
                 localEulerAngles = new Vector3(0f, direction, 0f)
             };
 
-            void Bank(float x, float z, float radiusX, float radiusZ, float height, float rotation)
+            void BankOnFootprint(float x, float z, float radiusX, float radiusZ, float height, float rotation) =>
+                Bank(new Vector3(x * box.size.x, 0f, z * box.size.z),
+                    new Vector2(radiusX * box.size.x, radiusZ * box.size.z), height, rotation);
+
+            void Bank(Vector3 position, Vector2 radius, float height, float rotation)
             {
-                Vector3 position = new(x * box.size.x, 0f, z * box.size.z);
                 GameObject bank = ModelKit.Place("Dig_OperationSandBank", sand.transform, position,
                     new Vector3(0f, rotation, 0f));
-                bank.transform.localScale = new Vector3(radiusX * box.size.x, sandHeight * height, radiusZ * box.size.z);
+                bank.transform.localScale = new Vector3(radius.x, sandHeight * height * scale, radius.y);
             }
         }
 

@@ -1227,6 +1227,7 @@ namespace Atlantis.Tests.PlayMode
         public IEnumerator CannonNeedsExcavationThenFreeBalloonLiftsTowsAndSellsOnce()
         {
             yield return Load();
+            const float cannonAimDistance = 2.55f;
             SalvageObject cannon = Item(CannonId);
             var buried = cannon.GetComponent<BuriedExcavationObject>();
             Assert.That(cannon.NeedsExcavation, Is.True);
@@ -1239,7 +1240,7 @@ namespace Atlantis.Tests.PlayMode
             yield return PressInteract();
             Assert.That(carrier.BalloonCapacityKg, Is.EqualTo(150f));
 
-            yield return Face(cannon);
+            yield return Face(cannon, cannonAimDistance);
             Assert.That(interactor.CurrentPrompt, Does.StartWith("Önce kazarak çıkar"));
             var sonar = player.GetComponent<DiverInstruments>();
             Assert.That(sonar.Scan(), Is.EqualTo(SonarScanResult.Success));
@@ -1250,7 +1251,8 @@ namespace Atlantis.Tests.PlayMode
 
             operationMouse = InputSystem.AddDevice<Mouse>();
             actions.devices = new InputDevice[] { keyboard, operationMouse };
-            Vector3 sand = cannon.transform.position + Vector3.left * 1.8f;
+            Bounds cannonBounds = cannon.GetComponent<Collider>().bounds;
+            Vector3 sand = new(cannonBounds.min.x - 0.24f, cannonBounds.min.y, cannonBounds.center.z);
             Assert.That(buried.Site.TryGroundHeight(sand, out float sandY), Is.True);
             sand.y = sandY;
             FaceFromAbove(sand);
@@ -1263,9 +1265,9 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(buried.Site.State.LastCommandId, Is.GreaterThan(before), "A real shovel click digs the operation patch.");
             Teleport(cannon.transform.position + Vector3.left * 4f + Vector3.up * 2f);
             yield return null;
-            DigOperation(cannon);
+            DigOperation(cannon, radius: 1.85f);
 
-            yield return Face(cannon);
+            yield return Face(cannon, cannonAimDistance);
             Assert.That(interactor.CurrentPrompt, Does.StartWith("Balon bağla").And.Contain("0/1"));
             Assert.That(sandBanks.gameObject.activeSelf, Is.False);
             Assert.That(readySocket.gameObject.activeSelf, Is.True);
@@ -1280,7 +1282,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(record.Status, Is.EqualTo(SalvageStatus.Surfaced));
             Assert.That(cannon.transform.position.x, Is.EqualTo(cannon.HomePosition.x).Within(0.1f), "Normal ascent needs no rescue.");
 
-            yield return Face(cannon);
+            yield return Face(cannon, cannonAimDistance);
             yield return PressInteract();
             Assert.That(record.Status, Is.EqualTo(SalvageStatus.Carried));
             Teleport(SalvageZoneCenter() + Vector3.left * 1.5f);
@@ -1583,15 +1585,15 @@ namespace Atlantis.Tests.PlayMode
             yield return null;
         }
 
-        private void DigOperation(SalvageObject item)
+        private void DigOperation(SalvageObject item, float? radius = null)
         {
             var burial = item.GetComponent<BuriedExcavationObject>();
             var boat = InScene<BoatSedimentProcessor>().Single();
             Bounds bounds = item.GetComponent<Collider>().bounds;
-            float radius = Mathf.Max(bounds.extents.x, bounds.extents.z) + 0.35f;
+            float cutRadius = radius ?? Mathf.Max(bounds.extents.x, bounds.extents.z) + 0.35f;
             for (int cut = 0; cut < 20 && !burial.IsExposed; cut++)
             {
-                if (burial.Site.Dig(bounds.center, radius, 0.55f).Result == DigResult.Full)
+                if (burial.Site.Dig(bounds.center, cutRadius, 0.55f).Result == DigResult.Full)
                     Assert.That(boat.Deposit(inventory), Is.Positive);
                 burial.Site.RebuildAll();
             }
@@ -1875,11 +1877,11 @@ namespace Atlantis.Tests.PlayMode
             player.enabled = true;
         }
 
-        // Places the diver 1.8 m from the target at its height and aims the camera at its centre.
-        private IEnumerator Face(SalvageObject target)
+        // Places the diver beside the target and aims the camera at its centre.
+        private IEnumerator Face(SalvageObject target, float distance = 1.8f)
         {
             Vector3 center = target.GetComponent<Collider>().bounds.center;
-            Vector3 offset = new Vector3(-1.8f, 0.6f, 0f);
+            Vector3 offset = new Vector3(-distance, 0.6f, 0f);
             Vector3 eye = view.transform.position - player.transform.position;
             Teleport(center + offset - eye);
             Vector3 toTarget = center - (center + offset);

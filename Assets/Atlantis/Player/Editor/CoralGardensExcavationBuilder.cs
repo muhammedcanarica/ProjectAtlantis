@@ -46,7 +46,7 @@ namespace Atlantis.Player.Editor
         private static readonly (string Name, string RegionId, string AssetPrefix, string LoadId,
             int Revision, int Chunks, float Burial)[] Operations =
         {
-            ("Cannon", "excavation.coral_gardens.cannon", "Assets/Atlantis/Content/World/Excavation_Cannon_", CannonId, 1, 2, 0.72f),
+            ("Cannon", "excavation.coral_gardens.cannon", "Assets/Atlantis/Content/World/Excavation_Cannon_", CannonId, 1, 2, 0.89f),
             ("Statue", "excavation.coral_gardens.statue", "Assets/Atlantis/Content/World/Excavation_Statue_", StatueId, 1, 3, 0.74f),
         };
 
@@ -93,12 +93,21 @@ namespace Atlantis.Player.Editor
             {
                 SalvageObject load = loads[operation.LoadId];
                 Vector3 origin = load.transform.position;
+                bool cannon = operation.LoadId == CannonId;
                 float size = operation.Chunks * ExcavationGrid.ChunkCells * Spacing;
                 Rect bounds = new(origin.x - size * 0.5f, origin.z - size * 0.5f, size, size);
                 var region = BuildPatch(operation.Name, operation.RegionId, operation.AssetPrefix, bounds,
                     HoleForPatch(terrain, bounds), operation.Revision, default,
-                    operation.LoadId == CannonId ? ProtectMerchantFooting : null);
+                    cannon ? ProtectMerchantFooting : null);
                 regions.Add(region);
+                if (cannon)
+                {
+                    // Move the wider load away from the hull while preserving the saved grid and keel footing.
+                    Vector3 port = -Vector3.ProjectOnPlane(merchantHull.right, Vector3.up).normalized;
+                    Vector3 position = origin + port * 1.25f;
+                    position.y = SalvageTestAreaBuilder.Ground(terrain, new Vector2(position.x, position.z)) + 0.02f;
+                    load.transform.position = position;
+                }
                 ExpeditionAreaBuilder.AddHeavyOperation(load, region.patch, boundary, operation.Burial);
             }
 

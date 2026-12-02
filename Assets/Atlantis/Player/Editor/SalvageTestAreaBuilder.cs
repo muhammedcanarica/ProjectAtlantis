@@ -240,7 +240,8 @@ namespace Atlantis.Player.Editor
             root.transform.SetParent(parent, false);
             root.transform.position = new Vector3(xz.x, Ground(terrain, xz) + 0.02f, xz.y);
             float yaw = authoredYaw ?? Mathf.Abs(xz.x * 37.1f + xz.y * 11.3f) % 360f;
-            GameObject model = ModelKit.Place("Loot_" + kind, root.transform, Vector3.zero, new Vector3(0f, yaw, 0f));
+            float scale = kind == "BronzeCannon" ? VisualModels.BronzeCannonScale : 1f;
+            GameObject model = ModelKit.Place("Loot_" + kind, root.transform, Vector3.zero, new Vector3(0f, yaw, 0f), scale);
             model.name = "Model";
             // World bounds of the rotated model, expressed in the (unrotated) root's space for the collider.
             Bounds bounds = model.GetComponent<Renderer>().bounds;
