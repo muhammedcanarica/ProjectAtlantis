@@ -452,3 +452,27 @@ Bu üç bulgu düzeltilmedi: gerçek oyun tek sahne yükler ve `-atlantisScene` 
 - D02.1 ekonomik denge (§19), D03.1 satın alma dengesi.
 
 **Kullanıcı kabulü (01.12.2026): kısmi.** Kürek ve vakum kabul edildi. Diğer ekipmanların çoğu mevcut içerik için gereksiz bulundu. D03.1 başında (ed1603f) ana oyun seti kürek, vakum, metal dedektörü, el sonarı ve kaldırma balonuyla sınırlandı. Jet, matkap, tarayıcı, mıknatıs, kesici ve çekici silinmedi. Bunlar `Equipment_Playground` içinde test edilebilir kalıyor. Coral Gardens'ta hiçbir keşif bu aletleri zorunlu kılmıyor: ambar ızgarası açık başlıyor, ağır çapa taşıma ekipmanıyla alınıyor, hurda elle toplanıyor. Kayıtlı gizli alet seçimi küreğe düşüyor. Eski kayıt hakları ve `cutBarriers` korunuyor. Doğrulama: EditMode 327/327, PlayMode 220/220.
+
+## 22 | D03.1: ilk oyun döngüsü ve görsel ekipman çarkı (02.12.2026)
+Yeni kayıt teknede 0 parayla başlar. Kürek, metal dedektörü, el sonarı, kaldırma balonu ve el eleği ücretsizdir. Vakum terminalde 500'e satın alınır; şema 6 öncesi kayıtlar vakumu ve Derinlik Modülü haklarını korur. Değerler veri varlıklarındadır (geçici denge):
+
+| Kalem | Başlangıç | Satın alma |
+|---|---|---|
+| Vakum | kilitli | 500 |
+| Tortu taşıma | 600 L | 550 → 1.200 L; 1.150 → 2.400 L |
+| Tekne deposu | 4.800 L | — |
+| İşleme | el eleği 25 L/sn | oluk 150 → 200 L/sn |
+| Oksijen | 120 sn | 350 → 160 sn; 950 → 220 sn |
+| Güvenli derinlik | 30 m | 450 → 50 m; 1.000 → 80 m |
+| Çanta / palet / taşıma | 12 yuva / ×1 / 50 kg | 180 → 24; 250 → ×1,25; 250/650 → 100/200 kg |
+| Balon / sonar / dedektör | 150 kg / 40 m / 8 m | 450/1.200 → 500/1.000 kg; 300/900 → 100/200 m; 200 → 16 m |
+
+Mineraller bakır/gümüş/altın/yakut/eski sikke 4/8/20/40/60 (≈0,62 para/L). Teknenin yanında iki yenilenen küçük ganimet noktası, kayıtlı seed ve nesil ile kontrollü rastgele tür seçer (90 sn, 25 m erteleme). Satış ve kaynak silme aynı anlık görüntüde; terminal sahne eşitliğini denetler; satır satışı da sahip olunmayan tariflerin sınırlı malzemelerini ayırır. Limit aşan eski tortu silinmez, boşaltılabilir.
+
+Ekipman çarkı (Z basılı / D-pad aşağı, R döngüsü korunur): koyu perde, halka üzerinde low-poly alet ikonları (`EquipmentIconBaker`, `Assets/Atlantis/Content/UI/Icons`), teal vurgu, merkezde ad, işlev, tuş ve hedef; kilitli vakum "Terminal: 500" gösterir ve seçilmez. Fare yön çizgisi, tık veya Z bırakma ile seçim, merkez ölü bölge; odak kaybında iptal. HUD köşesinde build etiketi (`Application.version`, görev + commit). `-atlantisWheelProbe <yuva>` yalnız izole, salt okunur capture içindir.
+
+**Doğrulama.** EditMode 347/347, PlayMode 227/227 (a7d7d91), temiz build PASS, bağımsız reviewer (`reviewer-114526`): kritik/yüksek 0, 5 orta/düşük bulgu düzeltildi. Çark görüntüleri `Builds/Reports/D03.1`. Ajanlar: developer-8f43df, researcher-e97f65, developer-307dea. İlk gelir süresi ölçülmedi; hesapla ≈2,5–3 dk, vakum ≈5–6 dk.
+
+**Kullanıcı kabulü (02.12.2026).** Kullanıcı `Builds/ATL-D03.1` build'ini test etti ve beğendi (ayrıntılı manuel sonuç verilmedi). İlk deneme eski D03.0.1 başlatıcısıyla yapılmıştı; build etiketi bu karışıklığı önlemek için eklendi.
+
+Açık: kürek ve dedektörün oyun içi modellerinde parça boşluğu (yalnız ikonda düzeltildi); tam PlayMode koşusunda bir kez görülen yüzme hedefi zamanlama flakiness'i (tek başına ve sınıfla geçti); Editor Play gerçek kaydı yazar, görüntüler yalnız izole build'den alınır.

@@ -176,7 +176,7 @@ Fixture testleri (EditMode + PlayMode): dolu v2 ekonomi, tarif bonusu, kısmi ve
 |---|---|---|---|
 | D01 Fiziksel kazı | D00 | Kürek/vakum farkı, gerçek zemin ve collider, kütle korunumu, kalıcılık, ölçülmüş performans | §09 görev planı. |
 | D02 Tortu ekonomisi | D01 | Envanter, kısa eleme, sabit seed, satış, çift ödül yok | `ResourceStore`, `OperationEconomy.TrySellResource` kullanılır. |
-| D03 Oynanabilir döngü | D01, D02 | İlk tekne/bölge, hazine, satış, yeni işlev açan satın alma; **kullanıcı eğlence testi** | Kapı: geçmezse D01–D03 düzenlenir. Emeklilik sıra 4–8 burada. HUD okunabilirliği tekrar puanlanır. Ek kabul: başlangıç setiyle, nadir ganimet beklemeden ilk anlamlı satın almaya ulaşılır (GDD §02). |
+| D03 Oynanabilir döngü | D01, D02 | İlk tekne/bölge, hazine, satış, yeni işlev açan satın alma; **kullanıcı eğlence testi** | Kapı: geçmezse D01–D03 düzenlenir. Emeklilik sıra 4–8 burada. HUD okunabilirliği tekrar puanlanır. Ek kabul: başlangıç setiyle, nadir ganimet beklemeden ilk anlamlı satın almaya ulaşılır (GDD §02). **D03.1 kullanıcı kabulü 02.12.2026** (TDD §22). |
 | D04 Kurtarma | D01 (açığa çıkma), D03 | Basit ve çoklu bağlantı, parça/bütün, solo mümkün | `SalvageAuthority` genişletilir. |
 | D05 Dünya | D03 | Harita seyahati, basınç/doğal engel, kalıcı ve yenilenen alanlar | Önce aynı sahnede konum taşıma; streaming profil kanıtıyla. |
 | D06 Gemi / makineler | D02, D04, D05 | Satın alma/ikinci el, sürüş/uzaktan kontrol, kapasite | Araç durum makinesi TDD §06. |
