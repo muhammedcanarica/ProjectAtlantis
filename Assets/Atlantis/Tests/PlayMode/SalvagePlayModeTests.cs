@@ -1256,7 +1256,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(carrier.BalloonCapacityKg, Is.EqualTo(150f));
             Assert.That(World.Authority.Get(CannonId).Attachments, Is.Empty);
 
-            operationMouse = InputSystem.AddDevice<Mouse>();
+            operationMouse = inputSettings.AddDevice<Mouse>();
             actions.devices = new InputDevice[] { keyboard, operationMouse };
             Bounds cannonBounds = cannon.GetComponent<Collider>().bounds;
             Vector3 sand = new(cannonBounds.min.x - 0.24f, cannonBounds.min.y, cannonBounds.center.z);
@@ -1442,7 +1442,7 @@ namespace Atlantis.Tests.PlayMode
             var site = entrance.Site;
             var tool = player.GetComponent<ExcavationTool>();
             Assert.That(tool.ActiveTool, Is.SameAs(tool.Shovel));
-            operationMouse = InputSystem.AddDevice<Mouse>();
+            operationMouse = inputSettings.AddDevice<Mouse>();
             actions.devices = new InputDevice[] { keyboard, operationMouse };
             float step = site.State.Grid.Spacing;
             int left = Mathf.CeilToInt(site.ToLocal(entrance.Footprint.min).x / step);
@@ -1848,7 +1848,7 @@ namespace Atlantis.Tests.PlayMode
                 if (actions.devices.HasValue)
                     originalDevices = actions.devices.Value.ToArray();
                 inputSettings.Apply();
-                keyboard = InputSystem.AddDevice<Keyboard>();
+                keyboard = inputSettings.AddDevice<Keyboard>();
                 actions.devices = new InputDevice[] { keyboard };
             }
             scene = EditorSceneManager.LoadSceneInPlayMode(Prototype, new LoadSceneParameters(LoadSceneMode.Single));

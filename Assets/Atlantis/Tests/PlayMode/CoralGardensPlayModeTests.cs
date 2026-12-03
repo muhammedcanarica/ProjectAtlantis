@@ -212,8 +212,8 @@ namespace Atlantis.Tests.PlayMode
                 PlaceEye(point + new Vector3(0f, 1.55f, -0.33f), point);
                 yield return null;
                 yield return null;
-                var camera = vitals.GetComponentInChildren<Camera>();
-                Assert.That(camera.GetComponentsInChildren<CreatureToolVisual>().Single().name, Is.EqualTo(modelName));
+                var body = vitals.GetComponent<AtlanteanPlayerVisual>().Character;
+                Assert.That(body.GetComponentsInChildren<CreatureToolVisual>().Single().name, Is.EqualTo(modelName));
             }
         }
 
@@ -299,7 +299,7 @@ namespace Atlantis.Tests.PlayMode
             }
             AssertEquipmentSlot(dig, 0);
 
-            Gamepad pad = InputSystem.AddDevice<Gamepad>();
+            Gamepad pad = inputSettings.AddDevice<Gamepad>();
             actions.devices = new InputDevice[] { keyboard, mouse, pad };
             try
             {
@@ -2181,8 +2181,8 @@ namespace Atlantis.Tests.PlayMode
                 if (actions.devices.HasValue)
                     originalDevices = actions.devices.Value.ToArray();
                 inputSettings.Apply();
-                keyboard = InputSystem.AddDevice<Keyboard>();
-                mouse = InputSystem.AddDevice<Mouse>();
+                keyboard = inputSettings.AddDevice<Keyboard>();
+                mouse = inputSettings.AddDevice<Mouse>();
                 actions.devices = new InputDevice[] { keyboard, mouse };
             }
             void Loaded(Scene loaded, LoadSceneMode mode) => beforeStart(loaded);

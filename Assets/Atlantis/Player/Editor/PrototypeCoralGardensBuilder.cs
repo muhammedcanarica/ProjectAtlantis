@@ -67,6 +67,7 @@ namespace Atlantis.Player.Editor
                 return;
 
             CreatureToolSetup.RequirePrefabs();
+            AtlanteanCharacterSetup.RequirePrefabs();
             // Models are regenerated from code first, so a rebuild can never bring back old placeholders.
             VisualModels.BuildAll();
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -232,7 +233,8 @@ namespace Atlantis.Player.Editor
         internal static void AddEquipmentVisuals(GameObject player, BuriedExcavationObject[] buried,
             ExcavatedEntrance entrance = null)
         {
-            Transform view = player.GetComponentInChildren<Camera>().transform;
+            Camera camera = player.GetComponentInChildren<Camera>();
+            Transform view = camera.transform;
             var gear = new GameObject("First Person Gear").transform;
             gear.SetParent(view, false);
             GameObject Tool(string model, Vector3 euler)
@@ -252,6 +254,10 @@ namespace Atlantis.Player.Editor
             viewModel.ConfigureEquipment(
                 Tool("Gear_GroundScanner", Vector3.zero), Tool("Gear_Magnet", Vector3.zero),
                 Tool("Gear_Cutter", Vector3.zero), Tool("Gear_Winch", Vector3.zero));
+            camera.cullingMask &= ~LayerMask.GetMask(Atlantis.Presentation.AtlanteanPlayerVisual.HeadLayer);
+            player.AddComponent<Atlantis.Presentation.AtlanteanPlayerVisual>().Configure(
+                AtlanteanCharacterSetup.Load(AtlanteanCharacterSetup.MalePrefab),
+                AtlanteanCharacterSetup.Load(AtlanteanCharacterSetup.FemalePrefab), camera, viewModel);
             const string materials = "Assets/Atlantis/Content/Models/Materials/";
             player.AddComponent<Atlantis.Presentation.EquipmentEffects>().Configure(viewModel,
                 Load<Material>(materials + "Fx_EquipmentGlow.mat"), Load<Material>(materials + "Visual_Rope.mat"));

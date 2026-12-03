@@ -67,23 +67,19 @@ namespace Atlantis.Player.Editor
                 var bones = model.GetComponentsInChildren<Transform>();
                 Transform Bone(string boneName) => bones.Single(bone => bone.name == boneName);
                 bool snail = stop != null;
-                Transform parent = Bone(snail ? "Mouth" : "Scoop.R");
+                Transform tip = Bone(snail ? "MouthTip" : "ClawTip");
+                Transform parent = tip.parent;
                 var socket = new GameObject(snail ? "Mouth Socket" : "Claw Socket").transform;
                 socket.SetParent(parent, false);
+                // Blender's primary FBX bone axis is +Y. Expose a +Z axis for the effects and aiming code.
+                Vector3 forward = snail ? tip.position - parent.position : tip.up;
+                socket.SetPositionAndRotation(tip.position, Quaternion.LookRotation(forward, root.transform.up));
                 if (snail)
-                {
-                    Vector3 lips = (Bone("Lip.01").position + Bone("Lip.05").position) * 0.5f;
-                    Vector3 forward = lips - parent.position;
-                    socket.SetPositionAndRotation(lips, Quaternion.LookRotation(forward, root.transform.up));
                     FaceForward(forward);
-                }
                 else
-                {
-                    socket.localPosition = Bone("Hinge.R").localPosition * 1.75f;
                     FaceForward((Bone("Scoop.R").position + Bone("Scoop.L").position) * 0.5f - Bone("Grip").position);
-                }
                 root.AddComponent<CreatureToolVisual>().Configure(animator, socket, Clip("Idle"), Clip("Equip"),
-                    Clip(start), Clip(loop), snail ? Clip(stop) : null);
+                    Clip(start), Clip(loop), snail ? Clip(stop) : null, Bone("Grip_L"), Bone("Grip_R"));
                 if (PrefabUtility.SaveAsPrefabAsset(root, prefabPath) == null)
                     throw new InvalidOperationException($"Could not save {prefabPath}.");
                 Object.DestroyImmediate(root);
@@ -159,7 +155,7 @@ namespace Atlantis.Player.Editor
             return material;
         }
 
-        private static Texture2D ImportTexture(string path, TextureImporterType type, bool srgb)
+        internal static Texture2D ImportTexture(string path, TextureImporterType type, bool srgb)
         {
             if (AssetImporter.GetAtPath(path) is not TextureImporter importer)
                 throw new InvalidOperationException($"Missing creature texture {path}.");

@@ -14,13 +14,15 @@ namespace Atlantis.Presentation
         private const float SuctionReleaseBlend = 0.14f;
 
         [SerializeField] private Animator rig;
-        [SerializeField] private Transform effectSocket;
+        [SerializeField] private Transform effectSocket, leftGrip, rightGrip;
         [SerializeField] private AnimationClip idle, equip, start, loop, stop;
 
         private PlayableGraph graph;
         private AnimationPlayableOutput output;
         private AnimationMixerPlayable releaseMixer;
         private AnimationClipPlayable[] poses;
+        private Transform modelOrientation;
+        private Quaternion modelRestRotation;
         private Pose pose;
         private float elapsed;
         private bool equipped, repeating;
@@ -28,15 +30,22 @@ namespace Atlantis.Presentation
 
         public Animator Rig => rig;
         public Transform EffectSocket => effectSocket;
+        public Transform LeftGrip => leftGrip;
+        public Transform RightGrip => rightGrip;
+        public bool IsSnail => stop != null;
         public AnimationClip IdleClip => idle;
         public AnimationClip CurrentClip => poses != null ? poses[(int)pose].GetAnimationClip() : idle;
         internal bool FinishingSuction => pose is Pose.Start or Pose.Loop or Pose.Stop;
+        internal bool Equipping => !equipped || pose == Pose.Equip;
 
         public void Configure(Animator animator, Transform socket, AnimationClip idleClip, AnimationClip equipClip,
-            AnimationClip startClip, AnimationClip loopClip, AnimationClip stopClip = null)
+            AnimationClip startClip, AnimationClip loopClip, AnimationClip stopClip = null,
+            Transform leftHand = null, Transform rightHand = null)
         {
             rig = animator;
             effectSocket = socket;
+            leftGrip = leftHand;
+            rightGrip = rightHand;
             idle = idleClip;
             equip = equipClip;
             start = startClip;
@@ -46,6 +55,8 @@ namespace Atlantis.Presentation
 
         private void Awake()
         {
+            modelOrientation = rig.transform.parent;
+            modelRestRotation = modelOrientation.localRotation;
             graph = PlayableGraph.Create(name);
             graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
             output = AnimationPlayableOutput.Create(graph, "Creature Tool", rig);
@@ -69,6 +80,9 @@ namespace Atlantis.Presentation
                 poses[(int)slot] = playable;
             }
         }
+
+        // Turn the skin and its grip sockets together while the equipment root keeps its hold bearing.
+        internal void SetModelFacing(Quaternion facing) => modelOrientation.rotation = facing * modelRestRotation;
 
         private void OnEnable() => equipped = false;
 

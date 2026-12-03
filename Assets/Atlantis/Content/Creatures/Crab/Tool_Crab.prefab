@@ -24,8 +24,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 4959995420607175362}
   serializedVersion: 2
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0.000000052154064, y: 0.08225008, z: 0.052500013}
+  m_LocalRotation: {x: 0.26706207, y: 0.6547351, z: 0.65473485, w: -0.26706204}
+  m_LocalPosition: {x: -0.004799996, y: 0.2512001, z: -0.006400005}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -110,6 +110,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Atlantis.Presentation::Atlantis.Presentation.CreatureToolVisual
   rig: {fileID: 6607988599866235717}
   effectSocket: {fileID: 4947931542081874862}
+  leftGrip: {fileID: 6570140774332935168}
+  rightGrip: {fileID: 336887123826215292}
   idle: {fileID: -4375311454023126855, guid: e706c40d3d4d6964b92cfa5513704d64, type: 3}
   equip: {fileID: -4587314120713954376, guid: e706c40d3d4d6964b92cfa5513704d64, type: 3}
   start: {fileID: 4145160139993809377, guid: e706c40d3d4d6964b92cfa5513704d64, type: 3}
@@ -190,6 +192,11 @@ PrefabInstance:
       insertIndex: -1
       addedObject: {fileID: 6607988599866235717}
   m_SourcePrefab: {fileID: 100100000, guid: e706c40d3d4d6964b92cfa5513704d64, type: 3}
+--- !u!4 &336887123826215292 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: -6023934708197288746, guid: e706c40d3d4d6964b92cfa5513704d64, type: 3}
+  m_PrefabInstance: {fileID: 2939287332170341802}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1 &2597199917728178427 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: e706c40d3d4d6964b92cfa5513704d64, type: 3}
@@ -220,6 +227,11 @@ Animator:
 --- !u!4 &3404944777126148673 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: -8679921383154817045, guid: e706c40d3d4d6964b92cfa5513704d64, type: 3}
+  m_PrefabInstance: {fileID: 2939287332170341802}
+  m_PrefabAsset: {fileID: 0}
+--- !u!4 &6570140774332935168 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: -871544968332889686, guid: e706c40d3d4d6964b92cfa5513704d64, type: 3}
   m_PrefabInstance: {fileID: 2939287332170341802}
   m_PrefabAsset: {fileID: 0}
 --- !u!4 &8566010653776264849 stripped

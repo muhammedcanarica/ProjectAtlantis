@@ -13,6 +13,46 @@ namespace Atlantis.Tests
 {
     public sealed class EquipmentTests
     {
+        [TestCase(AtlanteanCharacterSetup.MalePrefab)]
+        [TestCase(AtlanteanCharacterSetup.FemalePrefab)]
+        public void AtlanteanPrefabHasValidAvatarClipsAndSockets(string path)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            Assert.That(prefab, Is.Not.Null, "Run Atlantis > Setup Atlantean Characters.");
+            var body = prefab.GetComponent<AtlanteanCharacter>();
+            Assert.That(body.Rig.avatar.isValid, Is.True);
+            Assert.That(body.Rig.applyRootMotion, Is.False);
+            Assert.That(body.Rig.runtimeAnimatorController.animationClips.Select(clip => clip.name),
+                Does.Contain("Idle").And.Contain("Walk").And.Contain("Swim").And.Contain("SwimIdle")
+                    .And.Contain("HoldCrab").And.Contain("DigCrab").And.Contain("HoldSnail").And.Contain("SuckSnail")
+                    .And.Contain("Equip").And.Contain("Carry").And.Contain("Wave"));
+            Assert.That(body.GetComponentsInChildren<Transform>(true).Select(socket => socket.name),
+                Does.Contain("Earring_L").And.Contain("Earring_R").And.Contain("Necklace").And.Contain("Bracelet_L")
+                    .And.Contain("Bracelet_R").And.Contain("Head_Top").And.Contain("Hair_Ornament").And.Contain("Belt")
+                    .And.Contain("Hand_L_Grip").And.Contain("Hand_R_Grip"));
+            int head = LayerMask.NameToLayer(AtlanteanPlayerVisual.HeadLayer);
+            Assert.That(head, Is.GreaterThanOrEqualTo(8));
+            Assert.That(body.Bubble.layer, Is.EqualTo(head));
+            Assert.That(body.Bubble.activeSelf, Is.False);
+            var renderers = body.GetComponentsInChildren<Renderer>(true);
+            Assert.That(renderers.Single(renderer => renderer.name == "Bead_And_Shell_Necklace").gameObject.layer, Is.EqualTo(head));
+            Assert.That(renderers.Single(renderer => renderer.name == "Neck and Collar Mesh").gameObject.layer, Is.EqualTo(head));
+            var hands = renderers.Single(renderer => renderer.name == "Body_Clothing_Hands");
+            Assert.That(hands.gameObject.layer, Is.Not.EqualTo(head));
+            Assert.That(hands.renderingLayerMask & DiverViewModel.HandFillLayer, Is.EqualTo(DiverViewModel.HandFillLayer));
+            Assert.That(hands.renderingLayerMask & DiverViewModel.CreatureFillLayer, Is.Zero);
+        }
+
+        [TestCase("male", AtlanteanPlayerVisual.CharacterChoice.Male)]
+        [TestCase("female", AtlanteanPlayerVisual.CharacterChoice.Female)]
+        [TestCase("invalid", AtlanteanPlayerVisual.CharacterChoice.Male)]
+        public void DeveloperCharacterArgumentOverridesSceneDefault(string value, AtlanteanPlayerVisual.CharacterChoice expected)
+        {
+            var selected = AtlanteanPlayerVisual.SelectCharacter(new[] { "Atlantis.exe", "-atlantisCharacter", value },
+                AtlanteanPlayerVisual.CharacterChoice.Male);
+            Assert.That(selected, Is.EqualTo(expected));
+        }
+
         [TestCase(CreatureToolSetup.CrabPrefab, "DigStrike", "DigHold", null)]
         [TestCase(CreatureToolSetup.SnailPrefab, "SuckStart", "SuckLoop", "SuckStop")]
         public void CreatureToolPrefabHasExpectedRigClipsAndMaterial(string path, string start, string loop, string stop)
@@ -22,6 +62,8 @@ namespace Atlantis.Tests
             var creature = prefab.GetComponent<CreatureToolVisual>();
             Assert.That(creature, Is.Not.Null);
             Assert.That(creature.EffectSocket.IsChildOf(creature.Rig.transform), Is.True);
+            Assert.That(creature.LeftGrip.name, Is.EqualTo("Grip_L"));
+            Assert.That(creature.RightGrip.name, Is.EqualTo("Grip_R"));
             Assert.That(creature.Rig.cullingMode, Is.EqualTo(AnimatorCullingMode.AlwaysAnimate));
             Assert.That(creature.Rig.applyRootMotion, Is.False);
             var renderer = prefab.GetComponentsInChildren<SkinnedMeshRenderer>().Single();

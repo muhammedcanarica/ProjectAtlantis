@@ -11,7 +11,7 @@ GameObject:
   - component: {fileID: 2863845070671487434}
   - component: {fileID: 4055542847282810154}
   - component: {fileID: 3107149521668541023}
-  - component: {fileID: 3351513132620971460}
+  - component: {fileID: 4291836443508550299}
   m_Layer: 0
   m_Name: Gear_LiftBalloon
   m_TagString: Untagged
@@ -92,7 +92,7 @@ MeshRenderer:
   m_SortingOrder: 0
   m_MaskInteraction: 0
   m_AdditionalVertexStreams: {fileID: 0}
---- !u!114 &3351513132620971460
+--- !u!114 &4291836443508550299
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}

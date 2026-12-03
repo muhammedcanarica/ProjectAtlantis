@@ -303,7 +303,7 @@ namespace Atlantis.Presentation
         private void QueueSnailSand(Vector3 point)
         {
             Vector3 normal = tool.AimNormal;
-            for (int i = 0; i < 5 && snailSandCount < snailSand.Length; i++)
+            for (int i = 0; i < 8 && snailSandCount < snailSand.Length; i++)
             {
                 Vector2 scatter = Random.insideUnitCircle * 0.075f;
                 Vector3 source = point + Vector3.ProjectOnPlane(new Vector3(scatter.x, 0f, scatter.y), normal) + normal * 0.045f;
@@ -323,7 +323,7 @@ namespace Atlantis.Presentation
                 suctionParticles.Play();
 
             // The final control point sits in front of the animated opening, so grains enter the lips.
-            Vector3 entry = intake + forward * 0.24f;
+            Vector3 entry = intake + forward * 0.19f;
             Vector3 inside = intake - forward * 0.018f;
             int count = 0;
             for (int i = 0; i < snailSandCount;)
@@ -348,7 +348,7 @@ namespace Atlantis.Presentation
                     velocity = (e - d) * (3f / grain.Duration),
                     startLifetime = grain.Duration,
                     remainingLifetime = grain.Duration - grain.Age,
-                    startColor = new Color(0.98f, 0.86f, 0.61f, Mathf.Lerp(0.94f, 0.02f, fade)),
+                    startColor = new Color(1f, 0.89f, 0.64f, Mathf.Lerp(0.98f, 0.04f, fade)),
                     startSize = grain.Size * Mathf.Lerp(1f, 0.12f, fade)
                 };
                 grain.Age += Time.deltaTime;

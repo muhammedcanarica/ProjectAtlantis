@@ -48,6 +48,7 @@ namespace Atlantis.Player.Editor
                 return;
 
             CreatureToolSetup.RequirePrefabs();
+            AtlanteanCharacterSetup.RequirePrefabs();
             GameObject prefab = Load<GameObject>("Assets/Atlantis/Player/Player.prefab");
             Material sand = Load<Material>(Materials + "Visual_Sand.mat");
             Material iron = Load<Material>(Materials + "Visual_Iron.mat");

@@ -1,0 +1,215 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!319 &31900000
+AvatarMask:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Atlantean_Arms
+  m_Mask: 00000000000000000000000000000000000000000100000001000000010000000100000000000000000000000000000000000000
+  m_Elements:
+  - m_Path: 
+    m_Weight: 0
+  - m_Path: AtlanteanRig
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Belt
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Belt/Belt_Shell_Pouch_Tassels
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Cloth_L_01
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Cloth_L_01/Cloth_L_02
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Cloth_R_01
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Cloth_R_01/Cloth_R_02
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/LeftUpperLeg
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/LeftUpperLeg/LeftLowerLeg
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/LeftUpperLeg/LeftLowerLeg/LeftFoot
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/LeftUpperLeg/LeftLowerLeg/LeftFoot/LeftToes
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/RightUpperLeg
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/RightUpperLeg/RightLowerLeg
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/RightUpperLeg/RightLowerLeg/RightFoot
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/RightUpperLeg/RightLowerLeg/RightFoot/RightToes
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/Bracelet_L
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/Bracelet_L/Patterned_Cuff_L
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/Hand_L_Grip
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftIndex1
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftIndex1/LeftIndex2
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftIndex1/LeftIndex2/LeftIndex3
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftLittle1
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftLittle1/LeftLittle2
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftLittle1/LeftLittle2/LeftLittle3
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftMiddle1
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftMiddle1/LeftMiddle2
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftMiddle1/LeftMiddle2/LeftMiddle3
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftRing1
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftRing1/LeftRing2
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftRing1/LeftRing2/LeftRing3
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftThumb1
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftThumb1/LeftThumb2
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftThumb1/LeftThumb2/LeftThumb3
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/BackHair_L_01
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/BackHair_L_01/BackHair_L_02
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/BackHair_R_01
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/BackHair_R_01/BackHair_R_02
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/Ear_L_01
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/Ear_L_01/Ear_L_02
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/Ear_L_01/Earring_L
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/Ear_L_01/Earring_L/Shell_Earring_L
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/Ear_R_01
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/Ear_R_01/Ear_R_02
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/Ear_R_01/Earring_R
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/Ear_R_01/Earring_R/Shell_Earring_R
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/FrontHair_L_01
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/FrontHair_L_01/FrontHair_L_02
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/FrontHair_R_01
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/FrontHair_R_01/FrontHair_R_02
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/Hair_Ornament
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/Hair_Ornament/Hair_Beads_And_Ornament
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/Head_Top
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/Head_Top/Optional_Coral_Tiara
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/Jaw
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/LeftEye
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/Oxygen_Bubble
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/RightEye
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/SideBraid_L_01
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/SideBraid_L_01/SideBraid_L_02
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/SideBraid_R_01
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Neck/Head/SideBraid_R_01/SideBraid_R_02
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Necklace
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Necklace/Bead_And_Shell_Necklace
+    m_Weight: 0
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/Bracelet_R
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/Bracelet_R/Patterned_Cuff_R
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/Hand_R_Grip
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightIndex1
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightIndex1/RightIndex2
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightIndex1/RightIndex2/RightIndex3
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightLittle1
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightLittle1/RightLittle2
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightLittle1/RightLittle2/RightLittle3
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightMiddle1
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightMiddle1/RightMiddle2
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightMiddle1/RightMiddle2/RightMiddle3
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightRing1
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightRing1/RightRing2
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightRing1/RightRing2/RightRing3
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightThumb1
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightThumb1/RightThumb2
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightThumb1/RightThumb2/RightThumb3
+    m_Weight: 1
+  - m_Path: AtlanteanRig/Hips/Spine/Chest/UpperChest/Creature Chest Anchor
+    m_Weight: 0
+  - m_Path: Body_Clothing_Hands
+    m_Weight: 0
+  - m_Path: Body_Clothing_Hands/Neck and Collar Mesh
+    m_Weight: 0
+  - m_Path: Head_Ears
+    m_Weight: 0
+  - m_Path: Head_Facial
+    m_Weight: 0
+  - m_Path: Head_Hair
+    m_Weight: 0

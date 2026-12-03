@@ -120,6 +120,34 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator AtlanteanBodyUsesLocalHeadCullingAndDepthForBubble()
+        {
+            yield return Load(Playground);
+            var control = player.GetComponent<AtlanteanPlayerVisual>();
+            var character = control.Character;
+            var camera = player.GetComponentInChildren<Camera>();
+            int head = LayerMask.NameToLayer(AtlanteanPlayerVisual.HeadLayer);
+            Assert.That(head, Is.GreaterThanOrEqualTo(8));
+            Assert.That(camera.cullingMask & (1 << head), Is.Zero);
+            Assert.That(player.GetComponentsInChildren<Camera>().Length, Is.EqualTo(1));
+            Assert.That(player.GetComponentsInChildren<AtlanteanCharacter>().Length, Is.EqualTo(1));
+            Assert.That(camera.transform.position.y - character.transform.position.y,
+                Is.EqualTo(AtlanteanPlayerVisual.EyeHeight).Within(0.01f));
+
+            var vitals = player.GetComponent<PlayerVitals>();
+            var capsule = player.GetComponent<CharacterController>();
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            capsule.enabled = false;
+            float water = vitals.Vitals.Settings.waterSurfaceY;
+            player.transform.position = new Vector3(0f, water, 0f);
+            yield return null;
+            Assert.That(character.Bubble.activeSelf, Is.False);
+            player.transform.position += Vector3.down * (vitals.Vitals.Settings.surfaceRefillDepth + 1f);
+            yield return null;
+            Assert.That(character.Bubble.activeSelf, Is.True);
+        }
+
+        [UnityTest]
         public IEnumerator CreatureToolsFollowTapHoldReleaseSwitchAndWheel()
         {
             yield return Load(Playground);
@@ -127,32 +155,34 @@ namespace Atlantis.Tests.PlayMode
             var input = player.GetComponent<PlayerInputReader>();
             player.GetComponent<PlayerSwimController>().enabled = false;
             var camera = player.GetComponentInChildren<Camera>();
-            var creatures = camera.GetComponentsInChildren<CreatureToolVisual>(true);
-            var crab = creatures.Single(model => model.name == "Tool_Crab");
-            var snail = creatures.Single(model => model.name == "Tool_Snail");
+            var body = player.GetComponent<AtlanteanPlayerVisual>().Character;
+            var crab = Creature("Tool_Crab");
+            var snail = Creature("Tool_Snail");
             Assert.That(dig.EquipmentSlotName(0), Is.EqualTo("Kazıcı Yengeç"));
             Assert.That(dig.EquipmentSlotName(1), Is.EqualTo("Emici Salyangoz"));
 
             AimAtStation(0);
             yield return WaitForClip(crab, "Equip");
             Assert.That(snail.gameObject.activeSelf, Is.False);
-            AssertSocketBelowCrosshair(crab);
+            AssertGrip(crab);
+            AssertSocketInView(crab);
             int bites = 0;
             dig.Dug += (_, _, _) => bites++;
             Use(true);
             yield return WaitForClip(crab, "DigStrike");
-            AssertSocketBelowCrosshair(crab);
+            AssertSocketInView(crab);
             Use(false);
             for (int i = 0; i < 30 && bites == 0; i++)
                 yield return null;
             yield return null; // Let the view sample the bite in LateUpdate.
             Assert.That(bites, Is.EqualTo(1));
-            AssertSocketBelowCrosshair(crab);
+            AssertSocketInView(crab);
             yield return WaitForClip(crab, "Idle");
+            AssertHeldBelowRight(crab);
             Assert.That(bites, Is.EqualTo(1), "Releasing a tap must finish exactly one strike.");
             Use(true);
             yield return WaitForClip(crab, "DigHold");
-            AssertSocketBelowCrosshair(crab);
+            AssertSocketInView(crab);
             Assert.That(bites, Is.GreaterThanOrEqualTo(2));
             Assert.That(dig.SelectEquipmentSlot(1), Is.True);
             Use(false);
@@ -160,18 +190,16 @@ namespace Atlantis.Tests.PlayMode
             yield return WaitForClip(snail, "Equip");
             Assert.That(crab.gameObject.activeSelf, Is.False);
             Assert.That(crab.CurrentClip.name, Is.EqualTo("Idle"));
-            AssertSnailFunnelVisible();
+            AssertSocketInView(snail);
+            AssertGrip(snail);
 
             Use(true);
             yield return WaitForClip(snail, "SuckStart");
-            AssertSnailFunnelVisible();
+            AssertGrip(snail);
             yield return WaitForClip(snail, "SuckLoop");
-            AssertSnailFunnelVisible();
             Transform mouth = snail.EffectSocket;
-            Vector3 mouthViewport = camera.WorldToViewportPoint(mouth.position);
-            Vector2 axisOnScreen = camera.WorldToViewportPoint(mouth.position + mouth.forward * 0.12f) - mouthViewport;
-            Vector2 aimOnScreen = camera.WorldToViewportPoint(dig.AimPoint) - mouthViewport;
-            Assert.That(Vector2.Dot(axisOnScreen.normalized, aimOnScreen.normalized), Is.GreaterThan(0.70f));
+            AssertSocketInView(snail);
+            AssertHeldBelowRight(snail);
 
             var stream = player.transform.Find("Excavation Suction Particles").GetComponent<ParticleSystem>();
             var sand = new ParticleSystem.Particle[stream.main.maxParticles];
@@ -204,22 +232,148 @@ namespace Atlantis.Tests.PlayMode
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
             yield return WaitForClip(snail, "Equip");
 
-            void AssertSnailFunnelVisible()
+            void AssertGrip(CreatureToolVisual model)
             {
-                AssertSocketBelowCrosshair(snail);
-                Transform socket = snail.EffectSocket;
-                Vector3 toCamera = (camera.transform.position - socket.position).normalized;
-                Assert.That(Vector3.Dot(socket.forward, toCamera), Is.GreaterThan(0.45f),
-                    "The opening must face the camera during the suction clips.");
+                Assert.That(model.transform.parent, Is.SameAs(body.ChestAnchor));
+                Assert.That(Vector3.Distance(model.LeftGrip.position, body.LeftGrip.position), Is.LessThan(0.035f));
+                Assert.That(Vector3.Distance(model.RightGrip.position, body.RightGrip.position), Is.LessThan(0.035f));
             }
 
-            void AssertSocketBelowCrosshair(CreatureToolVisual model)
+            void AssertSocketInView(CreatureToolVisual model)
             {
                 Vector3 socket = camera.WorldToViewportPoint(model.EffectSocket.position);
                 Assert.That(socket.z, Is.InRange(camera.nearClipPlane, camera.farClipPlane), model.name);
                 Assert.That(socket.x, Is.InRange(0.02f, 0.98f), model.name);
-                Assert.That(socket.y, Is.InRange(0.02f, 0.49f), model.name);
+                Assert.That(socket.y, Is.InRange(0.02f, 0.98f), model.name);
             }
+
+            void AssertHeldBelowRight(CreatureToolVisual model)
+            {
+                Vector3 grip = (model.LeftGrip.position + model.RightGrip.position) * 0.5f;
+                Vector3 screen = camera.WorldToViewportPoint(grip);
+                Assert.That(screen.x, Is.GreaterThan(0.52f), model.name);
+                Assert.That(screen.y, Is.LessThan(0.5f), model.name);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CrabClawProjectsNearAimAndIsVisibleAtRestAndBite()
+        {
+            yield return Load(Playground);
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            var dig = player.GetComponent<ExcavationTool>();
+            var camera = player.GetComponentInChildren<Camera>();
+            var crab = Creature("Tool_Crab");
+            AimAtStation(0);
+            yield return WaitForClip(crab, "Idle");
+            Assert.That(dig.Target, Is.EqualTo(ExcavationTarget.Diggable));
+            AssertWorkingEndProjection(camera, crab, dig.AimPoint, 0.25f);
+            AssertCrabClawUnoccluded(camera, crab);
+
+            Vector3? bite = null;
+            dig.Dug += (_, _, point) => bite = point;
+            Use(true);
+            for (int frame = 0; frame < 30 && !bite.HasValue; frame++)
+                yield return null;
+            yield return null;
+            Use(false);
+            Assert.That(bite.HasValue, Is.True);
+            AssertWorkingEndProjection(camera, crab, bite.Value, 0.08f);
+            AssertCrabClawUnoccluded(camera, crab);
+        }
+
+        [UnityTest]
+        public IEnumerator SnailMouthProjectsNearAimAndShowsItsOpeningDuringSuction()
+        {
+            yield return Load(Playground);
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            var dig = player.GetComponent<ExcavationTool>();
+            Assert.That(dig.SelectEquipmentSlot(1), Is.True);
+            var camera = player.GetComponentInChildren<Camera>();
+            var snail = Creature("Tool_Snail");
+            AimAtStation(1);
+            yield return WaitForClip(snail, "Equip");
+            Use(true);
+            yield return WaitForClip(snail, "SuckLoop");
+            Assert.That(dig.IsSuctionActive, Is.True);
+            AssertWorkingEndProjection(camera, snail, dig.AimPoint, 0.25f);
+            // Measure the rendered rig's roll in the camera plane, including the model orientation offset.
+            Vector3 screenUp = Vector3.ProjectOnPlane(snail.Rig.transform.up, camera.transform.forward);
+            Assert.That(Vector3.Angle(screenUp, camera.transform.up), Is.LessThanOrEqualTo(35f),
+                "The snail should be upright in the camera view during suction.");
+            Transform mouth = snail.EffectSocket;
+            Assert.That(Vector3.Angle(mouth.forward, camera.transform.position - mouth.position), Is.LessThanOrEqualTo(70f));
+            Assert.That(SuctionParticles().particleCount, Is.Positive);
+            Use(false);
+        }
+
+        private static void AssertWorkingEndProjection(Camera camera, CreatureToolVisual creature, Vector3 target, float maxGap)
+        {
+            Vector3 tip = camera.WorldToViewportPoint(creature.EffectSocket.position);
+            Vector3 aim = camera.WorldToViewportPoint(target);
+            Assert.That(tip.z, Is.GreaterThan(camera.nearClipPlane));
+            Assert.That(tip.x, Is.InRange(0f, 1f));
+            Assert.That(tip.y, Is.InRange(0f, 0.5f));
+            float gap = new Vector2((tip.x - aim.x) * camera.aspect, tip.y - aim.y).magnitude;
+            Assert.That(gap, Is.LessThan(maxGap), $"Gap in screen heights for {creature.name}");
+            float pitch = Mathf.Asin(-creature.transform.forward.y) * Mathf.Rad2Deg;
+            Assert.That(pitch, Is.InRange(35f, 45f));
+            Vector3 bearing = Vector3.ProjectOnPlane(target - camera.transform.position, Vector3.up);
+            Vector3 heading = Vector3.ProjectOnPlane(creature.transform.forward, Vector3.up);
+            Assert.That(Vector3.Angle(heading, bearing), Is.LessThan(20f));
+        }
+
+        private static void AssertCrabClawUnoccluded(Camera camera, CreatureToolVisual crab)
+        {
+            var skin = crab.GetComponentInChildren<SkinnedMeshRenderer>();
+            var baked = new Mesh();
+            var probe = new GameObject("Crab visibility test mesh") { layer = 2 };
+            try
+            {
+                skin.BakeMesh(baked);
+                probe.transform.SetParent(skin.transform, false);
+                var collider = probe.AddComponent<MeshCollider>();
+                collider.sharedMesh = baked;
+                Physics.SyncTransforms();
+                Vector3 tip = crab.EffectSocket.position;
+                Vector3 eye = camera.transform.position;
+                if (!collider.Raycast(new Ray(eye, tip - eye), out RaycastHit hit, Vector3.Distance(eye, tip) - 0.005f))
+                    return;
+
+                // A nearer intersection is allowed inside the large claw's bounds, including its moving jaw.
+                Transform claw = crab.EffectSocket.parent;
+                Vector3 span = tip - claw.position;
+                float along = Mathf.Clamp01(Vector3.Dot(hit.point - claw.position, span) / span.sqrMagnitude);
+                Assert.That(Vector3.Distance(hit.point, claw.position + along * span), Is.LessThan(0.048f),
+                    "The ray to ClawTip hit the crab outside the large claw.");
+            }
+            finally
+            {
+                probe.SetActive(false);
+                UnityEngine.Object.Destroy(probe);
+                UnityEngine.Object.Destroy(baked);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CrabClawReachesCloseDigPointOnTheBiteFrame()
+        {
+            yield return Load(Playground);
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            var dig = player.GetComponent<ExcavationTool>();
+            var crab = Creature("Tool_Crab");
+            var station = Station(0);
+            AimAtPatch(station.Position, station.Patch, eyeHeight: 0.49f, eyeDistance: 0.27f);
+            yield return WaitForClip(crab, "Equip");
+            Vector3? bite = null;
+            dig.Dug += (_, _, point) => bite = point;
+            Use(true);
+            for (int frame = 0; frame < 30 && !bite.HasValue; frame++)
+                yield return null;
+            yield return null;
+            Use(false);
+            Assert.That(bite.HasValue, Is.True);
+            Assert.That(Vector3.Distance(crab.EffectSocket.position, bite.Value), Is.LessThan(0.12f));
         }
 
         [UnityTest]
@@ -239,7 +393,10 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(dig.SelectEquipmentSlot(0), Is.True);
             AimAtStation(0);
             yield return null;
+            yield return null;
             Assert.That(Creature("Tool_Crab").gameObject.activeSelf, Is.False, "Idle equipment should yield to the cargo.");
+            var body = player.GetComponent<AtlanteanPlayerVisual>().Character;
+            Assert.That(body.Rig.GetCurrentAnimatorStateInfo(1).IsName("Arms.Carry"), Is.True);
             long before = dig.Stock.Grams;
             Use(true);
             var crab = Creature("Tool_Crab");
@@ -742,12 +899,12 @@ namespace Atlantis.Tests.PlayMode
             AimAtPatch(station.Position, station.Patch);
         }
 
-        private void AimAtPatch(Vector3 target, ExcavationSite patch)
+        private void AimAtPatch(Vector3 target, ExcavationSite patch, float eyeHeight = 1.55f, float eyeDistance = 0.65f)
         {
             Assert.That(patch.TryGroundHeight(target, out float ground), Is.True);
             target.y = ground;
             Vector3 outward = new Vector3(target.x, 0f, target.z).normalized;
-            Vector3 eye = target + Vector3.up * 1.55f - outward * 0.65f;
+            Vector3 eye = target + Vector3.up * eyeHeight - outward * eyeDistance;
             Vector3 angles = Quaternion.LookRotation(target - eye).eulerAngles;
             player.GetComponent<FirstPersonLook>().SetView(angles.y, Mathf.DeltaAngle(0f, angles.x));
             var capsule = player.GetComponent<CharacterController>();
