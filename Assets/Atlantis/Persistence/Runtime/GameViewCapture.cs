@@ -13,11 +13,15 @@ namespace Atlantis.Persistence
         public const string Argument = SceneArgument.CaptureArgument;
         private const string FixedArgument = "-atlantisCaptureFixed";
 
-        public static void TryStart(MonoBehaviour owner, string[] args, string root, ExcavationSite site)
+        public static void TryStart(MonoBehaviour owner, string[] args, string root, ExcavationSite site, bool wheelProbe = false)
         {
             int index = Array.IndexOf(args, Argument);
             if (index < 0)
+            {
+                if (wheelProbe)
+                    Reject($"{SceneArgument.WheelProbeArgument} requires {Argument}.");
                 return;
+            }
             bool marks = SceneArgument.RequestsCaptureMarks(args);
             if (marks && (Array.IndexOf(args, SceneArgument.SedimentProbeArgument) >= 0 ||
                 Array.IndexOf(args, SceneArgument.EquipmentProbeArgument) >= 0))
@@ -30,18 +34,18 @@ namespace Atlantis.Persistence
                 !double.TryParse(args[index + 3], NumberStyles.Float, CultureInfo.InvariantCulture, out seconds) ||
                 !(seconds > 0 && seconds <= 600))))
             {
-                Debug.LogError($"{Argument} expects a directory name followed by 'marks' or by fps (1–60) and seconds (0–600].");
+                Reject($"{Argument} expects a directory name followed by 'marks' or by fps (1–60) and seconds (0–600].");
                 return;
             }
 
             Camera camera = Camera.main;
             if (camera == null)
             {
-                Debug.LogError($"{Argument} requires the main camera.");
+                Reject($"{Argument} requires the main camera.");
                 return;
             }
-            ExcavationTool tool = marks ? camera.GetComponentInParent<ExcavationTool>() : null;
-            if (marks && (tool == null || tool.ProbeCaptureSeconds < 0))
+            ExcavationTool tool = marks && !wheelProbe ? camera.GetComponentInParent<ExcavationTool>() : null;
+            if (marks && !wheelProbe && (tool == null || tool.ProbeCaptureSeconds < 0))
             {
                 Debug.LogError($"{Argument} marks requires a profile C dig probe with timed captures.");
                 return;
@@ -53,6 +57,11 @@ namespace Atlantis.Persistence
                 if (!SaveManager.IsDirectDirectoryPath(directory))
                     throw new IOException("Capture directory must stay inside the save root and cannot use links.");
                 Directory.CreateDirectory(directory);
+                if (marks && wheelProbe)
+                {
+                    owner.StartCoroutine(Capture(directory, 1, 1d, null, quitWhenDone: true));
+                    return;
+                }
                 if (marks)
                 {
                     owner.StartCoroutine(CaptureMarks(directory, tool, FixPose(camera, site, freezePlayer: true)));
@@ -61,11 +70,18 @@ namespace Atlantis.Persistence
                 Action releasePose = null;
                 if (Array.IndexOf(args, FixedArgument) >= 0 && Array.IndexOf(args, "-atlantisFpsAt") < 0)
                     releasePose = FixPose(camera, site, Array.IndexOf(args, "-atlantisFpsProbe") < 0);
-                owner.StartCoroutine(Capture(directory, fps, seconds, releasePose));
+                owner.StartCoroutine(Capture(directory, fps, seconds, releasePose, quitWhenDone: wheelProbe));
             }
             catch (Exception error) when (IsCaptureError(error))
             {
-                Debug.LogError($"[GameViewCapture] {error.Message}");
+                Reject($"[GameViewCapture] {error.Message}");
+            }
+
+            void Reject(string message)
+            {
+                Debug.LogError(message);
+                if (wheelProbe)
+                    Application.Quit(1);
             }
         }
 
@@ -176,11 +192,12 @@ namespace Atlantis.Persistence
             }
         }
 
-        private static IEnumerator Capture(string directory, int fps, double seconds, Action releasePose)
+        private static IEnumerator Capture(string directory, int fps, double seconds, Action releasePose, bool quitWhenDone)
         {
             var endOfFrame = new WaitForEndOfFrame();
             int total = (int)Math.Ceiling(fps * seconds), written = 0, slot = 0;
             double start = -1;
+            bool completed = false;
             try
             {
                 while (slot < total)
@@ -201,10 +218,13 @@ namespace Atlantis.Persistence
                     slot = due + 1;
                 }
                 Debug.Log($"[GameViewCapture] frames={written}/{total} fps={fps} directory={directory}");
+                completed = written > 0;
             }
             finally
             {
                 releasePose?.Invoke();
+                if (quitWhenDone)
+                    Application.Quit(completed ? 0 : 1);
             }
         }
 

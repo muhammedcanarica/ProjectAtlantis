@@ -81,6 +81,16 @@ namespace Atlantis.Presentation
                 graph.Destroy();
         }
 
+        internal void WarmUp()
+        {
+            Sample(Pose.Equip, 0f);
+            Sample(Pose.Start, 0f);
+            Sample(Pose.Loop, 0f);
+            if (stop != null)
+                Sample(Pose.Stop, 0f);
+            Sample(Pose.Idle, 0f);
+        }
+
         internal void PoseCrab(float progress, double started, bool contact, float deltaTime)
         {
             bool wasDigging = pose is Pose.Start or Pose.Loop;

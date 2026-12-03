@@ -1,6 +1,7 @@
 using Atlantis.Core;
 using Atlantis.Player;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 
 namespace Atlantis.Presentation
 {
@@ -10,12 +11,17 @@ namespace Atlantis.Presentation
     public sealed class DiverViewModel : MonoBehaviour
     {
         private const float ScanVisibleSeconds = 2f;
+        private const uint CreatureFillLayer = 1u << 7;
+        private const float CrabScale = 0.78f, SnailScale = 0.82f;
         private static readonly int BaseColor = Shader.PropertyToID("_BaseColor");
         private static readonly int EmissionColor = Shader.PropertyToID("_EmissionColor");
         private static readonly Vector3 SonarScreen = new(0f, 0.112f, -0.02f);
         private static readonly Vector3 DetectorPivot = new(0f, 0.071f, 0.087f);
         private static readonly Vector3 PumpIntake = new(0f, 0.102f, 0.449f);
-        private static readonly Vector3 SnailGripOffset = new(-0.04f, 0.01f, 0.055f);
+        private static readonly Vector3 CrabGripOffset = new(0.12f, 0.09f, 0.25f);
+        private static readonly Vector3 SnailGripOffset = new(0.11f, 0.09f, 0.26f);
+        private static readonly Quaternion CrabRest = Quaternion.Euler(7f, -112f, -9f);
+        private static readonly Quaternion SnailRest = Quaternion.Euler(-19f, -128f, -8f);
 
         [SerializeField] private GameObject sonar;
         [SerializeField] private GameObject detector;
@@ -36,6 +42,7 @@ namespace Atlantis.Presentation
         private ExcavationTool excavation;
         private ExcavationToolDefinition lastExcavationTool;
         private CreatureToolVisual crab, snail;
+        private Light creatureFill;
         private bool crabContact;
         private DiverEquipment equipment;
         private Vector3 cameraOffset;
@@ -113,6 +120,43 @@ namespace Atlantis.Presentation
                 excavation.Dug += OnExcavated;
         }
 
+        private void Start()
+        {
+            if (crab == null && snail == null)
+                return;
+
+            bool useFill = UniversalRenderPipeline.asset != null && UniversalRenderPipeline.asset.useRenderingLayers;
+            if (useFill)
+            {
+                var fill = new GameObject("First Person Creature Fill");
+                fill.transform.SetParent(transform, false);
+                fill.transform.localPosition = new Vector3(0.16f, 0.09f, 0.35f);
+                creatureFill = fill.AddComponent<Light>();
+                creatureFill.type = LightType.Point;
+                creatureFill.range = 1.25f;
+                creatureFill.intensity = 0.45f;
+                creatureFill.color = new Color(0.86f, 0.95f, 1f);
+                creatureFill.shadows = LightShadows.None;
+                creatureFill.GetUniversalAdditionalLightData().renderingLayers = CreatureFillLayer;
+                creatureFill.enabled = false;
+            }
+
+            Prepare(crab, CrabScale);
+            Prepare(snail, SnailScale);
+
+            void Prepare(CreatureToolVisual creature, float scale)
+            {
+                if (creature == null)
+                    return;
+                creature.transform.localScale *= scale;
+                if (useFill)
+                    creature.GetComponentInChildren<SkinnedMeshRenderer>(true).renderingLayerMask |= CreatureFillLayer;
+                creature.gameObject.SetActive(true);
+                creature.WarmUp();
+                creature.gameObject.SetActive(false);
+            }
+        }
+
         private void OnDisable()
         {
             BuriedSalvage.Dug -= OnDug;
@@ -178,6 +222,8 @@ namespace Atlantis.Presentation
                 shown = tool;
                 if (shown != null)
                     shown.SetActive(true);
+                if (creatureFill != null)
+                    creatureFill.enabled = (crab != null && shown == shovel) || (snail != null && shown == pump);
             }
         }
 
@@ -276,17 +322,20 @@ namespace Atlantis.Presentation
             Quaternion rotation;
             if (crab != null && shown == shovel)
             {
-                anchor += new Vector3(0.035f, 0.005f, 0.035f);
-                rotation = Quaternion.Euler(22f, -12f, 0f);
+                anchor += CrabGripOffset;
                 float progress = showExcavation ? excavation.ShovelProgress :
                     Mathf.Clamp01(ExcavationTool.ShovelBiteProgress + digAge / 0.75f);
+                float gesture = showExcavation && crabContact ? ExcavationTool.ShovelBiteProgress : progress;
+                ExcavationShovelPose(gesture, out Vector3 stroke, out float pitch);
+                offset += new Vector3(-0.24f * stroke.z, 0.55f * stroke.y, 0.60f * stroke.z);
+                rotation = Quaternion.Euler(pitch * 0.30f, 0f, 0f) * CrabRest;
                 crab.PoseCrab(progress, showExcavation ? excavation.ShovelStarted : double.NegativeInfinity,
                     showExcavation && crabContact, Time.deltaTime);
             }
             else if (snail != null && shown == pump)
             {
                 anchor += SnailGripOffset;
-                rotation = Quaternion.Euler(5f, -12f, 0f);
+                rotation = SnailRest;
                 snail.PoseSnail(showExcavation ? excavation.IsVacuumRunning : digAge < 0.6f, Time.deltaTime);
             }
             else if (shown == shovel)
@@ -358,13 +407,25 @@ namespace Atlantis.Presentation
                 rotation = Quaternion.Euler((shown == scanner ? -18f : 5f) + 105f * recoil, -8f, 0f);
             }
             shown.transform.SetLocalPositionAndRotation(anchor + offset, rotation);
-            if (snail != null && shown == pump && showExcavation && excavation.Target != ExcavationTarget.Outside)
-            {
-                Transform mouth = snail.EffectSocket;
-                Vector3 aim = excavation.AimPoint - mouth.position;
-                if (aim.sqrMagnitude > 0.0001f)
-                    shown.transform.rotation = Quaternion.FromToRotation(mouth.forward, aim) * shown.transform.rotation;
-            }
+            if (snail != null && shown == pump && showExcavation && snail.FinishingSuction &&
+                excavation.Target != ExcavationTarget.Outside)
+                AimSnailFunnel(excavation.AimPoint);
+        }
+
+        private void AimSnailFunnel(Vector3 target)
+        {
+            Transform mouth = snail.EffectSocket;
+            Vector3 lip = transform.InverseTransformPoint(mouth.position);
+            Vector3 aim = transform.InverseTransformPoint(target);
+            if (lip.z <= 0.05f || aim.z <= 0.05f)
+                return;
+
+            // Steer the projected mouth axis toward the dig spot while keeping the funnel visible.
+            Vector3 axis = transform.InverseTransformDirection(mouth.forward);
+            Vector3 projectedAxis = axis - lip * (axis.z / lip.z);
+            Vector3 projectedAim = aim * (lip.z / aim.z) - lip;
+            float roll = Mathf.Clamp(Vector3.SignedAngle(projectedAxis, projectedAim, Vector3.forward), -12f, 12f);
+            shown.transform.localRotation = Quaternion.AngleAxis(roll, Vector3.forward) * shown.transform.localRotation;
         }
 
         private static void ExcavationShovelPose(float progress, out Vector3 offset, out float pitch)
@@ -414,10 +475,11 @@ namespace Atlantis.Presentation
             return visible;
         }
 
-        internal bool TryGetExcavationIntake(out Vector3 position)
+        internal bool TryGetExcavationIntake(out Vector3 position, out Vector3 forward)
         {
             bool visible = pump != null && pump.activeInHierarchy;
             position = !visible ? default : snail != null ? snail.EffectSocket.position : pump.transform.TransformPoint(PumpIntake);
+            forward = visible && snail != null ? snail.EffectSocket.forward : default;
             return visible;
         }
 
@@ -437,8 +499,8 @@ namespace Atlantis.Presentation
             if (snail != null)
             {
                 position = pump.activeInHierarchy ? snail.EffectSocket.position :
-                    transform.TransformPoint(toolAnchor + SnailGripOffset +
-                        pump.transform.InverseTransformPoint(snail.EffectSocket.position));
+                    transform.TransformPoint(toolAnchor + SnailGripOffset + SnailRest *
+                        Vector3.Scale(pump.transform.localScale, pump.transform.InverseTransformPoint(snail.EffectSocket.position)));
                 return true;
             }
             const float travelTime = 0.26f;

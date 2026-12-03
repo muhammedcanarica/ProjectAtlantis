@@ -422,6 +422,14 @@ namespace Atlantis.Tests.PlayMode
                 Assert.That(dig.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Shovel));
             }
 
+            Assert.That(dig.SelectForEquipmentProbe(ExcavationToolKind.Vacuum, previewLockedVacuum: true), Is.True);
+            Assert.That(dig.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Vacuum));
+            Assert.That(dig.HasVacuum, Is.False);
+            Assert.That(dig.EquipmentSlotLockReason(1), Is.EqualTo("Terminal: 500"));
+            Assert.That(SalvageWorld.Find().Economy.Balance, Is.Zero);
+            dig.RestoreSelectedTool(nameof(ExcavationToolKind.Vacuum));
+            Assert.That(dig.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Shovel));
+
             Saves.SaveOnExit();
             string main = Path.Combine(saveRoot, WorldId, SaveFileStore.MainFile);
             CuttableBarrier grate = InScene<CuttableBarrier>().Single();

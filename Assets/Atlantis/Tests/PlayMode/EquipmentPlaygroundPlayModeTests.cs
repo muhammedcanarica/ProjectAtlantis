@@ -136,15 +136,23 @@ namespace Atlantis.Tests.PlayMode
             Aim(Station(0));
             yield return WaitForClip(crab, "Equip");
             Assert.That(snail.gameObject.activeSelf, Is.False);
+            AssertSocketBelowCrosshair(crab);
             int bites = 0;
             dig.Dug += (_, _, _) => bites++;
             Use(true);
             yield return WaitForClip(crab, "DigStrike");
+            AssertSocketBelowCrosshair(crab);
             Use(false);
+            for (int i = 0; i < 30 && bites == 0; i++)
+                yield return null;
+            yield return null; // Let the view sample the bite in LateUpdate.
+            Assert.That(bites, Is.EqualTo(1));
+            AssertSocketBelowCrosshair(crab);
             yield return WaitForClip(crab, "Idle");
             Assert.That(bites, Is.EqualTo(1), "Releasing a tap must finish exactly one strike.");
             Use(true);
             yield return WaitForClip(crab, "DigHold");
+            AssertSocketBelowCrosshair(crab);
             Assert.That(bites, Is.GreaterThanOrEqualTo(2));
             Assert.That(dig.SelectEquipmentSlot(1), Is.True);
             Use(false);
@@ -152,12 +160,36 @@ namespace Atlantis.Tests.PlayMode
             yield return WaitForClip(snail, "Equip");
             Assert.That(crab.gameObject.activeSelf, Is.False);
             Assert.That(crab.CurrentClip.name, Is.EqualTo("Idle"));
+            AssertSnailFunnelVisible();
 
             Use(true);
             yield return WaitForClip(snail, "SuckStart");
+            AssertSnailFunnelVisible();
             yield return WaitForClip(snail, "SuckLoop");
+            AssertSnailFunnelVisible();
+            Transform mouth = snail.EffectSocket;
+            Vector3 mouthViewport = camera.WorldToViewportPoint(mouth.position);
+            Vector2 axisOnScreen = camera.WorldToViewportPoint(mouth.position + mouth.forward * 0.12f) - mouthViewport;
+            Vector2 aimOnScreen = camera.WorldToViewportPoint(dig.AimPoint) - mouthViewport;
+            Assert.That(Vector2.Dot(axisOnScreen.normalized, aimOnScreen.normalized), Is.GreaterThan(0.70f));
+
+            var stream = player.transform.Find("Excavation Suction Particles").GetComponent<ParticleSystem>();
+            var sand = new ParticleSystem.Particle[stream.main.maxParticles];
+            bool entering = false;
+            for (int frame = 0; frame < 18 && !entering; frame++)
+            {
+                int count = stream.GetParticles(sand);
+                for (int i = 0; i < count && !entering; i++)
+                    entering = (sand[i].position - mouth.position).sqrMagnitude < 0.14f * 0.14f &&
+                        Vector3.Dot(sand[i].velocity.normalized, -mouth.forward) > 0.65f &&
+                        sand[i].startSize < 0.028f;
+                if (!entering)
+                    yield return null;
+            }
+            Assert.That(entering, Is.True, "Sand near the lips should move into the funnel and shrink.");
             Use(false);
             yield return WaitForClip(snail, "SuckStop");
+            Assert.That(stream.particleCount, Is.Zero);
             yield return WaitForClip(snail, "Idle");
             Use(true);
             yield return WaitForClip(snail, "SuckStart");
@@ -171,6 +203,23 @@ namespace Atlantis.Tests.PlayMode
             Use(false);
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
             yield return WaitForClip(snail, "Equip");
+
+            void AssertSnailFunnelVisible()
+            {
+                AssertSocketBelowCrosshair(snail);
+                Transform socket = snail.EffectSocket;
+                Vector3 toCamera = (camera.transform.position - socket.position).normalized;
+                Assert.That(Vector3.Dot(socket.forward, toCamera), Is.GreaterThan(0.45f),
+                    "The opening must face the camera during the suction clips.");
+            }
+
+            void AssertSocketBelowCrosshair(CreatureToolVisual model)
+            {
+                Vector3 socket = camera.WorldToViewportPoint(model.EffectSocket.position);
+                Assert.That(socket.z, Is.InRange(camera.nearClipPlane, camera.farClipPlane), model.name);
+                Assert.That(socket.x, Is.InRange(0.02f, 0.98f), model.name);
+                Assert.That(socket.y, Is.InRange(0.02f, 0.49f), model.name);
+            }
 
             void Aim(EquipmentPracticeStation station)
             {

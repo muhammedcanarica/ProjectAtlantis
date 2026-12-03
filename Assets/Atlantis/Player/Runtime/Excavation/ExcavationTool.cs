@@ -290,18 +290,21 @@ namespace Atlantis.Player
                     string.Equals(candidate.kind.ToString(), id, StringComparison.OrdinalIgnoreCase)));
         }
 
-        public bool SelectForEquipmentProbe(ExcavationToolKind kind)
+        public bool SelectForEquipmentProbe(ExcavationToolKind kind, bool previewLockedVacuum = false)
         {
             if (tools.Length == 0 || probe != null)
                 return false;
-            SelectExcavationTool(Array.FindIndex(tools, tool => tool.kind == kind));
+            int slot = Array.FindIndex(tools, tool => tool.kind == kind);
+            if (previewLockedVacuum && kind == ExcavationToolKind.Vacuum && slot < 0)
+                return false;
+            SelectExcavationTool(slot, previewLockedVacuum && kind == ExcavationToolKind.Vacuum);
             return true;
         }
 
-        private void SelectExcavationTool(int index)
+        private void SelectExcavationTool(int index, bool ignoreVacuumLock = false)
         {
             equipment?.Select(DiverTool.Excavation);
-            SetExcavationTool(IsLockedSlot(index) ? 0 : index);
+            SetExcavationTool(!ignoreVacuumLock && IsLockedSlot(index) ? 0 : index);
         }
 
         internal void SetExcavationTool(int index)

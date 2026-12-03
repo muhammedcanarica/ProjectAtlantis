@@ -23,11 +23,19 @@ namespace Atlantis.Presentation
         private ParticleSystem particles, suctionParticles, waterParticles, foamParticles, stoneParticles;
         private LineRenderer jetCore, suctionCore;
         private readonly ParticleSystem.Particle[] liveSand = new ParticleSystem.Particle[SuctionParticleCap];
+        private readonly SuctionGrain[] snailSand = new SuctionGrain[SuctionParticleCap];
+        private int snailSandCount;
         private Light revealFlash;
         private Transform eye;
         private float load, waterEmission;
         private float chipSize = 0.085f;
         private bool crabContact, snailRunning;
+
+        private struct SuctionGrain
+        {
+            public Vector3 Source, Lift;
+            public float Age, Duration, Size;
+        }
 
         public void Configure(BuriedExcavationObject[] buried, DiverViewModel gear, Material sand,
             Material water = null, Mesh stone = null, ExcavatedEntrance entrance = null)
@@ -66,6 +74,12 @@ namespace Atlantis.Presentation
             var suctionRender = suctionParticles.GetComponent<ParticleSystemRenderer>();
             suctionRender.renderMode = ParticleSystemRenderMode.Stretch;
             suctionRender.velocityScale = 0.1f;
+            if (viewModel != null && viewModel.HasSnail)
+            {
+                suctionRender.velocityScale = 0.018f;
+                ParticleSystem.MainModule streamSettings = suctionParticles.main;
+                streamSettings.loop = true;
+            }
             suctionCore = DiveLines.Create(transform, "Suction Stream", sandMaterial, 3, 0.055f,
                 new Color(0.94f, 0.78f, 0.49f, 0.66f));
             suctionCore.startWidth = 0.26f;
@@ -185,7 +199,10 @@ namespace Atlantis.Presentation
                 switch (definition.kind)
                 {
                     case ExcavationToolKind.Vacuum:
-                        PullSand(point, arcade ? definition.ArcadeRadius : definition.radius);
+                        if (viewModel != null && viewModel.HasSnail)
+                            QueueSnailSand(point);
+                        else
+                            PullSand(point, arcade ? definition.ArcadeRadius : definition.radius);
                         break;
                     case ExcavationToolKind.Jet:
                         Burst(point, arcade ? 3 : 5, new Color(0.76f, 0.61f, 0.38f, arcade ? 0.33f : 0.52f),
@@ -231,8 +248,8 @@ namespace Atlantis.Presentation
                 }
             }
 
-            Vector3 intake = default;
-            bool hasIntake = viewModel != null && viewModel.TryGetExcavationIntake(out intake);
+            Vector3 intake = default, mouthForward = default;
+            bool hasIntake = viewModel != null && viewModel.TryGetExcavationIntake(out intake, out mouthForward);
             bool running = tool.IsVacuumRunning && (viewModel == null || !viewModel.HasSnail || hasIntake);
             if (running != snailRunning)
             {
@@ -249,6 +266,7 @@ namespace Atlantis.Presentation
                     suctionCore.enabled = false;
                 if (suctionParticles.isPlaying)
                     suctionParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                snailSandCount = 0;
                 load = 0f;
                 if (tool.IsWorking && tool.ActiveTool?.kind == ExcavationToolKind.Jet)
                     SprayWater();
@@ -266,6 +284,11 @@ namespace Atlantis.Presentation
                 suction.Play();
             if (tool.IsSuctionActive && hasIntake)
             {
+                if (viewModel.HasSnail)
+                {
+                    DrawSnailSand(intake, mouthForward);
+                    return;
+                }
                 Vector3 source = tool.AimPoint + tool.AimNormal * 0.04f;
                 Vector3 stream = intake - source;
                 suctionCore.enabled = stream.sqrMagnitude > 0.05f;
@@ -274,6 +297,63 @@ namespace Atlantis.Presentation
                 suctionCore.SetPosition(2, intake);
                 SteerSand(intake);
             }
+        }
+
+        private void QueueSnailSand(Vector3 point)
+        {
+            Vector3 normal = tool.AimNormal;
+            for (int i = 0; i < 5 && snailSandCount < snailSand.Length; i++)
+            {
+                Vector2 scatter = Random.insideUnitCircle * 0.075f;
+                Vector3 source = point + Vector3.ProjectOnPlane(new Vector3(scatter.x, 0f, scatter.y), normal) + normal * 0.045f;
+                snailSand[snailSandCount++] = new SuctionGrain
+                {
+                    Source = source,
+                    Lift = source + normal * Random.Range(0.17f, 0.27f),
+                    Duration = Random.Range(0.27f, 0.43f),
+                    Size = Random.Range(0.028f, 0.049f)
+                };
+            }
+        }
+
+        private void DrawSnailSand(Vector3 intake, Vector3 forward)
+        {
+            if (!suctionParticles.isPlaying)
+                suctionParticles.Play();
+
+            // The final control point sits in front of the animated opening, so grains enter the lips.
+            Vector3 entry = intake + forward * 0.24f;
+            Vector3 inside = intake - forward * 0.018f;
+            int count = 0;
+            for (int i = 0; i < snailSandCount;)
+            {
+                ref SuctionGrain grain = ref snailSand[i];
+                if (grain.Age >= grain.Duration)
+                {
+                    grain = snailSand[--snailSandCount];
+                    continue;
+                }
+
+                float t = grain.Age / grain.Duration;
+                float fade = Mathf.InverseLerp(0.72f, 1f, t);
+                Vector3 a = Vector3.LerpUnclamped(grain.Source, grain.Lift, t);
+                Vector3 b = Vector3.LerpUnclamped(grain.Lift, entry, t);
+                Vector3 c = Vector3.LerpUnclamped(entry, inside, t);
+                Vector3 d = Vector3.LerpUnclamped(a, b, t);
+                Vector3 e = Vector3.LerpUnclamped(b, c, t);
+                liveSand[count++] = new ParticleSystem.Particle
+                {
+                    position = Vector3.LerpUnclamped(d, e, t),
+                    velocity = (e - d) * (3f / grain.Duration),
+                    startLifetime = grain.Duration,
+                    remainingLifetime = grain.Duration - grain.Age,
+                    startColor = new Color(0.98f, 0.86f, 0.61f, Mathf.Lerp(0.94f, 0.02f, fade)),
+                    startSize = grain.Size * Mathf.Lerp(1f, 0.12f, fade)
+                };
+                grain.Age += Time.deltaTime;
+                i++;
+            }
+            suctionParticles.SetParticles(liveSand, count);
         }
 
         private void SteerSand(Vector3 intake)
@@ -322,6 +402,7 @@ namespace Atlantis.Presentation
             drillLoop.Stop();
             jetCore.enabled = false;
             suctionCore.enabled = false;
+            snailSandCount = 0;
             suctionParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             waterParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         }

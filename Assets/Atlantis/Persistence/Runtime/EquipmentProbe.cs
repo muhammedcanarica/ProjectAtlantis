@@ -16,12 +16,15 @@ namespace Atlantis.Persistence
         private static readonly float[] Marks = { 0.16f, 0.58f, 1.15f, 2.07f, 3.2f };
         private static readonly string[] Names = { "shovel", "vacuum", "jet", "drill", "detector", "scanner", "magnet", "cutter", "winch" };
 
+        internal static bool Requested(string[] args) => args.Any(arg => arg == Argument ||
+            arg?.StartsWith(Argument + "=", StringComparison.Ordinal) == true);
+
         public static void TryStart(SaveManager owner, string[] args, PlayerInventory inventory, string root)
         {
             int index = Array.IndexOf(args, Argument);
             if (index < 0)
             {
-                if (args.Any(arg => arg?.StartsWith(Argument + "=", StringComparison.Ordinal) == true))
+                if (Requested(args))
                     Fail("Use -atlantisEquipmentProbe <tool>.");
                 return;
             }
@@ -110,7 +113,7 @@ namespace Atlantis.Persistence
             if (selected == DiverTool.Excavation)
             {
                 var kind = (ExcavationToolKind)mode;
-                if (!excavation.SelectForEquipmentProbe(kind))
+                if (!excavation.SelectForEquipmentProbe(kind, previewLockedVacuum: true))
                 {
                     Fail("Could not equip excavation tool.");
                     yield break;
@@ -181,7 +184,7 @@ namespace Atlantis.Persistence
             Pose(player, look, eye, focus);
             Debug.Log(FormattableString.Invariant($"[EquipmentProbe] tool={Names[mode]} point={focus.x:F2},{focus.y:F2},{focus.z:F2}"));
             if (anchor == null)
-                yield return null;
+                yield return end;
             else
             {
                 Transform view = player.GetComponentInChildren<Camera>().transform;
@@ -193,6 +196,17 @@ namespace Atlantis.Persistence
                     yield break;
                 }
             }
+
+            // Let startup and the newly positioned camera render before issuing the first measured use.
+            const float warmupSeconds = 0.25f;
+            double warmupDeadline = Time.realtimeSinceStartupAsDouble + warmupSeconds;
+            float warmupMax = Time.unscaledDeltaTime;
+            do
+            {
+                yield return end;
+                warmupMax = Mathf.Max(warmupMax, Time.unscaledDeltaTime);
+            }
+            while (Time.realtimeSinceStartupAsDouble < warmupDeadline);
 
             Vector3 anchorBeforeRetreat = default;
             bool reposed = false, digWorked = false, jetWorked = false;
@@ -206,6 +220,8 @@ namespace Atlantis.Persistence
             var frames = new List<float>(1024);
             float elapsed = 0f;
             int mark = 0;
+            int captureFrames = 0;
+            bool capturedLastFrame = false;
             try
             {
                 // A press queued at end of frame needs the next Update to attempt attachment.
@@ -227,8 +243,12 @@ namespace Atlantis.Persistence
                     yield return end;
                     float dt = Time.unscaledDeltaTime;
                     elapsed += dt;
-                    if (elapsed >= 0.15f)
+                    // Readback and PNG encoding happen after rendering and inflate the next frame's delta.
+                    if (capturedLastFrame)
+                        captureFrames++;
+                    else if (dt > 0f)
                         frames.Add(dt);
+                    capturedLastFrame = false;
                     jetWorked |= excavation.IsWorking;
                     if (directory != null && mark < Marks.Length && elapsed >= Marks[mark])
                     {
@@ -238,6 +258,7 @@ namespace Atlantis.Persistence
                             yield break;
                         }
                         mark++;
+                        capturedLastFrame = true;
                     }
                 }
             }
@@ -259,12 +280,18 @@ namespace Atlantis.Persistence
                 DiverTool.Winch => reposed && equipment.Towed == anchor && moved > 0.3f,
                 _ => digWorked || (excavation.ActiveTool.kind == ExcavationToolKind.Jet && jetWorked)
             };
+            if (frames.Count == 0)
+            {
+                Fail("No frame timings were collected outside capture frames.");
+                yield break;
+            }
+            float firstUse = frames[0];
             frames.Sort();
             float p99 = frames[Mathf.CeilToInt(frames.Count * 0.99f) - 1];
             int slowest = Mathf.Max(1, Mathf.CeilToInt(frames.Count * 0.01f));
             float low = slowest / frames.Skip(frames.Count - slowest).Sum();
             Debug.Log(FormattableString.Invariant(
-                $"[EquipmentProbe] tool={Names[mode]} success={success} marks={mark} frames={frames.Count} avgFps={frames.Count / frames.Sum():F1} onePercentLowFps={low:F1} p99FrameMs={p99 * 1000f:F2} signal={signal:F2} contacts={equipment.Contacts.Count} collected={equipment.MagnetCollections} cut={barrier?.Progress ?? 0f:F2} towedMetres={moved:F2}"));
+                $"[EquipmentProbe] tool={Names[mode]} success={success} marks={mark} frames={frames.Count} avgFps={frames.Count / frames.Sum():F1} onePercentLowFps={low:F1} p99FrameMs={p99 * 1000f:F2} warmupMaxMs={warmupMax * 1000f:F2} firstUseFrameMs={firstUse * 1000f:F2} captureFramesExcluded={captureFrames} signal={signal:F2} contacts={equipment.Contacts.Count} collected={equipment.MagnetCollections} cut={barrier?.Progress ?? 0f:F2} towedMetres={moved:F2}"));
             if (success && (directory == null || mark == Marks.Length))
                 Application.Quit();
             else
