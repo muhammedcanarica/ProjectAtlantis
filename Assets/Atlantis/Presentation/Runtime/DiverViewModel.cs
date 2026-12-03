@@ -242,8 +242,9 @@ namespace Atlantis.Presentation
             float scanAge = instruments != null ? now - instruments.LastScanTime : float.PositiveInfinity;
             bool hidden = (reader != null && reader.HasMenu) || (vitals != null && vitals.Vitals?.IsDead == true) ||
                 Time.frameCount == hiddenFrame;
-            bool creatureBlocked = reader?.IsEquipmentWheelOpen == true || carrier?.Held != null;
-            if (hidden || creatureBlocked || excavation?.ActiveTool != lastExcavationTool)
+            bool wheelOpen = reader?.IsEquipmentWheelOpen == true;
+            bool carrying = carrier?.Held != null;
+            if (hidden || wheelOpen || excavation?.ActiveTool != lastExcavationTool)
                 digStarted = float.NegativeInfinity;
             lastExcavationTool = excavation?.ActiveTool;
             float digAge = now - digStarted;
@@ -255,7 +256,7 @@ namespace Atlantis.Presentation
                 (excavation.IsContinuousRunning || excavation.ShovelProgress < 1f ||
                  (excavation.ActiveTool.kind == ExcavationToolKind.Shovel && crab != null && crabContact) ||
                  (excavation.ActiveTool.kind == ExcavationToolKind.Vacuum && snail != null && snail.FinishingSuction) ||
-                 (carrier?.Held == null && excavation.Site != null && excavation.Site.Contains(excavation.transform.position)));
+                 (!carrying && excavation.Site != null && excavation.Site.Contains(excavation.transform.position)));
             if (!hidden && equipped != DiverTool.Excavation)
                 tool = equipped switch
                 {
@@ -276,27 +277,27 @@ namespace Atlantis.Presentation
                     _ => shovel
                 };
             }
-            else if (!hidden && !creatureBlocked && digAge < 1.1f && (!scanning || digAge <= scanAge))
+            else if (!hidden && !wheelOpen && digAge < 1.1f && (!scanning || digAge <= scanAge))
                 tool = diggingWithPump ? pump : shovel;
             else if (!hidden && scanning)
                 tool = sonar;
             else if (!hidden && instruments != null && instruments.DetectorTarget != null)
                 tool = detector;
-            else if (!hidden && excavation != null && excavation.isActiveAndEnabled)
+            else if (!hidden && !carrying && excavation != null && excavation.isActiveAndEnabled)
                 tool = excavation.ActiveTool?.kind switch
                 {
                     ExcavationToolKind.Shovel when crab != null => shovel,
                     ExcavationToolKind.Vacuum when snail != null => pump,
                     _ => null
                 };
-            if (creatureBlocked && ((crab != null && tool == shovel) || (snail != null && tool == pump)))
+            if (wheelOpen && ((crab != null && tool == shovel) || (snail != null && tool == pump)))
                 tool = null;
             ShowTool(tool);
 
             if (shown != null)
                 PoseTool(now, digAge, scanAge, showExcavation);
             crabContact = false;
-            float shake = showExcavation && !hidden && !creatureBlocked && excavation.IsWorking ? excavation.ActiveTool.kind switch
+            float shake = showExcavation && !hidden && !wheelOpen && excavation.IsWorking ? excavation.ActiveTool.kind switch
             {
                 ExcavationToolKind.Vacuum => 0.0035f,
                 ExcavationToolKind.Drill => 0.007f,

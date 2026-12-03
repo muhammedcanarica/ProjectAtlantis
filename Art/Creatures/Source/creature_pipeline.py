@@ -115,6 +115,8 @@ def make_atlas(name, folder, charts):
         tex.image.colorspace_settings.name = "sRGB" if label == "BaseColor" else "Non-Color"
         tex.image.pack()
         tex.image.filepath = "//textures/" + filename
+        for packed in tex.image.packed_files:
+            packed.filepath = tex.image.filepath
         if label == "Normal":
             normal = nodes.new("ShaderNodeNormalMap")
             normal.location = (-210, -60)
@@ -468,7 +470,7 @@ def run(name, unity_folder, build, charts, animate, views, target, floor_z, revi
         camera.data.ortho_scale = framing if label != "FirstPerson" else .5
         camera.data.clip_start = .008
         camera.data.clip_end = 1000
-        scene.render.filepath = str(renders / f"{unity_folder}_{label}.png")
+        filename = f"{unity_folder}_{label}.png"
         if label == "ThreeQuarter":
             # Save a readable rigged source with a studio camera and the neutral pose.
             for screen in bpy.data.screens:
@@ -480,9 +482,14 @@ def run(name, unity_folder, build, charts, animate, views, target, floor_z, revi
                         viewport.shading.use_scene_lights = True
                         viewport.shading.use_scene_world = True
                         viewport.overlay.show_overlays = False
+                    elif editor.type == "FILE_BROWSER" and editor.spaces.active.params:
+                        editor.spaces.active.params.directory = b"//textures/"
+            scene.render.filepath = f"//../Renders/{filename}"
+            # The paths are already relative to the destination of this first save.
             bpy.ops.wm.save_as_mainfile(filepath=str(SOURCE / (name + ".blend")),
                                         relative_remap=False, compress=True)
         if not args.no_render:
+            scene.render.filepath = str(renders / filename)
             scene.render.resolution_percentage = 40 if args.preview else 100
             scene.cycles.samples = 10 if args.preview else 24
             bpy.ops.render.render(write_still=True)

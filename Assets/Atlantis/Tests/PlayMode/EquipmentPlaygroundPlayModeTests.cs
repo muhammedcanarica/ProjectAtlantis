@@ -133,7 +133,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(dig.EquipmentSlotName(0), Is.EqualTo("Kazıcı Yengeç"));
             Assert.That(dig.EquipmentSlotName(1), Is.EqualTo("Emici Salyangoz"));
 
-            Aim(Station(0));
+            AimAtStation(0);
             yield return WaitForClip(crab, "Equip");
             Assert.That(snail.gameObject.activeSelf, Is.False);
             AssertSocketBelowCrosshair(crab);
@@ -156,7 +156,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(bites, Is.GreaterThanOrEqualTo(2));
             Assert.That(dig.SelectEquipmentSlot(1), Is.True);
             Use(false);
-            Aim(Station(1));
+            AimAtStation(1);
             yield return WaitForClip(snail, "Equip");
             Assert.That(crab.gameObject.activeSelf, Is.False);
             Assert.That(crab.CurrentClip.name, Is.EqualTo("Idle"));
@@ -220,34 +220,121 @@ namespace Atlantis.Tests.PlayMode
                 Assert.That(socket.x, Is.InRange(0.02f, 0.98f), model.name);
                 Assert.That(socket.y, Is.InRange(0.02f, 0.49f), model.name);
             }
+        }
 
-            void Aim(EquipmentPracticeStation station)
-            {
-                Vector3 target = station.Position;
-                Assert.That(station.Patch.TryGroundHeight(target, out float ground), Is.True);
-                target.y = ground;
-                Vector3 outward = new Vector3(target.x, 0f, target.z).normalized;
-                Vector3 eye = target + Vector3.up * 1.55f - outward * 0.65f;
-                Vector3 angles = Quaternion.LookRotation(target - eye).eulerAngles;
-                player.GetComponent<FirstPersonLook>().SetView(angles.y, Mathf.DeltaAngle(0f, angles.x));
-                var capsule = player.GetComponent<CharacterController>();
-                capsule.enabled = false;
-                player.transform.position += eye - camera.transform.position;
-                capsule.enabled = true;
-                Physics.SyncTransforms();
-            }
+        [UnityTest]
+        public IEnumerator CreatureToolsShowDiggingAndFeedbackWhileCarrying()
+        {
+            yield return Load(Playground);
+            var uncover = new EquipmentPlaygroundRun(player, keyboard, mouse);
+            yield return uncover.Run(1, reset: false);
+            Assert.That(uncover.Completed, Is.True, uncover.Failure);
+            var cargo = Station(1).Targets.Single();
+            var carrier = player.GetComponent<SalvageCarrier>();
+            Assert.That(carrier.TryGrab(cargo), Is.EqualTo(SalvageResult.Success));
+            player.GetComponent<PlayerSwimController>().enabled = false;
 
-            void Use(bool pressed) => InputSystem.QueueStateEvent(mouse, pressed
-                ? new MouseState().WithButton(MouseButton.Left) : new MouseState());
-
-            IEnumerator WaitForClip(CreatureToolVisual model, string expected)
-            {
+            var dig = player.GetComponent<ExcavationTool>();
+            var patch = Station(0).Patch;
+            Assert.That(dig.SelectEquipmentSlot(0), Is.True);
+            AimAtStation(0);
+            yield return null;
+            Assert.That(Creature("Tool_Crab").gameObject.activeSelf, Is.False, "Idle equipment should yield to the cargo.");
+            long before = dig.Stock.Grams;
+            Use(true);
+            var crab = Creature("Tool_Crab");
+            yield return WaitForClip(crab, "DigStrike");
+            Use(false);
+            for (int frame = 0; frame < 30 && patch.State.LastCommandId == 0; frame++)
                 yield return null;
-                for (int i = 0; i < 75 && (!model.gameObject.activeSelf || model.CurrentClip.name != expected); i++)
-                    yield return null;
-                Assert.That(model.gameObject.activeSelf, Is.True, $"Expected {model.name} to be visible in {expected}.");
-                Assert.That(model.CurrentClip.name, Is.EqualTo(expected));
-            }
+            yield return null;
+            Assert.That(patch.State.LastCommandId, Is.EqualTo(1));
+            Assert.That(dig.Stock.Grams, Is.GreaterThan(before));
+            Assert.That(crab.gameObject.activeSelf, Is.True);
+            var puffs = player.transform.Find("Excavation Particles").GetComponent<ParticleSystem>();
+            var grains = new ParticleSystem.Particle[puffs.main.maxParticles];
+            int count = puffs.GetParticles(grains);
+            Vector3 claw = crab.EffectSocket.position;
+            Assert.That(grains.Take(count).Any(grain => (grain.position - claw).sqrMagnitude < 0.22f * 0.22f),
+                Is.True, "The crab should show the contact puff while carrying.");
+
+            before = dig.Stock.Grams;
+            Assert.That(dig.SelectEquipmentSlot(1), Is.True);
+            Use(true);
+            yield return WaitForClip(Creature("Tool_Snail"), "SuckStart");
+            Assert.That(dig.IsSuctionActive, Is.True);
+            Assert.That(dig.Stock.Grams, Is.GreaterThan(before));
+            Assert.That(SuctionParticles().particleCount, Is.Positive);
+            Assert.That(carrier.Held, Is.SameAs(cargo));
+            Use(false);
+        }
+
+        [UnityTest]
+        public IEnumerator SnailEarlyReleaseBlendsFromCurrentMouthPose()
+        {
+            yield return Load(Playground);
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            Assert.That(player.GetComponent<ExcavationTool>().SelectEquipmentSlot(1), Is.True);
+            AimAtStation(1);
+            yield return null;
+
+            var snail = Creature("Tool_Snail");
+            Use(true);
+            yield return WaitForClip(snail, "SuckStart");
+            yield return null;
+            yield return null;
+            Transform mouth = snail.EffectSocket.parent;
+            float opening = mouth.localScale.z;
+            Use(false);
+            yield return WaitForClip(snail, "SuckStop");
+            Assert.That(mouth.localScale.z, Is.EqualTo(opening).Within(0.08f),
+                "The first release frame should preserve the sampled opening.");
+            yield return WaitForClip(snail, "Idle");
+        }
+
+        [UnityTest]
+        public IEnumerator SnailDrainsGrainsFromATickThatExhaustsItsTarget()
+        {
+            yield return Load(Playground);
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            var dig = player.GetComponent<ExcavationTool>();
+            Assert.That(dig.SelectEquipmentSlot(1), Is.True);
+
+            const int side = ExcavationGrid.ChunkCells;
+            const int spacingMm = 125;
+            var spot = new Vector3(0f, EquipmentPlayground.FloorY, -17f);
+            float half = side * spacingMm / 2000f;
+            var root = new GameObject("Thin Suction Test Patch");
+            root.SetActive(false);
+            SceneManager.MoveGameObjectToScene(root, scene);
+            root.transform.position = spot - new Vector3(half, 0f, half);
+            var patch = root.AddComponent<ExcavationSite>();
+            var surface = new int[(side + 1) * (side + 1)];
+            int middle = side / 2;
+            surface[middle * (side + 1) + middle] = 4; // One sample with 4 mm of sand above the floor.
+            var sand = AssetDatabase.LoadAssetAtPath<Material>("Assets/Atlantis/Content/Models/Materials/Visual_Sand.mat");
+            patch.Configure("excavation.test.thin_suction", 1, 1, 1, spacingMm, 1000,
+                EquipmentPlayground.SedimentCapacity, sand, surface, new int[surface.Length]);
+            patch.ConfigureProfiles(null, null, Station(1).Patch.Profile);
+            root.SetActive(true);
+            dig.RestrictDiggingToSavedSites(InScene<ExcavationSite>().Select(site => site.State));
+            AimAtPatch(spot, patch);
+            yield return null;
+            Assert.That(dig.Target, Is.EqualTo(ExcavationTarget.Diggable));
+
+            Use(true);
+            yield return WaitForClip(Creature("Tool_Snail"), "SuckStart");
+            Assert.That(patch.State.LastCommandId, Is.EqualTo(1));
+            Assert.That(dig.Target, Is.EqualTo(ExcavationTarget.Floor));
+            Assert.That(dig.IsSuctionActive, Is.False);
+            Assert.That(dig.IsVacuumRunning, Is.True);
+            var stream = SuctionParticles();
+            Assert.That(stream.particleCount, Is.Positive, "The last cut should still send grains into the visible mouth.");
+            yield return new WaitForSeconds(0.55f);
+            Assert.That(dig.IsVacuumRunning, Is.True);
+            Assert.That(stream.particleCount, Is.Zero);
+            Assert.That(stream.isPlaying, Is.False);
+            Use(false);
         }
 
         [UnityTest]
@@ -642,6 +729,45 @@ namespace Atlantis.Tests.PlayMode
 
         private EquipmentPracticeStation Station(int slot) =>
             InScene<EquipmentPracticeStation>().Single(station => station.Slot == slot);
+
+        private CreatureToolVisual Creature(string modelName) =>
+            player.GetComponentsInChildren<CreatureToolVisual>(true).Single(model => model.name == modelName);
+
+        private ParticleSystem SuctionParticles() =>
+            player.transform.Find("Excavation Suction Particles").GetComponent<ParticleSystem>();
+
+        private void AimAtStation(int slot)
+        {
+            var station = Station(slot);
+            AimAtPatch(station.Position, station.Patch);
+        }
+
+        private void AimAtPatch(Vector3 target, ExcavationSite patch)
+        {
+            Assert.That(patch.TryGroundHeight(target, out float ground), Is.True);
+            target.y = ground;
+            Vector3 outward = new Vector3(target.x, 0f, target.z).normalized;
+            Vector3 eye = target + Vector3.up * 1.55f - outward * 0.65f;
+            Vector3 angles = Quaternion.LookRotation(target - eye).eulerAngles;
+            player.GetComponent<FirstPersonLook>().SetView(angles.y, Mathf.DeltaAngle(0f, angles.x));
+            var capsule = player.GetComponent<CharacterController>();
+            capsule.enabled = false;
+            player.transform.position += eye - player.GetComponentInChildren<Camera>().transform.position;
+            capsule.enabled = true;
+            Physics.SyncTransforms();
+        }
+
+        private void Use(bool pressed) => InputSystem.QueueStateEvent(mouse, pressed
+            ? new MouseState().WithButton(MouseButton.Left) : new MouseState());
+
+        private static IEnumerator WaitForClip(CreatureToolVisual model, string expected)
+        {
+            yield return null;
+            for (int i = 0; i < 75 && (!model.gameObject.activeSelf || model.CurrentClip.name != expected); i++)
+                yield return null;
+            Assert.That(model.gameObject.activeSelf, Is.True, $"Expected {model.name} to be visible in {expected}.");
+            Assert.That(model.CurrentClip.name, Is.EqualTo(expected));
+        }
 
         private string MainFile(SaveManager manager) => Path.Combine(root, manager.WorldId, SaveFileStore.MainFile);
         private SaveData ReadSnapshot(SaveManager manager) => SaveData.ParseJson(File.ReadAllText(MainFile(manager)));

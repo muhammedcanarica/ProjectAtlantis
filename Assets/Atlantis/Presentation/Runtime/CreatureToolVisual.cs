@@ -11,6 +11,7 @@ namespace Atlantis.Presentation
 
         private const float StrikeContact = 11f / 30f;
         private const float HoldContact = 8f / 30f;
+        private const float SuctionReleaseBlend = 0.14f;
 
         [SerializeField] private Animator rig;
         [SerializeField] private Transform effectSocket;
@@ -18,6 +19,7 @@ namespace Atlantis.Presentation
 
         private PlayableGraph graph;
         private AnimationPlayableOutput output;
+        private AnimationMixerPlayable releaseMixer;
         private AnimationClipPlayable[] poses;
         private Pose pose;
         private float elapsed;
@@ -53,7 +55,11 @@ namespace Atlantis.Presentation
             Add(Pose.Start, start);
             Add(Pose.Loop, loop);
             if (stop != null)
+            {
                 Add(Pose.Stop, stop);
+                releaseMixer = AnimationMixerPlayable.Create(graph, 2);
+                graph.Connect(poses[(int)Pose.Stop], 0, releaseMixer, 1);
+            }
             graph.Play();
 
             void Add(Pose slot, AnimationClip clip)
@@ -68,6 +74,7 @@ namespace Atlantis.Presentation
 
         private void OnDisable()
         {
+            DisconnectReleaseSource();
             equipped = false;
             pose = Pose.Idle;
             elapsed = 0f;
@@ -87,7 +94,10 @@ namespace Atlantis.Presentation
             Sample(Pose.Start, 0f);
             Sample(Pose.Loop, 0f);
             if (stop != null)
-                Sample(Pose.Stop, 0f);
+            {
+                BeginRelease();
+                SampleRelease(SuctionReleaseBlend);
+            }
             Sample(Pose.Idle, 0f);
         }
 
@@ -129,11 +139,27 @@ namespace Atlantis.Presentation
                     Sample(pose, pose == Pose.Start ? elapsed + deltaTime : Mathf.Repeat(elapsed + deltaTime, loop.length));
             }
             else if (pose is Pose.Start or Pose.Loop)
-                Sample(Pose.Stop, 0f);
+                BeginRelease();
             else if (pose == Pose.Stop && elapsed + deltaTime < stop.length)
-                Sample(Pose.Stop, elapsed + deltaTime);
+                SampleRelease(elapsed + deltaTime);
             else
                 PoseRest(deltaTime);
+        }
+
+        private void BeginRelease()
+        {
+            // Keep the last sampled pose frozen as the blend source.
+            graph.Connect(poses[(int)pose], 0, releaseMixer, 0);
+            output.SetSourcePlayable(releaseMixer);
+            SampleRelease(0f);
+        }
+
+        private void SampleRelease(float seconds)
+        {
+            float weight = Mathf.SmoothStep(0f, 1f, seconds / SuctionReleaseBlend);
+            releaseMixer.SetInputWeight(0, 1f - weight);
+            releaseMixer.SetInputWeight(1, weight);
+            Evaluate(Pose.Stop, seconds);
         }
 
         private void PoseRest(float deltaTime)
@@ -148,13 +174,27 @@ namespace Atlantis.Presentation
 
         private void Sample(Pose next, float seconds)
         {
-            var playable = poses[(int)next];
             if (!equipped || next != pose)
-                output.SetSourcePlayable(playable);
+            {
+                output.SetSourcePlayable(poses[(int)next]);
+                if (pose == Pose.Stop)
+                    DisconnectReleaseSource();
+            }
+            Evaluate(next, seconds);
+        }
+
+        private void DisconnectReleaseSource()
+        {
+            if (releaseMixer.IsValid() && releaseMixer.GetInput(0).IsValid())
+                graph.Disconnect(releaseMixer, 0);
+        }
+
+        private void Evaluate(Pose next, float seconds)
+        {
             pose = next;
             equipped = true;
             elapsed = seconds;
-            playable.SetTime(seconds);
+            poses[(int)next].SetTime(seconds);
             graph.Evaluate(0f);
         }
     }

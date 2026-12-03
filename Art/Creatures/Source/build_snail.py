@@ -119,6 +119,13 @@ def body_paint(u, v):
 
 
 def shell(creature):
+    def fitted_position(row, angle, _v):
+        x, y, z = shell_position(row, angle)
+        # Tuck the low edge of the aperture into the foot without shifting its UVs.
+        aperture = 1 - float(smooth(5, 11, row))
+        lower_edge = float(smooth(.55, .90, sin(angle + pi)))
+        return x, y, z + .006 * aperture * lower_edge
+
     def arc_uv(angle, length):
         row = length*(SHELL_RINGS-1)
         low = min(int(row), SHELL_RINGS-2)
@@ -131,7 +138,7 @@ def shell(creature):
         return along, around
 
     creature.surface(SHELL_CHART, SHELL_SIDES, SHELL_RINGS,
-                     lambda row, angle, _v: shell_position(row, angle), "Shell", uv_map=arc_uv)
+                     fitted_position, "Shell", uv_map=arc_uv)
 
 
 def body(creature):

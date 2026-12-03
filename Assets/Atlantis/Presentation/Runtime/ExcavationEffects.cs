@@ -169,6 +169,7 @@ namespace Atlantis.Presentation
             tool.Dug -= OnDug;
             tool.WorkingChanged -= OnWorkingChanged;
             OnWorkingChanged(false);
+            ClearSuctionSand();
             gurgle.Stop();
             crabContact = snailRunning = false;
             load = 0f;
@@ -250,7 +251,8 @@ namespace Atlantis.Presentation
 
             Vector3 intake = default, mouthForward = default;
             bool hasIntake = viewModel != null && viewModel.TryGetExcavationIntake(out intake, out mouthForward);
-            bool running = tool.IsVacuumRunning && (viewModel == null || !viewModel.HasSnail || hasIntake);
+            bool hasSnail = viewModel != null && viewModel.HasSnail;
+            bool running = tool.IsVacuumRunning && (!hasSnail || hasIntake);
             if (running != snailRunning)
             {
                 snailRunning = running;
@@ -264,9 +266,7 @@ namespace Atlantis.Presentation
                     suction.Stop();
                 if (suctionCore.enabled)
                     suctionCore.enabled = false;
-                if (suctionParticles.isPlaying)
-                    suctionParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-                snailSandCount = 0;
+                ClearSuctionSand();
                 load = 0f;
                 if (tool.IsWorking && tool.ActiveTool?.kind == ExcavationToolKind.Jet)
                     SprayWater();
@@ -282,13 +282,14 @@ namespace Atlantis.Presentation
             suction.volume = Mathf.Lerp(0.08f, 0.60f, load);
             if (tool.IsSuctionActive && !suction.isPlaying)
                 suction.Play();
-            if (tool.IsSuctionActive && hasIntake)
+            if (hasSnail)
             {
-                if (viewModel.HasSnail)
-                {
+                // The last successful tick can exhaust the spot before LateUpdate.
+                if (snailSandCount > 0)
                     DrawSnailSand(intake, mouthForward);
-                    return;
-                }
+            }
+            else if (tool.IsSuctionActive && hasIntake)
+            {
                 Vector3 source = tool.AimPoint + tool.AimNormal * 0.04f;
                 Vector3 stream = intake - source;
                 suctionCore.enabled = stream.sqrMagnitude > 0.05f;
@@ -353,7 +354,17 @@ namespace Atlantis.Presentation
                 grain.Age += Time.deltaTime;
                 i++;
             }
-            suctionParticles.SetParticles(liveSand, count);
+            if (count > 0)
+                suctionParticles.SetParticles(liveSand, count);
+            else
+                ClearSuctionSand();
+        }
+
+        private void ClearSuctionSand()
+        {
+            snailSandCount = 0;
+            if (suctionParticles.isPlaying || suctionParticles.particleCount > 0)
+                suctionParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         }
 
         private void SteerSand(Vector3 intake)
@@ -402,8 +413,8 @@ namespace Atlantis.Presentation
             drillLoop.Stop();
             jetCore.enabled = false;
             suctionCore.enabled = false;
-            snailSandCount = 0;
-            suctionParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            if (!tool.IsVacuumRunning || viewModel == null || !viewModel.HasSnail)
+                ClearSuctionSand();
             waterParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         }
 
