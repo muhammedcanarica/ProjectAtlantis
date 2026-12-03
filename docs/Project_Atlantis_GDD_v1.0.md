@@ -41,6 +41,9 @@ Kazı ekipmanları **fantastik deniz canlılarıdır**. Bu bölüm §00 ile birl
 
 **Sanat yönü (03.12.2026, kullanıcı kararı):** Stylized 3D / mid poly. Yuvarlak, organik, pürüzsüz hatlar; sevimli ama oyuncak gibi olmayan özgün anatomi; kaliteli renk geçişleri ve malzemeler; belirgin gözler ve yüz ifadeleri; türe özgü doğal animasyon. Blender ile üretim, uygun topoloji, smooth shading, UV, rig, gerektiğinde normal map. Bütçe (kesin sınır değil): küçük canlılar 5.000–15.000 üçgen, büyükler 15.000–40.000, doku 1K–2K, büyüklerde LOD. Hedef ticari oyun kalitesi; prototip ilkel şekil birleşimleri nihai teslim değildir. Mevcut çevre varlıkları bu görevde yeniden modellenmez.
 
+## 00.2 | Atlantisli karakterler ve hikâye (ATL-D06.0.1, 03.12.2026, kullanıcı kararı)
+Oyuncular kayıp memleketleri Atlantis'i arayan Atlantis halkının torunlarıdır; biyolojik ekipmanlar bu uygarlığın kültürünün parçasıdır. İki temel karakter (bir erkek, bir kadın Atlantisli): küçük ve sevimli oranlar, büyük yana uzanan kulaklar, kültürel örgülü saçlar, hafif biyolüminesans cilt desenleri, geleneksel kıyafetler, kadim-pastel palet, akciğerli (solungaç ve pul yok). Başı saran şeffaf oksijen baloncuğu görseldir; oksijen/basınç mekaniği değişmez. Aksesuar ve renk özelleştirmesi için modüler bağlantı noktaları hazırlanır; tam özelleştirme ekranı ve co-op görünürlüğü sonraki işlerdir. Görsel kurallar: `docs/Project_Atlantis_Art_Bible.md`, onaylı konsept `docs/references/Atlantean_Character_Concept_v1.png`.
+
 ## 01 | Vizyon ve tasarım ilkeleri
 Küçük bir dalış teknesi ve basit bir kürekle başla. Deniz tabanını kaz, tortudan değerli malzemeleri ayır, gömülü hazineleri ve batıkları kurtar. Gelirinle yeni aletler, araçlar ve gemiler satın al; tekrar eden işleri otomatikleştir. Sonunda Atlantis'in büyük kazı operasyonlarını tamamlayıp merkezindeki sarayı ortaya çıkar.
 
