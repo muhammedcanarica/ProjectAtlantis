@@ -284,6 +284,8 @@ namespace Atlantis.Presentation
                 {
                     EquipmentKind.LiftBalloon => $"{hint} {use}",
                     EquipmentKind.Detector when current != suggested => $"Metal sinyali · dedektörü seç {binding}",
+                    EquipmentKind.Shovel or EquipmentKind.Vacuum when current != suggested =>
+                        $"Bu yüzey için {EquipmentWheelHud.ShortName(suggested)} daha uygun · {binding} Aletler",
                     _ when current != suggested => $"{EquipmentWheelHud.ShortName(suggested)} seç {binding} · {hint} {use}",
                     _ => $"{hint} · {use}"
                 };

@@ -29,6 +29,7 @@ namespace Atlantis.Player.Editor
             if (content == null)
                 throw new InvalidOperationException($"Missing {ContentPath}.");
 
+            CreatureToolSetup.RequirePrefabs();
             var kinds = (EquipmentKind[])Enum.GetValues(typeof(EquipmentKind));
             var pngs = new byte[kinds.Length][];
             var preview = new PreviewRenderUtility();
@@ -58,13 +59,18 @@ namespace Atlantis.Player.Editor
 
                 foreach (EquipmentKind kind in kinds)
                 {
-                    GameObject model = PlaceModel(preview, ModelName(kind));
+                    GameObject model = kind switch
+                    {
+                        EquipmentKind.Shovel => preview.InstantiatePrefabInScene(CreatureToolSetup.LoadPrefab(CreatureToolSetup.CrabPrefab)),
+                        EquipmentKind.Vacuum => preview.InstantiatePrefabInScene(CreatureToolSetup.LoadPrefab(CreatureToolSetup.SnailPrefab)),
+                        _ => PlaceModel(preview, ModelName(kind))
+                    };
                     Mesh iconMesh = null;
                     try
                     {
                         iconMesh = RepairShaftForIcon(model, kind);
-                        if (kind == EquipmentKind.Vacuum)
-                            AddPart(preview, model.transform, "Gear_VacuumHose", new Vector3(0f, 0.102f, 0.185f));
+                        if (model.TryGetComponent(out Atlantis.Presentation.CreatureToolVisual creature))
+                            creature.IdleClip.SampleAnimation(creature.Rig.gameObject, 0f);
                         if (kind == EquipmentKind.Drill)
                             AddPart(preview, model.transform, "Gear_DrillBit", new Vector3(0f, 0.075f, 0.249f));
                         Frame(camera, model);
@@ -156,14 +162,11 @@ namespace Atlantis.Player.Editor
 
         private static Mesh RepairShaftForIcon(GameObject model, EquipmentKind kind)
         {
-            if (kind is not (EquipmentKind.Shovel or EquipmentKind.Detector))
+            if (kind != EquipmentKind.Detector)
                 return null;
             // Use the same recipe and material slots as the prefab, with the shaft fitted for this preview instance.
             var builder = new MeshBuilder();
-            if (kind == EquipmentKind.Shovel)
-                VisualModels.Shovel(builder, forIcon: true);
-            else
-                VisualModels.MetalDetector(builder, forIcon: true);
+            VisualModels.MetalDetector(builder, forIcon: true);
             Mesh mesh = builder.ToMesh(model.name);
             model.GetComponent<MeshFilter>().sharedMesh = mesh;
             return mesh;
@@ -178,12 +181,22 @@ namespace Atlantis.Player.Editor
             {
                 if (!renderer.enabled || !renderer.TryGetComponent(out MeshFilter filter) || filter.sharedMesh == null)
                     continue;
-                Matrix4x4 toCameraSpace = Matrix4x4.Rotate(inverse) * filter.transform.localToWorldMatrix;
-                foreach (Vector3 vertex in filter.sharedMesh.vertices)
+                Include(filter.sharedMesh, filter.transform);
+            }
+            foreach (SkinnedMeshRenderer renderer in model.GetComponentsInChildren<SkinnedMeshRenderer>())
+            {
+                if (!renderer.enabled || renderer.sharedMesh == null)
+                    continue;
+                renderer.updateWhenOffscreen = true;
+                var posed = new Mesh();
+                try
                 {
-                    Vector3 projected = toCameraSpace.MultiplyPoint3x4(vertex);
-                    min = Vector3.Min(min, projected);
-                    max = Vector3.Max(max, projected);
+                    renderer.BakeMesh(posed);
+                    Include(posed, renderer.transform);
+                }
+                finally
+                {
+                    Object.DestroyImmediate(posed);
                 }
             }
             if (float.IsPositiveInfinity(min.x))
@@ -194,6 +207,17 @@ namespace Atlantis.Player.Editor
             camera.transform.SetPositionAndRotation(center - rotation * Vector3.forward * distance, rotation);
             camera.farClipPlane = distance + size.z + 1f;
             camera.orthographicSize = Mathf.Max(size.x, size.y) / (2f * FrameFill);
+
+            void Include(Mesh mesh, Transform transform)
+            {
+                Matrix4x4 toCameraSpace = Matrix4x4.Rotate(inverse) * transform.localToWorldMatrix;
+                foreach (Vector3 vertex in mesh.vertices)
+                {
+                    Vector3 projected = toCameraSpace.MultiplyPoint3x4(vertex);
+                    min = Vector3.Min(min, projected);
+                    max = Vector3.Max(max, projected);
+                }
+            }
         }
 
         private static byte[] Encode(EquipmentKind kind, Color32[] dark, Color32[] light)
@@ -242,7 +266,6 @@ namespace Atlantis.Player.Editor
 
         private static string ModelName(EquipmentKind kind) => kind switch
         {
-            EquipmentKind.Vacuum => "Gear_SandPump",
             EquipmentKind.Jet => "Gear_WaterJet",
             EquipmentKind.Scanner => "Gear_GroundScanner",
             _ => $"Gear_{kind}"

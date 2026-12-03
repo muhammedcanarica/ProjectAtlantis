@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: Tool_Vacuum
   m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.ExcavationToolDefinition
   id: tool.excavation.vacuum
-  displayName: Vakum
+  displayName: Emici Salyangoz
   mode: 1
   radius: 0.55
   maxDepth: 0.006

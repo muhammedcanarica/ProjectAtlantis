@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Atlantis.Core;
 using Atlantis.Player;
 using Atlantis.Player.Editor;
+using Atlantis.Presentation;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -11,6 +13,50 @@ namespace Atlantis.Tests
 {
     public sealed class EquipmentTests
     {
+        [TestCase(CreatureToolSetup.CrabPrefab, "DigStrike", "DigHold", null)]
+        [TestCase(CreatureToolSetup.SnailPrefab, "SuckStart", "SuckLoop", "SuckStop")]
+        public void CreatureToolPrefabHasExpectedRigClipsAndMaterial(string path, string start, string loop, string stop)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            Assert.That(prefab, Is.Not.Null, "Run Atlantis > Setup Creature Tools.");
+            var creature = prefab.GetComponent<CreatureToolVisual>();
+            Assert.That(creature, Is.Not.Null);
+            Assert.That(creature.EffectSocket.IsChildOf(creature.Rig.transform), Is.True);
+            Assert.That(creature.Rig.cullingMode, Is.EqualTo(AnimatorCullingMode.AlwaysAnimate));
+            Assert.That(creature.Rig.applyRootMotion, Is.False);
+            var renderer = prefab.GetComponentsInChildren<SkinnedMeshRenderer>().Single();
+            Assert.That(renderer.shadowCastingMode, Is.EqualTo(UnityEngine.Rendering.ShadowCastingMode.Off));
+            Assert.That(renderer.receiveShadows, Is.False);
+            Material material = renderer.sharedMaterial;
+            Assert.That(material.shader.name, Is.EqualTo("Universal Render Pipeline/Lit"));
+            Assert.That(material.GetTexture("_BaseMap").name, Does.EndWith("_BaseColor"));
+            var normal = (TextureImporter)AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(material.GetTexture("_BumpMap")));
+            Assert.That(normal.textureType, Is.EqualTo(TextureImporterType.NormalMap));
+            Assert.That(material.GetFloat("_Smoothness"), Is.InRange(0.01f, 0.99f));
+
+            string modelPath = AssetDatabase.GetAssetPath(creature.IdleClip);
+            var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
+            Assert.That(importer.animationType, Is.EqualTo(ModelImporterAnimationType.Generic));
+            Assert.That(importer.globalScale, Is.EqualTo(1f));
+            Assert.That(importer.importCameras || importer.importLights, Is.False);
+            using var settings = new SerializedObject(creature);
+            AssertClip("idle", "Idle", true);
+            AssertClip("equip", "Equip", false);
+            AssertClip("start", start, false);
+            AssertClip("loop", loop, true);
+            if (stop != null)
+                AssertClip("stop", stop, false);
+
+            void AssertClip(string field, string name, bool loops)
+            {
+                var clip = settings.FindProperty(field).objectReferenceValue as AnimationClip;
+                Assert.That(clip, Is.Not.Null, field);
+                Assert.That(clip.name, Is.EqualTo(name));
+                Assert.That(clip.isLooping, Is.EqualTo(loops), name);
+                Assert.That(clip.frameRate, Is.EqualTo(30f).Within(0.05f), name);
+            }
+        }
+
         [TestCase(3)]
         [TestCase(5)]
         [TestCase(9)]

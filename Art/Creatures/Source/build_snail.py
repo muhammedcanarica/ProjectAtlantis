@@ -1,0 +1,322 @@
+"""Build and export Emici Salyangoz using Blender 5.3."""
+
+from math import cos, exp, pi, sin
+from pathlib import Path
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import numpy as np
+
+from creature_pipeline import (TAU, band, chain_weights, color, curve, eye_paint, flecks,
+                               make_action, run, smooth, spline)
+
+
+SHELL_CHART = (0, 0, 2, 1, "V")
+SHELL_RINGS = 76
+SHELL_SIDES = 28
+NECK = .40
+
+
+def shell_position(row, angle):
+    if row < 6:
+        t = 0
+        y_offset = (-.018, -.012, -.007, -.003, -.001, 0)[row]
+        lip = (.71, .76, .83, .97, 1.04, 1.03)[row]
+    else:
+        t = ((row - 5) / (SHELL_RINGS - 6)) ** 1.24
+        y_offset, lip = 0, 1
+    theta = -.82 + 2.37*TAU*t
+    radius = .097*exp(-2.58*t)
+    c, s = cos(theta), sin(theta)
+    cross = max(.004, .059*(1-t)**1.4 + .002)
+    breadth = max(.003, .069*(1-t)**1.57 + .002)
+    a = angle + pi
+    ridges = 1 + .009*cos(TAU*15*t) + .015*cos(6*a + 1.3*sin(t*17))
+    radial = radius + cross*sin(a)*ridges*lip
+    lift = .009*exp(-((t/.15)**2))
+    return (.009 + .088*(1-exp(-3.6*t)) + breadth*cos(a)*ridges*lip,
+            -.043 + radial*c - y_offset*s, .121 + radial*s + y_offset*c + lift)
+
+
+def shell_metrics():
+    points = np.array([[shell_position(row, i*TAU/SHELL_SIDES) for i in range(SHELL_SIDES+1)]
+                       for row in range(SHELL_RINGS)])
+    centers = points[:, :-1].mean(axis=1)
+    length = np.r_[0, np.cumsum(np.linalg.norm(np.diff(centers, axis=0), axis=1))]
+    rings = np.linalg.norm(np.diff(points, axis=1), axis=2)
+    circumference = rings.sum(axis=1)
+    around = np.column_stack((np.zeros(SHELL_RINGS), np.cumsum(rings, axis=1)))
+    return length, circumference, around / circumference[:, None]
+
+
+COIL_LENGTH, WHORL_WIDTH, WHORL_V = shell_metrics()
+COIL_U = COIL_LENGTH / COIL_LENGTH[-1]
+
+
+def shell_paint(u, v):
+    along = u*COIL_LENGTH[-1]
+    bend = .16*np.cos(TAU*v) + .07*np.sin(2*TAU*v)
+    threads = (.5+.5*np.cos(TAU*(along/.014+bend)))**8
+    growth = .5+.5*np.sin(TAU*(along/.093+bend))
+    rows = round(COIL_LENGTH[-1]/.014)
+    spotted_u = np.clip(u+.004*np.sin(3*TAU*v),0,1)
+    row_center = (np.floor(spotted_u*rows)+.5)/rows
+    columns = np.maximum(4, np.rint(np.interp(row_center, COIL_U, WHORL_WIDTH)/.014))
+    stagger = .19*np.sin(7*TAU*row_center)+.08*np.sin(17*TAU*row_center)
+    spots = flecks((v+stagger)%1, spotted_u, columns, rows, .57)*(1-smooth(.91, .99, u))
+    pink = .39+.20*growth+.12*np.sin(TAU*v) + .18*u
+    base = color((.33, .14, .20), (.79, .41, .27), pink)
+    base = color(base, (.89, .64, .45), .105*threads + .38*spots)
+    base = color(base, (.43, .67, .53), .23*spots*growth)
+    return base, .065*threads+.026*spots, .56+.045*spots
+
+
+def skin(u, v):
+    dorsal = .5 + .5 * np.sin(TAU*u)
+    bumps = flecks(u, v, 59, 44, .54)
+    base = color((.15, .48, .53), (.64, .81, .65), 1-smooth(.04, .94, dorsal))
+    base = color(base, (.28, .67, .60), .29*band(.71, .37, v))
+    return base, bumps*.054, .51
+
+
+def eyelid(u, v):
+    lift = .48 + .19*np.cos(TAU*u) + .18*v
+    return color((.15, .41, .43), (.50, .76, .62), lift), np.zeros_like(u), .48
+
+
+def gills(u, v):
+    ruffles = (.5 + .5 * np.cos(TAU*10*v + 2*np.sin(TAU*u))) ** 6
+    base = color((.14, .39, .45), (.42, .74, .56), .49 + .29*np.sin(TAU*u) + .19*v)
+    base = color(base, (.81, .85, .52), ruffles*.29 + .40*band(.74, .12, u))
+    return base, ruffles*.23 + flecks(u, v, 38, 30, .58)*.15, .45
+
+
+def feelers(u, v):
+    shade = .5 + .5*np.sin(TAU*u)
+    dots = flecks(u, v, 22, 19, .73)
+    base = color((.16, .48, .49), (.53, .83, .61), .66*v + .31*shade)
+    base = color(base, (.95, .71, .38), .68*band(.72, .095, v) + dots*.20)
+    base = color(base, (.23, .39, .42), .60*band(.90, .05, v))
+    return base, .15*dots + .17*band(.74, .09, v), .39
+
+
+def body_paint(u, v):
+    base, bumps, _ = skin(u, v)
+    v = np.clip((v-NECK)/(1-NECK), 0, 1)
+    lobes = .5 + .5*np.cos(TAU*7*u)
+    pleats = (.5 + .5*np.cos(TAU*17*u + .32*np.sin(v*17)))**6
+    gradient = color(base, (.76, .43, .46), smooth(.20, .43, v))
+    lip = band(.43 + .012*lobes, .082, v)
+    gradient = color(gradient, (.94, .68, .56), .63*lip + .15*lip*lobes)
+    gradient = color(gradient, (.37, .16, .30), smooth(.47, .71, v))
+    gradient = color(gradient, (.063, .034, .078), smooth(.72, 1, v))
+    throat = smooth(.52, .68, v) * (1 - smooth(.85, 1, v))
+    gradient = color(gradient, (.53, .27, .39), .30*pleats*throat)
+    rings = (.5+.5*np.cos(v*TAU*10+.6*lobes))**8
+    return gradient, bumps*(1-smooth(.12,.33,v))+.07*throat*(pleats+rings), .51-.14*lip
+
+
+def shell(creature):
+    def arc_uv(angle, length):
+        row = length*(SHELL_RINGS-1)
+        low = min(int(row), SHELL_RINGS-2)
+        blend = row-low
+        along = (1-blend)*COIL_U[low]+blend*COIL_U[low+1]
+        ring = (1-blend)*WHORL_V[low]+blend*WHORL_V[low+1]
+        s = angle*SHELL_SIDES
+        col = min(int(s), SHELL_SIDES-1)
+        around = ring[col] + (ring[col+1]-ring[col])*(s-col)
+        return along, around
+
+    creature.surface(SHELL_CHART, SHELL_SIDES, SHELL_RINGS,
+                     lambda row, angle, _v: shell_position(row, angle), "Shell", uv_map=arc_uv)
+
+
+def body(creature):
+    """Loft the foot, head, lips and inward throat as one continuous skin."""
+    sections = list(spline([
+        (-.207, .014, .003, .003), (-.188, .019, .026, .014),
+        (-.149, .025, .042, .026), (-.100, .032, .052, .033),
+        (-.047, .034, .057, .030), (.004, .038, .059, .032),
+        (.048, .047, .057, .041), (.075, .054, .051, .043),
+        (.097, .056, .049, .041), (.119, .055, .056, .046),
+        (.144, .054, .068, .055), (.169, .053, .078, .060),
+        (.185, .052, .082, .060), (.195, .053, .076, .054),
+        (.182, .054, .061, .042), (.160, .055, .050, .035),
+        (.137, .057, .039, .027), (.119, .059, .028, .019),
+        (.105, .061, .019, .013), (.098, .061, .009, .006),
+        (.095, .061, .0015, .0013),
+    ], 3))
+    lip_names = [f"Lip.{i+1:02}" for i in range(8)]
+    spine = chain_weights(("Spine.04", "Spine.03", "Spine.01", "Spine.02", "Head"),
+                          (.116, .199, .282, .346), .039)
+
+    def shape(row, a, v):
+        y, z, width, height = sections[row]
+        lip = float(band(.63, .14, v))
+        inner = float(smooth(.69, .87, v))
+        scallop = .052*lip*cos(7*a+.29) + .026*cos(2*a-.53)
+        pleat = .012*inner*cos(17*a)
+        foot = float(smooth(.008, .085, v)*(1-smooth(.28,.43,v)))
+        skirt = .022*foot*float(band(-.39, .33, sin(a)))
+        skirt *= 1+.25*cos(TAU*y/.048 + .65*cos(a))
+        tail = -.008*float(band(.078, .081, v))
+        return (tail + cos(a)*(width*(1+scallop+pleat)+skirt),
+                y + lip*(.0033*cos(7*a+.29) + .008*sin(a)),
+                z + height*sin(a)*(1+scallop+pleat)-.26*skirt)
+
+    def weights(v, u):
+        if v < NECK:
+            return spine(v, u)
+        contact = float(band(.64, .128, v)*smooth(.42,.58,v))*.88
+        throat = (1-contact)*float(smooth(.75, .98, v))
+        head = (1-contact-throat)*(1-float(smooth(NECK, .57, v)))
+        index = u*len(lip_names)
+        nearest = int(index)
+        blend = float(smooth(0, 1, index % 1))
+        return {"Head": head, "Mouth": 1-contact-throat-head, "Throat": throat,
+                lip_names[nearest]: contact*(1-blend),
+                lip_names[(nearest+1)%len(lip_names)]: contact*blend}
+
+    creature.surface(5, 42, len(sections), shape, weights)
+
+
+def build(creature):
+    b = creature.bone
+    tube = creature.tube
+    b("Grip", (0, 0, 0), (0, .065, 0), roll_up=(0, 0, 1))
+    b("Spine.01", (0, -.024, .030), (0, .027, .038), "Grip", (0, 0, 1))
+    b("Spine.02", (0, .027, .038), (0, .076, .057), "Spine.01", (0, 0, 1))
+    b("Spine.03", (0, -.024, .030), (0, -.102, .016), "Spine.01", (0, 0, 1))
+    b("Spine.04", (0, -.102, .016), (0, -.189, .013), "Spine.03", (0, 0, 1))
+    b("Head", (0, .076, .057), (0, .134, .055), "Spine.02", (0, 0, 1))
+    b("Mouth", (0, .097, .050), (0, .177, .050), "Head", (0, 0, 1))
+    b("Throat", (0, .125, .058), (0, .151, .058), "Mouth", (0, 0, 1))
+    b("Shell", (0, -.066, .073), (0, -.028, .141), "Spine.01", (0, 0, 1))
+    for i in range(8):
+        a = TAU * i / 8
+        lip = (.073*cos(a), .179, .052+.052*sin(a))
+        b(f"Lip.{i+1:02}", lip, (lip[0], lip[1]+.017, lip[2]), "Mouth", (0, 0, 1))
+
+    for side, suffix in ((1, "R"), (-1, "L")):
+        start = (side*.034, .081, .081)
+        joint = (side*.061, .090, .121)
+        end = (side*.078, .109, .164)
+        eye = (side*.079, .116, .170)
+        stalk = b("Tentacle.Base." + suffix, start, joint, "Head", (0, 0, 1))
+        tip = b("Tentacle.Tip." + suffix, joint, end, stalk, (0, 0, 1))
+        blink = b("Blink." + suffix, eye, (eye[0], eye[1]+.028, eye[2]), tip, (0, 0, 1))
+        tube(4, 16, [
+            (*start, .021, .018), (side*.049, .083, .101, .016, .014),
+            (*joint, .012, .011), (side*.070, .100, .145, .011, .010),
+            (*end, .020, .017), (side*.079, .113, .167, .018, .016),
+        ], chain_weights((stalk, tip), (.38,), .14), steps=3)
+        creature.eye(eye, (.026, .028), tip, blink)
+        tube(4, 13, [
+            (side*.048, .103, .063, .014, .012), (side*.070, .119, .074, .013, .010),
+            (side*.089, .140, .084, .010, .008), (side*.096, .162, .096, .004, .005),
+            (side*.090, .172, .104, .0016, .0016),
+        ], chain_weights(("Head", "Mouth"), (.57,), .29), steps=3, across=(0, 0, 1))
+        tube(3, 10, [
+            (side*.041, .067, .084, .006, .005), (side*.061, .059, .094, .012, .005),
+            (side*.074, .033, .108, .012, .004), (side*.075, .009, .118, .004, .003),
+        ], chain_weights(("Head", "Spine.02"), (.47,), .29), steps=2)
+
+    shell(creature)
+    body(creature)
+
+
+def pose(rotation=(0, 0, 0), translation=(0, 0, 0), scale=(1, 1, 1)):
+    return rotation, translation, scale
+
+
+def animate(rig):
+    def muscles(openness, pulse, phase):
+        poses = {
+            "Spine.01": pose((1+openness*2, 0, 0), scale=(1+.028*openness, 1-.076*openness, 1-.055*openness)),
+            "Spine.02": pose((-4*openness, 0, 0), (0, -.012*openness, .004*pulse)),
+            "Spine.03": pose((-5*openness, 0, 1.5*pulse)),
+            "Spine.04": pose((5*openness, 0, 3*pulse)),
+            "Head": pose((2.5*openness, 0, 0), (0, .011*openness, 0)),
+            "Shell": pose((4*openness, 3*pulse, -2*openness)),
+            "Mouth": pose((-1+4*openness, 0, 0), (0, .013*openness+.004*pulse, 0),
+                          (.84+.18*openness, 1+.069*openness, .59+.45*openness)),
+            "Throat": pose(translation=(0, -.009*pulse, 0), scale=(1+.08*pulse, 1, 1+.13*pulse)),
+        }
+        for i in range(8):
+            a = i * TAU / 8
+            ripple = .0030*pulse + .0033*openness*sin(phase+a*2)
+            poses[f"Lip.{i+1:02}"] = pose(
+                (4*pulse*sin(a), 0, 4*pulse*cos(a)),
+                (cos(a)*ripple, .003*pulse*cos(phase-a), sin(a)*ripple))
+        for sign, limb in ((1, "R"), (-1, "L")):
+            poses["Tentacle.Base."+limb] = pose((9*openness, 2*pulse, sign*(5*openness + 2*pulse)))
+            poses["Tentacle.Tip."+limb] = pose((-6*openness + 3*pulse, 0, 1.6*pulse))
+        return poses
+
+    def idle(frame):
+        t = TAU*(frame-1)/132
+        blink = curve(frame, [(1, 0), (58, 0), (62, -120), (67, 0), (133, 0)])
+        poses = muscles(.10, .22*sin(2*t), 0)
+        poses["Spine.01"] = pose((1.15*sin(t), 0, 0), scale=(1+.013*sin(t), 1, 1+.025*sin(t)))
+        poses["Spine.04"] = pose((2.7*sin(t), 0, 4*sin(t)))
+        for sign, limb in ((1, "R"), (-1, "L")):
+            poses["Tentacle.Base."+limb] = pose((4*sin(t+sign*.45), 3*cos(t), sign*3*sin(t)))
+            poses["Tentacle.Tip."+limb] = pose((2.5*cos(t), 0, 6*sin(t+sign*.36)))
+            poses["Blink."+limb] = pose((blink, 0, 0))
+        return poses
+
+    def start(frame):
+        openness = curve(frame, [(1, .10), (5, .04), (14, 1.16), (19, 1)])
+        pulse = curve(frame, [(1, 0), (7, -.3), (14, .76), (19, 0)])
+        return muscles(openness, pulse, 0)
+
+    def loop(frame):
+        phase = TAU * (frame-1) / 18
+        return muscles(1+.105*sin(phase), .72*sin(phase), phase)
+
+    def stop(frame):
+        openness = curve(frame, [(1, 1), (6, .84), (12, .015), (21, .10)])
+        pulse = curve(frame, [(1, 0), (9, -.85), (14, .25), (21, 0)])
+        poses = muscles(openness, pulse, 0)
+        rotation, translation, scale = poses["Mouth"]
+        closure = curve(frame, [(1, 0), (7, 0), (12, 1), (21, 0)])
+        poses["Mouth"] = pose(rotation, translation, (scale[0], scale[1], scale[2]*(1-.82*closure)))
+        return poses
+
+    def equip(frame):
+        approach = curve(frame, [(1, -.048), (11, .007), (20, 0)])
+        tilt = curve(frame, [(1, -28), (11, 5), (20, 0)])
+        poses = muscles(.10, tilt*.022, 0)
+        poses["Spine.01"] = pose((tilt, -tilt*.2, 0), (0, 0, approach))
+        poses["Shell"] = pose((-tilt*.4, tilt*.2, 0))
+        return poses
+
+    return {
+        "Idle": make_action(rig, "Idle", 133, idle),
+        "SuckStart": make_action(rig, "SuckStart", 19, start, (("MouthFullyOpen", 14),)),
+        "SuckLoop": make_action(rig, "SuckLoop", 37, loop, (("PulsePeak", 6), ("PulsePeak", 24))),
+        "SuckStop": make_action(rig, "SuckStop", 21, stop),
+        "Equip": make_action(rig, "Equip", 20, equip),
+    }
+
+
+VIEWS = (
+    ("Front", "Idle", 1, (.00, .87, .24), (0, .047, .102), .365),
+    ("Side", "Idle", 1, (.93, .021, .24), (.014, -.012, .103), .50),
+    ("Back", "Idle", 1, (.020, -.89, .32), (.017, -.020, .100), .387),
+    ("ThreeQuarter", "Idle", 1, (.73, .63, .39), (.010, -.005, .102), .46),
+    ("FirstPerson", "Idle", 1, (.336, -.357, .352), (.024, .023, .070), 38),
+    ("Suck_14_Start", "SuckStart", 14, (.42, .75, .26), (.010, .042, .093), .43),
+    ("Suck_06_Pulse", "SuckLoop", 6, (.42, .75, .26), (.010, .042, .093), .43),
+    ("Suck_15_Recoil", "SuckLoop", 15, (.42, .75, .26), (.010, .042, .093), .43),
+    ("Suck_12_Stop", "SuckStop", 12, (.42, .75, .26), (.010, .042, .093), .43),
+    ("Mouth_Closeup", "SuckLoop", 6, (.31, .68, .213), (0, .168, .075), .245),
+)
+
+if __name__ == "__main__":
+    run("Creature_SuctionSnail", "Snail", build,
+        {SHELL_CHART: shell_paint, 2: eye_paint, 3: gills, 4: feelers, 5: body_paint, 6: eyelid},
+        animate, VIEWS, (0, .004, .073), -.023)

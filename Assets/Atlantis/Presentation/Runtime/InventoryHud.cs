@@ -375,7 +375,7 @@ namespace Atlantis.Presentation
                 return;
             int price = excavation.VacuumUpgrade.At(2).price;
             var stock = excavation.Stock;
-            string text = world.Economy.Balance >= price ? $"Vakum artık alınabilir · {price}" :
+            string text = world.Economy.Balance >= price ? $"{excavation.VacuumUpgrade.displayName} artık alınabilir · {price}" :
                 boat.State.RawGrams > 0 || boat.State.Manual != null || boat.State.Sluice != null ||
                     inventory.State.Bank.Items.Keys.Any(id => inventory.Content.FindItem(id) is SedimentMineralDefinition)
                     ? "Teknede ele ve sat" :

@@ -113,7 +113,8 @@ namespace Atlantis.Presentation
             float iconSize = highlighted ? 65f : 55f;
             Icon(Area(center, -iconSize * 0.5f, -iconSize * 0.5f - 8f, iconSize, iconSize, s), content, kind,
                 locked != null ? DimIcon : highlighted ? Color.white : new Color(0.87f, 0.91f, 0.93f));
-            Text(Area(center, -42f, 18f, 84f, 18f, s), ShortName(kind), 12f * s,
+            bool creature = kind is EquipmentKind.Shovel or EquipmentKind.Vacuum;
+            Text(Area(center, -50f, 18f, 100f, 18f, s), ShortName(kind), (creature ? 11f : 12f) * s,
                 locked != null ? Muted : highlighted ? Color.white : TextColor, bold: highlighted);
             if (locked != null)
             {
@@ -199,8 +200,8 @@ namespace Atlantis.Presentation
 
         public static string ShortName(EquipmentKind kind) => kind switch
         {
-            EquipmentKind.Shovel => "Kürek",
-            EquipmentKind.Vacuum => "Vakum",
+            EquipmentKind.Shovel => "Kazıcı Yengeç",
+            EquipmentKind.Vacuum => "Emici Salyangoz",
             EquipmentKind.Jet => "Su jeti",
             EquipmentKind.Drill => "Matkap",
             EquipmentKind.Detector => "Dedektör",

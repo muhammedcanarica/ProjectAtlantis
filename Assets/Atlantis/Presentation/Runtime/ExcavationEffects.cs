@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Atlantis.Presentation
 {
     [RequireComponent(typeof(ExcavationTool))]
-    [DefaultExecutionOrder(130)] // Steer toward the intake after DiverViewModel poses the pump in LateUpdate.
+    [DefaultExecutionOrder(130)] // Read the animated mouth and claw after DiverViewModel has posed them.
     public sealed class ExcavationEffects : MonoBehaviour
     {
         private const int SuctionParticleCap = 160;
@@ -18,8 +18,8 @@ namespace Atlantis.Presentation
         [SerializeField] private Mesh stoneMesh;
 
         private ExcavationTool tool;
-        private AudioSource speaker, motor, suction, waterLoop, drillLoop;
-        private AudioClip shovelContact, revealSound;
+        private AudioSource speaker, gurgle, suction, waterLoop, drillLoop;
+        private AudioClip shovelContact, crabClack, snailStart, snailStop, revealSound;
         private ParticleSystem particles, suctionParticles, waterParticles, foamParticles, stoneParticles;
         private LineRenderer jetCore, suctionCore;
         private readonly ParticleSystem.Particle[] liveSand = new ParticleSystem.Particle[SuctionParticleCap];
@@ -27,6 +27,7 @@ namespace Atlantis.Presentation
         private Transform eye;
         private float load, waterEmission;
         private float chipSize = 0.085f;
+        private bool crabContact, snailRunning;
 
         public void Configure(BuriedExcavationObject[] buried, DiverViewModel gear, Material sand,
             Material water = null, Mesh stone = null, ExcavatedEntrance entrance = null)
@@ -49,8 +50,11 @@ namespace Atlantis.Presentation
             speaker.playOnAwake = false;
             // Prepare the one-shot clips along with the particle pools before the first accepted dig.
             shovelContact = ProceduralAudio.Thud;
+            crabClack = ProceduralAudio.CrabContact;
+            snailStart = ProceduralAudio.SnailStart;
+            snailStop = ProceduralAudio.SnailStop;
             revealSound = ProceduralAudio.Reveal;
-            motor = CreateLoop(audio, ProceduralAudio.ExcavationMotor);
+            gurgle = CreateLoop(audio, ProceduralAudio.ExcavationGurgle);
             suction = CreateLoop(audio, ProceduralAudio.ExcavationSuction);
             waterLoop = CreateLoop(audio, ProceduralAudio.ExcavationJet);
             drillLoop = CreateLoop(audio, ProceduralAudio.ExcavationDrill);
@@ -151,7 +155,8 @@ namespace Atlantis.Presentation
             tool.Dug -= OnDug;
             tool.WorkingChanged -= OnWorkingChanged;
             OnWorkingChanged(false);
-            motor.Stop();
+            gurgle.Stop();
+            crabContact = snailRunning = false;
             load = 0f;
             speaker.Stop();
             particles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -165,7 +170,11 @@ namespace Atlantis.Presentation
             bool arcade = tool.Site.UsesArcadeMasks;
             if (definition.mode == ExcavationToolMode.Press)
             {
-                speaker.PlayOneShot(shovelContact, 0.65f);
+                bool creature = viewModel != null && viewModel.HasCrab;
+                if (creature)
+                    crabContact = true;
+                else
+                    speaker.PlayOneShot(shovelContact, 0.65f);
                 if (AwayFromEye(point))
                     Burst(point, arcade ? 4 : Mathf.Clamp(outcome.ChangedSamples, 4, 9),
                         new Color(0.82f, 0.66f, 0.41f, arcade ? 0.32f : 0.48f),
@@ -210,10 +219,36 @@ namespace Atlantis.Presentation
 
         private void LateUpdate()
         {
-            if (!tool.IsVacuumRunning)
+            if (crabContact)
             {
-                if (motor.isPlaying)
-                    motor.Stop();
+                crabContact = false;
+                if (viewModel.TryGetCrabClaw(out Vector3 claw))
+                {
+                    speaker.PlayOneShot(crabClack, 0.65f);
+                    Burst(claw, 4, new Color(0.84f, 0.67f, 0.44f, 0.42f), 0.026f, 0.19f, 0.21f, spread: 0.025f);
+                    Burst(claw, 1, new Color(0.75f, 0.58f, 0.32f, 0.88f), 0.042f, 0.15f, 0.29f,
+                        drift: Vector3.up * 0.42f, spread: 0.01f);
+                }
+            }
+
+            Vector3 intake = default;
+            bool hasIntake = viewModel != null && viewModel.TryGetExcavationIntake(out intake);
+            bool running = tool.IsVacuumRunning && (viewModel == null || !viewModel.HasSnail || hasIntake);
+            if (running != snailRunning)
+            {
+                snailRunning = running;
+                speaker.PlayOneShot(running ? snailStart : snailStop, 0.36f);
+            }
+            if (!running)
+            {
+                if (gurgle.isPlaying)
+                    gurgle.Stop();
+                if (suction.isPlaying)
+                    suction.Stop();
+                if (suctionCore.enabled)
+                    suctionCore.enabled = false;
+                if (suctionParticles.isPlaying)
+                    suctionParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
                 load = 0f;
                 if (tool.IsWorking && tool.ActiveTool?.kind == ExcavationToolKind.Jet)
                     SprayWater();
@@ -221,15 +256,15 @@ namespace Atlantis.Presentation
             }
 
             load = Mathf.MoveTowards(load, tool.IsSuctionActive ? 1f : 0f, Time.deltaTime * 4f);
-            motor.pitch = Mathf.Lerp(0.65f, 1.55f, load);
-            motor.volume = Mathf.Lerp(0.20f, 0.62f, load);
-            if (!motor.isPlaying)
-                motor.Play();
+            gurgle.pitch = 1f;
+            gurgle.volume = Mathf.Lerp(0.20f, 0.62f, load);
+            if (!gurgle.isPlaying)
+                gurgle.Play();
             suction.pitch = Mathf.Lerp(0.88f, 1.16f, load);
             suction.volume = Mathf.Lerp(0.08f, 0.60f, load);
             if (tool.IsSuctionActive && !suction.isPlaying)
                 suction.Play();
-            if (tool.IsSuctionActive && viewModel != null && viewModel.TryGetExcavationIntake(out Vector3 intake))
+            if (tool.IsSuctionActive && hasIntake)
             {
                 Vector3 source = tool.AimPoint + tool.AimNormal * 0.04f;
                 Vector3 stream = intake - source;
@@ -266,8 +301,8 @@ namespace Atlantis.Presentation
                 switch (tool.ActiveTool.kind)
                 {
                     case ExcavationToolKind.Vacuum:
-                        if (!motor.isPlaying)
-                            motor.Play();
+                        if (!gurgle.isPlaying)
+                            gurgle.Play();
                         suction.Play();
                         break;
                     case ExcavationToolKind.Jet:
@@ -281,7 +316,7 @@ namespace Atlantis.Presentation
                 return;
             }
             if (!tool.IsVacuumRunning)
-                motor.Stop();
+                gurgle.Stop();
             suction.Stop();
             waterLoop.Stop();
             drillLoop.Stop();
@@ -362,7 +397,7 @@ namespace Atlantis.Presentation
         }
 
         private void Burst(Vector3 point, int count, Color color, float size, float speed, float lifetime,
-            Vector3 drift = default, ParticleSystem pool = null)
+            Vector3 drift = default, ParticleSystem pool = null, float spread = 0.11f)
         {
             pool ??= particles;
             if (!pool.isPlaying)
@@ -371,7 +406,7 @@ namespace Atlantis.Presentation
             var emit = new ParticleSystem.EmitParams { startColor = color, startSize = size, startLifetime = lifetime };
             for (int i = 0; i < count; i++)
             {
-                emit.position = point + Vector3.up * 0.05f + Random.insideUnitSphere * 0.11f;
+                emit.position = point + Vector3.up * Mathf.Min(0.05f, spread) + Random.insideUnitSphere * spread;
                 emit.velocity = drift + (Vector3.up + Random.insideUnitSphere) * speed;
                 pool.Emit(emit, 1);
             }

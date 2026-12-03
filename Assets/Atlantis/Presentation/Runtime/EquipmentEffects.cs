@@ -115,7 +115,7 @@ namespace Atlantis.Presentation
             Shader shader = Shader.Find("Atlantis/WorldLabelText");
             if (shader != null)
                 guidanceText = new Material(shader) { mainTexture = font.material.mainTexture };
-            AddMarker("salvage.cache.old_coin", "BATI ÖNBELLEĞİ\nDedektör · gömülü metal\nKürek / Vakum · kaz", new Vector3(-1f, 1.45f, 2f));
+            AddMarker("salvage.cache.old_coin", "BATI ÖNBELLEĞİ\nDedektör · gömülü metal\nKazıcı Yengeç / Emici Salyangoz", new Vector3(-1f, 1.45f, 2f));
             AddMarker("salvage.equipment.scrap.01", "HURDA ALANI\nElle topla · E / A", new Vector3(0f, 1.4f, 0.7f));
             AddMarker("salvage.equipment.anchor", "AĞIR ÇAPA\nKaldırma balonu · E / A", new Vector3(0.9f, 1.5f, 0f));
             AddMarker("salvage.equipment.grate_coin", "AÇIK AMBAR\nSikkeyi al · E / A", Vector3.up * 0.8f);

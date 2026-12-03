@@ -6,6 +6,7 @@ using System.Linq;
 using Atlantis.Core;
 using Atlantis.Persistence;
 using Atlantis.Player;
+using Atlantis.Presentation;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -116,6 +117,88 @@ namespace Atlantis.Tests.PlayMode
                 Assert.That(InScene<EquipmentPracticeStatue>().Single().CleanSections, Is.Zero);
             Assert.That(all.Where(candidate => candidate != station).All(candidate =>
                 candidate.ResetCount == 0 && candidate.Patch.State.LastCommandId == 0), Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator CreatureToolsFollowTapHoldReleaseSwitchAndWheel()
+        {
+            yield return Load(Playground);
+            var dig = player.GetComponent<ExcavationTool>();
+            var input = player.GetComponent<PlayerInputReader>();
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            var camera = player.GetComponentInChildren<Camera>();
+            var creatures = camera.GetComponentsInChildren<CreatureToolVisual>(true);
+            var crab = creatures.Single(model => model.name == "Tool_Crab");
+            var snail = creatures.Single(model => model.name == "Tool_Snail");
+            Assert.That(dig.EquipmentSlotName(0), Is.EqualTo("Kazıcı Yengeç"));
+            Assert.That(dig.EquipmentSlotName(1), Is.EqualTo("Emici Salyangoz"));
+
+            Aim(Station(0));
+            yield return WaitForClip(crab, "Equip");
+            Assert.That(snail.gameObject.activeSelf, Is.False);
+            int bites = 0;
+            dig.Dug += (_, _, _) => bites++;
+            Use(true);
+            yield return WaitForClip(crab, "DigStrike");
+            Use(false);
+            yield return WaitForClip(crab, "Idle");
+            Assert.That(bites, Is.EqualTo(1), "Releasing a tap must finish exactly one strike.");
+            Use(true);
+            yield return WaitForClip(crab, "DigHold");
+            Assert.That(bites, Is.GreaterThanOrEqualTo(2));
+            Assert.That(dig.SelectEquipmentSlot(1), Is.True);
+            Use(false);
+            Aim(Station(1));
+            yield return WaitForClip(snail, "Equip");
+            Assert.That(crab.gameObject.activeSelf, Is.False);
+            Assert.That(crab.CurrentClip.name, Is.EqualTo("Idle"));
+
+            Use(true);
+            yield return WaitForClip(snail, "SuckStart");
+            yield return WaitForClip(snail, "SuckLoop");
+            Use(false);
+            yield return WaitForClip(snail, "SuckStop");
+            yield return WaitForClip(snail, "Idle");
+            Use(true);
+            yield return WaitForClip(snail, "SuckStart");
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Z));
+            yield return null;
+            yield return null;
+            Assert.That(input.IsEquipmentWheelOpen, Is.True);
+            Assert.That(dig.EquipmentSlotName(input.HighlightedEquipmentSlot), Is.EqualTo("Emici Salyangoz"));
+            Assert.That(snail.gameObject.activeSelf, Is.False);
+            Assert.That(snail.CurrentClip.name, Is.EqualTo("Idle"));
+            Use(false);
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return WaitForClip(snail, "Equip");
+
+            void Aim(EquipmentPracticeStation station)
+            {
+                Vector3 target = station.Position;
+                Assert.That(station.Patch.TryGroundHeight(target, out float ground), Is.True);
+                target.y = ground;
+                Vector3 outward = new Vector3(target.x, 0f, target.z).normalized;
+                Vector3 eye = target + Vector3.up * 1.55f - outward * 0.65f;
+                Vector3 angles = Quaternion.LookRotation(target - eye).eulerAngles;
+                player.GetComponent<FirstPersonLook>().SetView(angles.y, Mathf.DeltaAngle(0f, angles.x));
+                var capsule = player.GetComponent<CharacterController>();
+                capsule.enabled = false;
+                player.transform.position += eye - camera.transform.position;
+                capsule.enabled = true;
+                Physics.SyncTransforms();
+            }
+
+            void Use(bool pressed) => InputSystem.QueueStateEvent(mouse, pressed
+                ? new MouseState().WithButton(MouseButton.Left) : new MouseState());
+
+            IEnumerator WaitForClip(CreatureToolVisual model, string expected)
+            {
+                yield return null;
+                for (int i = 0; i < 75 && (!model.gameObject.activeSelf || model.CurrentClip.name != expected); i++)
+                    yield return null;
+                Assert.That(model.gameObject.activeSelf, Is.True, $"Expected {model.name} to be visible in {expected}.");
+                Assert.That(model.CurrentClip.name, Is.EqualTo(expected));
+            }
         }
 
         [UnityTest]

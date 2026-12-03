@@ -178,12 +178,42 @@ namespace Atlantis.Tests.PlayMode
                 shop.Interact(inventory);
                 Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.Terminal));
                 var rows = (IEnumerable)typeof(BoatTerminal).GetField("rows", PrivateInstance).GetValue(shop);
-                object row = rows.Cast<object>().Single(entry => Text(entry, "Title") == dig.VacuumUpgrade.displayName);
+                object row = rows.Cast<object>().Single(entry => Text(entry, "Title") == "Emici Salyangoz");
                 Assert.That(Text(row, "Detail"), Does.Contain(detail));
                 Assert.That(Text(row, "Button"), Is.EqualTo(button));
                 reader.CloseMenu(PlayerMenu.Terminal);
 
                 static string Text(object row, string property) => (string)row.GetType().GetProperty(property).GetValue(row);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator LegacyToolKindSelectionsRestoreCreatureViewModels()
+        {
+            yield return Load(Prototype);
+            var oldDig = inventory.Content.FindUpgrade(UpgradeStat.DigPower);
+            Assert.That(SalvageWorld.Find().Economy.TryPurchase(oldDig.id, 2, oldDig.MaxLevel, 0), Is.EqualTo(EconomyResult.Success));
+            Saves.SaveOnExit();
+            string main = Path.Combine(saveRoot, WorldId, SaveFileStore.MainFile);
+            SaveData fixture = SaveData.ParseJson(File.ReadAllText(main));
+            fixture.schemaVersion = 5;
+            foreach (var (kind, modelName) in new[] { (ExcavationToolKind.Shovel, "Tool_Crab"), (ExcavationToolKind.Vacuum, "Tool_Snail") })
+            {
+                fixture.playerStates[0].selectedTool = kind.ToString();
+                File.WriteAllText(main, JsonUtility.ToJson(fixture));
+                yield return Load(Prototype);
+                Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+                var dig = vitals.GetComponent<ExcavationTool>();
+                Assert.That(dig.ActiveTool.kind, Is.EqualTo(kind));
+                FreezeForEquipment();
+                var point = new Vector3(-88.75f, 0f, -43.75f);
+                Assert.That(dig.HomeSite.TryGroundHeight(point, out float surface), Is.True);
+                point.y = surface;
+                PlaceEye(point + new Vector3(0f, 1.55f, -0.33f), point);
+                yield return null;
+                yield return null;
+                var camera = vitals.GetComponentInChildren<Camera>();
+                Assert.That(camera.GetComponentsInChildren<CreatureToolVisual>().Single().name, Is.EqualTo(modelName));
             }
         }
 

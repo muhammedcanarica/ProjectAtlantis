@@ -1,0 +1,488 @@
+"""Geometry, atlas, animation and studio tools shared by the two Atlantis creatures."""
+
+import argparse
+from math import cos, pi, sin
+from pathlib import Path
+import shutil
+import struct
+import sys
+import zlib
+
+import bmesh
+import bpy
+from mathutils import Vector
+import numpy as np
+
+
+TAU = 2 * pi
+ATLAS_SIZE = 2048
+TILE = ATLAS_SIZE // 4
+GUTTER = 12
+SOURCE = Path(__file__).resolve().parent
+ART = SOURCE.parent
+PROJECT = ART.parents[1]
+
+
+def smooth(low, high, value):
+    t = np.clip((value - low) / (high - low), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def band(center, width, value):
+    return np.exp(-((value - center) / width) ** 2)
+
+
+def color(a, b, amount):
+    return np.array(a) + (np.array(b) - a) * np.asarray(amount)[..., None]
+
+
+def flecks(u, v, columns, rows, density):
+    """Periodic staggered spots with deterministic per-cell size and placement."""
+    row = np.floor(v * rows)
+    x = u * columns + (row % 2) * .5
+    cell = np.floor(x) % columns
+    variation = np.mod(np.sin(cell * 12.9898 + row * 72.233) * 43758.5453, 1)
+    dx = x % 1 - (.33 + variation * .3)
+    dy = v * rows % 1 - (.62 - variation * .25)
+    return (1 - smooth(.05, .18 + variation * .13, np.hypot(dx, dy))) * (variation < density)
+
+
+def eye_paint(u, v):
+    # A front-polar chart. Longitude wraps around the iris and pupil.
+    iris = smooth(.55, .62, v)
+    ray = .65 + .23 * np.sin(31 * TAU * u + v * 18) + .12 * np.sin(53 * TAU * u)
+    aqua = color((.10, .34, .35), (.47, .87, .74), ray)
+    aqua = color(aqua, (.030, .13, .16), band(.603, .029, v) * .87)
+    base = color((.76, .82, .67), (.98, .96, .80), smooth(.20, .57, v))
+    base = color(base, aqua, iris)
+    base = color(base, (.018, .046, .063), smooth(.71, .755, v))
+    return base, np.zeros_like(u), .22 + .13 * (1 - iris)
+
+
+def write_png(path, pixels):
+    """Write an exact 8-bit RGB atlas without color management altering data maps."""
+    height, width, _ = pixels.shape
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    rows = b"".join(b"\0" + row.tobytes() for row in pixels[::-1])
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows, 6))
+        + chunk(b"IEND", b"")
+    )
+
+
+def make_atlas(name, folder, charts):
+    maps = {label: np.full((ATLAS_SIZE, ATLAS_SIZE, 3), rgb, dtype=np.uint8)
+            for label, rgb in (("BaseColor", (47, 51, 55)), ("Normal", (128, 128, 255)),
+                               ("Roughness", (128, 128, 128)))}
+    for index, painter in charts.items():
+        col, row, width, height, wrap = chart_bounds(index)
+        u = (np.arange(width, dtype=np.float32) + .5 - GUTTER) / (width - 2 * GUTTER)
+        v = (np.arange(height, dtype=np.float32) + .5 - GUTTER) / (height - 2 * GUTTER)
+        u, v = np.meshgrid(u % 1 if wrap == "U" else np.clip(u, 0, 1),
+                           v % 1 if wrap == "V" else np.clip(v, 0, 1))
+        base, relief, roughness = painter(u, v)
+        dy, dx = np.gradient(relief)
+        normal = np.stack((-dx * 15, -dy * 15, np.ones_like(u)), axis=-1)
+        normal = normal / np.linalg.norm(normal, axis=-1, keepdims=True) * .5 + .5
+        for label, pixels in (("BaseColor", base), ("Normal", normal),
+                              ("Roughness", np.broadcast_to(roughness, u.shape)[..., None])):
+            maps[label][row:row+height, col:col+width] = (
+                np.clip(pixels, 0, 1) * 255 + .5).astype(np.uint8)
+
+    material = bpy.data.materials.new(name + "_Skin")
+    material.use_nodes = True
+    nodes = material.node_tree.nodes
+    links = material.node_tree.links
+    bsdf = nodes.get("Principled BSDF")
+    bsdf.location = (200, 220)
+    bsdf.inputs["Coat Weight"].default_value = .10
+    bsdf.inputs["Coat Roughness"].default_value = .28
+    nodes.get("Material Output").location = (540, 220)
+    for index, (label, pixels) in enumerate(maps.items()):
+        filename = name + "_" + label + ".png"
+        source_path = SOURCE / "textures" / filename
+        write_png(source_path, pixels)
+        shutil.copyfile(source_path, folder / filename)
+        tex = nodes.new("ShaderNodeTexImage")
+        tex.label = label
+        tex.location = (-560, 260 - index * 290)
+        tex.image = bpy.data.images.load(str(source_path))
+        tex.image.colorspace_settings.name = "sRGB" if label == "BaseColor" else "Non-Color"
+        tex.image.pack()
+        tex.image.filepath = "//textures/" + filename
+        if label == "Normal":
+            normal = nodes.new("ShaderNodeNormalMap")
+            normal.location = (-210, -60)
+            normal.inputs["Strength"].default_value = .65
+            links.new(tex.outputs["Color"], normal.inputs["Color"])
+            links.new(normal.outputs["Normal"], bsdf.inputs["Normal"])
+        else:
+            links.new(tex.outputs["Color"], bsdf.inputs["Base Color" if index == 0 else label])
+    return material
+
+
+def chart_bounds(chart):
+    if isinstance(chart, int):
+        row, col = divmod(chart, 4)
+        return col*TILE, row*TILE, TILE, TILE, "U"
+    col, row, width, height, wrap = chart
+    return col*TILE, row*TILE, width*TILE, height*TILE, wrap
+
+
+def spline(sections, steps):
+    """Sample a Catmull–Rom cage, keeping the original section locations."""
+    values = [Vector(section) if len(section) <= 4 else np.array(section) for section in sections]
+    for i in range(len(values) - 1):
+        a, b, c, d = (values[min(max(j, 0), len(values)-1)] for j in (i-1, i, i+1, i+2))
+        for step in range(steps):
+            t = step / steps
+            yield .5 * (2*b + (c-a)*t + (2*a-5*b+4*c-d)*t*t + (3*b-a-3*c+d)*t*t*t)
+    yield values[-1]
+
+
+def chain_weights(names, joints, blend=.13):
+    def weights(v, _u):
+        for i, joint in enumerate(joints):
+            if v <= joint + blend:
+                w = float(smooth(joint - blend, joint + blend, v))
+                return {names[i]: 1 - w, names[i + 1]: w}
+        return {names[-1]: 1}
+    return weights
+
+
+class Creature:
+    def __init__(self, name):
+        self.name = name
+        self.vertices, self.faces, self.uv, self.weights = [], [], [], []
+        self.bones = {}
+
+    def bone(self, name, head, tail, parent=None, roll_up=None):
+        self.bones[name] = (head, tail, parent, roll_up)
+        return name
+
+    def surface(self, chart, sides, rows, shape, weights, uv_map=None):
+        """Build a ring loft with a sewn UV seam and pole fans at the ends."""
+        start = len(self.vertices)
+        if isinstance(weights, str):
+            bone = weights
+            weights = lambda _v, _u: {bone: 1}
+        for row in range(rows):
+            for col in range(sides):
+                v, u = row / (rows - 1), col / sides
+                self.vertices.append(tuple(shape(row, u * TAU, v)))
+                self.weights.append(weights(v, u))
+
+        x, y, width, height, _ = chart_bounds(chart)
+
+        def face(indices, corners):
+            self.faces.append(indices)
+            if uv_map:
+                corners = [uv_map(u, v) for u, v in corners]
+            self.uv.append([
+                ((x + GUTTER + u * (width - 2 * GUTTER)) / ATLAS_SIZE,
+                 (y + GUTTER + v * (height - 2 * GUTTER)) / ATLAS_SIZE)
+                for u, v in corners])
+
+        for row in range(rows - 1):
+            low, high = row / (rows - 1), (row + 1) / (rows - 1)
+            for col in range(sides):
+                i = start + row * sides + col
+                j = start + row * sides + (col + 1) % sides
+                a, b = col / sides, (col + 1) / sides
+                face((i, j, j + sides, i + sides), ((a, low), (b, low), (b, high), (a, high)))
+        for row, end in ((0, 0.), (rows - 1, 1.)):
+            ring = start + row * sides
+            step = .32 / (rows - 1) * (1 if row == 0 else -1)
+            points = [Vector(point) for point in self.vertices[ring:ring+sides]]
+            pole = len(self.vertices)
+            self.vertices.append(tuple(sum(points, Vector()) / sides))
+            self.weights.append(weights(end, .5))
+            for col in range(sides):
+                a, b = col / sides, (col + 1) / sides
+                face((ring+col, ring+(col+1) % sides, pole),
+                     ((a, end), (b, end), ((a+b)*.5, end+step)))
+
+    def tube(self, chart, sides, sections, weights, steps=3, across=(1, 0, 0), sculpt=None):
+        """Sweep interpolated elliptical profiles along an anatomical centerline."""
+        rings = list(spline(sections, steps))
+        frames = []
+        for i, section in enumerate(rings):
+            center = Vector(section[:3])
+            tangent = Vector(rings[min(i+1, len(rings)-1)][:3]) - Vector(rings[max(i-1, 0)][:3])
+            tangent.normalize()
+            lateral = Vector(across)
+            lateral = (lateral - tangent * lateral.dot(tangent)).normalized()
+            frames.append((center, lateral, lateral.cross(tangent), max(.00025, section[3]),
+                           max(.00025, section[4])))
+
+        def shape(i, angle, v):
+            center, lateral, vertical, width, height = frames[i]
+            scale = 1 if sculpt is None else sculpt(angle, v)
+            return center + scale * (lateral * (cos(angle) * width) + vertical * (sin(angle) * height))
+
+        self.surface(chart, sides, len(rings), shape, weights)
+
+    def eye(self, center, radii, stalk, blink):
+        """Fixed globe and orbital cup with a hinged upper lid wrapped around the eye."""
+        x, y, z = center
+        rx, r = radii
+
+        def globe(_i, angle, v):
+            latitude = pi * (.994 * v + .003)
+            return (x + rx * sin(latitude) * cos(angle),
+                    y - r * cos(latitude),
+                    z + r * sin(latitude) * sin(angle))
+
+        def socket(_i, angle, v):
+            latitude = .012 + v * (1.59 - .28*sin(angle))
+            thickness = .00085 + .00165*float(band(.92, .15, v))
+            return (x + (rx + thickness)*sin(latitude)*cos(angle),
+                    y - (r + thickness)*cos(latitude),
+                    z + (r + thickness)*sin(latitude)*sin(angle))
+
+        def lid(_i, angle, v):
+            sideways = 2*v - 1
+            span = (.999 - sideways*sideways) ** .5 if abs(sideways) < .999 else .042
+            # Each ring traces a thin closed section of the eyelid from rim to back.
+            theta = -.70 + 1.39*cos(angle)
+            radius = (r + .0025 + .0016*sin(angle)) * span
+            return (x + (rx + .0021)*sideways*.997, y + radius*sin(theta), z + radius*cos(theta))
+
+        self.surface(2, 24, 16, globe, stalk)
+        self.surface(6, 24, 10, socket, stalk)
+        self.surface(6, 20, 14, lid, blink)
+
+    def assemble(self, material):
+        data = bpy.data.armatures.new(self.name)
+        rig = bpy.data.objects.new(self.name, data)
+        bpy.context.collection.objects.link(rig)
+        bpy.context.view_layer.objects.active = rig
+        rig.select_set(True)
+        rig.show_in_front = True
+        bpy.ops.object.mode_set(mode="EDIT")
+        for name, (head, tail, parent, roll_up) in self.bones.items():
+            bone = data.edit_bones.new(name)
+            bone.head, bone.tail = head, tail
+            if parent:
+                bone.parent = data.edit_bones[parent]
+            if roll_up:
+                bone.align_roll(Vector(roll_up))
+        bpy.ops.object.mode_set(mode="OBJECT")
+        data.display_type = "STICK"
+        mesh_data = bpy.data.meshes.new(self.name + "_Geometry")
+        mesh_data.from_pydata(self.vertices, [], self.faces)
+        mesh_data.update()
+        uv = mesh_data.uv_layers.new(name="Atlas")
+        for polygon, corners in zip(mesh_data.polygons, self.uv):
+            for loop, coordinates in zip(polygon.loop_indices, corners):
+                uv.data[loop].uv = coordinates
+            polygon.use_smooth = True
+        bm = bmesh.new()
+        bm.from_mesh(mesh_data)
+        bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+        assert all(edge.is_manifold for edge in bm.edges), "Open or non-manifold component"
+        assert all(face.calc_area() > 1e-13 for face in bm.faces), "Degenerate mesh face"
+        bm.to_mesh(mesh_data)
+        bm.free()
+        mesh = bpy.data.objects.new(self.name + "_Mesh", mesh_data)
+        bpy.context.collection.objects.link(mesh)
+        mesh.data.materials.append(material)
+        mesh.parent = rig
+        deform = mesh.modifiers.new("Skin", "ARMATURE")
+        deform.object = rig
+        groups = {name: mesh.vertex_groups.new(name=name) for name in self.bones}
+        for i, influences in enumerate(self.weights):
+            assert abs(sum(influences.values()) - 1) < .00001
+            for name, weight in influences.items():
+                if weight > .00001:
+                    groups[name].add([i], weight, "REPLACE")
+        mesh_data.calc_loop_triangles()
+        assert 5000 <= len(mesh_data.loop_triangles) <= 15000, len(mesh_data.loop_triangles)
+        assert len(mesh.data.materials) == 1 and len(mesh.data.uv_layers) == 1
+        return rig, mesh
+
+
+def make_action(rig, name, end, sample, markers=()):
+    action = bpy.data.actions.new(name)
+    action.use_fake_user = True
+    action.use_frame_range = True
+    action.frame_start, action.frame_end = 1, end
+    animation = rig.animation_data_create()
+    animation.action = action
+    slot = action.slots.new("OBJECT", rig.name)
+    animation.action_slot = slot
+    for label, frame in markers:
+        action.pose_markers.new(label).frame = frame
+    for frame in range(1, end + 1):
+        poses = sample(frame)
+        assert "Grip" not in poses, "The grip is a stationary root"
+        for bone in rig.pose.bones:
+            rotation, translation, scale = poses.get(bone.name, ((0, 0, 0), (0, 0, 0), (1, 1, 1)))
+            bone.rotation_mode = "XYZ"
+            bone.rotation_euler = tuple(angle * pi / 180 for angle in rotation)
+            bone.location = translation
+            bone.scale = scale
+            bone.keyframe_insert("rotation_euler", frame=frame, group=bone.name)
+            bone.keyframe_insert("location", frame=frame, group=bone.name)
+            bone.keyframe_insert("scale", frame=frame, group=bone.name)
+    return action
+
+
+def curve(frame, keys):
+    """Smooth, exactly timed pose envelopes."""
+    for (start, before), (end, after) in zip(keys, keys[1:]):
+        if frame <= end:
+            return before + (after - before) * float(smooth(start, end, frame))
+    return keys[-1][1]
+
+
+def set_pose(rig, action, frame):
+    rig.animation_data.action = action
+    rig.animation_data.action_slot = action.slots[0]
+    bpy.context.scene.frame_set(frame)
+
+
+def point_at(obj, target):
+    obj.rotation_euler = (Vector(target) - obj.location).to_track_quat("-Z", "Y").to_euler()
+
+
+def area(name, location, target, energy, size, tint, collection):
+    light = bpy.data.lights.new(name, "AREA")
+    light.energy, light.shape, light.size, light.color = energy, "DISK", size, tint
+    obj = bpy.data.objects.new(name, light)
+    collection.objects.link(obj)
+    obj.location = location
+    point_at(obj, target)
+
+
+def studio(target, floor_z):
+    scene = bpy.context.scene
+    stage = bpy.data.collections.new("Review studio")
+    scene.collection.children.link(stage)
+    floor_data = bpy.data.meshes.new("Backdrop")
+    floor_data.from_pydata([(-200, -200, floor_z), (200, -200, floor_z),
+                            (200, 200, floor_z), (-200, 200, floor_z)], [], [(0, 1, 2, 3)])
+    floor = bpy.data.objects.new("Backdrop", floor_data)
+    stage.objects.link(floor)
+    material = bpy.data.materials.new("Lagoon backdrop")
+    material.use_nodes = True
+    nodes = material.node_tree.nodes
+    links = material.node_tree.links
+    shader = nodes.get("Principled BSDF")
+    shader.inputs["Roughness"].default_value = .87
+    noise = nodes.new("ShaderNodeTexNoise")
+    noise.inputs["Scale"].default_value = 150
+    noise.inputs["Detail"].default_value = 3
+    links.new(nodes.new("ShaderNodeTexCoord").outputs["Object"], noise.inputs["Vector"])
+    ramp = nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].position = .16
+    ramp.color_ramp.elements[0].color = (.032, .092, .101, 1)
+    ramp.color_ramp.elements[1].position = .84
+    ramp.color_ramp.elements[1].color = (.083, .166, .158, 1)
+    links.new(noise.outputs["Fac"], ramp.inputs[0])
+    links.new(ramp.outputs["Color"], shader.inputs["Base Color"])
+    floor.data.materials.append(material)
+    area("Warm key", (.35, .44, .67), target, 13, .46, (1, .89, .77), stage)
+    area("Sea-glass fill", (-.43, .30, .37), target, 6.5, .42, (.53, .84, 1), stage)
+    area("Waterline rim", (-.08, -.51, .47), target, 14, .34, (.51, .97, .89), stage)
+    area("Eye light", (.05, .54, .20), target, 1.1, .18, (.83, .94, 1), stage)
+    scene.world = bpy.data.worlds.new("Lagoon ambient")
+    scene.world.use_nodes = True
+    world = scene.world.node_tree.nodes.get("Background")
+    world.inputs["Color"].default_value = (.17, .26, .29, 1)
+    world.inputs["Strength"].default_value = .42
+    camera_data = bpy.data.cameras.new("Review Camera")
+    camera = bpy.data.objects.new("Review Camera", camera_data)
+    stage.objects.link(camera)
+    scene.camera = camera
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = 24
+    scene.cycles.use_denoising = True
+    scene.render.threads_mode = "FIXED"
+    scene.render.threads = 8
+    scene.view_settings.view_transform = "AgX"
+    scene.view_settings.look = "AgX - Medium High Contrast"
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_mode = "RGB"
+    scene.render.resolution_x = scene.render.resolution_y = 1024
+    scene.render.fps = 30
+    scene.unit_settings.system = "METRIC"
+    return camera, floor
+
+
+def run(name, unity_folder, build, charts, animate, views, target, floor_z, review=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--preview", action="store_true", help="Render all views at 40 percent for review.")
+    parser.add_argument("--no-render", action="store_true", help="Regenerate Blender, FBX and textures only.")
+    args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    bpy.context.preferences.filepaths.save_version = 0
+    bpy.context.preferences.filepaths.file_preview_type = "NONE"
+    folder = PROJECT / "Assets" / "Atlantis" / "Content" / "Creatures" / unity_folder
+    renders = ART / "Renders"
+    for directory in (SOURCE / "textures", folder, renders):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    creature = Creature(name)
+    build(creature)
+    rig, mesh = creature.assemble(make_atlas(name, folder, charts))
+    actions = animate(rig)
+    camera, floor = studio(target, floor_z)
+    scene.frame_start, scene.frame_end = 1, int(actions["Idle"].frame_end)
+    set_pose(rig, actions["Idle"], 1)
+
+    bpy.ops.object.select_all(action="DESELECT")
+    mesh.select_set(True)
+    rig.select_set(True)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.export_scene.fbx(
+        filepath=str(folder / (name + ".fbx")), use_selection=True,
+        object_types={"ARMATURE", "MESH"}, global_scale=1.0, apply_unit_scale=True,
+        apply_scale_options="FBX_SCALE_UNITS", use_space_transform=True,
+        axis_forward="-Z", axis_up="Y", bake_space_transform=False,
+        use_mesh_modifiers=True, mesh_smooth_type="FACE", use_tspace=True,
+        add_leaf_bones=False, armature_nodetype="NULL", bake_anim=True,
+        bake_anim_use_all_bones=True, bake_anim_use_nla_strips=False,
+        bake_anim_use_all_actions=True, bake_anim_force_startend_keying=True,
+        bake_anim_step=1.0, bake_anim_simplify_factor=0.0, path_mode="STRIP")
+
+    quads = sum(len(p.vertices) == 4 for p in mesh.data.polygons)
+    print(f"ASSET {name} triangles={len(mesh.data.loop_triangles)} quads={quads} "
+          f"vertices={len(mesh.data.vertices)} bones={len(rig.data.bones)} atlas={ATLAS_SIZE}")
+    print("ACTIONS " + ", ".join(f"{key} {int(a.frame_start)}–{int(a.frame_end)}" for key, a in actions.items()))
+    prepare_view = review(rig, mesh, floor, actions) if review else None
+    for label, clip, frame, position, aim, framing in views:
+        set_pose(rig, actions[clip], frame)
+        if prepare_view:
+            prepare_view(clip, frame)
+        camera.location = position
+        point_at(camera, aim)
+        camera.data.type = "PERSP" if label == "FirstPerson" else "ORTHO"
+        camera.data.lens = framing if label == "FirstPerson" else 45
+        camera.data.ortho_scale = framing if label != "FirstPerson" else .5
+        camera.data.clip_start = .008
+        camera.data.clip_end = 1000
+        scene.render.filepath = str(renders / f"{unity_folder}_{label}.png")
+        if label == "ThreeQuarter":
+            # Save a readable rigged source with a studio camera and the neutral pose.
+            for screen in bpy.data.screens:
+                for editor in screen.areas:
+                    if editor.type == "VIEW_3D":
+                        viewport = editor.spaces.active
+                        viewport.region_3d.view_perspective = "CAMERA"
+                        viewport.shading.type = "MATERIAL"
+                        viewport.shading.use_scene_lights = True
+                        viewport.shading.use_scene_world = True
+                        viewport.overlay.show_overlays = False
+            bpy.ops.wm.save_as_mainfile(filepath=str(SOURCE / (name + ".blend")),
+                                        relative_remap=False, compress=True)
+        if not args.no_render:
+            scene.render.resolution_percentage = 40 if args.preview else 100
+            scene.cycles.samples = 10 if args.preview else 24
+            bpy.ops.render.render(write_still=True)

@@ -888,7 +888,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(tool.SwitchTool(), Is.True);
             AimAtGround(At(11.375f, 9.375f));
             AudioSource[] loops = tool.transform.Find("Excavation Audio").GetComponents<AudioSource>()
-                .Where(source => source.clip == ProceduralAudio.ExcavationMotor ||
+                .Where(source => source.clip == ProceduralAudio.ExcavationGurgle ||
                     source.clip == ProceduralAudio.ExcavationSuction).ToArray();
             Assert.That(loops.Length, Is.EqualTo(2));
 

@@ -65,9 +65,9 @@ namespace Atlantis.Player.Editor
             if (!AssetDatabase.IsValidFolder(ToolPath))
                 AssetDatabase.CreateFolder(DataPath, "Excavation");
 
-            ExcavationToolDefinition shovel = GetOrCreateTool("Tool_Shovel", "tool.excavation.shovel", "Kürek",
+            ExcavationToolDefinition shovel = GetOrCreateTool("Tool_Shovel", "tool.excavation.shovel", "Kazıcı Yengeç",
                 ExcavationToolMode.Press, ExcavationToolKind.Shovel, 0.28f, 0.045f, 1500, 0.55f);
-            ExcavationToolDefinition vacuum = GetOrCreateTool("Tool_Vacuum", "tool.excavation.vacuum", "Vakum",
+            ExcavationToolDefinition vacuum = GetOrCreateTool("Tool_Vacuum", "tool.excavation.vacuum", "Emici Salyangoz",
                 ExcavationToolMode.Hold, ExcavationToolKind.Vacuum, 0.55f, 0.006f, 4500, 0.05f);
             ExcavationToolDefinition jet = RequireAsset<ExcavationToolDefinition>(ToolPath + "/Tool_Jet.asset");
             ExcavationToolDefinition drill = RequireAsset<ExcavationToolDefinition>(ToolPath + "/Tool_Drill.asset");
@@ -228,7 +228,7 @@ namespace Atlantis.Player.Editor
 
             Guide(new Vector2(ExcavationTool.SurfaceProbeOffset.x, ExcavationTool.SurfaceProbeOffset.z));
             Guide(new Vector2(ExcavationTool.HardProbeOffset.x, ExcavationTool.HardProbeOffset.z));
-            Sign("Yumuşak kum · Kürek / Vakum", 16.5f, 0.65f, new Color(1f, 0.78f, 0.42f));
+            Sign("Yumuşak kum · Kazıcı Yengeç / Emici Salyangoz", 16.5f, 0.65f, new Color(1f, 0.78f, 0.42f));
             Sign("Yüzey temizliği · Su jeti", 10.25f, 1.8f, new Color(0.49f, 0.93f, 1f));
             Sign("Sert zemin · Matkap", 25.75f, 1.8f, new Color(1f, 0.64f, 0.45f));
 
@@ -259,8 +259,8 @@ namespace Atlantis.Player.Editor
             var points = new GameObject("Basit Arcade Test Points");
             points.transform.SetParent(site.transform, false);
             points.SetActive(false);
-            AddPoint(ExcavationToolKind.Shovel, "Kürek", new Color(1f, 0.78f, 0.42f), "GoldCoin", 0.26f);
-            AddPoint(ExcavationToolKind.Vacuum, "Vakum", new Color(0.98f, 0.85f, 0.5f), "GoldCoin", 0.22f);
+            AddPoint(ExcavationToolKind.Shovel, "Kazıcı Yengeç", new Color(1f, 0.78f, 0.42f), "GoldCoin", 0.26f);
+            AddPoint(ExcavationToolKind.Vacuum, "Emici Salyangoz", new Color(0.98f, 0.85f, 0.5f), "GoldCoin", 0.22f);
             AddPoint(ExcavationToolKind.Jet, "Su jeti", new Color(0.49f, 0.93f, 1f), "AncientRing", 0.036f);
             AddPoint(ExcavationToolKind.Drill, "Matkap", new Color(1f, 0.64f, 0.45f), "AncientRing", 0.14f);
             BuildCleaningSurface(points.transform, ExcavationTool.ProbeOffset(ExcavationToolKind.Jet, arcade: true));
@@ -424,7 +424,7 @@ namespace Atlantis.Player.Editor
             }
         }
 
-        internal static void BuildContinuousGear(Transform gear, DiverViewModel viewModel, Transform pump)
+        internal static void BuildContinuousGear(Transform gear, DiverViewModel viewModel, Transform pump = null)
         {
             Transform jet = PlaceViewGear("Gear_WaterJet", gear, Vector3.zero);
             var outlet = new GameObject("Outlet").transform;
@@ -432,7 +432,7 @@ namespace Atlantis.Player.Editor
             outlet.localPosition = new Vector3(0f, 0.078f, 0.439f);
             Transform drill = PlaceViewGear("Gear_Drill", gear, Vector3.zero);
             Transform bit = PlaceViewGear("Gear_DrillBit", drill, new Vector3(0f, 0.075f, 0.249f));
-            Transform hose = PlaceViewGear("Gear_VacuumHose", pump, new Vector3(0f, 0.102f, 0.185f));
+            Transform hose = pump != null ? PlaceViewGear("Gear_VacuumHose", pump, new Vector3(0f, 0.102f, 0.185f)) : null;
             viewModel.ConfigureExcavationGear(jet.gameObject, outlet, drill.gameObject, bit, hose);
         }
 

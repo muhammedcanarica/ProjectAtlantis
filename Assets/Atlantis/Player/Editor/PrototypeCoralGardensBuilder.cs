@@ -66,6 +66,7 @@ namespace Atlantis.Player.Editor
                     $"This will replace the contents of Prototype_CoralGardens with a {largeDigEdge} m large dig.", "Rebuild", "Cancel"))
                 return;
 
+            CreatureToolSetup.RequirePrefabs();
             // Models are regenerated from code first, so a rebuild can never bring back old placeholders.
             VisualModels.BuildAll();
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -242,12 +243,12 @@ namespace Atlantis.Player.Editor
                 return tool;
             }
             var viewModel = gear.gameObject.AddComponent<Atlantis.Presentation.DiverViewModel>();
-            GameObject pump = Tool("Gear_SandPump", new Vector3(5f, -10f, 0f));
             viewModel.Configure(
                 Tool("Gear_Sonar", new Vector3(-20f, -10f, 0f)), Tool("Gear_Detector", new Vector3(-15f, -5f, 0f)),
-                Tool("Gear_Shovel", new Vector3(10f, -15f, 0f)), pump,
+                CreatureToolSetup.Place(CreatureToolSetup.CrabPrefab, gear),
+                CreatureToolSetup.Place(CreatureToolSetup.SnailPrefab, gear),
                 Tool("Gear_FoldedBalloon", new Vector3(0f, 20f, 10f)));
-            TestExcavationSceneBuilder.BuildContinuousGear(gear, viewModel, pump.transform);
+            TestExcavationSceneBuilder.BuildContinuousGear(gear, viewModel);
             viewModel.ConfigureEquipment(
                 Tool("Gear_GroundScanner", Vector3.zero), Tool("Gear_Magnet", Vector3.zero),
                 Tool("Gear_Cutter", Vector3.zero), Tool("Gear_Winch", Vector3.zero));

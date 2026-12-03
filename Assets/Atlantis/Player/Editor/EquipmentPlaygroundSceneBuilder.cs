@@ -22,8 +22,8 @@ namespace Atlantis.Player.Editor
 
         private static readonly string[] Signs =
         {
-            "KÜREK\nGömülü sikke\nSol tık / RT · kumu kaz, sikkeyi açığa çıkar",
-            "VAKUM\nKum tümseği ve sandık\nSol tık / RT tut · tümseğin kumunu em",
+            "Kazıcı Yengeç\nGömülü sikke\nSol tık / RT · kumu kaz, sikkeyi açığa çıkar",
+            "Emici Salyangoz\nKum tümseği ve sandık\nSol tık / RT tut · tümseğin kumunu em",
             "SU JETİ\nTortulu heykel\nSol tık / RT tut · başı ve omuzları yıka",
             "MATKAP\nKaya kaplı geçit\nSol tık / RT tut · kayaları kır",
             "METAL DEDEKTÖRÜ\nGizli metal parçalar\nAleti seç · hızlanan bip sesini izle",
@@ -47,6 +47,7 @@ namespace Atlantis.Player.Editor
                 !EditorUtility.DisplayDialog("Build Equipment_Playground", "Replace the playground scene?", "Rebuild", "Cancel"))
                 return;
 
+            CreatureToolSetup.RequirePrefabs();
             GameObject prefab = Load<GameObject>("Assets/Atlantis/Player/Player.prefab");
             Material sand = Load<Material>(Materials + "Visual_Sand.mat");
             Material iron = Load<Material>(Materials + "Visual_Iron.mat");

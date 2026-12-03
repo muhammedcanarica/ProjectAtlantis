@@ -15,6 +15,7 @@ namespace Atlantis.Presentation
         private static readonly Vector3 SonarScreen = new(0f, 0.112f, -0.02f);
         private static readonly Vector3 DetectorPivot = new(0f, 0.071f, 0.087f);
         private static readonly Vector3 PumpIntake = new(0f, 0.102f, 0.449f);
+        private static readonly Vector3 SnailGripOffset = new(-0.04f, 0.01f, 0.055f);
 
         [SerializeField] private GameObject sonar;
         [SerializeField] private GameObject detector;
@@ -33,6 +34,9 @@ namespace Atlantis.Presentation
         private PlayerInputReader reader;
         private PlayerVitals vitals;
         private ExcavationTool excavation;
+        private ExcavationToolDefinition lastExcavationTool;
+        private CreatureToolVisual crab, snail;
+        private bool crabContact;
         private DiverEquipment equipment;
         private Vector3 cameraOffset;
         private float load;
@@ -84,6 +88,8 @@ namespace Atlantis.Presentation
             reader = GetComponentInParent<PlayerInputReader>();
             vitals = GetComponentInParent<PlayerVitals>();
             excavation = GetComponentInParent<ExcavationTool>();
+            crab = shovel != null ? shovel.GetComponent<CreatureToolVisual>() : null;
+            snail = pump != null ? pump.GetComponent<CreatureToolVisual>() : null;
             equipment = GetComponentInParent<DiverEquipment>();
             sonarRest = RestRotation(sonar);
             detectorRest = RestRotation(detector);
@@ -103,6 +109,8 @@ namespace Atlantis.Presentation
                 instruments.Scanned += OnScanned;
             if (vitals != null)
                 vitals.Died += OnDied;
+            if (excavation != null)
+                excavation.Dug += OnExcavated;
         }
 
         private void OnDisable()
@@ -112,6 +120,8 @@ namespace Atlantis.Presentation
                 instruments.Scanned -= OnScanned;
             if (vitals != null)
                 vitals.Died -= OnDied;
+            if (excavation != null)
+                excavation.Dug -= OnExcavated;
             ClearCameraShake();
             OnDied();
         }
@@ -123,6 +133,12 @@ namespace Atlantis.Presentation
                 digStarted = Time.time;
                 diggingWithPump = UsesPump(digger, SalvageWorld.Find(gameObject.scene)?.Economy);
             }
+        }
+
+        private void OnExcavated(ExcavationToolDefinition definition, DigOutcome outcome, Vector3 point)
+        {
+            if (definition.kind == ExcavationToolKind.Shovel)
+                crabContact = true;
         }
 
         private void OnScanned()
@@ -145,6 +161,7 @@ namespace Atlantis.Presentation
         private void OnDied()
         {
             digStarted = float.NegativeInfinity;
+            crabContact = false;
             ignoreScansThrough = Time.time;
             hiddenFrame = Time.frameCount;
             ShowTool(null);
@@ -176,16 +193,22 @@ namespace Atlantis.Presentation
         private void LateUpdate()
         {
             float now = Time.time;
-            float digAge = now - digStarted;
             float scanAge = instruments != null ? now - instruments.LastScanTime : float.PositiveInfinity;
             bool hidden = (reader != null && reader.HasMenu) || (vitals != null && vitals.Vitals?.IsDead == true) ||
                 Time.frameCount == hiddenFrame;
+            bool creatureBlocked = reader?.IsEquipmentWheelOpen == true || carrier?.Held != null;
+            if (hidden || creatureBlocked || excavation?.ActiveTool != lastExcavationTool)
+                digStarted = float.NegativeInfinity;
+            lastExcavationTool = excavation?.ActiveTool;
+            float digAge = now - digStarted;
             bool scanning = instruments != null && instruments.LastScanTime > ignoreScansThrough && scanAge < ScanVisibleSeconds;
             GameObject tool = null;
             DiverTool equipped = equipment != null ? equipment.Selected : DiverTool.Excavation;
             bool showExcavation = equipped == DiverTool.Excavation && excavation != null &&
                 excavation.isActiveAndEnabled && excavation.ActiveTool != null &&
                 (excavation.IsContinuousRunning || excavation.ShovelProgress < 1f ||
+                 (excavation.ActiveTool.kind == ExcavationToolKind.Shovel && crab != null && crabContact) ||
+                 (excavation.ActiveTool.kind == ExcavationToolKind.Vacuum && snail != null && snail.FinishingSuction) ||
                  (carrier?.Held == null && excavation.Site != null && excavation.Site.Contains(excavation.transform.position)));
             if (!hidden && equipped != DiverTool.Excavation)
                 tool = equipped switch
@@ -207,17 +230,27 @@ namespace Atlantis.Presentation
                     _ => shovel
                 };
             }
-            else if (!hidden && digAge < 1.1f && (!scanning || digAge <= scanAge))
+            else if (!hidden && !creatureBlocked && digAge < 1.1f && (!scanning || digAge <= scanAge))
                 tool = diggingWithPump ? pump : shovel;
             else if (!hidden && scanning)
                 tool = sonar;
             else if (!hidden && instruments != null && instruments.DetectorTarget != null)
                 tool = detector;
+            else if (!hidden && excavation != null && excavation.isActiveAndEnabled)
+                tool = excavation.ActiveTool?.kind switch
+                {
+                    ExcavationToolKind.Shovel when crab != null => shovel,
+                    ExcavationToolKind.Vacuum when snail != null => pump,
+                    _ => null
+                };
+            if (creatureBlocked && ((crab != null && tool == shovel) || (snail != null && tool == pump)))
+                tool = null;
             ShowTool(tool);
 
             if (shown != null)
                 PoseTool(now, digAge, scanAge, showExcavation);
-            float shake = showExcavation && !hidden && excavation.IsWorking ? excavation.ActiveTool.kind switch
+            crabContact = false;
+            float shake = showExcavation && !hidden && !creatureBlocked && excavation.IsWorking ? excavation.ActiveTool.kind switch
             {
                 ExcavationToolKind.Vacuum => 0.0035f,
                 ExcavationToolKind.Drill => 0.007f,
@@ -241,7 +274,22 @@ namespace Atlantis.Presentation
             Vector3 offset = IdleSway(now);
             Vector3 anchor = toolAnchor;
             Quaternion rotation;
-            if (shown == shovel)
+            if (crab != null && shown == shovel)
+            {
+                anchor += new Vector3(0.035f, 0.005f, 0.035f);
+                rotation = Quaternion.Euler(22f, -12f, 0f);
+                float progress = showExcavation ? excavation.ShovelProgress :
+                    Mathf.Clamp01(ExcavationTool.ShovelBiteProgress + digAge / 0.75f);
+                crab.PoseCrab(progress, showExcavation ? excavation.ShovelStarted : double.NegativeInfinity,
+                    showExcavation && crabContact, Time.deltaTime);
+            }
+            else if (snail != null && shown == pump)
+            {
+                anchor += SnailGripOffset;
+                rotation = Quaternion.Euler(5f, -12f, 0f);
+                snail.PoseSnail(showExcavation ? excavation.IsVacuumRunning : digAge < 0.6f, Time.deltaTime);
+            }
+            else if (shown == shovel)
             {
                 anchor += new Vector3(-0.035f, 0.015f, 0.023f);
                 if (showExcavation)
@@ -310,6 +358,13 @@ namespace Atlantis.Presentation
                 rotation = Quaternion.Euler((shown == scanner ? -18f : 5f) + 105f * recoil, -8f, 0f);
             }
             shown.transform.SetLocalPositionAndRotation(anchor + offset, rotation);
+            if (snail != null && shown == pump && showExcavation && excavation.Target != ExcavationTarget.Outside)
+            {
+                Transform mouth = snail.EffectSocket;
+                Vector3 aim = excavation.AimPoint - mouth.position;
+                if (aim.sqrMagnitude > 0.0001f)
+                    shown.transform.rotation = Quaternion.FromToRotation(mouth.forward, aim) * shown.transform.rotation;
+            }
         }
 
         private static void ExcavationShovelPose(float progress, out Vector3 offset, out float pitch)
@@ -362,13 +417,30 @@ namespace Atlantis.Presentation
         internal bool TryGetExcavationIntake(out Vector3 position)
         {
             bool visible = pump != null && pump.activeInHierarchy;
-            position = visible ? pump.transform.TransformPoint(PumpIntake) : default;
+            position = !visible ? default : snail != null ? snail.EffectSocket.position : pump.transform.TransformPoint(PumpIntake);
+            return visible;
+        }
+
+        internal bool HasCrab => crab != null;
+        internal bool HasSnail => snail != null;
+
+        internal bool TryGetCrabClaw(out Vector3 position)
+        {
+            bool visible = crab != null && crab.gameObject.activeInHierarchy;
+            position = visible ? crab.EffectSocket.position : default;
             return visible;
         }
 
         // Aim the particles at the nozzle's approximate pose when they arrive.
         internal bool TryGetPumpIntake(out Vector3 position)
         {
+            if (snail != null)
+            {
+                position = pump.activeInHierarchy ? snail.EffectSocket.position :
+                    transform.TransformPoint(toolAnchor + SnailGripOffset +
+                        pump.transform.InverseTransformPoint(snail.EffectSocket.position));
+                return true;
+            }
             const float travelTime = 0.26f;
             PumpKick(travelTime, out Vector3 offset, out Quaternion rotation);
             position = transform.TransformPoint(toolAnchor + IdleSway(Time.time + travelTime) + offset + pumpRest * rotation * PumpIntake);

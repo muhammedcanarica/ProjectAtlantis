@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: Tool_Shovel
   m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.ExcavationToolDefinition
   id: tool.excavation.shovel
-  displayName: "K\xFCrek"
+  displayName: "Kaz\u0131c\u0131 Yenge\xE7"
   mode: 0
   radius: 0.28
   maxDepth: 0.045

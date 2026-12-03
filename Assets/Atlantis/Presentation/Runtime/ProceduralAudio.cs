@@ -7,7 +7,8 @@ namespace Atlantis.Presentation
     {
         private const int Rate = 22050;
         private static AudioClip chime, coin, thud, scrape, whoosh, pop, suction, reveal, surface;
-        private static AudioClip water, ruins, woodCreak, metalCreak, excavationMotor, excavationSuction;
+        private static AudioClip water, ruins, woodCreak, metalCreak, excavationGurgle, excavationSuction;
+        private static AudioClip snailStart, snailStop, crabContact;
 
         private static AudioClip excavationJet, excavationDrill, cutter;
         private static AudioClip sieve, sluice, mineral;
@@ -20,8 +21,14 @@ namespace Atlantis.Presentation
         public static AudioClip Whoosh => whoosh != null ? whoosh : whoosh = Noise("Fx Whoosh", 0.8f, 500f, 0.35f);
         public static AudioClip Pop => pop != null ? pop : pop = Tones("Fx Pop", 0.12f, 440f, 880f);
         public static AudioClip Suction => suction != null ? suction : suction = Noise("Fx Sand Pump", 0.36f, 420f, 0.85f);
-        public static AudioClip ExcavationMotor => excavationMotor != null ? excavationMotor : excavationMotor = MotorLoop();
+        public static AudioClip ExcavationGurgle => excavationGurgle != null ? excavationGurgle : excavationGurgle = GurgleLoop();
         public static AudioClip ExcavationSuction => excavationSuction != null ? excavationSuction : excavationSuction = SuctionLoop();
+        public static AudioClip SnailStart => snailStart != null ? snailStart : snailStart =
+            SuctionBreath("Snail Suction Start", 0.43f, opening: true);
+        public static AudioClip SnailStop => snailStop != null ? snailStop : snailStop =
+            SuctionBreath("Snail Suction Stop", 0.25f, opening: false);
+        public static AudioClip CrabContact => crabContact != null ? crabContact : crabContact =
+            Noise("Crab Claw Clack and Scrape", 0.19f, 720f, 0.57f);
         public static AudioClip ExcavationJet => excavationJet != null ? excavationJet : excavationJet =
             ToolLoop("Excavation Water Jet", drill: false);
         public static AudioClip ExcavationDrill => excavationDrill != null ? excavationDrill : excavationDrill =
@@ -141,17 +148,36 @@ namespace Atlantis.Presentation
             return Clip("Ambient Ruins", data);
         }
 
-        private static AudioClip MotorLoop()
+        private static AudioClip GurgleLoop()
         {
-            var data = new float[Rate];
+            // Two soft pulses at the same cadence as SuckLoop. All phase terms are periodic.
+            var data = new float[(int)(1.2f * Rate)];
             for (int i = 0; i < data.Length; i++)
             {
-                float phase = 2f * Mathf.PI * i / Rate;
-                float pulse = 0.85f + 0.15f * Mathf.Cos(7f * phase);
-                data[i] = (0.4f * Mathf.Sin(54f * phase) + 0.17f * Mathf.Sin(108f * phase) +
-                    0.09f * Mathf.Sin(162f * phase)) * pulse;
+                float phase = 2f * Mathf.PI * i / data.Length;
+                float pulse = 0.5f + 0.5f * Mathf.Cos(2f * (phase - 2f * Mathf.PI * 5f / 36f));
+                float wobble = 1.6f * Mathf.Sin(5f * phase) + 0.9f * Mathf.Sin(9f * phase);
+                data[i] = (0.075f * Mathf.Sin(92f * phase + wobble) +
+                    0.04f * Mathf.Sin(151f * phase - wobble)) * (0.25f + 0.75f * pulse * pulse);
             }
-            return Clip("Excavation Motor", data);
+            return Clip("Snail Gurgle Loop", data);
+        }
+
+        private static AudioClip SuctionBreath(string name, float seconds, bool opening)
+        {
+            var data = new float[(int)(seconds * Rate)];
+            var random = new System.Random(opening ? 81 : 83);
+            float breath = 0f, phase = 0f;
+            for (int i = 0; i < data.Length; i++)
+            {
+                float t = (float)i / (data.Length - 1);
+                float flow = opening ? t : 1f - t;
+                breath += Mathf.Lerp(0.04f, 0.22f, flow) * ((float)random.NextDouble() * 2f - 1f - breath);
+                phase += 2f * Mathf.PI * Mathf.Lerp(84f, 166f, flow) / Rate;
+                float bubble = Mathf.Sin(phase + 1.1f * Mathf.Sin(t * 42f));
+                data[i] = Mathf.Sin(Mathf.PI * t) * (0.43f * breath + 0.085f * bubble);
+            }
+            return Clip(name, data);
         }
 
         private static AudioClip SuctionLoop()

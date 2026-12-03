@@ -8,6 +8,7 @@ namespace Atlantis.Core
 
         private double started = double.NegativeInfinity;
         private bool bit;
+        public double Started => started;
 
         public float Progress(double now, double interval) =>
             (float)Math.Clamp((now - started) / interval, 0d, 1d);

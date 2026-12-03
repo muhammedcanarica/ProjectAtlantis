@@ -102,6 +102,7 @@ namespace Atlantis.Player
         public void SetProbeInitialCapturePending(bool pending) => probe?.SetInitialCapturePending(pending);
         public float ShovelProgress => ActiveTool?.mode == ExcavationToolMode.Press && Site != null
             ? shovelStroke.Progress(Time.timeAsDouble, Site.IntervalSeconds(ActiveTool)) : 1f;
+        public double ShovelStarted => shovelStroke.Started;
         public bool IsContinuousRunning { get; private set; }
         public bool IsVacuumRunning => ActiveTool?.kind == ExcavationToolKind.Vacuum && IsContinuousRunning;
         public bool IsSuctionActive => ActiveTool?.kind == ExcavationToolKind.Vacuum && IsWorking;
@@ -262,7 +263,7 @@ namespace Atlantis.Player
             }
             if (IsLockedSlot(slot))
             {
-                inventory?.Report($"Vakum kilitli · {EquipmentSlotLockReason(slot)}");
+                inventory?.Report($"{vacuum.displayName} kilitli · {EquipmentSlotLockReason(slot)}");
                 return false;
             }
             if (slot == EquipmentSlot)

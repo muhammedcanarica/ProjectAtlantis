@@ -13,14 +13,14 @@ MonoBehaviour:
   m_Name: Upgrade_Vacuum
   m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.EquipmentUpgradeDefinition
   id: upgrade.vacuum
-  displayName: Vakum
-  description: Kumu daha h?zl? ve geni? alanda kaz.
+  displayName: Emici Salyangoz
+  description: "Kumu geni\u015F bir alandan emer."
   stat: 9
   levels:
   - name: Kilitli
     price: 0
     value: 0
-  - name: Vakum
+  - name: Emici Salyangoz
     price: 500
     value: 1
   requiredUpgradeId:
