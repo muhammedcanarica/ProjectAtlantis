@@ -118,7 +118,7 @@ Low Poly URP, mevcut ModelKit ve VisualModels ile prefab üretimi; basit collide
 | D03 Oynanabilir döngü | İlk tekne/bölge, hazine, satış, en az bir yeni işlev açan satın alma. Kullanıcı eğlence testi. |
 | D04 Kurtarma | Basit ve çoklu bağlantı, parça/bütün seçimi, solo mümkün. |
 | D05 Büyük kazı (02.12.2026 yön değişikliği) | 64×64 m, 3–5 m derin kalıcı kazı alanı; ölçek ve performans kanıtı; büyük makine fırçasına hazır chunk sistemi. Eski D05 "Dünya" (harita navigasyonu, engeller) sonraya kaydı; bkz. GDD §00. |
-| D06 Gemi / makineler | Satın alma/ikinci el, sürüş/uzaktan kontrol, kapasite ve yükleme. |
+| D06 Biyolojik kazı canlıları (03.12.2026, GDD §00.1) | D06.0: yengeç ve salyangoz, mevcut kürek/vakum mekaniği, kayıt uyumu. Sonra büyüme, komut, binme, otomasyon; gemi canlı kapasitesi. Eski "Gemi / makineler" bu eksene taşındı. |
 | D07 Canlılar | Mini oyun, yardımcı ve tehlikeli davranış, güvenli dönüş. |
 | D08 Otomasyon | Port bağlantısı, tek hat, gerçek stok, durma/bildirim, reload. |
 | D09 Final | Operasyon hedefleri ve sarayın fiziksel açılması; bitiş tek sefer. |

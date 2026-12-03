@@ -4,6 +4,8 @@
 
 Sürüm: 1.1 (V02, 27.11.2026; 1.0 = V01) · Kapsam: Coral Gardens prototipi · Durum: GDD/TDD'deki "görsel dil serbest alan" kapsamında yaratıcı öneri; son kalite onayı kullanıcıda.
 
+> **03.12.2026 — Canlı sanat yönü (ATL-D06.0, kullanıcı kararı):** Kazı canlıları için bu rehberdeki "düşük poligon, düz renkli, doku yok, Blender yok, modeller kodla" kuralları **geçersizdir**. Canlılar Stylized 3D / mid poly üretilir: yuvarlak organik hatlar, smooth shading, UV ve 1K–2K doku (renk, normal; gerekirse pürüzlülük/ışıma), rig ve türe özgü animasyon. Üretim Blender 5.3 (Steam) ile, kaynak betikler ve .blend dosyaları `Art/Creatures/Source`, önizleme render'ları `Art/Creatures/Renders`, Unity çıktıları `Assets/Atlantis/Content/Creatures/<Tür>/`. Bütçe: küçük canlı 5.000–15.000 üçgen, büyük 15.000–40.000, büyüklerde LOD; gereksiz malzeme ve draw call yok. Çevre varlıkları şimdilik bu rehberin eski kurallarıyla kalır; ilkel şekil birleşimleri canlılar için nihai teslim değildir. Ayrıntı: GDD §00.1.
+
 ## 1. Hedef
 
 Okunabilirlik önce gelir. Oyuncu bir nesneye baktığında 1–2 saniye içinde ne olduğunu, kabaca ne kadar ağır olduğunu ve onunla ne yapacağını anlamalı. Stil: **stilize, yarı gerçekçi, düşük poligon, düz renkli**. Doku yok; okunurluk siluet, oran ve malzeme renginden gelir. Su altı atmosferi (sis, renk geçişi, caustics, Snell penceresi) korunur; modeller bu atmosferin içinde okunacak şekilde tasarlanır.

@@ -23,7 +23,21 @@ Project Atlantis artık öncelikli olarak **su altı kum kazma ve makine gelişt
 - §02 ve §04 kurtarma operasyonları (D04) korunur; kazının içinde doğrudan keşif olarak yer alır.
 - Mevcut isteğe bağlı crafting ve banka kodu kayıt uyumluluğu için korunur; yeni içerikte kullanılmaz.
 
-**ATL-D05 (taslak, kullanıcı kabulü bekliyor):** Coral Gardens'ta 64×64 m, 4 m derin geniş kazı alanı. Kazılan kum yok olur; depo dolunca fazla kum atılır. Farklı derinliklerde buluntular, en derinde iki balonla kaldırılan hazine. Ölçek ve performans TDD §24.
+**ATL-D05 (kullanıcı kabulü 03.12.2026, 5 kriter 4/5):** Coral Gardens'ta 64×64 m, 4 m derin geniş kazı alanı. Kazılan kum yok olur; depo dolunca fazla kum atılır. Farklı derinliklerde buluntular, en derinde iki balonla kaldırılan hazine. Ölçek ve performans TDD §24.
+
+## 00.1 | v2.1 Biyolojik kazı (ATL-D06.0, 03.12.2026, kullanıcı kararı)
+Kazı ekipmanları **fantastik deniz canlılarıdır**. Bu bölüm §00 ile birlikte esastır; §05'teki makine/araç listesiyle çelişirse bu bölüm geçerlidir.
+
+- Canlılar parayla satın alınır. Her türün kendi uzmanlığı ve büyüme yolu vardır; geliştikçe fiziksel olarak büyür ve güçlenir.
+- Küçük canlılar elde kullanılır; orta boy canlılara komut verilir; büyük canlıların üzerine binilir; ileri oyunda otomatik çalışırlar.
+- Aktif canlı kapasitesi gemiye bağlıdır.
+- Yok: açlık, yorgunluk, bakım, çiftleştirme, koleksiyon.
+- Kazı ana mekaniktir; final Atlantis'in ortaya çıkarılmasıdır.
+- İlk iki küçük canlı (D06.0): **Kazıcı Yengeç** kürek mekaniğini, **Emici Salyangoz** vakum mekaniğini kullanır. Kazı davranışı, kimlikler ve kayıt hakları değişmez; yalnız görünüm, animasyon, ses ve isimler canlıdır. Büyüme, komut, binme ve otomasyon sonraki görevlerdedir.
+
+**Çelişen eski maddeler (silinmedi):** §05 ekipman/araç listesi (scooter, mini denizaltı, iş makineleri) ve §00'daki "makine" ifadesi → büyük işleri canlılar yapar; gemi canlı kapasitesini taşır. GorselStil.md'deki "düşük poligon, düz renkli, Blender yok" kuralı canlılar için geçersizdir (aşağıdaki sanat yönü).
+
+**Sanat yönü (03.12.2026, kullanıcı kararı):** Stylized 3D / mid poly. Yuvarlak, organik, pürüzsüz hatlar; sevimli ama oyuncak gibi olmayan özgün anatomi; kaliteli renk geçişleri ve malzemeler; belirgin gözler ve yüz ifadeleri; türe özgü doğal animasyon. Blender ile üretim, uygun topoloji, smooth shading, UV, rig, gerektiğinde normal map. Bütçe (kesin sınır değil): küçük canlılar 5.000–15.000 üçgen, büyükler 15.000–40.000, doku 1K–2K, büyüklerde LOD. Hedef ticari oyun kalitesi; prototip ilkel şekil birleşimleri nihai teslim değildir. Mevcut çevre varlıkları bu görevde yeniden modellenmez.
 
 ## 01 | Vizyon ve tasarım ilkeleri
 Küçük bir dalış teknesi ve basit bir kürekle başla. Deniz tabanını kaz, tortudan değerli malzemeleri ayır, gömülü hazineleri ve batıkları kurtar. Gelirinle yeni aletler, araçlar ve gemiler satın al; tekrar eden işleri otomatikleştir. Sonunda Atlantis'in büyük kazı operasyonlarını tamamlayıp merkezindeki sarayı ortaya çıkar.
