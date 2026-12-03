@@ -162,10 +162,16 @@ class Creature:
         self.name = name
         self.vertices, self.faces, self.uv, self.weights = [], [], [], []
         self.bones = {}
+        self.sockets = set()
 
     def bone(self, name, head, tail, parent=None, roll_up=None):
         self.bones[name] = (head, tail, parent, roll_up)
         return name
+
+    def socket(self, name, position, parent, forward=(0, 1, 0), up=(0, 0, 1)):
+        tail = Vector(position) + .020 * Vector(forward)
+        self.bone(name, position, tail, parent, up)
+        self.sockets.add(name)
 
     def surface(self, chart, sides, rows, shape, weights, uv_map=None):
         """Build a ring loft with a sewn UV seam and pole fans at the ends."""
@@ -270,6 +276,7 @@ class Creature:
         for name, (head, tail, parent, roll_up) in self.bones.items():
             bone = data.edit_bones.new(name)
             bone.head, bone.tail = head, tail
+            bone.use_deform = name not in self.sockets
             if parent:
                 bone.parent = data.edit_bones[parent]
             if roll_up:
@@ -297,7 +304,7 @@ class Creature:
         mesh.parent = rig
         deform = mesh.modifiers.new("Skin", "ARMATURE")
         deform.object = rig
-        groups = {name: mesh.vertex_groups.new(name=name) for name in self.bones}
+        groups = {name: mesh.vertex_groups.new(name=name) for name in self.bones if name not in self.sockets}
         for i, influences in enumerate(self.weights):
             assert abs(sum(influences.values()) - 1) < .00001
             for name, weight in influences.items():
@@ -324,6 +331,8 @@ def make_action(rig, name, end, sample, markers=()):
         poses = sample(frame)
         assert "Grip" not in poses, "The grip is a stationary root"
         for bone in rig.pose.bones:
+            if not bone.bone.use_deform:
+                continue
             rotation, translation, scale = poses.get(bone.name, ((0, 0, 0), (0, 0, 0), (1, 1, 1)))
             bone.rotation_mode = "XYZ"
             bone.rotation_euler = tuple(angle * pi / 180 for angle in rotation)
@@ -449,7 +458,7 @@ def run(name, unity_folder, build, charts, animate, views, target, floor_z, revi
         apply_scale_options="FBX_SCALE_UNITS", use_space_transform=True,
         axis_forward="-Z", axis_up="Y", bake_space_transform=False,
         use_mesh_modifiers=True, mesh_smooth_type="FACE", use_tspace=True,
-        add_leaf_bones=False, armature_nodetype="NULL", bake_anim=True,
+        add_leaf_bones=False, use_armature_deform_only=False, armature_nodetype="NULL", bake_anim=True,
         bake_anim_use_all_bones=True, bake_anim_use_nla_strips=False,
         bake_anim_use_all_actions=True, bake_anim_force_startend_keying=True,
         bake_anim_step=1.0, bake_anim_simplify_factor=0.0, path_mode="STRIP")

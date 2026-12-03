@@ -85,6 +85,12 @@ def mouth_paint(u, v):
     return color((.13, .041, .052), (.41, .16, .14), lift), np.zeros_like(u), .51
 
 
+DIG_WRIST = (.131, .183, .017)
+DIG_SCALE = 1.60
+SMALL_SCALE = .57 * 1.30
+FIXED_TIP = (.003, .157, -.004)
+
+
 def claw_frame(wrist, side):
     forward = Vector((0, .987, -.16)).normalized()
     jaw_up = Vector((side*.70, .115, .706)).normalized()
@@ -98,7 +104,7 @@ def chela_point(frame, scale, x, y, z):
     return origin + scale*(across*float(x) + forward*float(y) + jaw_up*float(z))
 
 
-def build_chela(creature, frame, scale, scoop, hinge):
+def build_chela(creature, frame, scale, scoop, hinge, wide):
     # Propodus grows into the lower finger. Its hollow inner edge and the
     # dactyl's rounded teeth are sculpted directly into the loft sections.
     lower = [
@@ -106,7 +112,8 @@ def build_chela(creature, frame, scale, scoop, hinge):
         (.029, 0, .005, .043, .033), (.054, -.004, .002, .046, .031),
         (.075, -.009, -.014, .036, .023), (.094, -.011, -.028, .029, .017),
         (.116, -.008, -.032, .023, .014), (.138, -.003, -.021, .014, .011),
-        (.152, .002, -.011, .006, .006), (.157, .003, -.004, .0018, .0020),
+        (.152, .002, -.011, .006, .006),
+        (FIXED_TIP[1], FIXED_TIP[0], FIXED_TIP[2], .0018, .0020),
     ]
     upper = [
         (.039, .000, .022, .018, .015), (.051, .001, .030, .025, .020),
@@ -115,7 +122,7 @@ def build_chela(creature, frame, scale, scoop, hinge):
         (.149, .004, .004, .006, .006), (.155, .004, -.001, .0019, .0022),
     ]
     for sections, bone, inside in ((lower, scoop, 1), (upper, hinge, -1)):
-        rings = list(spline(sections, 3 if scale == 1 else 2))
+        rings = list(spline(sections, 3 if wide else 2))
         teeth = LOWER_TEETH if inside == 1 else UPPER_TEETH
 
         def shape(row, a, v):
@@ -129,7 +136,7 @@ def build_chela(creature, frame, scale, scoop, hinge):
             return chela_point(frame, scale, x+(width+.26*bump)*cross, y,
                                z+thickness*sin(a)+inside*(bump-cup))
 
-        sides = (24 if inside == 1 else 22) if scale == 1 else (16 if inside == 1 else 14)
+        sides = (24 if inside == 1 else 22) if wide else (16 if inside == 1 else 14)
         creature.surface(5 if inside == 1 else 8, sides, len(rings), shape, bone)
 
 
@@ -194,10 +201,11 @@ def build(creature):
         wide = side == 1
         shoulder = (side * .091, .082, .033)
         elbow = (side * (.155 if wide else .131), .122, .024)
-        wrist = (side*.131, .183 if wide else .149, .017 if wide else .035)
-        size = 1 if wide else .57
+        wrist = DIG_WRIST if wide else (-.131, .149, .035)
+        wrist_scale = 1 if wide else .57
+        size = DIG_SCALE if wide else SMALL_SCALE
         frame = claw_frame(wrist, side)
-        end = chela_point(frame, size, 0, .085, 0)
+        end = chela_point(frame, wrist_scale, 0, .085, 0)
         pivot = chela_point(frame, size, 0, .047, .030)
         arm = b("Arm." + suffix, shoulder, elbow, "Body", (0, 0, 1))
         wrist_bone = b("Wrist." + suffix, elbow, wrist, arm, (0, 0, 1))
@@ -206,11 +214,12 @@ def build(creature):
         tube(3, 16, [
             (*shoulder, .020, .019), (side*.125, .099, .041, .024, .022),
             (*elbow, .020, .018),
-            (side*(.145 if wide else .137), wrist[1]-.019, wrist[2]+.007, .027*size, .023*size),
-            (side*.132, wrist[1]-.008, wrist[2]+.003, .023*size, .020*size),
-            (*wrist, .015*size, .014*size),
+            (side*(.145 if wide else .137), wrist[1]-.019, wrist[2]+.007,
+             .027*wrist_scale, .023*wrist_scale),
+            (side*.132, wrist[1]-.008, wrist[2]+.003, .023*wrist_scale, .020*wrist_scale),
+            (*wrist, .015*wrist_scale, .014*wrist_scale),
         ], chain_weights((arm, wrist_bone, scoop), (.43, .94), .085), steps=3)
-        build_chela(creature, frame, size, scoop, hinge)
+        build_chela(creature, frame, size, scoop, hinge, wide)
 
         # Small palps tuck against the cheeks and frame the mouth.
         tube(4, 10, [(side*.034, .091, .043, .008, .007),
@@ -220,6 +229,10 @@ def build(creature):
     tube(7, 10, [(-.025, .111, .048, .0009, .001), (-.016, .112, .044, .0016, .0025),
                  (0, .114, .042, .0014, .0032), (.016, .112, .044, .0016, .0025),
                  (.025, .111, .048, .0009, .001)], "Body", steps=3, across=(0, 1, 0))
+    creature.socket("Grip_L", (-.062, -.025, .010), "Body")
+    creature.socket("Grip_R", (.062, -.025, .010), "Body")
+    frame = claw_frame(DIG_WRIST, 1)
+    creature.socket("ClawTip", chela_point(frame, DIG_SCALE, *FIXED_TIP), "Scoop.R", frame[2], frame[3])
 
 
 def pose(rotation=(0, 0, 0), translation=(0, 0, 0), scale=(1, 1, 1)):
@@ -245,10 +258,12 @@ def animate(rig):
         end = 21 if hold else 29
         open_frame, contact, shut, lift = (5, 9, 11, 15) if hold else (7, 12, 15, 22)
         e = lambda values: curve(frame, list(zip((1, open_frame, contact, shut, lift, end), values)))
-        pitch = e((0, 11, -25, -27, 10, 0))
-        pinch = e((19, 46, 38, -3, 10, 19))
+        pitch = e((0, 10, -31, -34, 17, 0))
+        pinch = e((19, 61, 52, -3, 9, 19))
+        weight_shift = e((0, 0, -.004, -.009, -.006, 0))
         return {
-            "Body": pose((e((0, 4, -7, -8, 3, 0)), 0, 0)),
+            "Body": pose((e((0, 4, -8, -9, -4, 0)), e((0, 0, -2, -3, -5, 0)), 0),
+                         (weight_shift, e((0, 0, .004, .003, -.008, 0)), weight_shift)),
             "Arm.R": pose((pitch*.42, 0, e((0, -4, 3, 3, -4, 0)))),
             "Wrist.R": pose((pitch*.32, 0, 0)),
             "Scoop.R": pose((pitch*.66, 0, 0)),
@@ -297,16 +312,16 @@ def dig_review(rig, mesh, floor, actions):
 
     rng = Random(602)
     grains = bmesh.new()
-    frame = claw_frame((.131, .183, .017), 1)
-    for _ in range(210):
+    frame = claw_frame(DIG_WRIST, 1)
+    for _ in range(520):
         angle = rng.uniform(0, TAU)
         radius = rng.random() ** .52
-        y = .103 + .012*radius*sin(angle)
-        x = -.005 + .016*radius*cos(angle)
-        z = -.010 + .009*(1-radius**2)
-        size = rng.uniform(.00125, .0030)
+        y = .104 + .022*radius*sin(angle)
+        x = -.007 + .020*radius*cos(angle)
+        z = -.009 + .019*(1-radius**2) - rng.uniform(0, .008)
+        size = rng.uniform(.0010, .0025) * DIG_SCALE
         bmesh.ops.create_icosphere(grains, subdivisions=1, radius=size,
-                                  matrix=Matrix.Translation(chela_point(frame, 1, x, y, z)))
+                                  matrix=Matrix.Translation(chela_point(frame, DIG_SCALE, x, y, z)))
     data = bpy.data.meshes.new("Lifted sediment (review only)")
     grains.to_mesh(data)
     grains.free()
@@ -329,16 +344,16 @@ def dig_review(rig, mesh, floor, actions):
 
 
 VIEWS = (
-    ("Front", "Idle", 1, (.00, .94, .29), (.005, .076, .057), .54),
+    ("Front", "Idle", 1, (.00, .94, .29), (.031, .095, .045), .56),
     ("Side", "Idle", 1, (.87, .080, .205), (.035, .112, .049), .535),
     ("Back", "Idle", 1, (.00, -.80, .39), (.004, .062, .052), .53),
-    ("ThreeQuarter", "Idle", 1, (.72, .76, .30), (.013, .097, .059), .55),
+    ("ThreeQuarter", "Idle", 1, (.69, .78, .34), (.025, .133, .051), .61),
     ("FirstPerson", "Idle", 1, (.203, -.334, .429), (.047, .118, .055), 34),
     ("Dig_07_Open", "DigStrike", 7, (-.49, .77, .37), (.025, .116, .040), .62),
-    ("Dig_12_Contact", "DigStrike", 12, (-.49, .77, .37), (.025, .116, .040), .62),
+    ("Dig_12_Contact", "DigStrike", 12, (-.49, .77, .37), (.024, .140, -.025), .71),
     ("Dig_15_Close", "DigStrike", 15, (-.49, .77, .37), (.025, .116, .040), .62),
-    ("Dig_22_Lift", "DigStrike", 22, (-.49, .77, .37), (.025, .116, .040), .62),
-    ("Claw_Closeup", "DigStrike", 7, (-.24, .63, .36), (.150, .243, .060), .268),
+    ("Dig_22_Lift", "DigStrike", 22, (-.49, .77, .37), (.024, .140, .001), .71),
+    ("Claw_Closeup", "DigStrike", 7, (-.24, .63, .36), (.178, .325, .095), .38),
 )
 
 if __name__ == "__main__":

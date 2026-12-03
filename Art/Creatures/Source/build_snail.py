@@ -233,6 +233,9 @@ def build(creature):
 
     shell(creature)
     body(creature)
+    creature.socket("Grip_L", (-.050, -.034, .013), "Spine.01")
+    creature.socket("Grip_R", (.050, -.034, .013), "Spine.01")
+    creature.socket("MouthTip", (0, .195, .053), "Mouth")
 
 
 def pose(rotation=(0, 0, 0), translation=(0, 0, 0), scale=(1, 1, 1)):
