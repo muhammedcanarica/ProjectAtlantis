@@ -57,9 +57,12 @@ namespace Atlantis.Presentation
             Character = Instantiate(Selected == CharacterChoice.Female ? female : male, transform);
             if (firstPersonCamera != null)
             {
-                // Align the bind-pose eyes to the existing pivot, independent of locomotion bob.
+                // Fit the bind pose between the capsule sole and the existing first-person eyes.
                 Vector3 eye = transform.InverseTransformPoint(firstPersonCamera.transform.position);
-                Character.transform.localPosition = eye - new Vector3(0f, EyeHeight, Character.EyeOffset);
+                float sole = capsule != null ? capsule.center.y - 0.5f * capsule.height : eye.y - EyeHeight;
+                float scale = (eye.y - sole) / EyeHeight;
+                Character.transform.localScale *= scale;
+                Character.transform.localPosition = new Vector3(eye.x, sole, eye.z - Character.EyeOffset * scale);
                 firstPersonCamera.cullingMask &= ~LayerMask.GetMask(HeadLayer);
             }
             else if (capsule != null)
@@ -70,8 +73,13 @@ namespace Atlantis.Presentation
 
         private void Update()
         {
-            bool submerged = vitals != null && vitals.Vitals != null &&
-                vitals.Depth > vitals.Vitals.Settings.surfaceRefillDepth;
+            var settings = vitals != null ? vitals.Vitals?.Settings : null;
+            bool submerged = settings != null && vitals.Depth > settings.surfaceRefillDepth;
+            Vector3 eyes = firstPersonCamera != null ? firstPersonCamera.transform.position :
+                Character.transform.TransformPoint(0f, EyeHeight, Character.EyeOffset);
+            bool bubbleVisible = settings != null && eyes.y < settings.waterSurfaceY;
+            if (Character.Bubble.activeSelf != bubbleVisible)
+                Character.Bubble.SetActive(bubbleVisible);
             Vector3 velocity = swim != null ? swim.Velocity : Vector3.zero;
             Character.SetLocomotion(submerged, velocity.sqrMagnitude > 0.04f);
             if (equipmentVisual != null && equipmentVisual.isActiveAndEnabled)

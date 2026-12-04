@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Atlantis.Presentation
 {
     [RequireComponent(typeof(ExcavationTool))]
-    [DefaultExecutionOrder(130)] // Read the animated mouth and claw after DiverViewModel has posed them.
+    [DefaultExecutionOrder(130)] // Read the animated mouth after DiverViewModel has posed it.
     public sealed class ExcavationEffects : MonoBehaviour
     {
         private const int SuctionParticleCap = 160;
@@ -29,7 +29,7 @@ namespace Atlantis.Presentation
         private Transform eye;
         private float load, waterEmission;
         private float chipSize = 0.085f;
-        private bool crabContact, snailRunning;
+        private bool snailRunning;
 
         private struct SuctionGrain
         {
@@ -171,7 +171,7 @@ namespace Atlantis.Presentation
             OnWorkingChanged(false);
             ClearSuctionSand();
             gurgle.Stop();
-            crabContact = snailRunning = false;
+            snailRunning = false;
             load = 0f;
             speaker.Stop();
             particles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -187,7 +187,12 @@ namespace Atlantis.Presentation
             {
                 bool creature = viewModel != null && viewModel.HasCrab;
                 if (creature)
-                    crabContact = true;
+                {
+                    speaker.PlayOneShot(crabClack, 0.65f);
+                    Burst(point, 4, new Color(0.84f, 0.67f, 0.44f, 0.42f), 0.026f, 0.19f, 0.21f, spread: 0.025f);
+                    Burst(point, 1, new Color(0.75f, 0.58f, 0.32f, 0.88f), 0.042f, 0.15f, 0.29f,
+                        drift: Vector3.up * 0.42f, spread: 0.01f);
+                }
                 else
                     speaker.PlayOneShot(shovelContact, 0.65f);
                 if (AwayFromEye(point))
@@ -237,18 +242,6 @@ namespace Atlantis.Presentation
 
         private void LateUpdate()
         {
-            if (crabContact)
-            {
-                crabContact = false;
-                if (viewModel.TryGetCrabClaw(out Vector3 claw))
-                {
-                    speaker.PlayOneShot(crabClack, 0.65f);
-                    Burst(claw, 4, new Color(0.84f, 0.67f, 0.44f, 0.42f), 0.026f, 0.19f, 0.21f, spread: 0.025f);
-                    Burst(claw, 1, new Color(0.75f, 0.58f, 0.32f, 0.88f), 0.042f, 0.15f, 0.29f,
-                        drift: Vector3.up * 0.42f, spread: 0.01f);
-                }
-            }
-
             Vector3 intake = default, mouthForward = default;
             bool hasIntake = viewModel != null && viewModel.TryGetExcavationIntake(out intake, out mouthForward);
             bool hasSnail = viewModel != null && viewModel.HasSnail;

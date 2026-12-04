@@ -34,18 +34,15 @@ namespace Atlantis.Player.Editor
 
             int headLayer = EnsureHeadLayer();
             string[] models = { Content + "Atlantean_Male.fbx", Content + "Atlantean_Female.fbx", Animations };
-            // Try the shared Humanoid mapping first. All three files must use the same animation type.
-            if (!models.All(path => ImportModel(path, ModelImporterAnimationType.Human)))
-            {
-                Debug.LogWarning("Atlantean Humanoid mapping failed. Importing both characters and their clips as Generic.");
-                foreach (string path in models)
-                    if (!ImportModel(path, ModelImporterAnimationType.Generic))
-                        throw new InvalidOperationException($"Invalid Generic avatar for {path}.");
-            }
+            foreach (string path in models)
+                if (!ImportModel(path))
+                    throw new InvalidOperationException($"Invalid Atlantean Humanoid avatar for {path}.");
 
             var clips = AssetDatabase.LoadAllAssetsAtPath(Animations).OfType<AnimationClip>()
                 .Where(clip => !clip.name.StartsWith("__preview__", StringComparison.Ordinal))
                 .ToDictionary(clip => clip.name);
+            if (clips.Values.Any(clip => !clip.humanMotion))
+                throw new InvalidOperationException($"A shared Atlantean clip in {Animations} is missing Humanoid motion.");
             Shader skinShader = RequireShader("Atlantis/Atlantean Lit");
             Shader bubbleShader = RequireShader("Atlantis/Oxygen Bubble");
             Material bubble = SetMaterial(Content + "Atlantean_Bubble.mat", bubbleShader);
@@ -58,7 +55,7 @@ namespace Atlantis.Player.Editor
                 Save(male, MalePrefab, controller);
                 Save(female, FemalePrefab, controller);
                 AssetDatabase.SaveAssets();
-                Debug.Log($"Atlantean characters ready. Rig type: {(male.GetComponent<AtlanteanCharacter>().Rig.isHuman ? "Humanoid" : "Generic")}.");
+                Debug.Log("Atlantean Humanoid characters ready.");
             }
             finally
             {
@@ -86,10 +83,11 @@ namespace Atlantis.Player.Editor
             }
         }
 
-        private static bool ImportModel(string path, ModelImporterAnimationType type)
+        private static bool ImportModel(string path)
         {
             if (AssetImporter.GetAtPath(path) is not ModelImporter importer)
                 throw new InvalidOperationException($"Missing Atlantean model: {path}");
+            const ModelImporterAnimationType type = ModelImporterAnimationType.Human;
             bool changed = importer.animationType != type || importer.avatarSetup != ModelImporterAvatarSetup.CreateFromThisModel ||
                 !importer.importAnimation || !importer.importBlendShapes || !importer.preserveHierarchy ||
                 importer.optimizeGameObjects || importer.importCameras || importer.importLights || importer.globalScale != 1f ||
@@ -105,26 +103,23 @@ namespace Atlantis.Player.Editor
                 importer.SaveAndReimport();
             }
 
-            if (type == ModelImporterAnimationType.Human)
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            var names = model.GetComponentsInChildren<Transform>(true).Select(bone => bone.name).ToHashSet();
+            HumanDescription description = importer.humanDescription;
+            var standardNames = HumanTrait.BoneName;
+            var mapping = new List<HumanBone>(standardNames.Length);
+            foreach (string standardName in standardNames)
             {
-                var model = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-                var names = model.GetComponentsInChildren<Transform>(true).Select(bone => bone.name).ToHashSet();
-                HumanDescription description = importer.humanDescription;
-                var standardNames = HumanTrait.BoneName;
-                var mapping = new List<HumanBone>(standardNames.Length);
-                foreach (string standardName in standardNames)
-                {
-                    string bone = standardName.Replace(" ", "").Replace("Proximal", "1")
-                        .Replace("Intermediate", "2").Replace("Distal", "3");
-                    if (names.Contains(bone))
-                        mapping.Add(new HumanBone { humanName = standardName, boneName = bone, limit = new HumanLimit { useDefaultValues = true } });
-                }
-                if (!mapping.Select(BoneNames).SequenceEqual(description.human.Select(BoneNames)))
-                {
-                    description.human = mapping.ToArray();
-                    importer.humanDescription = description;
-                    importer.SaveAndReimport();
-                }
+                string bone = standardName.Replace(" ", "").Replace("Proximal", "1")
+                    .Replace("Intermediate", "2").Replace("Distal", "3");
+                if (names.Contains(bone))
+                    mapping.Add(new HumanBone { humanName = standardName, boneName = bone, limit = new HumanLimit { useDefaultValues = true } });
+            }
+            if (!mapping.Select(BoneNames).SequenceEqual(description.human.Select(BoneNames)))
+            {
+                description.human = mapping.ToArray();
+                importer.humanDescription = description;
+                importer.SaveAndReimport();
             }
 
             var configured = importer.clipAnimations;
@@ -141,7 +136,7 @@ namespace Atlantis.Player.Editor
                 importer.SaveAndReimport();
             }
             return AssetDatabase.LoadAllAssetsAtPath(path).OfType<Avatar>()
-                .Any(avatar => avatar.isValid && avatar.isHuman == (type == ModelImporterAnimationType.Human));
+                .Any(avatar => avatar.isValid && avatar.isHuman);
 
             static (string, string) BoneNames(HumanBone bone) => (bone.humanName, bone.boneName);
             static (string, string, float, float, bool, bool, bool, bool) ClipSettings(ModelImporterClipAnimation clip) =>

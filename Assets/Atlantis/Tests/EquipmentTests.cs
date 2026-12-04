@@ -20,9 +20,13 @@ namespace Atlantis.Tests
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
             Assert.That(prefab, Is.Not.Null, "Run Atlantis > Setup Atlantean Characters.");
             var body = prefab.GetComponent<AtlanteanCharacter>();
+            Assert.That(body.Rig.avatar, Is.Not.Null);
             Assert.That(body.Rig.avatar.isValid, Is.True);
+            Assert.That(body.Rig.avatar.isHuman, Is.True);
             Assert.That(body.Rig.applyRootMotion, Is.False);
-            Assert.That(body.Rig.runtimeAnimatorController.animationClips.Select(clip => clip.name),
+            var bodyClips = body.Rig.runtimeAnimatorController.animationClips;
+            Assert.That(bodyClips.Where(clip => !clip.humanMotion).Select(clip => clip.name), Is.Empty);
+            Assert.That(bodyClips.Select(clip => clip.name),
                 Does.Contain("Idle").And.Contain("Walk").And.Contain("Swim").And.Contain("SwimIdle")
                     .And.Contain("HoldCrab").And.Contain("DigCrab").And.Contain("HoldSnail").And.Contain("SuckSnail")
                     .And.Contain("Equip").And.Contain("Carry").And.Contain("Wave"));

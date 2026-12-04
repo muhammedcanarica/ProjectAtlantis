@@ -7,6 +7,7 @@ namespace Atlantis.Presentation
         public enum Arms { Free, HoldCrab, DigCrab, HoldSnail, SuckSnail, Equip, Carry, Wave }
 
         public const string StrokeTime = "StrokeTime";
+        private const float ArmBlendSeconds = 0.18f;
         private const int ArmsLayer = 1;
         private static readonly int StrokeTimeHash = Animator.StringToHash(StrokeTime);
         private static readonly int[] ArmStates =
@@ -67,20 +68,23 @@ namespace Atlantis.Presentation
                 rig.CrossFadeInFixedTime(next, 0.16f, 0);
                 locomotion = next;
             }
-            if (bubble.activeSelf != submerged)
-                bubble.SetActive(submerged);
         }
 
         public void SetArms(Arms pose, float stroke = 0f)
         {
             if (pose == Arms.DigCrab)
                 rig.SetFloat(StrokeTimeHash, stroke);
-            if (pose == arms)
-                return;
+            float weight = rig.GetLayerWeight(ArmsLayer);
+            if (pose != arms && pose != Arms.Free)
+            {
+                if (weight <= 0f)
+                    rig.Play(ArmStates[(int)pose], ArmsLayer, 0f);
+                else
+                    rig.CrossFadeInFixedTime(ArmStates[(int)pose], ArmBlendSeconds, ArmsLayer);
+            }
             arms = pose;
-            rig.SetLayerWeight(ArmsLayer, pose == Arms.Free ? 0f : 1f);
-            if (pose != Arms.Free)
-                rig.Play(ArmStates[(int)pose], ArmsLayer, 0f);
+            rig.SetLayerWeight(ArmsLayer,
+                Mathf.MoveTowards(weight, pose == Arms.Free ? 0f : 1f, Time.deltaTime / ArmBlendSeconds));
         }
 
         public void PlayWave()
@@ -97,8 +101,6 @@ namespace Atlantis.Presentation
             if (aimedJoint != null)
                 aimedJoint.localRotation = unsteeredRotation;
             aimedJoint = null;
-            left.RestoreReach();
-            right.RestoreReach();
         }
 
         internal void Hold(CreatureToolVisual tool, Camera camera, bool hasTarget, Vector3 target,
@@ -111,9 +113,10 @@ namespace Atlantis.Presentation
             Quaternion pitch = Quaternion.FromToRotation(transform.forward, view.forward);
             gripMid = shoulderMid + Quaternion.Slerp(Quaternion.identity, pitch, 0.62f) * (gripMid - shoulderMid);
             float lookDown = Mathf.Clamp01(-view.forward.y);
+            float steepSnailHold = snail ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.35f, 0.85f, lookDown)) : 0f;
             float shallowBiteRaise = 0.08f * (1f - lookDown) * strikeReach;
             gripMid += view.right * (snail ? 0.11f : 0.12f) + view.forward * 0.075f +
-                view.up * (Mathf.Lerp(0.10f, 0.045f, lookDown) + lift + shallowBiteRaise);
+                view.up * (Mathf.Lerp(0.10f, 0.045f, lookDown) + lift + shallowBiteRaise + (snail ? 0.10f : 0f));
 
             Vector3 aim = hasTarget ? camera.WorldToViewportPoint(target) : default;
             if (aim.z <= camera.nearClipPlane)
@@ -130,9 +133,10 @@ namespace Atlantis.Presentation
             root.rotation = heading * (snail ? Quaternion.Euler(40f, -17f, 0f) : Quaternion.Euler(40f, -16f, 8f));
             if (snail)
             {
-                // Ease the nose dip on steep dives so the foot stays below the shell on screen.
+                // Turn the funnel farther across the view on steep dives to separate it from the hands.
                 float bodyPitch = Mathf.Clamp(25f * view.up.y, 0f, 10f);
-                tool.SetModelFacing(heading * Quaternion.Euler(bodyPitch, -135f, 0f));
+                float yaw = Mathf.Lerp(-145f, -90f, steepSnailHold);
+                tool.SetModelFacing(heading * Quaternion.Euler(bodyPitch, yaw, 0f));
             }
             root.position += gripMid - (tool.LeftGrip.position + tool.RightGrip.position) * 0.5f;
 
@@ -140,22 +144,26 @@ namespace Atlantis.Presentation
             // The claw arm carries both jaws. The snail's funnel pivots independently of its eye stalks.
             Transform joint = snail ? tip.parent : tip.parent.parent.parent;
             Quaternion animationRotation = joint.localRotation;
-            float targetDepth = aim.z;
-            bool canReachSand = hasTarget && !snail && targetDepth <= 0.75f;
             // The big claw rests on the open side of the shell and crosses to the bite point during the stroke.
             float clawRestX = Mathf.Lerp(-0.02f, -0.063f, lookDown);
-            aim.x = Mathf.Clamp(aim.x + (snail ? 0.035f : Mathf.Lerp(clawRestX, 0f, strikeReach)), 0.04f, 0.96f);
-            float biteOffset = canReachSand ? 0.004f : 0.022f;
-            aim.y = Mathf.Clamp(aim.y - (snail ? 0.14f : Mathf.Lerp(0.068f, biteOffset, strikeReach)), 0.08f, 0.9f);
+            aim.x = Mathf.Clamp(aim.x + (snail ? 0.015f : Mathf.Lerp(clawRestX, 0f, strikeReach)), 0.04f, 0.96f);
+            aim.y = Mathf.Clamp(aim.y - (snail ? 0.07f * Mathf.InverseLerp(0.75f, 0.9f, lookDown) : Mathf.Lerp(0.068f, 0.004f, strikeReach)), 0.08f, 0.9f);
             Ray tipRay = camera.ViewportPointToRay(aim);
             AimWorkingEnd();
-            root.position += Vector3.ClampMagnitude(ProjectTip() - tip.position, snail ? 0.22f : 0.28f);
+            root.position += Vector3.ClampMagnitude(ProjectTip() - tip.position, snail ? 0.40f : 0.28f);
+            // Raise the entire rim above the body silhouette, then let both arms limit the reach.
+            if (snail)
+                // Push along the horizontal bearing: view.forward points into the body/hips on steep dives.
+                root.position += (heading * Vector3.forward * 0.10f + Vector3.up * 0.14f) * steepSnailHold;
+            // Keep the crab's grips right of center at rest while the claw can still aim across them.
+            else
+                root.position += view.right * (0.08f * (1f - strikeReach));
             joint.localRotation = animationRotation;
 
             Quaternion leftWrist = leftGrip.parent.rotation;
             Quaternion rightWrist = rightGrip.parent.rotation;
             // Translate the whole creature together. Each iteration removes an out-of-reach wrist offset.
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < 8; i++)
             {
                 root.position += left.ReachCorrection(tool.LeftGrip.position, leftWrist);
                 root.position += right.ReachCorrection(tool.RightGrip.position, rightWrist);
@@ -164,19 +172,46 @@ namespace Atlantis.Presentation
             unsteeredRotation = animationRotation;
             AimWorkingEnd();
 
-            // At the bite the claw leads. Move both socket targets with it and let the shoulders follow.
+            // Fit the strike along the aim ray inside the reach of both wrists.
             if (!snail && hasTarget && strikeReach > 0f)
-                root.position += (ProjectTip() - tip.position) * strikeReach;
-            float shoulderReach = !snail && hasTarget ? 0.18f * strikeReach : 0f;
-            left.Solve(tool.LeftGrip.position, leftWrist, -transform.right - transform.up, shoulderReach);
-            right.Solve(tool.RightGrip.position, rightWrist, transform.right - transform.up, shoulderReach);
+            {
+                float sandDistance = Vector3.Dot(target - tipRay.origin, tipRay.direction);
+                if (TryReach(tipRay, sandDistance, out Vector3 goal))
+                    root.position += (goal - tip.position) * strikeReach;
+                else
+                {
+                    Vector3 lateral = ProjectTip() - tip.position;
+                    if (lateral.sqrMagnitude > 0.000001f &&
+                        TryReach(new Ray(tip.position, lateral), lateral.magnitude, out goal))
+                        root.position += (goal - tip.position) * strikeReach;
+                }
+            }
+            // On steep dives, bend both elbows down in the view so the cuffs stay behind the foot.
+            Vector3 elbowDown = Vector3.Lerp(-transform.up, -1.5f * view.up, steepSnailHold);
+            left.Solve(tool.LeftGrip.position, leftWrist, elbowDown - transform.right);
+            right.Solve(tool.RightGrip.position, rightWrist, elbowDown + transform.right);
+
+            bool TryReach(Ray path, float desired, out Vector3 goal)
+            {
+                goal = default;
+                Vector3 offset = path.origin - tip.position;
+                if (!left.GetReachInterval(tool.LeftGrip.position + offset, leftWrist, path.direction,
+                        out float leftEntry, out float leftExit) ||
+                    !right.GetReachInterval(tool.RightGrip.position + offset, rightWrist, path.direction,
+                        out float rightEntry, out float rightExit))
+                    return false;
+                float entry = Mathf.Max(0f, Mathf.Max(leftEntry, rightEntry));
+                float exit = Mathf.Min(leftExit, rightExit);
+                if (entry > exit)
+                    return false;
+                goal = path.GetPoint(Mathf.Clamp(desired, entry, exit));
+                return true;
+            }
 
             Vector3 ProjectTip()
             {
                 Vector3 goal = aim;
                 goal.z = Mathf.Max(0.24f, camera.WorldToViewportPoint(tip.position).z);
-                if (canReachSand)
-                    goal.z = Mathf.Lerp(goal.z, targetDepth, strikeReach);
                 return camera.ViewportToWorldPoint(goal);
             }
 
@@ -184,10 +219,12 @@ namespace Atlantis.Presentation
             {
                 if (snail)
                 {
-                    if (!sucking || !hasTarget)
+                    if (!sucking)
                         return;
                     Vector3 toEye = view.position - joint.position;
-                    Vector3 tangent = Vector3.ProjectOnPlane(target - joint.position, toEye).normalized;
+                    Vector3 toSand = hasTarget ? (target - joint.position).normalized : view.forward;
+                    Vector3 lead = tip.forward + 0.55f * toSand;
+                    Vector3 tangent = Vector3.ProjectOnPlane(lead, toEye).normalized;
                     if (tangent.sqrMagnitude < 0.001f)
                         tangent = Vector3.ProjectOnPlane(view.up, toEye).normalized;
 
@@ -195,7 +232,8 @@ namespace Atlantis.Presentation
                     float lipDistance = Vector3.Distance(joint.position, tip.position);
                     float parallax = Mathf.Asin(Mathf.Clamp01(lipDistance / Mathf.Max(toEye.magnitude, 0.001f)));
                     float openingAngle = Mathf.Clamp(65f * Mathf.Deg2Rad - parallax, 0f, 52f * Mathf.Deg2Rad);
-                    Vector3 normal = Vector3.RotateTowards(toEye.normalized, tangent, openingAngle, 0f);
+                    float tilt = Mathf.Min(openingAngle, Vector3.Angle(toEye, lead) * Mathf.Deg2Rad);
+                    Vector3 normal = Vector3.RotateTowards(toEye.normalized, tangent, tilt, 0f);
                     joint.rotation = Quaternion.FromToRotation(tip.forward, normal) * joint.rotation;
                     return;
                 }
@@ -214,8 +252,6 @@ namespace Atlantis.Presentation
         {
             private readonly Transform upper, forearm, hand;
             private readonly Vector3 gripOffset;
-            private Vector3 unextendedPosition, extendedPosition;
-            private bool extended;
 
             public Arm(Transform grip)
             {
@@ -223,44 +259,35 @@ namespace Atlantis.Presentation
                 forearm = hand.parent;
                 upper = forearm.parent;
                 gripOffset = grip.localPosition;
-                unextendedPosition = default;
-                extendedPosition = default;
-                extended = false;
             }
 
             public Vector3 Shoulder => upper.position;
             private float UpperLength => Vector3.Distance(upper.position, forearm.position);
             private float LowerLength => Vector3.Distance(forearm.position, hand.position);
+            private float MaxReach => UpperLength + LowerLength - 0.002f;
             private Vector3 WristOffset(Quaternion wrist) => wrist * Vector3.Scale(hand.lossyScale, gripOffset);
 
             public Vector3 ReachCorrection(Vector3 grip, Quaternion wrist)
             {
                 Vector3 step = grip - WristOffset(wrist) - Shoulder;
-                return Vector3.ClampMagnitude(step, UpperLength + LowerLength - 0.002f) - step;
+                return Vector3.ClampMagnitude(step, MaxReach) - step;
             }
 
-            public void RestoreReach()
+            public bool GetReachInterval(Vector3 grip, Quaternion wrist, Vector3 direction, out float entry, out float exit)
             {
-                // An animation sample may already have written this bone's next local position.
-                if (extended && upper.localPosition == extendedPosition)
-                    upper.localPosition = unextendedPosition;
-                extended = false;
+                Vector3 toShoulder = Shoulder - (grip - WristOffset(wrist));
+                float along = Vector3.Dot(toShoulder, direction);
+                float reach = MaxReach;
+                float chord = reach * reach - (toShoulder - direction * along).sqrMagnitude;
+                float half = Mathf.Sqrt(Mathf.Max(0f, chord));
+                entry = along - half;
+                exit = along + half;
+                return chord >= 0f;
             }
 
-            // Solve after native animation so the same rig and grip timing work on Generic and Humanoid.
-            public void Solve(Vector3 grip, Quaternion wrist, Vector3 pole, float shoulderReach)
+            // Solve after native animation so the rendered hands follow the creature sockets.
+            public void Solve(Vector3 grip, Quaternion wrist, Vector3 pole)
             {
-                if (shoulderReach > 0f)
-                {
-                    Vector3 correction = Vector3.ClampMagnitude(ReachCorrection(grip, wrist), shoulderReach);
-                    if (correction.sqrMagnitude > 0.000001f)
-                    {
-                        unextendedPosition = upper.localPosition;
-                        extended = true;
-                        upper.position -= correction;
-                        extendedPosition = upper.localPosition;
-                    }
-                }
                 Vector3 start = Shoulder;
                 Vector3 delta = grip - WristOffset(wrist) - start;
                 if (delta.sqrMagnitude < 0.000001f)

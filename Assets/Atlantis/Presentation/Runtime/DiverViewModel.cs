@@ -572,13 +572,6 @@ namespace Atlantis.Presentation
         internal bool HasCrab => crab != null;
         internal bool HasSnail => snail != null;
 
-        internal bool TryGetCrabClaw(out Vector3 position)
-        {
-            bool visible = crab != null && crab.gameObject.activeInHierarchy;
-            position = visible ? crab.EffectSocket.position : default;
-            return visible;
-        }
-
         // Aim the particles at the nozzle's approximate pose when they arrive.
         internal bool TryGetPumpIntake(out Vector3 position)
         {
