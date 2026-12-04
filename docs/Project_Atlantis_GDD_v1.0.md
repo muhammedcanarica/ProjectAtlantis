@@ -44,6 +44,8 @@ Kazı ekipmanları **fantastik deniz canlılarıdır**. Bu bölüm §00 ile birl
 ## 00.2 | Atlantisli karakterler ve hikâye (ATL-D06.0.1, 03.12.2026, kullanıcı kararı)
 Oyuncular kayıp memleketleri Atlantis'i arayan Atlantis halkının torunlarıdır; biyolojik ekipmanlar bu uygarlığın kültürünün parçasıdır. İki temel karakter (bir erkek, bir kadın Atlantisli): küçük ve sevimli oranlar, büyük yana uzanan kulaklar, kültürel örgülü saçlar, hafif biyolüminesans cilt desenleri, geleneksel kıyafetler, kadim-pastel palet, akciğerli (solungaç ve pul yok). Başı saran şeffaf oksijen baloncuğu görseldir; oksijen/basınç mekaniği değişmez. Aksesuar ve renk özelleştirmesi için modüler bağlantı noktaları hazırlanır; tam özelleştirme ekranı ve co-op görünürlüğü sonraki işlerdir. Görsel kurallar: `docs/Project_Atlantis_Art_Bible.md`, onaylı konsept `docs/references/Atlantean_Character_Concept_v1.png`.
 
+**ATL-D06.0.1 (taslak, kullanıcı kabulü bekliyor):** iki karakter oyunda; oyuncu tam gövdeyle oynar, canlılar ellerle tutulur, baloncuk yalnız su altında; ayrıntı TDD §26.
+
 ## 01 | Vizyon ve tasarım ilkeleri
 Küçük bir dalış teknesi ve basit bir kürekle başla. Deniz tabanını kaz, tortudan değerli malzemeleri ayır, gömülü hazineleri ve batıkları kurtar. Gelirinle yeni aletler, araçlar ve gemiler satın al; tekrar eden işleri otomatikleştir. Sonunda Atlantis'in büyük kazı operasyonlarını tamamlayıp merkezindeki sarayı ortaya çıkar.
 
