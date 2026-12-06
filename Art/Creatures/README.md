@@ -50,8 +50,8 @@ Export folders are `Assets/Atlantis/Content/Creatures/Crab` and `Assets/Atlantis
 
 | Creature | L1 | L2 | L3 |
 | --- | ---: | ---: | ---: |
-| Kazıcı Yengeç | Starter | 600 | 1500 |
-| Emici Salyangoz | 500 | 1300 | 3000 |
+| Kazıcı Yengeç | Starter | 2000 | 3000 |
+| Emici Salyangoz | 500 | 3000 | 5000 |
 
 1. Run **Atlantis → Setup Creature Tools** in Edit Mode. It imports the six rigs and builds `Tool_Crab`, `Tool_Snail` and their `_L2` and `_L3` prefabs. Crab levels share the base material. Snail levels use their own atlases.
 2. Run **Atlantis → Setup Creature Growth** to link the three prefabs for each species and apply the prices above. An existing growth definition retains its other tuning and icons.
