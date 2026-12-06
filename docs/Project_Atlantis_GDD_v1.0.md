@@ -37,6 +37,8 @@ Kazı ekipmanları **fantastik deniz canlılarıdır**. Bu bölüm §00 ile birl
 
 **ATL-D06.0 (taslak, kullanıcı kabulü bekliyor):** Kazıcı Yengeç ve Emici Salyangoz oyunda; Blender kaynakları `Art/Creatures`, ayrıntı TDD §25.
 
+**ATL-D06.1 Canlı gelişimi (05.12.2026, kullanıcı kabulü bekliyor):** İki küçük canlının her biri kendi üç seviyeli yolunda büyür. Seviye kazı gücünü, kazı genişliğini, kazı hızını ve fiziksel boyutu artırır; seviyeler yalnız teknedeki Ekipman Mağazası'ndan **parayla** alınır. Açlık, XP, besleme, bekleme süresi ve bakım yoktur. Fiyatlar (taslak, oynanış testine göre ayarlanır): Kazıcı Yengeç başlangıçta sahip olunur, Sv2 600, Sv3 1500; Emici Salyangoz 500 ile alınır, Sv2 1300, Sv3 3000. Ayrıntı TDD §27, görünüm Art Bible §5.
+
 **Çelişen eski maddeler (silinmedi):** §05 ekipman/araç listesi (scooter, mini denizaltı, iş makineleri) ve §00'daki "makine" ifadesi → büyük işleri canlılar yapar; gemi canlı kapasitesini taşır. GorselStil.md'deki "düşük poligon, düz renkli, Blender yok" kuralı canlılar için geçersizdir (aşağıdaki sanat yönü).
 
 **Sanat yönü (03.12.2026, kullanıcı kararı):** Stylized 3D / mid poly. Yuvarlak, organik, pürüzsüz hatlar; sevimli ama oyuncak gibi olmayan özgün anatomi; kaliteli renk geçişleri ve malzemeler; belirgin gözler ve yüz ifadeleri; türe özgü doğal animasyon. Blender ile üretim, uygun topoloji, smooth shading, UV, rig, gerektiğinde normal map. Bütçe (kesin sınır değil): küçük canlılar 5.000–15.000 üçgen, büyükler 15.000–40.000, doku 1K–2K, büyüklerde LOD. Hedef ticari oyun kalitesi; prototip ilkel şekil birleşimleri nihai teslim değildir. Mevcut çevre varlıkları bu görevde yeniden modellenmez.

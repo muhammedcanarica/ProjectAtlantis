@@ -37,11 +37,22 @@ Başı çevreleyen şeffaf, hafif sedefli/iridesan hava küresi. Yüz, saç ve k
 
 GDD §00.1 ve TDD §25. Aynı sanat ailesi: yuvarlak gövdeler, büyük parlak gözler, göz kapakları, pastel-doygun renkler, 1 malzeme + 2K doku. Elde tutuşta oyuncunun elleri canlıyı destekler; canlının çalışan organı (kıskaç, emiş ağzı) gerçek kazı noktasına yönelir.
 
+**Büyüme seviyeleri (ATL-D06.1, TDD §27).** Seviye 1, kullanıcının 5/5 verdiği modeldir ve değişmez. Büyüme yalnız ölçekle gösterilmez; her seviye okunur bir anatomik fark ekler, yüz, gözler, palet ve sevimlilik aynı kalır, sert/saldırgan dikenler kullanılmaz. Toplam boy yaklaşık ×1 / ×1,15 / ×1,3.
+
+| Canlı | Seviye 2 | Seviye 3 |
+|---|---|---|
+| Kazıcı Yengeç | "Güçlü Yengeç": büyük kıskaç ×1,25 (kalın avuç, geniş kesici kenar, iri yuvarlak dişler), kabukta kenar sırtı ve iki yuvarlak çıkıntı, daha kalın bacaklar | "Dev Kazıcı": kepçe gibi derin büyük kıskaç ×1,5, üç üst üste zırh bandı, alçak sırt tepesi, dört yuvarlak çıkıntı |
+| Emici Salyangoz | "Geniş Ağızlı": ağız ×1,25, kalın dudak kenarı ve bir fırfır sırası, kabukta +½ tur ve büyüme çizgileri | "Büyük Emici": trompet biçimli ağız ×1,5, ikinci fırfır sırası, +1 tur, yüksek sivri kabuk ve sarmal sırt boyunca yuvarlak kabartılar |
+
+Satın almada kısa (~0,7 sn) büyüme geçişi, canlının renklerinde parıltı halkası ve yumuşak bir çan sesi oynar. Mağaza ikonları her seviyede aynı kamera ve ışıkla pişirilir ki boy farkı görünsün.
+
+**Karakterler (03.12–05.12.2026).** Üç 3D karakter denemesi reddedildi ve `Art/Characters/Archive` altında saklanıyor. Son karakter modellemesi oyunun son geliştirme aşamasına ertelendi; §3 kuralları ve onaylı konsept geçerlidir. Oyundaki gövde geçici yer tutucudur, görsel kabul almış sayılmaz.
+
 ## 6. Teknik bütçe
 
 | Varlık | Üçgen | Doku | Not |
 |---|---|---|---|
-| Küçük canlı | 5.000–15.000 | 1–2K | Tek malzeme tercih. |
+| Küçük canlı | 5.000–15.000 (büyüme seviyesi 3'te ≤ 22.000) | 1–2K | Tek malzeme tercih. D06.1 ölçümü: yengeç 14.704 / 17.368 / 20.032, salyangoz 14.976 / 18.612 / 21.436. |
 | Oyuncu karakteri | 15.000–40.000 (aksesuarsız taban) | 2K | Ortak iskelet, yüz blendshape'leri, LOD önerilir. |
 | Büyük canlı (gelecek) | 15.000–40.000 | 2K | LOD. |
 
