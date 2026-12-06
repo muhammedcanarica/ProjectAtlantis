@@ -553,9 +553,17 @@ namespace Atlantis.Tests.PlayMode
                         Vector3 ray = point.position - camera.transform.position;
                         if (collider.Raycast(new Ray(camera.transform.position, ray), out RaycastHit hit, ray.magnitude - surfaceTolerance))
                         {
-                            string surface = skin.name == "Body_Clothing_Hands"
+                            string surface = skin == snailSkin || skin.name == "Body_Clothing_Hands"
                                 ? $"{skin.name} (dominant bone {DominantHitBone(skin, mesh, hit)})" : skin.name;
-                            occlusions.Add($"{surface} blocks the view of {point.name}.");
+                            occlusions.Add($"{surface} blocks the view of {point.name} " +
+                                $"{(ray.magnitude - hit.distance) * 1000f:F0} mm in front of the point.");
+                            if (skin == snailSkin)
+                            {
+                                Transform socket = snail.EffectSocket;
+                                TestContext.WriteLine($"{point.name} in funnel space. " +
+                                    $"Eye {socket.InverseTransformPoint(camera.transform.position):F4}, " +
+                                    $"hit {socket.InverseTransformPoint(hit.point):F4}.");
+                            }
                         }
                     }
                 }
@@ -573,14 +581,18 @@ namespace Atlantis.Tests.PlayMode
 
         private static string DominantHitBone(SkinnedMeshRenderer skin, Mesh baked, RaycastHit hit)
         {
-            if (hit.triangleIndex < 0 || !skin.sharedMesh.isReadable)
+            if (hit.triangleIndex < 0)
                 return "unavailable";
 
             int[] triangles = baked.triangles;
-            BoneWeight[] weights = skin.sharedMesh.boneWeights;
             Transform[] bones = skin.bones;
             int first = hit.triangleIndex * 3;
-            if (first + 2 >= triangles.Length || weights.Length != baked.vertexCount || bones.Length == 0)
+            if (first + 2 >= triangles.Length || bones.Length == 0)
+                return "unavailable";
+            if (!skin.sharedMesh.isReadable)
+                return DominantBakedHitBone(skin, baked, hit, triangles, first, bones);
+            BoneWeight[] weights = skin.sharedMesh.boneWeights;
+            if (weights.Length != baked.vertexCount)
                 return "unavailable";
 
             var influence = new float[bones.Length];
@@ -595,6 +607,61 @@ namespace Atlantis.Tests.PlayMode
                 influence[weight.boneIndex3] += contribution * weight.weight3;
             }
             return bones[Array.IndexOf(influence, influence.Max())]?.name ?? "unavailable";
+        }
+
+        private static string DominantBakedHitBone(SkinnedMeshRenderer skin, Mesh baked, RaycastHit hit,
+            int[] triangles, int first, Transform[] bones)
+        {
+            // The snail FBXs disable read/write. Move each bone in isolation and measure its influence on the hit.
+            Vector3 baseline = HitPoint(baked);
+            Vector3 offset = skin.transform.TransformVector(Vector3.right * 0.01f);
+            string dominant = "unavailable";
+            float maxInfluence = 0f;
+            var sample = new Mesh();
+            try
+            {
+                foreach (Transform bone in bones)
+                {
+                    if (bone == null)
+                        continue;
+                    Vector3 bonePosition = bone.localPosition;
+                    var childPositions = new Vector3[bone.childCount];
+                    for (int i = 0; i < childPositions.Length; i++)
+                        childPositions[i] = bone.GetChild(i).localPosition;
+                    try
+                    {
+                        bone.position += offset;
+                        for (int i = 0; i < childPositions.Length; i++)
+                            bone.GetChild(i).position -= offset;
+                        skin.BakeMesh(sample);
+                        float influence = HitPoint(sample).x - baseline.x;
+                        if (influence > maxInfluence)
+                        {
+                            maxInfluence = influence;
+                            dominant = bone.name;
+                        }
+                    }
+                    finally
+                    {
+                        bone.localPosition = bonePosition;
+                        for (int i = 0; i < childPositions.Length; i++)
+                            bone.GetChild(i).localPosition = childPositions[i];
+                    }
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(sample);
+            }
+            return dominant;
+
+            Vector3 HitPoint(Mesh mesh)
+            {
+                Vector3[] vertices = mesh.vertices;
+                Vector3 barycentric = hit.barycentricCoordinate;
+                return vertices[triangles[first]] * barycentric.x + vertices[triangles[first + 1]] * barycentric.y +
+                    vertices[triangles[first + 2]] * barycentric.z;
+            }
         }
 
         private static void AssertWorkingEndProjection(Camera camera, CreatureToolVisual creature, Vector3 target, float maxGap)
