@@ -62,7 +62,8 @@ namespace Atlantis.Presentation
             string locked = tool.EquipmentSlotLockReason(highlighted);
             Icon(Area(center, -54f, -118f, 108f, 108f, s), tool.EquipmentSlotIcon(highlighted),
                 locked == null ? Color.white : DimIcon);
-            Text(Area(center, -135f, -7f, 270f, 29f, s), tool.EquipmentSlotName(highlighted), 23f * s, TextColor, bold: true);
+            // Creature names carry "· Sv n"; use the inner ring's full width so they stay on one line.
+            Text(Area(center, -170f, -7f, 340f, 29f, s), tool.EquipmentSlotName(highlighted), 21f * s, TextColor, bold: true);
             Text(Area(center, -130f, 25f, 260f, 22f, s), Purpose(preview), 15f * s, Muted);
             Text(Area(center, -116f, 52f, 232f, 23f, s), locked ?? Use(input, preview), 15f * s, locked == null ? Teal : Sand,
                 bold: true);
@@ -149,7 +150,7 @@ namespace Atlantis.Presentation
 
         private void Text(Rect bounds, string text, float size, Color color, bool bold = false, bool left = false)
         {
-            label ??= new GUIStyle(GUI.skin.label) { padding = new RectOffset(), clipping = TextClipping.Clip };
+            label ??= new GUIStyle(GUI.skin.label) { padding = new RectOffset(), clipping = TextClipping.Clip, wordWrap = false };
             label.fontSize = Mathf.Max(1, Mathf.RoundToInt(size));
             label.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
             label.alignment = left ? TextAnchor.MiddleLeft : TextAnchor.MiddleCenter;
