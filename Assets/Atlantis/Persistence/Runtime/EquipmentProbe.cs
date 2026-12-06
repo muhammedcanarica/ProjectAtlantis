@@ -710,7 +710,8 @@ namespace Atlantis.Persistence
             int onset = -1;
             int step = Math.Max(1, stride / 2);
             double minMatch = NoiseFloor * Math.Sqrt(referenceEnergy * reference.Length);
-            for (int start = Math.Max(0, purchaseFrame); start <= frameCount - templateFrames; start += step)
+            // Search the lead-in too: a chime already playing before the purchase must not count as its feedback.
+            for (int start = 0; start <= frameCount - templateFrames; start += step)
             {
                 double dot = 0d, signalEnergy = 0d;
                 for (int i = 0; i < reference.Length; i++)
@@ -728,7 +729,7 @@ namespace Atlantis.Persistence
                     onset = start;
                 }
             }
-            return bestCorrelation >= MinChimeCorrelation ? onset : -1;
+            return bestCorrelation >= MinChimeCorrelation && onset >= purchaseFrame - step ? onset : -1;
         }
     }
 }

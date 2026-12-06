@@ -128,6 +128,29 @@ namespace Atlantis.Tests.PlayMode
             }
         }
 
+        [Test]
+        public void GrowthAudioRejectsAChimeThatStartedBeforeThePurchase()
+        {
+            AudioClip chime = ProceduralAudio.CreatureGrowth;
+            AudioClip coin = ProceduralAudio.Coin;
+            int rate = chime.frequency;
+            int purchaseFrame = rate / 10;
+            const int channels = 2;
+            var mixed = new float[rate * channels];
+            Add(chime, purchaseFrame - rate / 100, 0.6f);
+            Add(coin, purchaseFrame, 0.25f);
+            Assert.That(GrowthAudioCapture.FindChime(mixed, rate, channels, rate, chime, purchaseFrame, out _), Is.EqualTo(-1));
+
+            void Add(AudioClip clip, int start, float gain)
+            {
+                var cue = new float[clip.samples];
+                Assert.That(clip.GetData(cue, 0), Is.True);
+                for (int i = 0; i < cue.Length && start + i < rate; i++)
+                    for (int channel = 0; channel < channels; channel++)
+                        mixed[(start + i) * channels + channel] += cue[i] * gain;
+            }
+        }
+
         [TestCase(AudioFlag)]
         [TestCase(AudioFlag + "=2")]
         [TestCase(AudioFlag, "1")]
