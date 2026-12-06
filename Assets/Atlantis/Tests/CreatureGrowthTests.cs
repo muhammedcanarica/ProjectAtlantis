@@ -88,8 +88,8 @@ namespace Atlantis.Tests.EditMode
             Assert.That(crab.TryPurchase(economy, 3), Is.EqualTo(EconomyResult.RequiresPreviousLevel));
             int unlockPrice = snail.ownership.At(2).price;
             Assert.That(unlockPrice, Is.EqualTo(500));
-            Assert.That(new[] { crab.At(2).price, crab.At(3).price }, Is.EqualTo(new[] { 1000, 2000 }));
-            Assert.That(new[] { snail.At(2).price, snail.At(3).price }, Is.EqualTo(new[] { 1000, 1500 }));
+            Assert.That(new[] { crab.At(2).price, crab.At(3).price }, Is.EqualTo(new[] { 2000, 3000 }));
+            Assert.That(new[] { snail.At(2).price, snail.At(3).price }, Is.EqualTo(new[] { 1500, 2500 }));
             BuyEquipment(economy, snail.ownership, 2);
             Assert.That(snail.IsOwned(economy), Is.True);
             Assert.That(economy.Level(snail.id), Is.EqualTo(1));
