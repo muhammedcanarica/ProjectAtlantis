@@ -52,7 +52,8 @@ namespace Atlantis.Presentation
         private AtlanteanCharacter character;
         private Light creatureFill, handFill;
         private Camera viewCamera;
-        private bool crabContact;
+        private int crabContactLevel;
+        private bool CrabContact => crabContactLevel > 0;
         private Vector3 crabContactPoint;
         private bool hidden, wheelOpen, showExcavation;
         private float scanAge, digAge;
@@ -258,7 +259,8 @@ namespace Atlantis.Presentation
         {
             if (definition.kind == ExcavationToolKind.Shovel)
             {
-                crabContact = true;
+                CreatureModels variants = creatureModels[(int)ExcavationToolKind.Shovel];
+                crabContactLevel = variants != null ? Mathf.Max(1, excavation.CreatureLevel(variants.Growth, definition)) : 1;
                 crabContactPoint = point;
             }
         }
@@ -283,7 +285,7 @@ namespace Atlantis.Presentation
         private void OnDied()
         {
             digStarted = float.NegativeInfinity;
-            crabContact = false;
+            crabContactLevel = 0;
             ignoreScansThrough = Time.time;
             hiddenFrame = Time.frameCount;
             ShowTool(null);
@@ -328,14 +330,14 @@ namespace Atlantis.Presentation
             }
             AtlanteanCharacter.Arms pose;
             if (crab != null && shown == shovel)
-                pose = CrabProgress < 1f || crabContact ? AtlanteanCharacter.Arms.DigCrab :
+                pose = CrabProgress < 1f || CrabContact ? AtlanteanCharacter.Arms.DigCrab :
                     crab.Equipping ? AtlanteanCharacter.Arms.Equip : AtlanteanCharacter.Arms.HoldCrab;
             else if (snail != null && shown == pump)
                 pose = SuctionRunning || snail.FinishingSuction ? AtlanteanCharacter.Arms.SuckSnail :
                     snail.Equipping ? AtlanteanCharacter.Arms.Equip : AtlanteanCharacter.Arms.HoldSnail;
             else
                 pose = !hidden && carrier?.Held != null ? AtlanteanCharacter.Arms.Carry : AtlanteanCharacter.Arms.Free;
-            character.SetArms(pose, crabContact ? ExcavationTool.ShovelBiteProgress : CrabProgress);
+            character.SetArms(pose, CrabContact ? ExcavationTool.ShovelBiteProgress : CrabProgress);
         }
 
         private float CrabProgress => showExcavation ? excavation.ShovelProgress :
@@ -362,7 +364,7 @@ namespace Atlantis.Presentation
             showExcavation = equipped == DiverTool.Excavation && excavation != null &&
                 excavation.isActiveAndEnabled && excavation.ActiveTool != null &&
                 (excavation.IsContinuousRunning || excavation.ShovelProgress < 1f ||
-                 (excavation.ActiveTool.kind == ExcavationToolKind.Shovel && crab != null && crabContact) ||
+                 (excavation.ActiveTool.kind == ExcavationToolKind.Shovel && crab != null && CrabContact) ||
                  (excavation.ActiveTool.kind == ExcavationToolKind.Vacuum && snail != null && snail.FinishingSuction) ||
                  (!carrying && excavation.Site != null && excavation.Site.Contains(excavation.transform.position)));
             if (!hidden && equipped != DiverTool.Excavation)
@@ -422,7 +424,7 @@ namespace Atlantis.Presentation
                     GrowthFeedbackStarted?.Invoke(growing.IsSnail ? ExcavationToolKind.Vacuum : ExcavationToolKind.Shovel,
                         (growing.LeftGrip.position + growing.RightGrip.position) * 0.5f);
             }
-            crabContact = false;
+            crabContactLevel = 0;
             float shake = showExcavation && !hidden && !wheelOpen && excavation.IsWorking ? excavation.ActiveTool.kind switch
             {
                 ExcavationToolKind.Vacuum => 0.0035f,
@@ -447,7 +449,11 @@ namespace Atlantis.Presentation
             CreatureModels variants = creatureModels[(int)kind];
             if (variants == null || excavation == null)
                 return;
-            int level = Mathf.Clamp(excavation.HeldCreatureLevel(variants.Growth), 1, variants.Levels.Length);
+            // A long frame can finish the old stroke before this frame's bite has been posed.
+            int level = kind == ExcavationToolKind.Shovel && CrabContact
+                ? crabContactLevel
+                : excavation.HeldCreatureLevel(variants.Growth);
+            level = Mathf.Clamp(level, 1, variants.Levels.Length);
             CreatureToolVisual replacement = variants.Levels[level - 1];
             if (replacement == null)
                 replacement = variants.Levels[0];
@@ -537,17 +543,17 @@ namespace Atlantis.Presentation
             if (crab != null && shown == shovel)
             {
                 float progress = CrabProgress;
-                float gesture = showExcavation && crabContact ? ExcavationTool.ShovelBiteProgress : progress;
+                float gesture = showExcavation && CrabContact ? ExcavationTool.ShovelBiteProgress : progress;
                 crab.PoseCrab(progress, showExcavation ? excavation.ShovelStarted : double.NegativeInfinity,
-                    showExcavation && crabContact, Time.deltaTime);
+                    showExcavation && CrabContact, Time.deltaTime);
                 if (character != null && viewCamera != null)
                 {
                     const float bite = ExcavationTool.ShovelBiteProgress;
-                    float reach = crabContact ? 1f : Mathf.SmoothStep(0f, 1f, gesture <= bite
+                    float reach = CrabContact ? 1f : Mathf.SmoothStep(0f, 1f, gesture <= bite
                         ? Mathf.InverseLerp(0.18f, bite, gesture) : Mathf.InverseLerp(0.75f, bite, gesture));
                     float lift = 0.052f * Mathf.Sin(Mathf.PI * Mathf.InverseLerp(bite, 0.96f, gesture));
-                    character.Hold(crab, viewCamera, crabContact || HasAim,
-                        crabContact ? crabContactPoint : excavation != null ? excavation.AimPoint : default, false, reach, lift);
+                    character.Hold(crab, viewCamera, CrabContact || HasAim,
+                        CrabContact ? crabContactPoint : excavation != null ? excavation.AimPoint : default, false, reach, lift);
                     return;
                 }
                 anchor += CrabGripOffset;

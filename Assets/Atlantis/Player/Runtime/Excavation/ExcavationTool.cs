@@ -297,11 +297,13 @@ namespace Atlantis.Player
 
         public int CreatureLevel(CreatureGrowthDefinition growth) => economy?.Level(growth.id) ?? 1;
 
-        public int HeldCreatureLevel(CreatureGrowthDefinition growth)
+        public int HeldCreatureLevel(CreatureGrowthDefinition growth) => CreatureLevel(growth, ActiveTool);
+
+        public int CreatureLevel(CreatureGrowthDefinition growth, ExcavationToolDefinition tool)
         {
-            // The equipped crab can keep an older definition until its current stroke finishes.
-            if (ActiveTool?.kind == growth.kind && ActiveTool.Growth is CreatureGrowthLevel active)
-                return Array.IndexOf(growth.levels, active) + 1;
+            // A held tool or a queued bite can still use the definition from before a purchase.
+            if (tool?.kind == growth.kind && tool.Growth is CreatureGrowthLevel stats)
+                return Array.IndexOf(growth.levels, stats) + 1;
             return CreatureLevel(growth);
         }
 

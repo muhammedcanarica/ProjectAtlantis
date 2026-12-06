@@ -13,6 +13,7 @@ namespace Atlantis.Persistence
     internal static class EquipmentProbe
     {
         private const string Argument = SceneArgument.EquipmentProbeArgument;
+        private const string GrowthArgument = "-atlantisGrowthLevel";
         private static readonly float[] Marks = { 0.16f, 0.58f, 1.15f, 2.07f, 3.2f };
         private static readonly string[] Names = { "shovel", "vacuum", "jet", "drill", "detector", "scanner", "magnet", "cutter", "winch" };
 
@@ -44,20 +45,39 @@ namespace Atlantis.Persistence
                 return;
             }
 
-            // Review captures of grown creatures: -atlantisGrowthLevel 2|3 owns the snail and sets both creature levels.
-            int growthIndex = Array.IndexOf(args, "-atlantisGrowthLevel");
-            if (growthIndex >= 0 && !playground && growthIndex + 1 < args.Length &&
-                int.TryParse(args[growthIndex + 1], out int growthLevel) && growthLevel is >= 1 and <= 3 &&
-                SalvageWorld.Find(inventory.gameObject.scene)?.Economy is OperationEconomy economy)
+            if (!TryParseGrowthLevel(args, playground, out int growthLevel, out string growthError))
+            {
+                Fail(growthError);
+                return;
+            }
+            if (growthLevel > 0)
+            {
+                var crab = inventory.Content?.FindGrowth(ExcavationToolKind.Shovel);
+                var snail = inventory.Content?.FindGrowth(ExcavationToolKind.Vacuum);
+                if (crab?.At(growthLevel)?.prefab == null || snail?.At(growthLevel)?.prefab == null ||
+                    SalvageWorld.Find(inventory.gameObject.scene)?.Economy is not OperationEconomy economy)
+                {
+                    Fail($"Creature growth level {growthLevel} is unavailable in this scene.");
+                    return;
+                }
+
                 economy.Restore(new EconomySaveData
                 {
                     upgrades = new[]
                     {
                         new UpgradeLevelSaveData { upgradeId = "upgrade.vacuum", level = 2 },
-                        new UpgradeLevelSaveData { upgradeId = "creature.crab", level = growthLevel },
-                        new UpgradeLevelSaveData { upgradeId = "creature.snail", level = growthLevel }
+                        new UpgradeLevelSaveData { upgradeId = crab.id, level = growthLevel },
+                        new UpgradeLevelSaveData { upgradeId = snail.id, level = growthLevel }
                     }
                 });
+                int appliedLevel = excavation.CreatureLevel(snail);
+                if (appliedLevel != growthLevel || excavation.CreatureLevel(crab) != growthLevel)
+                {
+                    Fail($"Could not apply creature growth level {growthLevel}.");
+                    return;
+                }
+                Debug.Log($"[EquipmentProbe] growthLevel={appliedLevel}");
+            }
 
             try
             {
@@ -71,6 +91,30 @@ namespace Atlantis.Persistence
             {
                 Fail(error.Message);
             }
+        }
+
+        internal static bool TryParseGrowthLevel(string[] args, bool playground, out int level, out string error)
+        {
+            level = 0;
+            error = null;
+            int index = Array.FindIndex(args, IsGrowthArgument);
+            if (index < 0)
+                return true;
+            if (playground)
+            {
+                error = $"{GrowthArgument} is only supported by the Coral Gardens equipment probe.";
+                return false;
+            }
+            if (args[index] == GrowthArgument && index + 1 < args.Length &&
+                Array.FindLastIndex(args, IsGrowthArgument) == index &&
+                int.TryParse(args[index + 1], out level) && level is >= 1 and <= 3)
+                return true;
+
+            error = $"Use {GrowthArgument} <1|2|3> once with the Coral Gardens equipment probe.";
+            return false;
+
+            static bool IsGrowthArgument(string arg) => arg == GrowthArgument ||
+                arg?.StartsWith(GrowthArgument + "=", StringComparison.Ordinal) == true;
         }
 
         private static IEnumerator RunPlayground(PlayerInventory player, int mode, string directory)

@@ -28,6 +28,7 @@ namespace Atlantis.Tests.PlayMode
         private static readonly float[] CrabBiteDistances = { 0.5f, 1.5f, 2.8f };
         private static readonly int[] CreatureLevels = { 1, 2, 3 };
         private static readonly int[] CreatureSlots = { 0, 1 };
+        private static readonly bool[] CrabLongFrameCases = { false, true };
         private readonly PlayModeInputSettings inputSettings = new();
         private InputActionAsset actions;
         private InputDevice[] previousDevices;
@@ -479,7 +480,8 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator CrabGrowthFinishesTheCurrentStrokeWithItsOriginalStatsAndModel()
+        public IEnumerator CrabGrowthFinishesTheCurrentStrokeWithItsOriginalStatsAndModel(
+            [ValueSource(nameof(CrabLongFrameCases))] bool longFrame)
         {
             yield return Load(Playground);
             player.GetComponent<PlayerSwimController>().enabled = false;
@@ -489,33 +491,60 @@ namespace Atlantis.Tests.PlayMode
             yield return WaitForClip(starterModel, "Idle");
             var starter = dig.ActiveTool;
             var bites = new List<ExcavationToolDefinition>();
-            Use(true);
-            for (int frame = 0; frame < 8 && double.IsNegativeInfinity(dig.ShovelStarted); frame++)
-                yield return null;
-            Assert.That(dig.ShovelProgress, Is.LessThan(ExcavationTool.ShovelBiteProgress));
-            var grown = CreatureAtLevel(0, 2);
-            dig.Dug += (definition, _, _) =>
+            float captureDelta = Time.captureDeltaTime;
+            float maxDelta = Time.maximumDeltaTime;
+            try
             {
-                Assert.That(starterModel.gameObject.activeInHierarchy, Is.True);
+                Use(true);
+                for (int frame = 0; frame < 8 && double.IsNegativeInfinity(dig.ShovelStarted); frame++)
+                    yield return null;
+                Assert.That(dig.ShovelProgress, Is.LessThan(ExcavationTool.ShovelBiteProgress));
+                CreatureToolVisual grown = CreatureAtLevel(0, 2);
+                int biteFrame = -1;
+                dig.Dug += (definition, _, _) =>
+                {
+                    Assert.That(starterModel.gameObject.activeInHierarchy, Is.True);
+                    Assert.That(grown.gameObject.activeInHierarchy, Is.False);
+                    bites.Add(definition);
+                    biteFrame = Time.frameCount;
+                };
+                Assert.That(dig.ActiveTool, Is.SameAs(starter));
+                Assert.That(dig.EquipmentSlot, Is.Zero);
+                Use(false);
+                if (longFrame)
+                {
+                    float interval = dig.Site.IntervalSeconds(starter);
+                    Time.maximumDeltaTime = Mathf.Max(maxDelta, interval + 0.05f);
+                    Time.captureDeltaTime = interval + 0.05f;
+                }
+                for (int frame = 0; frame < 30 && bites.Count == 0; frame++)
+                    yield return null;
+                Assert.That(bites, Is.EqualTo(new[] { starter }));
+                if (longFrame)
+                {
+                    Time.captureDeltaTime = captureDelta;
+                    Time.maximumDeltaTime = maxDelta;
+                    Assert.That(Time.frameCount, Is.EqualTo(biteFrame));
+                    Assert.That(dig.ShovelStarted, Is.EqualTo(double.NegativeInfinity), "The bite frame also ended the stroke.");
+                    Assert.That(dig.ActiveTool, Is.Not.SameAs(starter), "The grown stats are ready before the bite frame renders.");
+                }
+                else
+                    yield return null;
+                Assert.That(starterModel.gameObject.activeInHierarchy, Is.True, "Keep the starter visible through the bite frame.");
                 Assert.That(grown.gameObject.activeInHierarchy, Is.False);
-                bites.Add(definition);
-            };
-            Assert.That(dig.ActiveTool, Is.SameAs(starter));
-            Assert.That(dig.EquipmentSlot, Is.Zero);
-            Use(false);
-            for (int frame = 0; frame < 30 && bites.Count == 0; frame++)
-                yield return null;
-            Assert.That(bites, Is.EqualTo(new[] { starter }));
-            yield return null;
-            Assert.That(starterModel.gameObject.activeInHierarchy, Is.True, "Keep the starter visible through the rendered bite.");
-            Assert.That(grown.gameObject.activeInHierarchy, Is.False);
-            for (int frame = 0; frame < 60 && (dig.ActiveTool == starter || !grown.gameObject.activeSelf); frame++)
-                yield return null;
-            Assert.That(bites, Is.EqualTo(new[] { starter }));
-            Assert.That(grown.gameObject.activeSelf, Is.True);
-            Assert.That(starterModel.gameObject.activeSelf, Is.False);
-            Assert.That(dig.ActiveTool, Is.Not.SameAs(starter));
-            Assert.That(dig.EquipmentSlot, Is.Zero);
+                for (int frame = 0; frame < 60 && (dig.ActiveTool == starter || !grown.gameObject.activeSelf); frame++)
+                    yield return null;
+                Assert.That(bites, Is.EqualTo(new[] { starter }));
+                Assert.That(grown.gameObject.activeSelf, Is.True);
+                Assert.That(starterModel.gameObject.activeSelf, Is.False);
+                Assert.That(dig.ActiveTool, Is.Not.SameAs(starter));
+                Assert.That(dig.EquipmentSlot, Is.Zero);
+            }
+            finally
+            {
+                Time.captureDeltaTime = captureDelta;
+                Time.maximumDeltaTime = maxDelta;
+            }
         }
 
         private static void AssertSnailRimUnoccluded(Camera camera, AtlanteanCharacter body, CreatureToolVisual snail)

@@ -33,6 +33,7 @@ namespace Atlantis.Presentation
         private const float SnailSandAngle = 78f;
         private const float SnailRimViewAngle = 69f;
         private const float ShallowSnailSandAngle = 87f;
+        private const float SnailFallbackSandAngle = 88f;
         private const float ShallowSnailRimViewAngle = 65f;
         private const float ShallowSnailRimRoll = 24f;
         private const float ShallowSnailShellTiltPerMeter = 640f;
@@ -253,11 +254,11 @@ namespace Atlantis.Presentation
                 // Turn and roll the funnel around its opening to clear the lip at shallow pitch.
                 // Holding the opening in place preserves the fitted reach and screen gap.
                 Vector3 rim = tip.position;
+                unsteeredPosition = joint.localPosition;
                 float sandAngle = Vector3.Angle(tip.forward, target - rim);
                 float shallowSuction = 1f - steepSuction;
                 if (shallowSuction > 0f)
                 {
-                    unsteeredPosition = joint.localPosition;
                     shiftedFunnel = true;
                     float shallowAim = shallowSuction * Mathf.InverseLerp(86f, 90f, sandAngle);
                     joint.rotation = Quaternion.Slerp(Quaternion.identity, SnailAimTurn(rim), shallowAim) * joint.rotation;
@@ -275,6 +276,7 @@ namespace Atlantis.Presentation
                         shell.rotation = Quaternion.RotateTowards(Quaternion.identity, lean, tilt * shallowSuction) * shell.rotation;
                     }
                 }
+                shiftedFunnel |= KeepSnailOpenToSand(tip, view.position, target);
             }
             // On steep dives, bend both elbows down in the view so the cuffs stay behind the foot.
             Vector3 elbowDown = Vector3.Lerp(-transform.up, -1.5f * view.up, steepSnailHold);
@@ -450,6 +452,24 @@ namespace Atlantis.Presentation
                 if ((projected - joint.position).sqrMagnitude > 0.000001f)
                     joint.rotation = Quaternion.FromToRotation(extension, projected - joint.position) * joint.rotation;
             }
+        }
+
+        private static bool KeepSnailOpenToSand(Transform mouth, Vector3 eye, Vector3 target)
+        {
+            Vector3 rim = mouth.position;
+            Vector3 toSand = target - rim;
+            if (Vector3.Dot(mouth.forward, toSand) > 0f || toSand.sqrMagnitude < 0.000001f)
+                return false;
+
+            // The wrists can rule out every pose that faces both the eye and the sand.
+            // In that case let the camera angle widen while preserving the fitted mouth position.
+            Vector3 toEye = (eye - rim).normalized;
+            float sandTurn = Mathf.Min(Vector3.Angle(toSand, toEye), SnailFallbackSandAngle);
+            Vector3 normal = Vector3.RotateTowards(toSand.normalized, toEye, sandTurn * Mathf.Deg2Rad, 0f);
+            Transform funnel = mouth.parent;
+            funnel.rotation = Quaternion.FromToRotation(mouth.forward, normal) * funnel.rotation;
+            funnel.position += rim - mouth.position;
+            return true;
         }
 
         private struct Arm
