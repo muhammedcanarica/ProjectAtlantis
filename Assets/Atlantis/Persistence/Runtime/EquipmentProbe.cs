@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
+using System.Threading;
 using Atlantis.Core;
 using Atlantis.Player;
 using UnityEngine;
@@ -16,14 +18,16 @@ namespace Atlantis.Persistence
         private const string Argument = SceneArgument.EquipmentProbeArgument;
         private const string GrowthArgument = "-atlantisGrowthLevel";
         private const string PitchArgument = "-atlantisProbePitch";
+        internal const string GrowthAudioArgument = "-atlantisGrowthAudioProbe";
         private static readonly float[] Marks = { 0.16f, 0.58f, 1.15f, 2.07f, 3.2f };
         private static readonly string[] Names = { "shovel", "vacuum", "jet", "drill", "detector", "scanner", "magnet", "cutter", "winch" };
 
         // Stray options enter the read-only probe path and report an error.
         internal static bool Requested(string[] args) =>
-            args.Any(arg => IsArgument(arg, Argument) || IsArgument(arg, PitchArgument)) ||
+            args.Any(arg => IsArgument(arg, Argument) || IsArgument(arg, PitchArgument)) || RequestsGrowthAudio(args) ||
             (!SedimentLoopProbe.Requested(args) && RequestsGrowthLevel(args));
 
+        internal static bool RequestsGrowthAudio(string[] args) => Array.Exists(args, IsGrowthAudioArgument);
         internal static bool RequestsGrowthLevel(string[] args) => Array.Exists(args, IsGrowthArgument);
 
         internal static bool PitchConflictsWithStartPose(string[] args) =>
@@ -31,6 +35,24 @@ namespace Atlantis.Persistence
 
         public static void TryStart(SaveManager owner, string[] args, PlayerInventory inventory, string root)
         {
+            if (!TryParseGrowthAudio(args, out int audioLevel))
+            {
+                Fail($"Use {GrowthAudioArgument} <2|3> once, on its own or with {Argument} shovel.");
+                return;
+            }
+            if (audioLevel > 0)
+            {
+                if (root == null || owner.LoadResult != SaveLoadResult.Missing ||
+                    inventory.gameObject.scene.name != "Prototype_CoralGardens" ||
+                    !inventory.TryGetComponent(out ExcavationTool crab))
+                {
+                    Fail($"{GrowthAudioArgument} requires fresh Coral Gardens and an isolated -atlantisSaveRoot.");
+                    return;
+                }
+                owner.StartCoroutine(RunGrowthAudio(inventory, crab, audioLevel, root));
+                return;
+            }
+
             int index = Array.IndexOf(args, Argument);
             if (index < 0)
             {
@@ -132,6 +154,29 @@ namespace Atlantis.Persistence
             return true;
         }
 
+        internal static bool TryParseGrowthAudio(string[] args, out int level)
+        {
+            level = 0;
+            int index = Array.FindIndex(args, IsGrowthAudioArgument);
+            if (index < 0)
+                return true;
+            if (args[index] != GrowthAudioArgument || index + 1 >= args.Length ||
+                Array.FindLastIndex(args, IsGrowthAudioArgument) != index ||
+                !int.TryParse(args[index + 1], NumberStyles.None, CultureInfo.InvariantCulture, out level) ||
+                level is < 2 or > 3)
+                return false;
+
+            int equipment = Array.FindIndex(args, arg => IsArgument(arg, Argument));
+            return !RequestsGrowthLevel(args) && !SedimentLoopProbe.Requested(args) &&
+                !Array.Exists(args, arg => IsPitchArgument(arg) || IsArgument(arg, "-atlantisDigProbe") ||
+                    IsArgument(arg, "-atlantisFpsProbe") || IsArgument(arg, "-atlantisFpsAt") ||
+                    IsArgument(arg, SceneArgument.CaptureArgument)) &&
+                !PitchConflictsWithStartPose(args) && !SceneArgument.RequestsWheelProbe(args) &&
+                (equipment < 0 || (args[equipment] == Argument && equipment + 1 < args.Length &&
+                    args[equipment + 1] == "shovel" && Array.FindLastIndex(args, arg => IsArgument(arg, Argument)) == equipment));
+        }
+
+        private static bool IsGrowthAudioArgument(string arg) => IsArgument(arg, GrowthAudioArgument);
         private static bool IsGrowthArgument(string arg) => IsArgument(arg, GrowthArgument);
         private static bool IsPitchArgument(string arg) => IsArgument(arg, PitchArgument);
         private static bool IsArgument(string arg, string option) => arg == option ||
@@ -156,6 +201,79 @@ namespace Atlantis.Persistence
             });
             return excavation.CreatureLevel(snail) == level && excavation.CreatureLevel(crab) == level
                 ? null : $"Could not apply creature growth level {level}.";
+        }
+
+        private static IEnumerator RunGrowthAudio(PlayerInventory player, ExcavationTool excavation, int level, string root)
+        {
+            var scene = player.gameObject.scene;
+            var shop = scene.GetRootGameObjects().SelectMany(item => item.GetComponentsInChildren<BoatTerminal>())
+                .FirstOrDefault(terminal => terminal.Kind == BoatTerminalKind.Shop);
+            var listener = player.GetComponentInChildren<AudioListener>();
+            var growth = player.Content.FindGrowth(ExcavationToolKind.Shovel);
+            var target = growth?.At(level);
+            var previous = growth?.At(level - 1);
+            int rate = AudioSettings.outputSampleRate;
+            if (shop == null || listener == null || !listener.isActiveAndEnabled || rate <= 0 ||
+                target?.prefab == null || previous?.prefab == null ||
+                SalvageWorld.Find(scene)?.Economy is not OperationEconomy economy)
+            {
+                Fail("Growth audio requires an active listener, the Coral Gardens shop and both crab levels.");
+                yield break;
+            }
+
+            economy.Restore(new EconomySaveData
+            {
+                balance = target.price,
+                upgrades = new[] { new UpgradeLevelSaveData { upgradeId = growth.id, level = level - 1 } }
+            });
+            if (!excavation.SelectForEquipmentProbe(ExcavationToolKind.Shovel) ||
+                excavation.ActiveTool?.kind != ExcavationToolKind.Shovel)
+            {
+                Fail("Could not equip the crab before purchasing growth.");
+                yield break;
+            }
+
+            Application.runInBackground = true;
+            var look = player.GetComponent<FirstPersonLook>();
+            var vitals = player.GetComponent<PlayerVitals>();
+            vitals.FreezeVitals = true;
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            player.GetComponent<PlayerInputReader>().enabled = false;
+            look.enabled = false;
+            // Stay in shop range with the listener above water so the underwater bed cannot mask silence.
+            Vector3 focus = shop.transform.position + Vector3.up * 0.8f;
+            Vector3 eye = focus + Vector3.right;
+            eye.y = vitals.Vitals.Settings.waterSurfaceY + 0.1f;
+            Pose(player, look, eye, focus);
+
+            const float seconds = 1.5f;
+            var capture = listener.gameObject.AddComponent<GrowthAudioCapture>();
+            try
+            {
+                // Let the initial equip and audio graph settle before the measured purchase.
+                yield return new WaitForSecondsRealtime(0.35f);
+                capture.Begin(Mathf.RoundToInt(rate * seconds));
+                double deadline = Time.realtimeSinceStartupAsDouble + seconds + 0.25d;
+                EconomyResult result = shop.BuyGrowth(player, growth, level);
+                if (result != EconomyResult.Success)
+                {
+                    Fail($"Could not buy crab growth level {level}: {result}.");
+                    yield break;
+                }
+                // Allow the final DSP block to arrive while retaining exactly 1.5 seconds of samples.
+                while (!capture.Complete && Time.realtimeSinceStartupAsDouble < deadline)
+                    yield return null;
+
+                string error = capture.Save(root, rate);
+                if (error != null)
+                    Fail(error);
+                else
+                    Application.Quit();
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(capture);
+            }
         }
 
         private static IEnumerator RunPlayground(PlayerInventory player, int mode, string directory)
@@ -436,6 +554,113 @@ namespace Atlantis.Persistence
         {
             Debug.LogError($"[EquipmentProbe] {reason}");
             Application.Quit(1);
+        }
+    }
+
+    // Added only to the listener during the probe, upstream of the OS session volume.
+    internal sealed class GrowthAudioCapture : MonoBehaviour
+    {
+        private const int MaxChannels = 8;
+        private const double NoiseFloor = 0.003; // Linear RMS, about -50 dBFS.
+        private float[] samples;
+        private int frames, channels, written;
+
+        internal bool Complete
+        {
+            get
+            {
+                int count = Volatile.Read(ref written);
+                return count > 0 && count == frames * channels;
+            }
+        }
+
+        internal void Begin(int frameCount)
+        {
+            frames = frameCount;
+            Volatile.Write(ref samples, new float[frameCount * MaxChannels]);
+        }
+
+        private void OnAudioFilterRead(float[] data, int channelCount)
+        {
+            float[] buffer = Volatile.Read(ref samples);
+            if (buffer == null || channelCount is < 1 or > MaxChannels)
+                return;
+            if (channels == 0)
+                channels = channelCount;
+            if (channels != channelCount)
+                return;
+
+            int offset = written;
+            int count = Math.Min(data.Length, frames * channels - offset);
+            if (count > 0)
+            {
+                Array.Copy(data, 0, buffer, offset, count);
+                Volatile.Write(ref written, offset + count);
+            }
+        }
+
+        internal string Save(string root, int rate)
+        {
+            if (!Complete)
+                return "The AudioListener did not supply 1.5 s of mixed audio. Check that Unity audio is enabled.";
+
+            int count = frames * channels;
+            int window = Math.Max(1, rate / 100); // 10 ms RMS windows for onset and audible duration.
+            double peak = 0d, energy = 0d;
+            int onset = -1, audibleFrames = 0;
+            for (int frame = 0; frame < frames; frame += window)
+            {
+                int windowFrames = Math.Min(window, frames - frame);
+                int end = (frame + windowFrames) * channels;
+                double windowEnergy = 0d;
+                for (int i = frame * channels; i < end; i++)
+                {
+                    double sample = samples[i];
+                    peak = Math.Max(peak, Math.Abs(sample));
+                    windowEnergy += sample * sample;
+                }
+                energy += windowEnergy;
+                if (windowEnergy > NoiseFloor * NoiseFloor * windowFrames * channels)
+                {
+                    if (onset < 0)
+                        onset = frame;
+                    audibleFrames += windowFrames;
+                }
+            }
+            double onsetMs = onset < 0 ? -1d : onset * 1000d / rate;
+            Debug.Log(FormattableString.Invariant(
+                $"[EquipmentProbe] growthAudio peak={peak:F6} rms={Math.Sqrt(energy / count):F6} onsetMs={onsetMs:F1} durationAboveNoiseMs={audibleFrames * 1000d / rate:F1}"));
+
+            string directory = Path.Combine(root, "captures");
+            try
+            {
+                if (!SaveManager.IsDirectDirectoryPath(directory))
+                    throw new IOException("Capture directory must stay inside the save root and cannot use links.");
+                Directory.CreateDirectory(directory);
+                string path = Path.Combine(directory, "growth_audio.wav");
+                using var writer = new BinaryWriter(new FileStream(path, FileMode.CreateNew, FileAccess.Write));
+                int blockAlign = channels * sizeof(short);
+                int dataSize = count * sizeof(short);
+                writer.Write(Encoding.ASCII.GetBytes("RIFF"));
+                writer.Write(36 + dataSize);
+                writer.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
+                writer.Write(16);
+                writer.Write((short)1); // PCM
+                writer.Write((short)channels);
+                writer.Write(rate);
+                writer.Write(rate * blockAlign);
+                writer.Write((short)blockAlign);
+                writer.Write((short)16);
+                writer.Write(Encoding.ASCII.GetBytes("data"));
+                writer.Write(dataSize);
+                for (int i = 0; i < count; i++)
+                    writer.Write((short)Mathf.Clamp(Mathf.RoundToInt(samples[i] * 32768f), short.MinValue, short.MaxValue));
+            }
+            catch (Exception error) when (error is IOException or ArgumentException or UnauthorizedAccessException)
+            {
+                return $"Could not write growth audio WAV: {error.Message}";
+            }
+            return onset < 0 ? "Growth purchase produced no mixed audio above the noise floor within 1.5 s." : null;
         }
     }
 }

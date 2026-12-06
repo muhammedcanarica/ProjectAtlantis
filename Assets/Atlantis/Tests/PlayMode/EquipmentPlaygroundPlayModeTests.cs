@@ -23,11 +23,15 @@ namespace Atlantis.Tests.PlayMode
     {
         private const string GrowthFlag = "-atlantisGrowthLevel";
         private const string PitchFlag = "-atlantisProbePitch";
+        private const string SedimentToolFlag = SedimentLoopProbe.ToolArgument;
+        private const string AudioFlag = EquipmentProbe.GrowthAudioArgument;
 
         [TestCase(GrowthFlag)]
         [TestCase(GrowthFlag + "=4")]
         [TestCase(PitchFlag)]
         [TestCase(PitchFlag + "=45")]
+        [TestCase(AudioFlag)]
+        [TestCase(AudioFlag + "=2")]
         public void StrayProbeOptionDisablesDefaultSaveRoot(string option)
         {
             Assert.That(EquipmentProbe.Requested(new[] { option }), Is.True);
@@ -49,6 +53,67 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(SaveManager.SedimentProbeIsReadOnly(new[] { "-atlantisSedimentProbe=420", "-atlantisSaveRoot", "x" }), Is.True);
             Assert.That(SaveManager.SedimentProbeIsReadOnly(new[] { "-atlantisSedimentProbe", "3000", "1", "-atlantisGrowthLevel", "2" }), Is.True);
             Assert.That(SaveManager.SedimentProbeIsReadOnly(new[] { "-atlantisSedimentProbe", "3000", "1" }), Is.False);
+        }
+
+        [TestCase("shovel", ExcavationToolKind.Shovel)]
+        [TestCase("vacuum", ExcavationToolKind.Vacuum)]
+        public void SedimentToolSelectsToolInReadOnlySession(string value, ExcavationToolKind expected)
+        {
+            var args = new[] { SceneArgument.SedimentProbeArgument, "3000", "1", SedimentToolFlag, value };
+            Assert.That(SedimentLoopProbe.TryParseTool(args, out var kind), Is.True);
+            Assert.That(kind, Is.EqualTo(expected));
+            Assert.That(SaveManager.SedimentProbeIsReadOnly(args), Is.True);
+        }
+
+        [TestCase(SedimentToolFlag)]
+        [TestCase(SedimentToolFlag + "=vacuum")]
+        [TestCase(SedimentToolFlag, "drill")]
+        [TestCase(SedimentToolFlag, "Vacuum")]
+        [TestCase(SedimentToolFlag, "shovel", SedimentToolFlag, "vacuum")]
+        [TestCase(SedimentToolFlag, "vacuum", SedimentToolFlag + "=vacuum")]
+        public void SedimentToolRejectsMalformedOptions(params string[] options)
+        {
+            var args = new[] { SceneArgument.SedimentProbeArgument, "3000", "1" }.Concat(options).ToArray();
+            Assert.That(SedimentLoopProbe.TryParseTool(args, out _), Is.False);
+            Assert.That(SaveManager.SedimentProbeIsReadOnly(args), Is.True);
+        }
+
+        [Test]
+        public void StraySedimentToolIsRejectedBeforeSavesOpen()
+        {
+            var args = new[] { SedimentToolFlag, "vacuum" };
+            Assert.That(SedimentLoopProbe.Requested(args), Is.True);
+            Assert.That(SedimentLoopProbe.TryParseTool(args, out _), Is.False);
+            Assert.That(SaveManager.SedimentProbeIsReadOnly(args), Is.True);
+            Assert.That(SaveManager.ResolveSaveRoot(args, Path.GetTempPath()), Is.Null);
+        }
+
+        [TestCase("2", 2)]
+        [TestCase("3", 3)]
+        public void GrowthAudioAcceptsCoralGardensCrabPurchaseLevels(string value, int expected)
+        {
+            var args = new[] { AudioFlag, value };
+            Assert.That(EquipmentProbe.Requested(args), Is.True);
+            Assert.That(EquipmentProbe.TryParseGrowthAudio(args, out int level), Is.True);
+            Assert.That(level, Is.EqualTo(expected));
+            Assert.That(EquipmentProbe.TryParseGrowthAudio(
+                new[] { SceneArgument.EquipmentProbeArgument, "shovel", AudioFlag, value }, out _), Is.True);
+        }
+
+        [TestCase(AudioFlag)]
+        [TestCase(AudioFlag + "=2")]
+        [TestCase(AudioFlag, "1")]
+        [TestCase(AudioFlag, "4")]
+        [TestCase(AudioFlag, "2.5")]
+        [TestCase(AudioFlag, "2", AudioFlag, "3")]
+        [TestCase(AudioFlag, "2", AudioFlag + "=3")]
+        [TestCase(AudioFlag, "2", GrowthFlag, "3")]
+        [TestCase(AudioFlag, "2", SceneArgument.EquipmentProbeArgument, "vacuum")]
+        [TestCase(AudioFlag, "2", SceneArgument.SedimentProbeArgument, "3000", "1")]
+        public void GrowthAudioRejectsInvalidLevelsAndConflictingProbes(params string[] args)
+        {
+            Assert.That(EquipmentProbe.TryParseGrowthAudio(args, out _), Is.False);
+            Assert.That(SaveManager.ResolveSaveRoot(args, Path.GetTempPath()), Is.Null);
         }
 
         [Test]
@@ -121,6 +186,10 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(level, Is.Zero);
             Assert.That(EquipmentProbe.TryParsePitch(Array.Empty<string>(), out float? pitch), Is.True);
             Assert.That(pitch, Is.Null);
+            Assert.That(SedimentLoopProbe.TryParseTool(Array.Empty<string>(), out var kind), Is.True);
+            Assert.That(kind, Is.EqualTo(ExcavationToolKind.Shovel));
+            Assert.That(EquipmentProbe.TryParseGrowthAudio(Array.Empty<string>(), out int audioLevel), Is.True);
+            Assert.That(audioLevel, Is.Zero);
         }
 
         private const string SceneFolder = "Assets/Atlantis/Scenes/";

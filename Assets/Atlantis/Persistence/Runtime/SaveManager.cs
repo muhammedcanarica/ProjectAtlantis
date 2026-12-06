@@ -237,9 +237,10 @@ namespace Atlantis.Persistence
             !string.IsNullOrWhiteSpace(id) && id != "." && id != ".." &&
             id.All(character => char.IsLetterOrDigit(character) || character == '.' || character == '_' || character == '-');
 
-        // Growth-level runs and malformed sediment launches must never open a writable store.
+        // Tool selections, growth comparisons and malformed launches only inspect the isolated world.
         internal static bool SedimentProbeIsReadOnly(string[] args) => SedimentLoopProbe.Requested(args) &&
-            (EquipmentProbe.RequestsGrowthLevel(args) || !SedimentLoopProbe.TryParseSyntax(args, out _, out _));
+            (SedimentLoopProbe.RequestsTool(args) || EquipmentProbe.RequestsGrowthLevel(args) ||
+                !SedimentLoopProbe.TryParseSyntax(args, out _, out _));
 
         private static bool IsProbeRun(string[] args) => Array.IndexOf(args, FpsProbeArgument) >= 0 ||
             Array.IndexOf(args, "-atlantisDigProbe") >= 0 || SedimentLoopProbe.Requested(args) ||
@@ -411,7 +412,8 @@ namespace Atlantis.Persistence
                 }
                 if (regionDigProbe && LoadResult != SaveLoadResult.NewerVersion)
                     excavationTool?.StartRegionDigProbe(args, excavationSites, site => ReportDigProbeSave(site, worldDirectory));
-                GameViewCapture.TryStart(this, args, root, excavationTool?.RegionProbeSite ?? excavationTool?.HomeSite, wheelProbe);
+                if (!EquipmentProbe.RequestsGrowthAudio(args))
+                    GameViewCapture.TryStart(this, args, root, excavationTool?.RegionProbeSite ?? excavationTool?.HomeSite, wheelProbe);
             }
             catch (Exception error) when (IsSaveError(error))
             {

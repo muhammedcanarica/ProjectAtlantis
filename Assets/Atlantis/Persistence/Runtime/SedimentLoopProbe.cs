@@ -12,11 +12,30 @@ namespace Atlantis.Persistence
     internal static class SedimentLoopProbe
     {
         public const string Argument = SceneArgument.SedimentProbeArgument;
+        internal const string ToolArgument = "-atlantisSedimentTool";
 
-        internal static bool Requested(string[] args) => Array.Exists(args, IsArgument);
+        internal static bool Requested(string[] args) => Array.Exists(args, IsArgument) || RequestsTool(args);
+        internal static bool RequestsTool(string[] args) => Array.Exists(args, IsToolArgument);
 
         private static bool IsArgument(string arg) => arg == Argument ||
             arg?.StartsWith(Argument + "=", StringComparison.Ordinal) == true;
+
+        private static bool IsToolArgument(string arg) => arg == ToolArgument ||
+            arg?.StartsWith(ToolArgument + "=", StringComparison.Ordinal) == true;
+
+        internal static bool TryParseTool(string[] args, out ExcavationToolKind kind)
+        {
+            kind = ExcavationToolKind.Shovel;
+            int index = Array.FindIndex(args, IsToolArgument);
+            if (index < 0)
+                return true;
+            if (!Array.Exists(args, IsArgument) || args[index] != ToolArgument ||
+                index + 1 >= args.Length || Array.FindLastIndex(args, IsToolArgument) != index)
+                return false;
+            if (args[index + 1] == "vacuum")
+                kind = ExcavationToolKind.Vacuum;
+            return args[index + 1] is "shovel" or "vacuum";
+        }
 
         // SaveManager also calls this before opening a writable store, so malformed launches stay read-only.
         internal static bool TryParseSyntax(string[] args, out int litres, out int count)
@@ -34,8 +53,13 @@ namespace Atlantis.Persistence
         public static void TryStart(SaveManager owner, string[] args, PlayerInventory actor,
             BoatSedimentProcessor processor, string root)
         {
-            if (Array.FindIndex(args, IsArgument) < 0)
+            if (!Requested(args))
                 return;
+            if (!TryParseTool(args, out ExcavationToolKind kind))
+            {
+                Fail($"Use {ToolArgument} <shovel|vacuum> once with {Argument}.");
+                return;
+            }
             if (!TryParseSyntax(args, out int litres, out int count))
             {
                 Fail($"{Argument} requires positive litres and manual batch count. Use a fresh isolated save.");
@@ -70,6 +94,11 @@ namespace Atlantis.Persistence
                 }
                 Log($"growthLevel={growthLevel}");
             }
+            if (kind == ExcavationToolKind.Vacuum && !tool.HasVacuum)
+            {
+                Fail("The vacuum must be owned. Set -atlantisGrowthLevel <1|2|3> to measure an owned vacuum in a fresh session.");
+                return;
+            }
 
             try
             {
@@ -79,9 +108,9 @@ namespace Atlantis.Persistence
                     float.TryParse(args[fpsIndex + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out float seconds) &&
                     seconds > 0f && seconds <= 600f;
                 processor.ProbeRunning = true;
-                // Growth comparisons use the live processing rules with persistence disabled.
-                string savePath = growthLevel == 0 ? Path.Combine(root, owner.WorldId, SaveFileStore.MainFile) : null;
-                owner.StartCoroutine(Run(owner, actor, tool, processor, litres, count, captures, savePath, fps));
+                string savePath = SaveManager.SedimentProbeIsReadOnly(args)
+                    ? null : Path.Combine(root, owner.WorldId, SaveFileStore.MainFile);
+                owner.StartCoroutine(Run(owner, actor, tool, kind, processor, litres, count, captures, savePath, fps));
             }
             catch (Exception error) when (error is IOException or ArgumentException or UnauthorizedAccessException)
             {
@@ -89,7 +118,7 @@ namespace Atlantis.Persistence
             }
         }
 
-        private static IEnumerator Run(SaveManager owner, PlayerInventory actor, ExcavationTool tool,
+        private static IEnumerator Run(SaveManager owner, PlayerInventory actor, ExcavationTool tool, ExcavationToolKind digKind,
             BoatSedimentProcessor processor, int litres, int count, string captures, string savePath, bool fps)
         {
             var scene = owner.gameObject.scene;
@@ -108,9 +137,10 @@ namespace Atlantis.Persistence
             actor.GetComponent<PlayerInputReader>().enabled = false;
             actor.GetComponent<PlayerSwimController>().enabled = false;
             actor.GetComponent<FirstPersonLook>().enabled = false;
-            Vector3 terminalEye = (sales.transform.position + shop.transform.position) * 0.5f +
-                new Vector3(0.8f, 0.65f, 0f);
-            SetView(actor, terminalEye, (sales.transform.position + shop.transform.position) * 0.5f + Vector3.up * 0.6f);
+            Vector3 terminalCenter = (sales.transform.position + shop.transform.position) * 0.5f;
+            Vector3 terminalEye = terminalCenter + new Vector3(0.8f, 0.65f, 0f);
+            Vector3 terminalFocus = terminalCenter + Vector3.up * 0.6f;
+            SetView(actor, terminalEye, terminalFocus);
 
             // Let SaveManager restore and the frame sampler lock its origin before driving the world.
             yield return null;
@@ -122,30 +152,66 @@ namespace Atlantis.Persistence
             double gameStarted = Time.timeAsDouble;
             double nextDig = gameStarted;
             int digs = 0;
-            while (tool.Stock.Grams + processor.State.RawGrams < target)
+            bool vacuum = digKind == ExcavationToolKind.Vacuum;
+            string toolName = vacuum ? "vacuum" : "shovel";
+            int vacuumPoint = 0;
+            long firstCommand = site.State.LastCommandId;
+            if (vacuum && (!tool.SelectForEquipmentProbe(digKind) || tool.ActiveTool?.kind != digKind || !AimVacuum()))
             {
-                if (Time.realtimeSinceStartupAsDouble - started > 300)
-                {
-                    Fail("Timed out digging the target volume.");
-                    yield break;
-                }
-                if (Time.timeAsDouble >= nextDig)
-                {
-                    if (tool.Stock.Free == 0)
-                        processor.Deposit(actor);
-                    Vector3 point = site.transform.position + new Vector3(2.5f + digs % 40 * 0.25f, 0f, 3f + digs / 40 % 32 * 0.25f);
-                    if (site.Dig(point, tool.Shovel).Result == DigResult.Full)
-                        processor.Deposit(actor);
-                    nextDig = Time.timeAsDouble + site.IntervalSeconds(tool.Shovel);
-                    digs++;
-                }
-                yield return null;
+                Fail("Could not equip and aim the owned vacuum at the Coral Gardens sediment patch.");
+                yield break;
             }
-            Log(FormattableString.Invariant($"stage=dig targetL={litres} grams={tool.Stock.Grams} attempts={digs} seconds={Time.realtimeSinceStartupAsDouble - started:0.00} gameSeconds={Time.timeAsDouble - gameStarted:0.00}"));
+            if (vacuum)
+                tool.SetEquipmentProbeUse(true);
+            try
+            {
+                while (tool.Stock.Grams + processor.State.RawGrams < target)
+                {
+                    if (Time.realtimeSinceStartupAsDouble - started > 300)
+                    {
+                        Fail($"Timed out digging the target volume with {toolName}.");
+                        yield break;
+                    }
+                    if (vacuum)
+                    {
+                        yield return null; // Let ExcavationTool apply its held-input suction ticks.
+                        if (tool.Stock.Grams + processor.State.RawGrams >= target)
+                            break;
+                        if (tool.Stock.Free == 0 || tool.Target == ExcavationTarget.Full)
+                            processor.Deposit(actor);
+                        else if (tool.Target != ExcavationTarget.Diggable && !AimVacuum())
+                        {
+                            Fail("The vacuum ran out of diggable aim points before reaching the target volume.");
+                            yield break;
+                        }
+                        continue;
+                    }
+                    if (Time.timeAsDouble >= nextDig)
+                    {
+                        if (tool.Stock.Free == 0)
+                            processor.Deposit(actor);
+                        Vector3 point = site.transform.position + new Vector3(2.5f + digs % 40 * 0.25f, 0f, 3f + digs / 40 % 32 * 0.25f);
+                        if (site.Dig(point, tool.Shovel).Result == DigResult.Full)
+                            processor.Deposit(actor);
+                        nextDig = Time.timeAsDouble + site.IntervalSeconds(tool.Shovel);
+                        digs++;
+                    }
+                    yield return null;
+                }
+            }
+            finally
+            {
+                if (vacuum)
+                    tool.SetEquipmentProbeUse(false);
+            }
+            long attempts = vacuum ? site.State.LastCommandId - firstCommand : digs;
+            Log(FormattableString.Invariant($"stage=dig tool={toolName} targetL={litres} grams={tool.Stock.Grams} attempts={attempts} seconds={Time.realtimeSinceStartupAsDouble - started:0.00} gameSeconds={Time.timeAsDouble - gameStarted:0.00}"));
 
+            if (vacuum)
+                SetView(actor, terminalEye, terminalFocus);
             long dugGrams = tool.Stock.Grams + processor.State.RawGrams;
             long moved = processor.Deposit(actor);
-            Log($"stage=deposit movedGrams={moved} rawGrams={processor.State.RawGrams} carriedGrams={tool.Stock.Grams}");
+            Log($"stage=deposit tool={toolName} movedGrams={moved} rawGrams={processor.State.RawGrams} carriedGrams={tool.Stock.Grams}");
             var economy = SalvageWorld.Find(actor.gameObject.scene).Economy;
             long manualEarnings = 0;
             for (int i = 0; i <= count; i++)
@@ -160,7 +226,7 @@ namespace Atlantis.Persistence
                         Fail($"Manual sales earned {manualEarnings}; sluice purchase failed.");
                         yield break;
                     }
-                    Log($"stage=manual-sale earned={manualEarnings} purchase={processor.Equipment.At(2).price} balance={economy.Balance}");
+                    Log($"stage=manual-sale tool={toolName} earned={manualEarnings} purchase={processor.Equipment.At(2).price} balance={economy.Balance}");
                 }
                 bool mark = captures != null && (i == 0 || !manual);
                 string name = manual ? "sieve" : "sluice";
@@ -213,7 +279,7 @@ namespace Atlantis.Persistence
                     yield break;
                 }
                 string outputs = string.Join(",", batch.outputs.Select(item => $"{item.itemId}={item.amount}"));
-                Log(FormattableString.Invariant($"stage={name} batch={i + 1} grams={batch.Grams} outputs=[{outputs}] gameSeconds={batch.elapsed:0.00} realSeconds={Time.realtimeSinceStartupAsDouble - batchStarted:0.00}"));
+                Log(FormattableString.Invariant($"stage={name} tool={toolName} batch={i + 1} grams={batch.Grams} outputs=[{outputs}] gameSeconds={batch.elapsed:0.00} realSeconds={Time.realtimeSinceStartupAsDouble - batchStarted:0.00}"));
             }
             long earned = sales.SellAll(actor);
             long processed = ((long)count * processor.CapacityLitres(SedimentStation.Manual) +
@@ -242,11 +308,25 @@ namespace Atlantis.Persistence
             }
             double realSeconds = Time.realtimeSinceStartupAsDouble - started;
             long grossEarned = manualEarnings + earned;
-            Log(FormattableString.Invariant($"stage=done sluiceEarned={earned} balance={economy.Balance} rawGrams={processor.State.RawGrams} processedGrams={processor.State.ProcessedGrams} saveSequence={owner.SaveSequence} realSeconds={realSeconds:0.00} grossEarned={grossEarned} grossMoneyPerMinute={grossEarned * 60d / realSeconds:0.00}"));
+            Log(FormattableString.Invariant($"stage=done tool={toolName} sluiceEarned={earned} balance={economy.Balance} rawGrams={processor.State.RawGrams} processedGrams={processor.State.ProcessedGrams} saveSequence={owner.SaveSequence} realSeconds={realSeconds:0.00} grossEarned={grossEarned} grossMoneyPerMinute={grossEarned * 60d / realSeconds:0.00}"));
             yield return null;
             processor.ProbeRunning = false;
             if (!fps)
                 Application.Quit();
+
+            bool AimVacuum()
+            {
+                // Start at the equipment probe's suction pose, then advance across the patch as sand runs out.
+                int pointIndex = vacuumPoint++;
+                Vector3 offset = pointIndex == 0 ? new Vector3(6.25f, 0f, 7.25f) :
+                    new Vector3(2.5f + (pointIndex - 1) % 6 * 2f, 0f, 3f + (pointIndex - 1) / 6 * 2f);
+                Vector3 point = site.transform.position + offset;
+                if (!site.TryGroundHeight(point, out float y))
+                    return false;
+                point.y = y;
+                SetView(actor, point + new Vector3(0f, 1.73f, -0.85f), point);
+                return true;
+            }
 
             string VerifyFinalSnapshot()
             {
