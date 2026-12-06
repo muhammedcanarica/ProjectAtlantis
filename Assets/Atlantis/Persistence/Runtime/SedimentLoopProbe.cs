@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -154,37 +155,26 @@ namespace Atlantis.Persistence
             int digs = 0;
             bool vacuum = digKind == ExcavationToolKind.Vacuum;
             string toolName = vacuum ? "vacuum" : "shovel";
-            int vacuumPoint = 0;
             long firstCommand = site.State.LastCommandId;
-            if (vacuum && (!tool.SelectForEquipmentProbe(digKind) || tool.ActiveTool?.kind != digKind || !AimVacuum()))
-            {
-                Fail("Could not equip and aim the owned vacuum at the Coral Gardens sediment patch.");
-                yield break;
-            }
             if (vacuum)
-                tool.SetEquipmentProbeUse(true);
-            try
             {
-                while (tool.Stock.Grams + processor.State.RawGrams < target)
+                if (!tool.SelectForEquipmentProbe(digKind) || tool.ActiveTool?.kind != digKind)
+                {
+                    Fail("Could not equip the owned vacuum.");
+                    yield break;
+                }
+                yield return DigWithVacuum();
+                if (CollectedGrams() < target)
+                    yield break;
+            }
+            else
+            {
+                while (CollectedGrams() < target)
                 {
                     if (Time.realtimeSinceStartupAsDouble - started > 300)
                     {
                         Fail($"Timed out digging the target volume with {toolName}.");
                         yield break;
-                    }
-                    if (vacuum)
-                    {
-                        yield return null; // Let ExcavationTool apply its held-input suction ticks.
-                        if (tool.Stock.Grams + processor.State.RawGrams >= target)
-                            break;
-                        if (tool.Stock.Free == 0 || tool.Target == ExcavationTarget.Full)
-                            processor.Deposit(actor);
-                        else if (tool.Target != ExcavationTarget.Diggable && !AimVacuum())
-                        {
-                            Fail("The vacuum ran out of diggable aim points before reaching the target volume.");
-                            yield break;
-                        }
-                        continue;
                     }
                     if (Time.timeAsDouble >= nextDig)
                     {
@@ -198,11 +188,6 @@ namespace Atlantis.Persistence
                     }
                     yield return null;
                 }
-            }
-            finally
-            {
-                if (vacuum)
-                    tool.SetEquipmentProbeUse(false);
             }
             long attempts = vacuum ? site.State.LastCommandId - firstCommand : digs;
             Log(FormattableString.Invariant($"stage=dig tool={toolName} targetL={litres} grams={tool.Stock.Grams} attempts={attempts} seconds={Time.realtimeSinceStartupAsDouble - started:0.00} gameSeconds={Time.timeAsDouble - gameStarted:0.00}"));
@@ -314,16 +299,75 @@ namespace Atlantis.Persistence
             if (!fps)
                 Application.Quit();
 
-            bool AimVacuum()
+            long CollectedGrams() => tool.Stock.Grams + processor.State.RawGrams;
+
+            IEnumerator DigWithVacuum()
             {
-                // Start at the equipment probe's suction pose, then advance across the patch as sand runs out.
-                int pointIndex = vacuumPoint++;
-                Vector3 offset = pointIndex == 0 ? new Vector3(6.25f, 0f, 7.25f) :
-                    new Vector3(2.5f + (pointIndex - 1) % 6 * 2f, 0f, 3f + (pointIndex - 1) / 6 * 2f);
+                var camera = actor.GetComponentInChildren<Camera>().transform;
+                var grid = site.State.Grid;
+                int pose = 0;
+                try
+                {
+                    foreach (Vector3 offset in VacuumOffsets(grid.CellsX * grid.Spacing, grid.CellsZ * grid.Spacing))
+                    {
+                        pose++;
+                        for (int attempt = 1; attempt <= 2; attempt++)
+                        {
+                            // Re-aim the same pose after LateUpdate has had time to publish pending colliders.
+                            if (attempt == 2)
+                                for (int frame = 0; frame < 2 || (frame < 16 && site.HasPendingRebuilds); frame++)
+                                    yield return null;
+
+                            long before = CollectedGrams();
+                            string hitLabel = "none";
+                            ExcavationTarget state = ExcavationTarget.Outside;
+                            bool timedOut = Time.realtimeSinceStartupAsDouble - started > 300d;
+                            if (!timedOut && TryAimVacuum(offset))
+                            {
+                                if (Physics.Raycast(camera.position, camera.forward, out RaycastHit hit, Mathf.Infinity,
+                                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                                    hitLabel = $"{hit.collider.name}@{hit.point.ToString("F3")}";
+
+                                tool.SetEquipmentProbeUse(true);
+                                do
+                                {
+                                    yield return null; // Use the real held-input suction ticks.
+                                    timedOut = Time.realtimeSinceStartupAsDouble - started > 300d;
+                                    state = tool.Target;
+                                    if (CollectedGrams() < target && (tool.Stock.Free == 0 || state == ExcavationTarget.Full))
+                                        processor.Deposit(actor);
+                                }
+                                while (!timedOut && CollectedGrams() < target &&
+                                    state is ExcavationTarget.Diggable or ExcavationTarget.Full);
+                                tool.SetEquipmentProbeUse(false);
+                            }
+                            Log(FormattableString.Invariant($"stage=vacuum-pose pose={pose} attempt={attempt} offset=({offset.x:F3},{offset.z:F3}) hit={hitLabel} target={state} gainedGrams={CollectedGrams() - before} pendingColliders={site.HasPendingRebuilds}"));
+                            if (CollectedGrams() >= target)
+                                yield break;
+                            if (timedOut)
+                            {
+                                Fail($"Timed out digging {CollectedGrams()}/{target} grams with the vacuum.");
+                                yield break;
+                            }
+                        }
+                    }
+                    Fail($"The vacuum exhausted {pose} aim poses after collecting {CollectedGrams()}/{target} grams.");
+                }
+                finally
+                {
+                    tool.SetEquipmentProbeUse(false);
+                }
+            }
+
+            bool TryAimVacuum(Vector3 offset)
+            {
                 Vector3 point = site.transform.position + offset;
-                if (!site.TryGroundHeight(point, out float y))
+                if (!site.TryGroundHeight(point, out float gridY))
                     return false;
-                point.y = y;
+                point.y = gridY + 4f; // Start the vertical query above both surfaces, even during collider lag.
+                if (!site.TryPublishedGroundHeight(new Ray(point, Vector3.down), out float publishedY))
+                    return false;
+                point.y = publishedY;
                 SetView(actor, point + new Vector3(0f, 1.73f, -0.85f), point);
                 return true;
             }
@@ -352,6 +396,20 @@ namespace Atlantis.Persistence
                 {
                     return $"Could not verify the final main save: {error.Message}";
                 }
+            }
+        }
+
+        private static IEnumerable<Vector3> VacuumOffsets(float width, float depth)
+        {
+            yield return new Vector3(6.25f, 0f, 7.25f);
+            // Sweep the entire patch on a coarse grid, then search the gaps on a denser grid.
+            foreach (float spacing in new[] { 2f, 0.75f })
+            {
+                int columns = Mathf.CeilToInt(width / spacing);
+                int rows = Mathf.CeilToInt(depth / spacing);
+                for (int z = 0; z < rows; z++)
+                for (int x = 0; x < columns; x++)
+                    yield return new Vector3((x + 0.47f) * width / columns, 0f, (z + 0.53f) * depth / rows);
             }
         }
 

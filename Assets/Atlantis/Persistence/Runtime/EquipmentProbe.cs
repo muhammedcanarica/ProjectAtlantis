@@ -18,6 +18,7 @@ namespace Atlantis.Persistence
         private const string Argument = SceneArgument.EquipmentProbeArgument;
         private const string GrowthArgument = "-atlantisGrowthLevel";
         private const string PitchArgument = "-atlantisProbePitch";
+        private const string GrowthChimeName = "Creature Growth"; // Procedural clip prepared by ExcavationEffects.Awake.
         internal const string GrowthAudioArgument = "-atlantisGrowthAudioProbe";
         private static readonly float[] Marks = { 0.16f, 0.58f, 1.15f, 2.07f, 3.2f };
         private static readonly string[] Names = { "shovel", "vacuum", "jet", "drill", "detector", "scanner", "magnet", "cutter", "winch" };
@@ -220,6 +221,12 @@ namespace Atlantis.Persistence
                 Fail("Growth audio requires an active listener, the Coral Gardens shop and both crab levels.");
                 yield break;
             }
+            AudioClip chime = Resources.FindObjectsOfTypeAll<AudioClip>().FirstOrDefault(clip => clip.name == GrowthChimeName);
+            if (chime == null || chime.channels != 1)
+            {
+                Fail("The excavation effects did not prepare the mono Creature Growth chime.");
+                yield break;
+            }
 
             economy.Restore(new EconomySaveData
             {
@@ -253,7 +260,9 @@ namespace Atlantis.Persistence
                 // Let the initial equip and audio graph settle before the measured purchase.
                 yield return new WaitForSecondsRealtime(0.35f);
                 capture.Begin(Mathf.RoundToInt(rate * seconds));
-                double deadline = Time.realtimeSinceStartupAsDouble + seconds + 0.25d;
+                // Capture a short lead-in and timestamp the purchase on the same DSP clock as the samples.
+                yield return new WaitForSecondsRealtime(0.1f);
+                double purchaseDspTime = AudioSettings.dspTime;
                 EconomyResult result = shop.BuyGrowth(player, growth, level);
                 if (result != EconomyResult.Success)
                 {
@@ -261,10 +270,11 @@ namespace Atlantis.Persistence
                     yield break;
                 }
                 // Allow the final DSP block to arrive while retaining exactly 1.5 seconds of samples.
+                double deadline = Time.realtimeSinceStartupAsDouble + seconds + 0.25d;
                 while (!capture.Complete && Time.realtimeSinceStartupAsDouble < deadline)
                     yield return null;
 
-                string error = capture.Save(root, rate);
+                string error = capture.Save(root, rate, chime, purchaseDspTime);
                 if (error != null)
                     Fail(error);
                 else
@@ -562,8 +572,10 @@ namespace Atlantis.Persistence
     {
         private const int MaxChannels = 8;
         private const double NoiseFloor = 0.003; // Linear RMS, about -50 dBFS.
+        private const double MinChimeCorrelation = 0.7;
         private float[] samples;
         private int frames, channels, written;
+        private double firstSampleDspTime;
 
         internal bool Complete
         {
@@ -586,7 +598,10 @@ namespace Atlantis.Persistence
             if (buffer == null || channelCount is < 1 or > MaxChannels)
                 return;
             if (channels == 0)
+            {
                 channels = channelCount;
+                firstSampleDspTime = AudioSettings.dspTime;
+            }
             if (channels != channelCount)
                 return;
 
@@ -599,15 +614,15 @@ namespace Atlantis.Persistence
             }
         }
 
-        internal string Save(string root, int rate)
+        internal string Save(string root, int rate, AudioClip chime, double purchaseDspTime)
         {
             if (!Complete)
                 return "The AudioListener did not supply 1.5 s of mixed audio. Check that Unity audio is enabled.";
 
             int count = frames * channels;
-            int window = Math.Max(1, rate / 100); // 10 ms RMS windows for onset and audible duration.
+            int window = Math.Max(1, rate / 100); // 10 ms RMS windows for audible duration.
             double peak = 0d, energy = 0d;
-            int onset = -1, audibleFrames = 0;
+            int audibleFrames = 0;
             for (int frame = 0; frame < frames; frame += window)
             {
                 int windowFrames = Math.Min(window, frames - frame);
@@ -621,15 +636,13 @@ namespace Atlantis.Persistence
                 }
                 energy += windowEnergy;
                 if (windowEnergy > NoiseFloor * NoiseFloor * windowFrames * channels)
-                {
-                    if (onset < 0)
-                        onset = frame;
                     audibleFrames += windowFrames;
-                }
             }
-            double onsetMs = onset < 0 ? -1d : onset * 1000d / rate;
+            int purchaseFrame = (int)Math.Round((purchaseDspTime - firstSampleDspTime) * rate);
+            int onset = FindChime(samples, frames, channels, rate, chime, purchaseFrame, out double correlation);
+            double onsetMs = onset < 0 ? -1d : (onset - purchaseFrame) * 1000d / rate;
             Debug.Log(FormattableString.Invariant(
-                $"[EquipmentProbe] growthAudio peak={peak:F6} rms={Math.Sqrt(energy / count):F6} onsetMs={onsetMs:F1} durationAboveNoiseMs={audibleFrames * 1000d / rate:F1}"));
+                $"[EquipmentProbe] growthAudio peak={peak:F6} rms={Math.Sqrt(energy / count):F6} onsetMs={onsetMs:F1} chimeCorrelation={correlation:F3} durationAboveNoiseMs={audibleFrames * 1000d / rate:F1}"));
 
             string directory = Path.Combine(root, "captures");
             try
@@ -660,7 +673,62 @@ namespace Atlantis.Persistence
             {
                 return $"Could not write growth audio WAV: {error.Message}";
             }
-            return onset < 0 ? "Growth purchase produced no mixed audio above the noise floor within 1.5 s." : null;
+            return onset < 0 ? "The mixed audio did not contain an audible Creature Growth chime after the purchase." : null;
+        }
+
+        internal static int FindChime(float[] mixed, int frameCount, int channels, int rate, AudioClip chime,
+            int purchaseFrame, out double bestCorrelation)
+        {
+            bestCorrelation = 0d;
+            var clipSamples = new float[chime.samples];
+            if (!chime.GetData(clipSamples, 0))
+                return -1;
+
+            // Match the first 400 ms, including all four notes. Resample the template to the capture clock.
+            // The notes and their main overtones are below 2.2 kHz, so use a sample stride near 8 kHz.
+            int stride = Math.Max(1, rate / 8000);
+            int templateFrames = Math.Min(rate * 2 / 5, Mathf.FloorToInt(chime.length * rate));
+            var reference = new float[templateFrames / stride];
+            double referenceEnergy = 0d;
+            for (int i = 0; i < reference.Length; i++)
+            {
+                double sourceFrame = i * stride * (double)chime.frequency / rate;
+                int left = (int)sourceFrame;
+                reference[i] = Mathf.LerpUnclamped(clipSamples[left], clipSamples[Math.Min(left + 1, clipSamples.Length - 1)],
+                    (float)(sourceFrame - left));
+                referenceEnergy += reference[i] * (double)reference[i];
+            }
+
+            var mono = new float[frameCount];
+            for (int frame = 0; frame < mono.Length; frame++)
+            {
+                for (int channel = 0; channel < channels; channel++)
+                    mono[frame] += mixed[frame * channels + channel];
+                mono[frame] /= channels;
+            }
+
+            int onset = -1;
+            int step = Math.Max(1, stride / 2);
+            double minMatch = NoiseFloor * Math.Sqrt(referenceEnergy * reference.Length);
+            for (int start = Math.Max(0, purchaseFrame); start <= frameCount - templateFrames; start += step)
+            {
+                double dot = 0d, signalEnergy = 0d;
+                for (int i = 0; i < reference.Length; i++)
+                {
+                    double value = mono[start + i * stride];
+                    dot += value * reference[i];
+                    signalEnergy += value * value;
+                }
+                if (dot <= minMatch)
+                    continue;
+                double correlation = dot / Math.Sqrt(signalEnergy * referenceEnergy);
+                if (correlation > bestCorrelation)
+                {
+                    bestCorrelation = correlation;
+                    onset = start;
+                }
+            }
+            return bestCorrelation >= MinChimeCorrelation ? onset : -1;
         }
     }
 }

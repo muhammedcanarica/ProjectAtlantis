@@ -100,6 +100,34 @@ namespace Atlantis.Tests.PlayMode
                 new[] { SceneArgument.EquipmentProbeArgument, "shovel", AudioFlag, value }, out _), Is.True);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void GrowthAudioRequiresTheChimeEvenWhenAnotherCueIsAudible(bool playChime)
+        {
+            AudioClip chime = ProceduralAudio.CreatureGrowth;
+            AudioClip coin = ProceduralAudio.Coin;
+            int rate = chime.frequency;
+            int purchaseFrame = rate / 10;
+            int chimeFrame = purchaseFrame + rate / 20;
+            const int channels = 2;
+            var mixed = new float[rate * channels];
+            AddCue(coin, purchaseFrame, 0.25f);
+            if (playChime)
+                AddCue(chime, chimeFrame, 0.6f);
+
+            int onset = GrowthAudioCapture.FindChime(mixed, rate, channels, rate, chime, purchaseFrame, out _);
+            Assert.That(onset, playChime ? Is.EqualTo(chimeFrame).Within(1) : Is.EqualTo(-1));
+
+            void AddCue(AudioClip clip, int start, float gain)
+            {
+                var cue = new float[clip.samples];
+                Assert.That(clip.GetData(cue, 0), Is.True);
+                for (int i = 0; i < cue.Length; i++)
+                    for (int channel = 0; channel < channels; channel++)
+                        mixed[(start + i) * channels + channel] += cue[i] * gain;
+            }
+        }
+
         [TestCase(AudioFlag)]
         [TestCase(AudioFlag + "=2")]
         [TestCase(AudioFlag, "1")]
