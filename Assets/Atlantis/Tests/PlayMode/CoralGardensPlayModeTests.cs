@@ -26,6 +26,7 @@ namespace Atlantis.Tests.PlayMode
     {
         private const string Prototype = "Assets/Atlantis/Scenes/Prototype_CoralGardens.unity";
         private const string Playground = "Assets/Atlantis/Scenes/Equipment_Playground.unity";
+        private static readonly int[] GrowthCreatureSlots = { 0, 1 };
         private const string Traversal = "Assets/Atlantis/Scenes/Test_Traversal.unity";
         private const string WorldId = "world.prototype_coral_gardens";
         private const BindingFlags PrivateInstance = BindingFlags.NonPublic | BindingFlags.Instance;
@@ -148,7 +149,7 @@ namespace Atlantis.Tests.PlayMode
             yield return AimAt(shop.GetComponent<Collider>(), shop);
             AssertVacuumRow("500", "Satın al");
             Assert.That(shop.Buy(inventory, dig.VacuumUpgrade), Is.EqualTo(EconomyResult.Success));
-            AssertVacuumRow("Sahip", null);
+            AssertVacuumRow("Sahip · Seviye 1/3", "Yetersiz para");
             Assert.That(dig.EquipmentSlotLockReason(1), Is.Null);
             Assert.That(dig.EquipmentSlotKind(2), Is.EqualTo(EquipmentKind.Detector));
             Assert.That(world.Economy.Balance, Is.Zero);
@@ -185,6 +186,110 @@ namespace Atlantis.Tests.PlayMode
 
                 static string Text(object row, string property) => (string)row.GetType().GetProperty(property).GetValue(row);
             }
+        }
+
+        [UnityTest]
+        public IEnumerator CreatureGrowthUpdatesTheSelectedToolAndSurvivesReload()
+        {
+            yield return Load(Prototype);
+            var economy = SalvageWorld.Find().Economy;
+            economy.Restore(new EconomySaveData { balance = 10_000 });
+            var dig = vitals.GetComponent<ExcavationTool>();
+            var shop = InScene<BoatTerminal>().Single(terminal => terminal.Kind == BoatTerminalKind.Shop);
+            var crab = inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
+            var snail = inventory.Content.FindGrowth(ExcavationToolKind.Vacuum);
+            var starter = dig.ActiveTool;
+            int growthEvents = 0;
+            shop.CreatureGrowthPurchased += (_, previous, target) =>
+            {
+                Assert.That(target, Is.EqualTo(previous + 1));
+                growthEvents++;
+            };
+            yield return AimAt(shop.GetComponent<Collider>(), shop);
+            Assert.That(shop.BuyGrowth(inventory, snail, 2), Is.EqualTo(EconomyResult.MissingRequirement));
+            Assert.That(shop.BuyGrowth(inventory, crab, 2), Is.EqualTo(EconomyResult.Success));
+            Assert.That(dig.EquipmentSlot, Is.Zero);
+            Assert.That(dig.ActiveTool, Is.Not.SameAs(starter));
+            Assert.That(dig.ActiveTool.radius, Is.EqualTo(starter.radius * crab.At(2).width).Within(0.0001f));
+            Assert.That(dig.EquipmentSlotName(0), Is.EqualTo("Kazıcı Yengeç · Sv 2"));
+            Assert.That(shop.BuyGrowth(inventory, crab, 2), Is.EqualTo(EconomyResult.AlreadyOwned));
+            Assert.That(shop.Buy(inventory, snail.ownership), Is.EqualTo(EconomyResult.Success));
+            Assert.That(dig.SelectEquipmentSlot(1), Is.True);
+            Assert.That(shop.BuyGrowth(inventory, snail, 2), Is.EqualTo(EconomyResult.Success));
+            Assert.That(shop.BuyGrowth(inventory, snail, 3), Is.EqualTo(EconomyResult.Success));
+            Assert.That(dig.EquipmentSlot, Is.EqualTo(1));
+            Assert.That(dig.ActiveCreatureSize, Is.EqualTo(snail.At(3).size));
+            Assert.That(growthEvents, Is.EqualTo(3));
+
+            Saves.SaveOnExit();
+            yield return Load(Prototype);
+            dig = vitals.GetComponent<ExcavationTool>();
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(dig.EquipmentSlot, Is.EqualTo(1));
+            Assert.That(dig.EquipmentSlotName(1), Is.EqualTo("Emici Salyangoz · Sv 3"));
+            Assert.That(dig.ActiveCreatureSize, Is.EqualTo(snail.At(3).size));
+            Assert.That(dig.ActiveTool.ArcadeIntervalSeconds, Is.EqualTo(0.05f));
+            Assert.That(dig.EquipmentSlotName(0), Is.EqualTo("Kazıcı Yengeç · Sv 2"));
+        }
+
+        [UnityTest]
+        public IEnumerator CreatureGrowthKeepsEquipPoseAndPlaysFeedbackOncePerVisiblePurchase(
+            [ValueSource(nameof(GrowthCreatureSlots))] int slot)
+        {
+            yield return Load(Prototype);
+            SalvageWorld.Find().Economy.Restore(new EconomySaveData { balance = 10_000 });
+            var dig = vitals.GetComponent<ExcavationTool>();
+            var view = vitals.GetComponentInChildren<DiverViewModel>();
+            var shop = InScene<BoatTerminal>().Single(terminal => terminal.Kind == BoatTerminalKind.Shop);
+            var kind = slot == 0 ? ExcavationToolKind.Shovel : ExcavationToolKind.Vacuum;
+            var growth = inventory.Content.FindGrowth(kind);
+            int feedbackCount = 0;
+            view.GrowthFeedbackStarted += (species, _) =>
+            {
+                Assert.That(species, Is.EqualTo(kind));
+                feedbackCount++;
+            };
+            yield return AimAt(shop.GetComponent<Collider>(), shop);
+            if (slot == 1)
+                Assert.That(shop.Buy(inventory, growth.ownership), Is.EqualTo(EconomyResult.Success));
+            Assert.That(dig.SelectEquipmentSlot(2), Is.True);
+            yield return null;
+            Assert.That(dig.SelectEquipmentSlot(slot), Is.True);
+            var starter = Model(1);
+            for (int frame = 0; frame < 8 && starter.CurrentClip.name != "Equip"; frame++)
+                yield return null;
+            Assert.That(starter.CurrentClip.name, Is.EqualTo("Equip"));
+            Assert.That(shop.BuyGrowth(inventory, growth, 2), Is.EqualTo(EconomyResult.Success));
+            yield return null;
+            yield return null;
+            var grown = Model(2);
+            Assert.That(dig.EquipmentSlot, Is.EqualTo(slot));
+            Assert.That(dig.EquipmentSlotIcon(slot), Is.SameAs(growth.At(2).icon));
+            Assert.That(starter.gameObject.activeSelf, Is.False);
+            Assert.That(grown.gameObject.activeSelf, Is.True);
+            Assert.That(grown.CurrentClip.name, Is.EqualTo("Equip"));
+            Assert.That(feedbackCount, Is.EqualTo(1));
+            var particles = vitals.transform.Find("Creature Growth Sparkles").GetComponent<ParticleSystem>();
+            Assert.That(particles.particleCount, Is.Positive);
+
+            Assert.That(dig.SelectEquipmentSlot(2), Is.True);
+            yield return null;
+            Assert.That(shop.BuyGrowth(inventory, growth, 3), Is.EqualTo(EconomyResult.Success));
+            yield return null;
+            Assert.That(feedbackCount, Is.EqualTo(1));
+            Assert.That(dig.SelectEquipmentSlot(slot), Is.True);
+            yield return null;
+            yield return null;
+            Assert.That(Model(3).gameObject.activeSelf, Is.True);
+            Assert.That(feedbackCount, Is.EqualTo(2));
+            Assert.That(dig.SelectEquipmentSlot(2), Is.True);
+            yield return null;
+            Assert.That(dig.SelectEquipmentSlot(slot), Is.True);
+            yield return null;
+            Assert.That(feedbackCount, Is.EqualTo(2));
+
+            CreatureToolVisual Model(int level) => vitals.GetComponentsInChildren<CreatureToolVisual>(true)
+                .Single(model => model.name == growth.At(level).prefab.name);
         }
 
         [UnityTest]
@@ -405,7 +510,7 @@ namespace Atlantis.Tests.PlayMode
             yield return Tap(Key.E);
             Assert.That(vitals.GetComponent<SalvageCarrier>().BalloonCapacityKg, Is.Positive);
             tools.Add("Lift balloon");
-            Assert.That(tools, Is.EqualTo(new[] { dig.Shovel.displayName, dig.Vacuum.displayName,
+            Assert.That(tools, Is.EqualTo(new[] { "Kazıcı Yengeç · Sv 1", "Emici Salyangoz · Sv 1",
                 DiverEquipment.ToolName(DiverTool.Detector), "Sonar", "Lift balloon" }));
 
             foreach (var hidden in new[] { DiverTool.Scanner, DiverTool.Magnet, DiverTool.Cutter, DiverTool.Winch })
@@ -1345,6 +1450,157 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(site.State.Grid.ChunksX, Is.EqualTo(16));
             Assert.That(site.UsesArcadeMasks && site.DiscardsOverflow, Is.True);
             return site;
+        }
+
+        [UnityTest]
+        public IEnumerator StarterCrabEarnsAndBuysLevelTwoThroughLargeDigAndTheBoat()
+        {
+            yield return Load(Prototype);
+            FreezeForEquipment();
+            var site = RequireLargeDig();
+            var dig = player.GetComponent<ExcavationTool>();
+            var growth = inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
+            var economy = SalvageWorld.Find().Economy;
+            var boat = InScene<BoatSedimentProcessor>().Single();
+            var deposit = InScene<SedimentDepositZone>().Single();
+            var sieve = InScene<SedimentProcessingStation>().Single(station => station.Kind == SedimentStation.Manual);
+            var sales = InScene<BoatTerminal>().Single(terminal => terminal.Kind == BoatTerminalKind.Sales);
+            var shop = InScene<BoatTerminal>().Single(terminal => terminal.Kind == BoatTerminalKind.Shop);
+            int price = growth.At(2).price;
+            long batchGrams = (long)boat.CapacityLitres(SedimentStation.Manual) * boat.Density;
+            Assert.That(economy.Balance, Is.Zero);
+            Assert.That(economy.Level(growth.id), Is.EqualTo(1));
+            Assert.That(dig.SelectEquipmentSlot(0), Is.True);
+            Assert.That(dig.ActiveTool, Is.SameAs(dig.Shovel));
+            Assert.That(boat.State.RawGrams, Is.Zero);
+            Assert.That(dig.Stock.Grams, Is.Zero);
+
+            int nextSpot = 0;
+            int bites = 0;
+            dig.Dug += (definition, outcome, _) =>
+            {
+                Assert.That(definition, Is.SameAs(dig.Shovel));
+                Assert.That(dig.DisplaySite, Is.SameAs(site));
+                Assert.That(outcome.Result, Is.EqualTo(DigResult.Dug));
+                bites++;
+            };
+            for (int batch = 0; batch < 4 && economy.Balance < price; batch++)
+            {
+                while (boat.State.RawGrams + dig.Stock.Grams < batchGrams && nextSpot < 160)
+                {
+                    // Fresh sand in the west strip, outside the central buried loads.
+                    int spot = nextSpot++;
+                    var point = new Vector3(-84f + spot % 10, 0f, 22f + spot / 10);
+                    Assert.That(site.TryGroundHeight(point, out point.y), Is.True);
+                    PlaceEye(point + new Vector3(0f, 1.55f, -0.65f), point);
+                    yield return null;
+                    if (dig.DisplaySite != site || dig.Target != ExcavationTarget.Diggable)
+                        continue;
+
+                    int before = bites;
+                    InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
+                    for (int frame = 0; frame < 60 && bites == before; frame++)
+                        yield return null;
+                    InputSystem.QueueStateEvent(mouse, new MouseState());
+                    yield return null;
+                    Assert.That(bites, Is.EqualTo(before + 1), $"The crab should bite the sand at {point}.");
+                }
+
+                Assert.That(dig.Stock.Grams, Is.Positive);
+                vitals.GetComponent<FirstPersonLook>().SetView(0f, 0f);
+                yield return AimAt(deposit.GetComponent<Collider>(), deposit);
+                yield return Tap(Key.E);
+                Assert.That(dig.Stock.Grams, Is.Zero);
+                Assert.That(boat.State.RawGrams, Is.GreaterThanOrEqualTo(batchGrams));
+                yield return AimAt(sieve.GetComponent<Collider>(), sieve);
+                yield return Tap(Key.E);
+                Assert.That(boat.State.Manual, Is.Not.Null);
+                float deadline = Time.time + (float)boat.State.Manual.duration + 4f;
+                while (!boat.CanReveal(SedimentStation.Manual) && Time.time < deadline)
+                    yield return null;
+                Assert.That(boat.CanReveal(SedimentStation.Manual), Is.True);
+                yield return Tap(Key.E);
+                Assert.That(boat.State.Manual, Is.Null);
+
+                yield return AimAt(sales.GetComponent<Collider>(), sales);
+                long balance = economy.Balance;
+                long earned = sales.SellAll(inventory);
+                Assert.That(earned, Is.Positive);
+                Assert.That(economy.Balance, Is.EqualTo(balance + earned));
+            }
+
+            yield return AimAt(shop.GetComponent<Collider>(), shop);
+            long funds = economy.Balance;
+            Assert.That(funds, Is.GreaterThanOrEqualTo(price), $"Earned after {bites} real crab bites.");
+            Assert.That(shop.BuyGrowth(inventory, growth, 2), Is.EqualTo(EconomyResult.Success));
+            Assert.That(economy.Balance, Is.EqualTo(funds - price));
+            Assert.That(economy.Level(growth.id), Is.EqualTo(2));
+            Assert.That(dig.HeldCreatureLevel(growth), Is.EqualTo(2));
+        }
+
+        [UnityTest]
+        public IEnumerator RenewableSalvageStillSellsAfterTheStarterCrabHitsDepletedSand()
+        {
+            const string spawnId = "spawn.gold_coin.01";
+            yield return Load(Prototype, loaded =>
+            {
+                var fixture = loaded.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<SalvageSpawnPoint>())
+                    .Single(candidate => candidate.PointId == spawnId);
+                // Resume a seed that rolls crafting scrap first and then three coins.
+                fixture.Restore(new SpawnPointSaveData { pointId = spawnId, active = true, generation = 1, seed = 5 });
+            });
+            FreezeForEquipment();
+            var site = RequireLargeDig();
+            var dig = player.GetComponent<ExcavationTool>();
+            var point = new Vector3(-76f, 0f, 25f);
+            for (int i = 0; i < 24; i++)
+                site.DigWide(point + Vector3.right * (i % 2 == 0 ? -0.4f : 0.4f));
+            Assert.That(site.Dig(point, dig.Shovel).Result, Is.EqualTo(DigResult.NothingToDig).Or.EqualTo(DigResult.HardLayer));
+
+            var economy = SalvageWorld.Find().Economy;
+            var spawn = InScene<SalvageSpawnPoint>().Single(candidate => candidate.PointId == spawnId);
+            var sales = InScene<BoatTerminal>().Single(terminal => terminal.Kind == BoatTerminalKind.Sales);
+            var boat = InScene<BoatSedimentProcessor>().Single();
+            Assert.That(boat.State.RawGrams, Is.Zero);
+            Assert.That(economy.Balance, Is.Zero);
+
+            string previousId = null;
+            for (int generation = 1; generation <= 4; generation++)
+            {
+                Assert.That(spawn.Active, Is.True);
+                Assert.That(spawn.Generation, Is.EqualTo(generation));
+                SalvageObject item = spawn.Current;
+                string itemId = item.Definition.inventoryItemId;
+                bool reservedScrap = generation == 1;
+                Assert.That(itemId, Is.EqualTo(reservedScrap ? "item.scrap" : "item.gold_coin"));
+                long expectedSale = reservedScrap ? 0 : item.Definition.baseValue;
+                Assert.That(item.SalvageId, Is.Not.EqualTo(previousId));
+                previousId = item.SalvageId;
+                Vector3 center = item.GetComponent<Collider>().bounds.center;
+                PlaceEye(center + new Vector3(-1.8f, 0.6f, 0f), center);
+                yield return null;
+                Assert.That(interactor.Current, Is.SameAs(item));
+                yield return Tap(Key.E);
+                Assert.That(spawn.Active, Is.False);
+                Assert.That(inventory.State.Bag.Count(itemId), Is.EqualTo(1));
+
+                vitals.GetComponent<FirstPersonLook>().SetView(0f, 0f);
+                yield return AimAt(sales.GetComponent<Collider>(), sales);
+                long balance = economy.Balance;
+                long earned = sales.SellAll(inventory);
+                Assert.That(earned, Is.EqualTo(expectedSale), $"Generation {generation} ({itemId}).");
+                Assert.That(economy.Balance, Is.EqualTo(balance + earned));
+                Assert.That(inventory.State.Bag.Count("item.scrap"), Is.EqualTo(1));
+                Assert.That(inventory.State.Bag.Count("item.gold_coin"), Is.Zero);
+                Assert.That(boat.State.ProcessedGrams, Is.Zero);
+                if (generation == 4)
+                    break;
+
+                Place(spawn.transform.position + Vector3.up * 60f);
+                spawn.ExpireTimer();
+                yield return null;
+                yield return null;
+            }
         }
 
         [UnityTest]

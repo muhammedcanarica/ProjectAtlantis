@@ -75,6 +75,7 @@ namespace Atlantis.Presentation
             float usageHeight = 48f * scale;
             int slot = tool.EquipmentSlot;
             EquipmentKind current = tool.EquipmentSlotKind(slot);
+            Texture2D icon = tool.EquipmentSlotIcon(slot);
             string name = tool.EquipmentSlotName(slot);
             if (site == null || site.Stock == null)
             {
@@ -82,7 +83,7 @@ namespace Atlantis.Presentation
                 Rect bounds = new(margin, Screen.height - chipHeight - margin, width, chipHeight);
                 GUI.Box(bounds, GUIContent.none, panel);
                 wheel.DrawChip(new Rect(bounds.x + panel.padding.left, bounds.y + panel.padding.top, textWidth, usageHeight),
-                    scale, input, content, current, name);
+                    scale, input, icon, current, name);
                 return;
             }
             SedimentStock stock = site.Stock;
@@ -160,7 +161,7 @@ namespace Atlantis.Presentation
             GUI.BeginGroup(new Rect(margin, Screen.height - height - margin, width, height));
             GUI.Box(new Rect(0f, 0f, width, height), GUIContent.none, panel);
             float y = panel.padding.top;
-            wheel.DrawChip(new Rect(panel.padding.left, y, textWidth, usageHeight), scale, input, content, current, name);
+            wheel.DrawChip(new Rect(panel.padding.left, y, textWidth, usageHeight), scale, input, icon, current, name);
             y += usageHeight + gap;
             if (largeDig) DrawRow(largeDigName, regionHeight);
             if (targetHeight > 0f) DrawRow(target, targetHeight);

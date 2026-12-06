@@ -24,6 +24,7 @@ namespace Atlantis.Core
         public ISet<string> SalvageDefinitions { get; set; }
         public ISet<string> InventoryOnlySalvageIds { get; set; }
         public IReadOnlyDictionary<string, int> UpgradeMaxLevels { get; set; }
+        public IReadOnlyDictionary<string, (string Id, int Level)> GrowthOwnershipRequirements { get; set; }
         public ISet<string> SpawnPoints { get; set; }
         public ISet<string> PointsOfInterest { get; set; }
         public ISet<string> Clues { get; set; }
@@ -187,7 +188,10 @@ namespace Atlantis.Core
                     InventoryOnlySalvageIds?.Contains(entry.id) != true) &&
                 Unique(economy.upgrades.Select(level => level?.upgradeId)) &&
                 economy.upgrades.All(level => UpgradeMaxLevels != null &&
-                    UpgradeMaxLevels.TryGetValue(level.upgradeId, out int max) && level.level >= 1 && level.level <= max) &&
+                    UpgradeMaxLevels.TryGetValue(level.upgradeId, out int max) && level.level >= 1 && level.level <= max &&
+                    (level.level == 1 || GrowthOwnershipRequirements == null ||
+                        !GrowthOwnershipRequirements.TryGetValue(level.upgradeId, out var ownership) ||
+                        economy.upgrades.Any(other => other.upgradeId == ownership.Id && other.level >= ownership.Level))) &&
                 Unique(economy.spawnPoints.Select(point => point?.pointId)) &&
                 economy.spawnPoints.All(point => SpawnPoints?.Contains(point.pointId) == true && point.generation >= 0 &&
                     float.IsFinite(point.remainingSeconds) && point.remainingSeconds >= 0f);

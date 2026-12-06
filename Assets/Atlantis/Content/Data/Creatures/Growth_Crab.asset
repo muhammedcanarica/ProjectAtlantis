@@ -1,0 +1,43 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3c3bedeaab829cc4495ab120caddf74a, type: 3}
+  m_Name: Growth_Crab
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.CreatureGrowthDefinition
+  id: creature.crab
+  displayName: "Kaz\u0131c\u0131 Yenge\xE7"
+  kind: 0
+  ownership: {fileID: 0}
+  levels:
+  - name: "Kum Kaz\u0131c\u0131s\u0131"
+    price: 0
+    power: 1
+    width: 1
+    speed: 1
+    size: 1
+    prefab: {fileID: 6718084133939814481, guid: ce8c54a31ea4fb04589b46ecebdcc9fb, type: 3}
+    icon: {fileID: 2800000, guid: a9fb4ac12ebcd524aadf2ebd419d8800, type: 3}
+  - name: "Resif Kaz\u0131c\u0131s\u0131"
+    price: 600
+    power: 1.35
+    width: 1.2
+    speed: 1.2
+    size: 1.15
+    prefab: {fileID: 5743271082865601126, guid: 74045a1a0c117c04888dea7183ada2f4, type: 3}
+    icon: {fileID: 2800000, guid: 9f078a87eefa6be4ca0cc764d5bdbdfb, type: 3}
+  - name: "Derinlik Kaz\u0131c\u0131s\u0131"
+    price: 1500
+    power: 1.75
+    width: 1.4
+    speed: 1.4
+    size: 1.3
+    prefab: {fileID: 7574076744247003787, guid: b7911c9a458397447844e049f9da42b0, type: 3}
+    icon: {fileID: 2800000, guid: 2fce202b6ce49f84bbe2ead1e60de424, type: 3}

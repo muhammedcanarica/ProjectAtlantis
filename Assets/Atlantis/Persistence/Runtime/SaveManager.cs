@@ -369,7 +369,10 @@ namespace Atlantis.Persistence
                 var loadWatch = System.Diagnostics.Stopwatch.StartNew();
                 LoadResult = loadStore.Load(out SaveData data);
                 if (data != null)
+                {
                     Restore(data);
+                    excavationTool?.RefreshComparisonProbeAfterLoad(args);
+                }
                 else
                     foreach (ExcavationSite site in excavationSites)
                         if (site.IsOceanPatch)
@@ -630,8 +633,10 @@ namespace Atlantis.Persistence
                 InventoryOnlySalvageIds = Ids(fixedSalvage
                     .Where(item => item.Definition != null && item.Definition.methods == SalvageTransport.Inventory)
                     .Select(item => item.SalvageId)),
-                UpgradeMaxLevels = (content.upgrades ?? Array.Empty<EquipmentUpgradeDefinition>())
-                    .Where(upgrade => upgrade != null).ToDictionary(upgrade => upgrade.id, upgrade => upgrade.MaxLevel),
+                UpgradeMaxLevels = content.UpgradeMaxLevels(),
+                GrowthOwnershipRequirements = (content.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>())
+                    .Where(growth => growth != null && growth.ownership != null)
+                    .ToDictionary(growth => growth.id, growth => (growth.ownership.id, CreatureGrowthDefinition.OwnershipLevel)),
                 SedimentOutputs = Ids(items.OfType<SedimentMineralDefinition>().Select(item => item.id)),
                 SluiceUpgradeId = content.FindUpgrade(UpgradeStat.SedimentProcessing)?.id,
                 IsSedimentProcessingValid = sedimentProcessor != null ? sedimentProcessor.IsValidSave : null,

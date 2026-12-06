@@ -48,7 +48,36 @@ namespace Atlantis.Player
         public float ArcadeRadius => arcade.radius;
         public float ArcadeIntervalSeconds => arcade.intervalSeconds;
         public int ArcadeTicksPerStage => arcade.ticksPerStage;
+        internal CreatureGrowthLevel Growth { get; private set; }
         public float Reach(bool arcadeMasks) => arcadeMasks && arcade.reach > 0f ? arcade.reach : reach;
+
+        internal ExcavationToolDefinition CopyForGrowth(CreatureGrowthLevel level)
+        {
+            var copy = Instantiate(this);
+            copy.hideFlags = HideFlags.HideAndDontSave;
+            copy.Growth = level;
+            // Width scales footprint and falloff, power scales depth and mass, crab speed shortens the stroke, and size is visual.
+            copy.radius *= level.width;
+            copy.arcade.radius *= level.width;
+            copy.arcade.falloffWidth *= level.width;
+            copy.maxDepth *= level.power;
+            copy.arcade.depth *= level.power;
+            float mass = level.power;
+            if (kind == ExcavationToolKind.Vacuum)
+            {
+                // At the fixed tick rate, speed adds grams per tick or increases the drop of an Arcade volume mask.
+                mass *= level.speed;
+                copy.arcade.depth *= level.speed;
+            }
+            else
+            {
+                copy.intervalSeconds /= level.speed;
+                copy.arcade.intervalSeconds /= level.speed;
+            }
+            if (mass != 1f)
+                copy.targetGrams = Mathf.RoundToInt(targetGrams * mass);
+            return copy;
+        }
 
         public DigBrush ArcadeBrush(float x, float z, float axisX = 0f, float axisZ = 1f, int? depthLimitMm = null)
         {

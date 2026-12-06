@@ -89,6 +89,9 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 685a09c7f605d1949a994718bc0bb328, type: 2}
   - {fileID: 11400000, guid: cc354314fbc782e47b1680b556caeb79, type: 2}
   - {fileID: 11400000, guid: d0210518064567cf0d384dc5871dcb0a, type: 2}
+  creatureGrowth:
+  - {fileID: 11400000, guid: 3a3c0c7ce5426de448bcf010fab92f5a, type: 2}
+  - {fileID: 11400000, guid: 59c188d11b6505a4c9b6e678dec0d478, type: 2}
   equipmentIcons:
   - {fileID: 2800000, guid: a9fb4ac12ebcd524aadf2ebd419d8800, type: 3}
   - {fileID: 2800000, guid: 031bef84b121e664d9888e5e6beb8d09, type: 3}

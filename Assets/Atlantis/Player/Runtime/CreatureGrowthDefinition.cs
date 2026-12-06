@@ -1,0 +1,43 @@
+using System;
+using Atlantis.Core;
+using UnityEngine;
+
+namespace Atlantis.Player
+{
+    [Serializable]
+    public sealed class CreatureGrowthLevel
+    {
+        public string name;
+        [Min(0)] public int price;
+        [Min(0.01f)] public float power = 1f;
+        [Min(0.01f)] public float width = 1f;
+        [Min(0.01f)] public float speed = 1f;
+        [Min(0.01f)] public float size = 1f;
+        public GameObject prefab;
+        public Texture2D icon;
+    }
+
+    [CreateAssetMenu(menuName = "Atlantis/Creature Growth", fileName = "Growth")]
+    public sealed class CreatureGrowthDefinition : ScriptableObject
+    {
+        public const int OwnershipLevel = 2;
+        public string id;
+        public string displayName;
+        public ExcavationToolKind kind;
+        public EquipmentUpgradeDefinition ownership;
+        public CreatureGrowthLevel[] levels;
+
+        public int MaxLevel => Math.Min(levels?.Length ?? 0, 3);
+        public CreatureGrowthLevel At(int level) => level >= 1 && level <= MaxLevel ? levels[level - 1] : null;
+        public bool IsOwned(OperationEconomy economy) => ownership == null || economy?.Level(ownership.id) >= OwnershipLevel;
+
+        public EconomyResult TryPurchase(OperationEconomy economy, int targetLevel)
+        {
+            CreatureGrowthLevel level = At(targetLevel);
+            if (targetLevel >= 1 && targetLevel <= MaxLevel && level == null)
+                return EconomyResult.UnknownItem;
+            return economy.TryPurchase(id, targetLevel, MaxLevel, level?.price ?? 0,
+                ownership != null ? ownership.id : null, OwnershipLevel);
+        }
+    }
+}

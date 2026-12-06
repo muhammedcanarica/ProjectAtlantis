@@ -89,6 +89,22 @@ DIG_WRIST = (.131, .183, .017)
 DIG_SCALE = 1.60
 SMALL_SCALE = .57 * 1.30
 FIXED_TIP = (.003, .157, -.004)
+BODY_SIZE = (1, 1.10, 1.18)
+WRIST_SPREAD = (0, .018, .037)
+SHELL_SPINES = ((), (.45, pi-.45), (.38, .79, pi-.79, pi-.38))
+
+
+def claw_dimensions(level, side):
+    """Measure pincer growth from the wrist, independently of body growth."""
+    wide = side == 1
+    wrist = DIG_WRIST if wide else (-.131, .149, .035)
+    spread = WRIST_SPREAD[level-1]
+    advance = (0, .009, .018)[level-1]
+    if level > 1:
+        wrist = (wrist[0] + side*spread, wrist[1] + advance, wrist[2])
+    scale = (DIG_SCALE * (1, 1.25, 1.50)[level-1] if wide
+             else SMALL_SCALE * (1, 1.15, 1.30)[level-1])
+    return wrist, scale / BODY_SIZE[level-1]
 
 
 def claw_frame(wrist, side):
@@ -121,18 +137,35 @@ def build_chela(creature, frame, scale, scoop, hinge, wide):
         (.113, .001, .020, .019, .014), (.133, .003, .011, .013, .010),
         (.149, .004, .004, .006, .006), (.155, .004, -.001, .0019, .0022),
     ]
+    growth = creature.level - 1
     for sections, bone, inside in ((lower, scoop, 1), (upper, hinge, -1)):
-        rings = list(spline(sections, 3 if wide else 2))
+        steps = (3 if wide else 2) + growth
+        rings = list(spline(sections, steps))
         teeth = LOWER_TEETH if inside == 1 else UPPER_TEETH
+        if growth:
+            extra = (.88, .94) if inside == 1 else (.82, .90)
+            teeth += extra[:growth]
 
         def shape(row, a, v):
             y, x, z, width, thickness = rings[row]
             cross = cos(a)
             face = max(0, inside*sin(a))
             cup = .007*float(band(.67, .20, v))*(1-cross*cross)*face**2
-            nubs = sum(float(band(t, .046, v)) for t in teeth)
+            nubs = sum(float(band(t, .046 + .003*growth, v)) for t in teeth)
             rim = float(band(.54, .35, inside*sin(a)))
             bump = nubs*rim*.012
+            if growth:
+                # Thicken the propodus under the hinge and cup the cutting edge.
+                palm = float(band(.35, .30, v))
+                edge = float(band(.65, .21, v))
+                strength = growth * (1 if wide else .52)
+                width *= 1 + strength*(.10*palm + .13*edge)
+                if inside == 1:
+                    depth = .012*strength*palm
+                    z -= depth/2
+                    thickness += depth/2
+                    cup += .006*strength*edge*face**3
+                bump *= 1 + .27*strength
             return chela_point(frame, scale, x+(width+.26*bump)*cross, y,
                                z+thickness*sin(a)+inside*(bump-cup))
 
@@ -141,6 +174,9 @@ def build_chela(creature, frame, scale, scoop, hinge, wide):
 
 
 def build(creature):
+    level = creature.level
+    growth = level - 1
+    breadth = (1, 1.015, 1.045)[growth]
     b = creature.bone
     tube = creature.tube
     b("Grip", (0, 0, 0), (0, .075, 0), roll_up=(0, 0, 1))
@@ -150,7 +186,7 @@ def build(creature):
         (.056, .144, .091), (.067, .136, .086), (.074, .138, .084),
         (.090, .129, .081), (.109, .111, .072), (.124, .081, .055),
         (.135, .040, .033), (.139, .0015, .0015),
-    ], 3))
+    ], 3 + growth))
 
     def shell(row, a, v):
         z, x, y = shell_sections[row]
@@ -161,15 +197,44 @@ def build(creature):
         rim = float(band(.31, .08, v))
         lobes = sum(float(band(c, .12, a)) for c in (1.19, 1.57, 1.95))
         flare = 1 + flank + .018*rim*cos(a)**4
+        if growth:
+            # Rolled edge over the softer belly, then overlapping dorsal scutes.
+            edge = float(band(.32 + .014*cos(6*a), .043, v))
+            flare += (.052 + .010*growth)*edge
+            dome += .0045*edge
+            if level == 3:
+                for seam in (.51, .65, .78):
+                    s = seam + .027*cos(2*a) + .013*cos(7*a)
+                    plate = float(smooth(s-.088, s-.014, v)*(1-smooth(s, s+.036, v)))
+                    dome += .009*plate
+                    flare += .047*plate
+                crest = max(0, -sin(a))**5 * float(band(.73, .16, v))
+                dome += .011*crest
+            x *= breadth
+            y *= 1 + .018*growth
         return (x*cos(a)*flare, .024 + y*sin(a)*flare - .014*v + .014*rim*lobes,
                 z+dome+.0045*rim*lobes)
 
     creature.surface(0, 48, len(shell_sections), shell, "Body")
-    tube(1, 20, [
+    belly = [
         (0, -.055, .028, .034, .009), (0, -.034, .023, .095, .018),
         (0, .016, .020, .126, .025), (0, .067, .023, .108, .022),
         (0, .099, .037, .069, .015), (0, .105, .043, .023, .008),
-    ], "Body", steps=2)
+    ]
+    tube(1, 20, [(x, y, z, w*breadth, h) for x, y, z, w, h in belly], "Body", steps=2)
+
+    for angle in SHELL_SPINES[growth]:
+        row = round(.49*(len(shell_sections)-1))
+        x, y, z = shell(row, angle, row/(len(shell_sections)-1))
+        length = .021 if level == 2 else .034
+        width = .012 if level == 2 else .014
+        direction = Vector((.50*cos(angle), .37*sin(angle), .78))
+        root = Vector((x, y, z-.007))
+        tube(0, 12, [(*root, width, width*.84),
+                     (*(root+direction*length*.55), width*.82, width*.72),
+                     (*(root+direction*length), width*.35, width*.34),
+                     (*(root+direction*length*1.08), .0015, .0014)],
+             "Body", steps=3, across=(0, 1, 0))
 
     for side, suffix in ((1, "R"), (-1, "L")):
         base = (side * .062, .070, .086)
@@ -186,24 +251,25 @@ def build(creature):
 
         for i in range(4):
             front = i / 3
-            hip = (side*(.113 - .018*front**3), .056 - .103*front, .033)
-            knee = (side*(.179 - .020*front**2), .068 - .135*front, .005 + .014*sin(i))
-            tip = (side*(.213 - .028*front), .047 - .150*front, -.046 + .010*front)
+            hip = (side*(.113 - .018*front**3)*breadth, .056 - .103*front, .033)
+            knee = (side*(.179 - .020*front**2 + .006*growth), .068 - .135*front, .005 + .014*sin(i))
+            tip = (side*(.213 - .028*front + .010*growth), .047 - .150*front, -.046 + .010*front)
             upper = b(f"Leg{i+1}.Upper.{suffix}", hip, knee, "Body", (0, 0, 1))
             lower = b(f"Leg{i+1}.Lower.{suffix}", knee, tip, upper, (0, 0, 1))
-            tube(3, 11, [
+            leg = [
                 (*hip, .014, .014), (side*(abs(hip[0])+.027), hip[1]+.008, .029, .016, .014),
                 (*knee, .0135, .013), (knee[0]+side*.022, knee[1]-.002, knee[2]-.017, .013, .010),
                 (tip[0]+side*.004, tip[1]+.007, tip[2]+.012, .008, .007),
                 (*tip, .0025, .0025),
-            ], chain_weights((upper, lower), (.40,), .12), steps=2, across=(0, 1, 0))
+            ]
+            tube(3, 11, [(x, y, z, w*(1+.085*growth), h*(1+.085*growth)) for x, y, z, w, h in leg],
+                 chain_weights((upper, lower), (.40,), .12), steps=2, across=(0, 1, 0))
 
         wide = side == 1
         shoulder = (side * .091, .082, .033)
-        elbow = (side * (.155 if wide else .131), .122, .024)
-        wrist = DIG_WRIST if wide else (-.131, .149, .035)
-        wrist_scale = 1 if wide else .57
-        size = DIG_SCALE if wide else SMALL_SCALE
+        elbow = (side * ((.155 if wide else .131) + .012*growth), .122, .024)
+        wrist, size = claw_dimensions(level, side)
+        wrist_scale = (1 if wide else .57) * (1+.085*growth)
         frame = claw_frame(wrist, side)
         end = chela_point(frame, wrist_scale, 0, .085, 0)
         pivot = chela_point(frame, size, 0, .047, .030)
@@ -214,9 +280,9 @@ def build(creature):
         tube(3, 16, [
             (*shoulder, .020, .019), (side*.125, .099, .041, .024, .022),
             (*elbow, .020, .018),
-            (side*(.145 if wide else .137), wrist[1]-.019, wrist[2]+.007,
+            (side*((.145 if wide else .137) + WRIST_SPREAD[growth]), wrist[1]-.019, wrist[2]+.007,
              .027*wrist_scale, .023*wrist_scale),
-            (side*.132, wrist[1]-.008, wrist[2]+.003, .023*wrist_scale, .020*wrist_scale),
+            (wrist[0]+side*.001, wrist[1]-.008, wrist[2]+.003, .023*wrist_scale, .020*wrist_scale),
             (*wrist, .015*wrist_scale, .014*wrist_scale),
         ], chain_weights((arm, wrist_bone, scoop), (.43, .94), .085), steps=3)
         build_chela(creature, frame, size, scoop, hinge, wide)
@@ -229,17 +295,20 @@ def build(creature):
     tube(7, 10, [(-.025, .111, .048, .0009, .001), (-.016, .112, .044, .0016, .0025),
                  (0, .114, .042, .0014, .0032), (.016, .112, .044, .0016, .0025),
                  (.025, .111, .048, .0009, .001)], "Body", steps=3, across=(0, 1, 0))
-    creature.socket("Grip_L", (-.062, -.025, .010), "Body")
-    creature.socket("Grip_R", (.062, -.025, .010), "Body")
-    frame = claw_frame(DIG_WRIST, 1)
-    creature.socket("ClawTip", chela_point(frame, DIG_SCALE, *FIXED_TIP), "Scoop.R", frame[2], frame[3])
+    creature.socket("Grip_L", (-.062*breadth, -.025-.003*growth, .010), "Body")
+    creature.socket("Grip_R", (.062*breadth, -.025-.003*growth, .010), "Body")
+    wrist, size = claw_dimensions(level, 1)
+    frame = claw_frame(wrist, 1)
+    creature.socket("ClawTip", chela_point(frame, size, *FIXED_TIP), "Scoop.R", frame[2], frame[3])
+    if growth:
+        creature.rescale(BODY_SIZE[growth])
 
 
 def pose(rotation=(0, 0, 0), translation=(0, 0, 0), scale=(1, 1, 1)):
     return rotation, translation, scale
 
 
-def animate(rig):
+def animate(rig, _level):
     def idle(frame):
         t = TAU * (frame-1) / 120
         gaze = 7*sin(t) - 3*sin(2*t)
@@ -297,7 +366,7 @@ def animate(rig):
     }
 
 
-def dig_review(rig, mesh, floor, actions):
+def dig_review(rig, mesh, floor, actions, level):
     """Place the review seabed at the cutting edge and show the lifted payload."""
     set_pose(rig, actions["DigStrike"], 12)
     depsgraph = bpy.context.evaluated_depsgraph_get()
@@ -312,16 +381,18 @@ def dig_review(rig, mesh, floor, actions):
 
     rng = Random(602)
     grains = bmesh.new()
-    frame = claw_frame(DIG_WRIST, 1)
+    wrist, scale = claw_dimensions(level, 1)
+    scale *= BODY_SIZE[level-1]
+    frame = claw_frame(tuple(v*BODY_SIZE[level-1] for v in wrist), 1)
     for _ in range(520):
         angle = rng.uniform(0, TAU)
         radius = rng.random() ** .52
         y = .104 + .022*radius*sin(angle)
         x = -.007 + .020*radius*cos(angle)
         z = -.009 + .019*(1-radius**2) - rng.uniform(0, .008)
-        size = rng.uniform(.0010, .0025) * DIG_SCALE
+        size = rng.uniform(.0010, .0025) * scale
         bmesh.ops.create_icosphere(grains, subdivisions=1, radius=size,
-                                  matrix=Matrix.Translation(chela_point(frame, DIG_SCALE, x, y, z)))
+                                  matrix=Matrix.Translation(chela_point(frame, scale, x, y, z)))
     data = bpy.data.meshes.new("Lifted sediment (review only)")
     grains.to_mesh(data)
     grains.free()
@@ -356,9 +427,17 @@ VIEWS = (
     ("Claw_Closeup", "DigStrike", 7, (-.24, .63, .36), (.178, .325, .095), .38),
 )
 
+GROWTH_VIEWS = (
+    ("FirstPerson", "Idle", 1, (.203, -.334, .460), (.047, .139, .057), 24),
+    ("Dig_Contact", "DigStrike", 12, (-.458, .838, .335), (.056, .208, -.060), .93),
+)
+
+
 if __name__ == "__main__":
     run("Creature_DiggerCrab", "Crab", build,
+        lambda level: None if level > 1 else
         {0: carapace, 1: underside, 2: eye_paint, 3: legs, 4: sockets,
          5: lambda u, v: blade_paint(u, v, 1, LOWER_TEETH), 6: eyelid, 7: mouth_paint,
          8: lambda u, v: blade_paint(u, v, -1, UPPER_TEETH)},
-        animate, VIEWS, (0, .067, .035), -.065, review=dig_review)
+        animate, VIEWS, (0, .067, .035), -.065,
+        growth_views=GROWTH_VIEWS, lineup_scale=2.30, review=dig_review)

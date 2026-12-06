@@ -56,11 +56,12 @@ namespace Atlantis.Presentation
                 Vector2 direction = PlayerInputReader.EquipmentSlotDirection(slot, count);
                 Vector2 position = center + new Vector2(direction.x, -direction.y) * (231f * s);
                 DrawSlot(position, s, tool.EquipmentSlotKind(slot), slot == highlighted,
-                    slot == tool.EquipmentSlot, tool.EquipmentSlotLockReason(slot), content);
+                    slot == tool.EquipmentSlot, tool.EquipmentSlotLockReason(slot), tool.EquipmentSlotIcon(slot));
             }
 
             string locked = tool.EquipmentSlotLockReason(highlighted);
-            Icon(Area(center, -54f, -118f, 108f, 108f, s), content, preview, locked == null ? Color.white : DimIcon);
+            Icon(Area(center, -54f, -118f, 108f, 108f, s), tool.EquipmentSlotIcon(highlighted),
+                locked == null ? Color.white : DimIcon);
             Text(Area(center, -135f, -7f, 270f, 29f, s), tool.EquipmentSlotName(highlighted), 23f * s, TextColor, bold: true);
             Text(Area(center, -130f, 25f, 260f, 22f, s), Purpose(preview), 15f * s, Muted);
             Text(Area(center, -116f, 52f, 232f, 23f, s), locked ?? Use(input, preview), 15f * s, locked == null ? Teal : Sand,
@@ -77,10 +78,10 @@ namespace Atlantis.Presentation
                 "Kaldırma balonu · Tekne rafı");
         }
 
-        public void DrawChip(Rect bounds, float s, PlayerInputReader input, GameContent content, EquipmentKind kind, string name)
+        public void DrawChip(Rect bounds, float s, PlayerInputReader input, Texture2D icon, EquipmentKind kind, string name)
         {
             Vector2 origin = bounds.position;
-            Icon(Area(origin, 0f, 0f, 48f, 48f, s), content, kind, Color.white);
+            Icon(Area(origin, 0f, 0f, 48f, 48f, s), icon, Color.white);
             Text(new Rect(origin.x + 53f * s, origin.y, bounds.width - 53f * s, 23f * s), name,
                 20f * s, TextColor, bold: true, left: true);
             Text(new Rect(origin.x + 53f * s, origin.y + 23f * s, bounds.width - 53f * s, 23f * s),
@@ -103,7 +104,7 @@ namespace Atlantis.Presentation
             };
         }
 
-        private void DrawSlot(Vector2 center, float s, EquipmentKind kind, bool highlighted, bool equipped, string locked, GameContent content)
+        private void DrawSlot(Vector2 center, float s, EquipmentKind kind, bool highlighted, bool equipped, string locked, Texture2D icon)
         {
             float size = (highlighted ? 98f : 86f) * s;
             Color edge = highlighted ? Teal : equipped ? Sand : Border;
@@ -111,7 +112,7 @@ namespace Atlantis.Presentation
             Disc(center, size, edge);
             Disc(center, size - (highlighted ? 7f : 3f) * s, highlighted ? new Color(0.09f, 0.29f, 0.33f) : Tile);
             float iconSize = highlighted ? 65f : 55f;
-            Icon(Area(center, -iconSize * 0.5f, -iconSize * 0.5f - 8f, iconSize, iconSize, s), content, kind,
+            Icon(Area(center, -iconSize * 0.5f, -iconSize * 0.5f - 8f, iconSize, iconSize, s), icon,
                 locked != null ? DimIcon : highlighted ? Color.white : new Color(0.87f, 0.91f, 0.93f));
             bool creature = kind is EquipmentKind.Shovel or EquipmentKind.Vacuum;
             Text(Area(center, -50f, 18f, 100f, 18f, s), ShortName(kind), (creature ? 11f : 12f) * s,
@@ -130,7 +131,8 @@ namespace Atlantis.Presentation
         private void DrawAuxiliary(Rect bounds, float s, GameContent content, EquipmentKind kind, string caption)
         {
             Paint(bounds, Texture2D.whiteTexture, Navy);
-            Icon(new Rect(bounds.x + 4f * s, bounds.y, 32f * s, 32f * s), content, kind, Color.white);
+            Icon(new Rect(bounds.x + 4f * s, bounds.y, 32f * s, 32f * s), content != null ? content.EquipmentIcon(kind) : null,
+                Color.white);
             Text(new Rect(bounds.x + 37f * s, bounds.y, bounds.width - 40f * s, bounds.height), caption,
                 12f * s, Muted, left: true);
         }
@@ -162,9 +164,8 @@ namespace Atlantis.Presentation
         private static void Paint(Rect bounds, Texture texture, Color tint) =>
             GUI.DrawTexture(bounds, texture, ScaleMode.StretchToFill, true, 0f, tint, 0f, 0f);
 
-        private static void Icon(Rect bounds, GameContent content, EquipmentKind kind, Color tint)
+        private static void Icon(Rect bounds, Texture2D texture, Color tint)
         {
-            Texture2D texture = content != null ? content.EquipmentIcon(kind) : null;
             if (texture != null)
                 Paint(bounds, texture, tint);
         }

@@ -20,6 +20,7 @@ namespace Atlantis.Player
         public JournalEntry[] journalEntries;
         public SalvageDefinition[] salvage;
         public EquipmentUpgradeDefinition[] upgrades;
+        public CreatureGrowthDefinition[] creatureGrowth;
         [SerializeField] private Texture2D[] equipmentIcons;
 
         public Texture2D EquipmentIcon(EquipmentKind kind) => equipmentIcons != null &&
@@ -116,6 +117,29 @@ namespace Atlantis.Player
                     if (upgrade != null && upgrade.stat == stat)
                         return upgrade;
             return null;
+        }
+
+        public CreatureGrowthDefinition FindGrowth(ExcavationToolKind kind)
+        {
+            if (creatureGrowth != null)
+                foreach (CreatureGrowthDefinition growth in creatureGrowth)
+                    if (growth != null && growth.kind == kind)
+                        return growth;
+            return null;
+        }
+
+        public Dictionary<string, int> UpgradeMaxLevels()
+        {
+            var levels = new Dictionary<string, int>();
+            if (upgrades != null)
+                foreach (EquipmentUpgradeDefinition upgrade in upgrades)
+                    if (upgrade != null)
+                        levels.Add(upgrade.id, upgrade.MaxLevel);
+            if (creatureGrowth != null)
+                foreach (CreatureGrowthDefinition growth in creatureGrowth)
+                    if (growth != null)
+                        levels.Add(growth.id, growth.MaxLevel);
+            return levels;
         }
 
         public ItemDefinition FindItem(string id)

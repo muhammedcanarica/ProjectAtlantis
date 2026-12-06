@@ -13,7 +13,7 @@ namespace Atlantis.Player
         private const double SweepSeconds = 10.0;
         private const string SurfaceLootId = "salvage.excavation.surface";
         private const string HardLootId = "salvage.excavation.hard";
-        private readonly ExcavationToolDefinition[] comparisonTools;
+        private ExcavationToolDefinition[] comparisonTools;
         private readonly ExcavationToolDefinition[] discoveryTools;
         private readonly Dictionary<string, Bounds> comparisonLoot;
         private static readonly int[] VacuumMarks = { 5, 15, 30 };
@@ -109,9 +109,17 @@ namespace Atlantis.Player
             }
         }
 
-        public static ExcavationProbe FromCommandLine(ExcavationSite site, ExcavationToolDefinition[] tools)
+        internal bool RefreshComparisonTools(ExcavationToolDefinition[] tools)
         {
-            string[] args = Environment.GetCommandLineArgs();
+            if (comparisonTools == null)
+                return false;
+            // Keep the comparison footprints captured before the save can remove authored loot.
+            comparisonTools = tools;
+            return true;
+        }
+
+        public static ExcavationProbe FromCommandLine(ExcavationSite site, ExcavationToolDefinition[] tools, string[] args)
+        {
             int dig = Array.IndexOf(args, "-atlantisDigProbe");
             if (site == null || dig < 0 || ExcavationTool.RequestsRegionDigProbe(args))
                 return null;

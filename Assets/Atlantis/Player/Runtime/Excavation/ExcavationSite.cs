@@ -537,7 +537,7 @@ namespace Atlantis.Player
         internal DigBrush Brush(ExcavationToolDefinition definition, float x, float z, Vector3 direction = default)
         {
             if (!UsesArcadeMasks && Profile != null && definition.CollectsSediment)
-                return Profile.Brush(definition.mode, x, z);
+                return Profile.Brush(definition.mode, x, z, definition.Growth);
             var axis = new Vector2(direction.x, direction.z).normalized;
             if (axis == Vector2.zero)
                 axis = Vector2.up;
@@ -548,7 +548,8 @@ namespace Atlantis.Player
 
         public float IntervalSeconds(ExcavationToolDefinition definition) =>
             UsesArcadeMasks ? definition.ArcadeIntervalSeconds :
-                Profile != null && definition.CollectsSediment ? Profile.Balance(definition.mode).intervalSeconds :
+                Profile != null && definition.CollectsSediment ? Profile.Balance(definition.mode).intervalSeconds /
+                    (definition.kind == ExcavationToolKind.Shovel ? definition.Growth?.speed ?? 1f : 1f) :
                 definition.intervalSeconds;
 
         internal bool TrackDrillTarget(Vector3 world, ExcavationToolDefinition definition, ExcavationRock rock)

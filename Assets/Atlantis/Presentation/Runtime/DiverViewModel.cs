@@ -1,3 +1,4 @@
+using System;
 using Atlantis.Core;
 using Atlantis.Player;
 using UnityEngine;
@@ -14,6 +15,7 @@ namespace Atlantis.Presentation
         public const uint CreatureFillLayer = 1u << 7;
         public const uint HandFillLayer = 1u << 6;
         private const float CrabScale = 0.78f, SnailScale = 0.82f;
+        private const float GrowthSeconds = 0.72f;
         private static readonly int BaseColor = Shader.PropertyToID("_BaseColor");
         private static readonly int EmissionColor = Shader.PropertyToID("_EmissionColor");
         private static readonly Vector3 SonarScreen = new(0f, 0.112f, -0.02f);
@@ -43,6 +45,10 @@ namespace Atlantis.Presentation
         private ExcavationTool excavation;
         private ExcavationToolDefinition lastExcavationTool;
         private CreatureToolVisual crab, snail;
+        private readonly CreatureModels[] creatureModels = new CreatureModels[2];
+        private CreatureToolVisual pulsing;
+        private Vector3 pulseRestScale;
+        private float pulseStart, pulseFrom;
         private AtlanteanCharacter character;
         private Light creatureFill, handFill;
         private Camera viewCamera;
@@ -65,6 +71,15 @@ namespace Atlantis.Presentation
         private MaterialPropertyBlock block;
         private Mesh displayQuad;
         private Transform sweep, contact, needle;
+
+        private sealed class CreatureModels
+        {
+            public CreatureGrowthDefinition Growth;
+            public CreatureToolVisual[] Levels;
+            public int PreviousLevel, PendingLevel;
+        }
+
+        public event Action<ExcavationToolKind, Vector3> GrowthFeedbackStarted;
 
         public void Configure(GameObject sonarModel, GameObject detectorModel, GameObject shovelModel, GameObject pumpModel,
             GameObject balloonModel)
@@ -127,7 +142,10 @@ namespace Atlantis.Presentation
             if (vitals != null)
                 vitals.Died += OnDied;
             if (excavation != null)
+            {
                 excavation.Dug += OnExcavated;
+                excavation.CreatureGrowthPurchased += QueueGrowth;
+            }
         }
 
         private void Start()
@@ -147,8 +165,8 @@ namespace Atlantis.Presentation
                     handFill = CreateFill("First Person Hand Fill", HandFillLayer, fillPosition, 0.31f, warm);
             }
 
-            Prepare(crab, character != null ? 0.62f : CrabScale);
-            Prepare(snail, character != null ? 0.70f : SnailScale);
+            PrepareSpecies(crab, ExcavationToolKind.Shovel, character != null ? 0.62f : CrabScale);
+            PrepareSpecies(snail, ExcavationToolKind.Vacuum, character != null ? 0.70f : SnailScale);
 
             Light CreateFill(string name, uint layer, Vector3 position, float intensity, Color color)
             {
@@ -179,6 +197,34 @@ namespace Atlantis.Presentation
                 creature.WarmUp();
                 creature.gameObject.SetActive(false);
             }
+
+            void PrepareSpecies(CreatureToolVisual starter, ExcavationToolKind kind, float scale)
+            {
+                if (starter == null)
+                    return;
+                GameContent content = inventory != null ? inventory.Content : null;
+                CreatureGrowthDefinition growth = content != null ? content.FindGrowth(kind) : null;
+                if (growth != null && growth.MaxLevel > 0)
+                {
+                    var levels = new CreatureToolVisual[growth.MaxLevel];
+                    levels[0] = starter;
+                    for (int level = 2; level <= levels.Length; level++)
+                    {
+                        var prefab = growth.At(level)?.prefab;
+                        if (prefab == null || !prefab.TryGetComponent(out CreatureToolVisual visual))
+                            continue;
+                        var model = Instantiate(visual, starter.transform.parent, false);
+                        model.name = prefab.name;
+                        foreach (Transform part in model.GetComponentsInChildren<Transform>(true))
+                            part.gameObject.layer = starter.gameObject.layer;
+                        Prepare(model, scale);
+                        levels[level - 1] = model;
+                    }
+                    creatureModels[(int)kind] = new CreatureModels { Growth = growth, Levels = levels };
+                }
+                // The FBX carries the final size. All levels use the same presentation scale.
+                Prepare(starter, scale);
+            }
         }
 
         private void OnDisable()
@@ -189,7 +235,10 @@ namespace Atlantis.Presentation
             if (vitals != null)
                 vitals.Died -= OnDied;
             if (excavation != null)
+            {
                 excavation.Dug -= OnExcavated;
+                excavation.CreatureGrowthPurchased -= QueueGrowth;
+            }
             if (character != null)
                 character.RestoreToolPose();
             ClearCameraShake();
@@ -246,6 +295,7 @@ namespace Atlantis.Presentation
         {
             if (tool != shown)
             {
+                StopGrowthPulse();
                 if (shown != null)
                     shown.SetActive(false);
                 shown = tool;
@@ -295,6 +345,8 @@ namespace Atlantis.Presentation
 
         private void SelectTool(float now)
         {
+            SyncCreatureVisual(ExcavationToolKind.Shovel, ref crab, ref shovel);
+            SyncCreatureVisual(ExcavationToolKind.Vacuum, ref snail, ref pump);
             scanAge = instruments != null ? now - instruments.LastScanTime : float.PositiveInfinity;
             hidden = (reader != null && reader.HasMenu) || (vitals != null && vitals.Vitals?.IsDead == true) ||
                 Time.frameCount == hiddenFrame;
@@ -363,7 +415,13 @@ namespace Atlantis.Presentation
             if (character != null)
                 character.RestoreToolPose();
             if (shown != null)
+            {
+                CreatureToolVisual growing = AnimateGrowth();
                 PoseTool(now, digAge, scanAge, showExcavation);
+                if (growing != null)
+                    GrowthFeedbackStarted?.Invoke(growing.IsSnail ? ExcavationToolKind.Vacuum : ExcavationToolKind.Shovel,
+                        (growing.LeftGrip.position + growing.RightGrip.position) * 0.5f);
+            }
             crabContact = false;
             float shake = showExcavation && !hidden && !wheelOpen && excavation.IsWorking ? excavation.ActiveTool.kind switch
             {
@@ -382,6 +440,93 @@ namespace Atlantis.Presentation
                 if (holding)
                     balloon.transform.localPosition = balloonAnchor + new Vector3(0f, Mathf.Sin(now * 1.7f) * 0.01f, 0f);
             }
+        }
+
+        private void SyncCreatureVisual(ExcavationToolKind kind, ref CreatureToolVisual creature, ref GameObject model)
+        {
+            CreatureModels variants = creatureModels[(int)kind];
+            if (variants == null || excavation == null)
+                return;
+            int level = Mathf.Clamp(excavation.HeldCreatureLevel(variants.Growth), 1, variants.Levels.Length);
+            CreatureToolVisual replacement = variants.Levels[level - 1];
+            if (replacement == null)
+                replacement = variants.Levels[0];
+            if (replacement == creature)
+                return;
+            if (shown == model)
+            {
+                StopGrowthPulse();
+                replacement.gameObject.SetActive(true);
+                replacement.MatchPose(creature);
+                model.SetActive(false);
+                shown = replacement.gameObject;
+            }
+            creature = replacement;
+            model = replacement.gameObject;
+        }
+
+        private void QueueGrowth(CreatureGrowthDefinition growth, int previous, int level)
+        {
+            int kind = (int)growth.kind;
+            if (kind < 0 || kind >= creatureModels.Length || creatureModels[kind] is not CreatureModels models)
+                return;
+            if (models.PendingLevel != previous)
+                models.PreviousLevel = previous;
+            models.PendingLevel = level;
+        }
+
+        private CreatureToolVisual AnimateGrowth()
+        {
+            CreatureToolVisual starting = null;
+            if (shown == shovel || shown == pump)
+            {
+                int kind = shown == shovel ? (int)ExcavationToolKind.Shovel : (int)ExcavationToolKind.Vacuum;
+                CreatureModels models = creatureModels[kind];
+                if (models != null && models.PendingLevel != 0)
+                {
+                    int level = models.PendingLevel;
+                    CreatureToolVisual next = models.Levels[level - 1];
+                    if (next == null || excavation.CreatureLevel(models.Growth) != level)
+                        models.PendingLevel = 0;
+                    // A purchase can arrive after Update chose the old model. Consume it when the replacement is shown.
+                    else if (next.gameObject == shown)
+                    {
+                        models.PendingLevel = 0;
+                        StopGrowthPulse();
+                        starting = pulsing = next;
+                        pulseRestScale = next.transform.localScale;
+                        CreatureToolVisual previous = models.Levels[models.PreviousLevel - 1];
+                        pulseFrom = previous != null ? Mathf.Clamp(VisualSpan(previous) / VisualSpan(next), 0.35f, 1f) : 1f;
+                        pulseStart = Time.time;
+                    }
+                }
+            }
+            if (pulsing == null)
+                return starting;
+            float progress = (Time.time - pulseStart) / GrowthSeconds;
+            if (progress >= 1f)
+                StopGrowthPulse();
+            else
+            {
+                const float peak = 0.72f;
+                float scale = progress <= peak ? Mathf.SmoothStep(pulseFrom, 1.04f, progress / peak) :
+                    Mathf.SmoothStep(1.04f, 1f, (progress - peak) / (1f - peak));
+                pulsing.transform.localScale = pulseRestScale * scale;
+            }
+            return starting;
+
+            static float VisualSpan(CreatureToolVisual creature)
+            {
+                var skin = creature.GetComponentInChildren<SkinnedMeshRenderer>(true);
+                return Mathf.Max(0.001f, skin.sharedMesh.bounds.size.magnitude);
+            }
+        }
+
+        private void StopGrowthPulse()
+        {
+            if (pulsing != null)
+                pulsing.transform.localScale = pulseRestScale;
+            pulsing = null;
         }
 
         private void PoseTool(float now, float digAge, float scanAge, bool showExcavation)

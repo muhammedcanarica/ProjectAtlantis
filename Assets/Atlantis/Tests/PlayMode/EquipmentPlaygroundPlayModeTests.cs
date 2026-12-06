@@ -26,6 +26,8 @@ namespace Atlantis.Tests.PlayMode
         private const string Coral = SceneFolder + "Prototype_CoralGardens.unity";
         private static readonly int[] Slots = Enumerable.Range(0, EquipmentPlayground.StationCount).ToArray();
         private static readonly float[] CrabBiteDistances = { 0.5f, 1.5f, 2.8f };
+        private static readonly int[] CreatureLevels = { 1, 2, 3 };
+        private static readonly int[] CreatureSlots = { 0, 1 };
         private readonly PlayModeInputSettings inputSettings = new();
         private InputActionAsset actions;
         private InputDevice[] previousDevices;
@@ -210,8 +212,8 @@ namespace Atlantis.Tests.PlayMode
             var crab = Creature("Tool_Crab");
             var snail = Creature("Tool_Snail");
             CreatureToolVisual previousTool = null;
-            Assert.That(dig.EquipmentSlotName(0), Is.EqualTo("Kazıcı Yengeç"));
-            Assert.That(dig.EquipmentSlotName(1), Is.EqualTo("Emici Salyangoz"));
+            Assert.That(dig.EquipmentSlotName(0), Is.EqualTo("Kazıcı Yengeç · Sv 1"));
+            Assert.That(dig.EquipmentSlotName(1), Is.EqualTo("Emici Salyangoz · Sv 1"));
 
             AimAtStation(0);
             yield return WaitForClip(crab, "Equip");
@@ -294,7 +296,7 @@ namespace Atlantis.Tests.PlayMode
             yield return null;
             yield return null;
             Assert.That(input.IsEquipmentWheelOpen, Is.True);
-            Assert.That(dig.EquipmentSlotName(input.HighlightedEquipmentSlot), Is.EqualTo("Emici Salyangoz"));
+            Assert.That(dig.EquipmentSlotName(input.HighlightedEquipmentSlot), Is.EqualTo("Emici Salyangoz · Sv 1"));
             Assert.That(snail.gameObject.activeSelf, Is.False);
             Assert.That(snail.CurrentClip.name, Is.EqualTo("Idle"));
             Assert.That(body.Rig.GetLayerWeight(1), Is.InRange(0.01f, 0.99f), "The arms should fade out as the tool is hidden.");
@@ -328,17 +330,19 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator CrabClawProjectsNearAimAndIsVisibleAtRestAndBite()
+        public IEnumerator CrabClawProjectsNearAimAndIsVisibleAtRestAndBite([ValueSource(nameof(CreatureLevels))] int level)
         {
             yield return Load(Playground);
             player.GetComponent<PlayerSwimController>().enabled = false;
             var dig = player.GetComponent<ExcavationTool>();
             var camera = player.GetComponentInChildren<Camera>();
-            var crab = Creature("Tool_Crab");
+            var crab = CreatureAtLevel(0, level);
+            var body = player.GetComponent<AtlanteanPlayerVisual>().Character;
             AimAtStation(0);
             yield return WaitForClip(crab, "Idle");
             Assert.That(dig.Target, Is.EqualTo(ExcavationTarget.Diggable));
             AssertWorkingEndProjection(camera, crab, dig.AimPoint, 0.25f);
+            AssertGripAlignment(crab, body);
             AssertCrabClawUnoccluded(camera, crab);
 
             Vector3? bite = null;
@@ -350,18 +354,19 @@ namespace Atlantis.Tests.PlayMode
             Use(false);
             Assert.That(bite.HasValue, Is.True);
             AssertWorkingEndProjection(camera, crab, bite.Value, 0.08f);
+            AssertGripAlignment(crab, body);
             AssertCrabClawUnoccluded(camera, crab);
         }
 
         [UnityTest]
-        public IEnumerator SnailMouthStaysVisibleAtSteepAndLevelPitchDuringSuction()
+        public IEnumerator SnailMouthStaysVisibleAtSteepAndLevelPitchDuringSuction([ValueSource(nameof(CreatureLevels))] int level)
         {
             yield return Load(Playground);
             player.GetComponent<PlayerSwimController>().enabled = false;
             var dig = player.GetComponent<ExcavationTool>();
             Assert.That(dig.SelectEquipmentSlot(1), Is.True);
             var camera = player.GetComponentInChildren<Camera>();
-            var snail = Creature("Tool_Snail");
+            var snail = CreatureAtLevel(1, level);
             var body = player.GetComponent<AtlanteanPlayerVisual>().Character;
             AimAtStation(1);
             yield return WaitForClip(snail, "Equip");
@@ -371,7 +376,7 @@ namespace Atlantis.Tests.PlayMode
             AssertWorkingEndProjection(camera, snail, dig.AimPoint, 0.25f);
             Assert.That(Vector3.Angle(camera.transform.forward, Vector3.ProjectOnPlane(camera.transform.forward, Vector3.up)),
                 Is.InRange(60f, 75f));
-            AssertFunnelVisible();
+            AssertFunnelVisible(dig.AimPoint);
             Assert.That(SuctionParticles().particleCount, Is.Positive);
 
             // Shallow pitch: a level view has no sand in front, so suction (and the pose that follows it) would stop.
@@ -379,20 +384,138 @@ namespace Atlantis.Tests.PlayMode
             yield return WaitForClip(snail, "SuckLoop");
             Assert.That(dig.IsSuctionActive, Is.True, "The shallow view must still aim at sand.");
             Assert.That(camera.transform.forward.y, Is.EqualTo(-0.7071f).Within(0.01f));
+            // Update has the new hit, but the view model still has to pose the funnel in LateUpdate.
+            Vector3 shallowAim = dig.AimPoint;
+            yield return null;
             // At 45 deg the aim is ~3 m away and the held snail is arm-reach limited (measured gap ~0.27).
-            AssertWorkingEndProjection(camera, snail, dig.AimPoint, 0.30f);
-            AssertFunnelVisible();
+            AssertWorkingEndProjection(camera, snail, shallowAim, 0.30f);
+            AssertFunnelVisible(shallowAim);
             Use(false);
 
-            void AssertFunnelVisible()
+            void AssertFunnelVisible(Vector3 aimPoint)
             {
+                AssertGripAlignment(snail, body);
                 Vector3 screenUp = Vector3.ProjectOnPlane(snail.Rig.transform.up, camera.transform.forward);
                 Assert.That(Vector3.Angle(screenUp, camera.transform.up), Is.LessThanOrEqualTo(35f),
                     "The snail should be upright in the camera view during suction.");
                 Transform mouth = snail.EffectSocket;
-                Assert.That(Vector3.Angle(mouth.forward, camera.transform.position - mouth.position), Is.LessThanOrEqualTo(70f));
+                Vector3 toSand = aimPoint - mouth.position;
+                Vector3 toCamera = camera.transform.position - mouth.position;
+                float sandAngle = Vector3.Angle(mouth.forward, toSand);
+                float cameraAngle = Vector3.Angle(mouth.forward, toCamera);
+                float sightSeparation = Vector3.Angle(toSand, toCamera);
+                Vector3 grip = camera.WorldToViewportPoint((snail.LeftGrip.position + snail.RightGrip.position) * 0.5f);
+                TestContext.WriteLine($"{snail.name} at {camera.transform.eulerAngles.x:F1}°: " +
+                    $"sand {sandAngle:F1}°, camera {cameraAngle:F1}°, sight separation {sightSeparation:F1}°, " +
+                    $"mouth distance {toCamera.magnitude:F2} m, grip viewport {grip:F3}.");
+                Assert.That(sandAngle, Is.LessThan(90f),
+                    $"{snail.name} should open toward the sand at {camera.transform.eulerAngles.x:F1} degrees of pitch " +
+                    $"(camera angle {cameraAngle:F1}°, sight separation {sightSeparation:F1}°).");
+                Assert.That(cameraAngle, Is.LessThanOrEqualTo(70f));
                 AssertSnailRimUnoccluded(camera, body, snail);
             }
+        }
+
+        [UnityTest]
+        public IEnumerator CreatureDigEventsUseTheGrownFootprintPowerAndCadence([ValueSource(nameof(CreatureSlots))] int slot)
+        {
+            yield return Load(Playground);
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            var dig = player.GetComponent<ExcavationTool>();
+            var station = Station(slot);
+            var growth = player.Content.FindGrowth(slot == 0 ? ExcavationToolKind.Shovel : ExcavationToolKind.Vacuum);
+            var baseline = slot == 0 ? dig.Shovel : dig.Vacuum;
+            double previousVolume = 0d;
+            float starterFootprint = 0f;
+            foreach (int level in CreatureLevels)
+            {
+                station.Interact(player);
+                var model = CreatureAtLevel(slot, level);
+                Assert.That(dig.SelectEquipmentSlot(slot), Is.True);
+                AimAtStation(slot);
+                yield return WaitForClip(model, "Idle");
+                var times = new List<double>();
+                ExcavationToolDefinition applied = null;
+                double volume = 0d;
+                float footprint = 0f;
+                dig.Dug += Measure;
+                Use(true);
+                for (int frame = 0; frame < 100 && times.Count < 3; frame++)
+                    yield return null;
+                Use(false);
+                dig.Dug -= Measure;
+
+                Assert.That(times.Count, Is.GreaterThanOrEqualTo(3), $"Level {level}");
+                CreatureGrowthLevel stats = growth.At(level);
+                Assert.That(applied.ArcadeRadius, Is.EqualTo(baseline.ArcadeRadius * stats.width).Within(0.0001f));
+                float interval = baseline.ArcadeIntervalSeconds / (slot == 0 ? stats.speed : 1f);
+                Assert.That(times[2] - times[0], Is.EqualTo(interval * 2f).Within(Time.captureDeltaTime * 2f));
+                Assert.That(volume, Is.GreaterThan(previousVolume));
+                previousVolume = volume;
+                if (level == 1)
+                    starterFootprint = footprint;
+                if (level == 3)
+                    Assert.That(footprint, Is.GreaterThan(starterFootprint));
+                yield return null;
+
+                void Measure(ExcavationToolDefinition definition, DigOutcome outcome, Vector3 point)
+                {
+                    if (outcome.Result != DigResult.Dug)
+                        return;
+                    times.Add(Time.timeAsDouble);
+                    if (times.Count != 1)
+                        return;
+                    applied = definition;
+                    volume = outcome.VolumeLitres;
+                    var grid = station.Patch.State.Grid;
+                    Vector3 center = station.Patch.ToLocal(point);
+                    for (int z = 0; z < grid.SamplesZ; z++)
+                    for (int x = 0; x < grid.SamplesX; x++)
+                        if (grid.HeightMm(x, z) < grid.BaseMm(x, z))
+                            footprint = Mathf.Max(footprint, Vector2.Distance(new Vector2(center.x, center.z),
+                                new Vector2(x, z) * grid.Spacing));
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CrabGrowthFinishesTheCurrentStrokeWithItsOriginalStatsAndModel()
+        {
+            yield return Load(Playground);
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            var dig = player.GetComponent<ExcavationTool>();
+            AimAtStation(0);
+            var starterModel = CreatureAtLevel(0, 1);
+            yield return WaitForClip(starterModel, "Idle");
+            var starter = dig.ActiveTool;
+            var bites = new List<ExcavationToolDefinition>();
+            Use(true);
+            for (int frame = 0; frame < 8 && double.IsNegativeInfinity(dig.ShovelStarted); frame++)
+                yield return null;
+            Assert.That(dig.ShovelProgress, Is.LessThan(ExcavationTool.ShovelBiteProgress));
+            var grown = CreatureAtLevel(0, 2);
+            dig.Dug += (definition, _, _) =>
+            {
+                Assert.That(starterModel.gameObject.activeInHierarchy, Is.True);
+                Assert.That(grown.gameObject.activeInHierarchy, Is.False);
+                bites.Add(definition);
+            };
+            Assert.That(dig.ActiveTool, Is.SameAs(starter));
+            Assert.That(dig.EquipmentSlot, Is.Zero);
+            Use(false);
+            for (int frame = 0; frame < 30 && bites.Count == 0; frame++)
+                yield return null;
+            Assert.That(bites, Is.EqualTo(new[] { starter }));
+            yield return null;
+            Assert.That(starterModel.gameObject.activeInHierarchy, Is.True, "Keep the starter visible through the rendered bite.");
+            Assert.That(grown.gameObject.activeInHierarchy, Is.False);
+            for (int frame = 0; frame < 60 && (dig.ActiveTool == starter || !grown.gameObject.activeSelf); frame++)
+                yield return null;
+            Assert.That(bites, Is.EqualTo(new[] { starter }));
+            Assert.That(grown.gameObject.activeSelf, Is.True);
+            Assert.That(starterModel.gameObject.activeSelf, Is.False);
+            Assert.That(dig.ActiveTool, Is.Not.SameAs(starter));
+            Assert.That(dig.EquipmentSlot, Is.Zero);
         }
 
         private static void AssertSnailRimUnoccluded(Camera camera, AtlanteanCharacter body, CreatureToolVisual snail)
@@ -1098,6 +1221,22 @@ namespace Atlantis.Tests.PlayMode
 
         private CreatureToolVisual Creature(string modelName) =>
             player.GetComponentsInChildren<CreatureToolVisual>(true).Single(model => model.name == modelName);
+
+        private CreatureToolVisual CreatureAtLevel(int slot, int level)
+        {
+            var kind = slot == 0 ? ExcavationToolKind.Shovel : ExcavationToolKind.Vacuum;
+            var growth = player.Content.FindGrowth(kind);
+            var economy = SalvageWorld.Find(scene).Economy;
+            var snapshot = economy.ToSaveData(null);
+            snapshot.balance = 10_000;
+            economy.Restore(snapshot);
+            if (slot == 1 && !growth.IsOwned(economy))
+                Assert.That(economy.TryPurchase(growth.ownership.id, 2, growth.ownership.MaxLevel, growth.ownership.At(2).price),
+                    Is.EqualTo(EconomyResult.Success));
+            for (int next = economy.Level(growth.id) + 1; next <= level; next++)
+                Assert.That(growth.TryPurchase(economy, next), Is.EqualTo(EconomyResult.Success));
+            return Creature(growth.At(level).prefab.name);
+        }
 
         private ParticleSystem SuctionParticles() =>
             player.transform.Find("Excavation Suction Particles").GetComponent<ParticleSystem>();

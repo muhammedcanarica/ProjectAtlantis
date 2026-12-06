@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Atlantis.Core;
+using Atlantis.Player;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -35,6 +36,97 @@ namespace Atlantis.Tests.EditMode
             Assert.That(loaded.recoveryBags[0].id, Is.EqualTo(original.recoveryBags[0].id));
             Assert.That(loaded.recoveryBags[0].createdAt, Is.EqualTo(11));
             Assert.That(loaded.worldClock, Is.EqualTo(12.5));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CreatureGrowthSaveKeepsEquipmentRightsAndDefaultsAbsentLevels(bool hasGrowth)
+        {
+            GameContent content = CreatureGrowthTests.LoadContent();
+            var crab = content.FindGrowth(ExcavationToolKind.Shovel);
+            var snail = content.FindGrowth(ExcavationToolKind.Vacuum);
+            var economy = new OperationEconomy();
+            economy.Restore(new EconomySaveData { balance = 10_000 });
+            var oxygen = content.FindUpgrade(UpgradeStat.OxygenCapacity);
+            foreach (var upgrade in new[] { snail.ownership, oxygen })
+                Assert.That(economy.TryPurchase(upgrade.id, 2, upgrade.MaxLevel, upgrade.At(2).price),
+                    Is.EqualTo(EconomyResult.Success));
+            if (hasGrowth)
+            {
+                Assert.That(crab.TryPurchase(economy, 2), Is.EqualTo(EconomyResult.Success));
+                Assert.That(snail.TryPurchase(economy, 2), Is.EqualTo(EconomyResult.Success));
+                Assert.That(snail.TryPurchase(economy, 3), Is.EqualTo(EconomyResult.Success));
+            }
+
+            var snapshot = Snapshot();
+            snapshot.economy = economy.ToSaveData(null);
+            string json = JsonUtility.ToJson(snapshot);
+            if (!hasGrowth)
+            {
+                Assert.That(json, Does.Not.Contain(crab.id));
+                Assert.That(json, Does.Not.Contain(snail.id));
+            }
+            var validator = Validator();
+            validator.UpgradeMaxLevels = content.UpgradeMaxLevels();
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, SaveFileStore.MainFile), json);
+            var store = new SaveFileStore(directory, value => JsonUtility.ToJson(value), SaveData.ParseJson,
+                value => validator.Validate(value).Count == 0);
+            Assert.That(store.Load(out SaveData loaded), Is.EqualTo(SaveLoadResult.LoadedMain));
+
+            var restored = new OperationEconomy();
+            restored.Restore(loaded.economy);
+            Assert.That(restored.Balance, Is.EqualTo(economy.Balance));
+            Assert.That(crab.IsOwned(restored), Is.True);
+            Assert.That(snail.IsOwned(restored), Is.True);
+            Assert.That(restored.Level(oxygen.id), Is.EqualTo(2));
+            Assert.That(restored.Level(snail.ownership.id), Is.EqualTo(2));
+            Assert.That(restored.Level(crab.id), Is.EqualTo(hasGrowth ? 2 : 1));
+            Assert.That(restored.Level(snail.id), Is.EqualTo(hasGrowth ? 3 : 1));
+        }
+
+        [TestCase("creature.crab", 1, true)]
+        [TestCase("creature.snail", 3, true)]
+        [TestCase("creature.crab", 4, false)]
+        [TestCase("creature.snail", 4, false)]
+        [TestCase("creature.unknown", 2, false)]
+        public void CreatureGrowthSaveValidatesIdsAndLevelRange(string id, int level, bool valid)
+        {
+            var validator = Validator();
+            validator.UpgradeMaxLevels = CreatureGrowthTests.LoadContent().UpgradeMaxLevels();
+            var save = Snapshot();
+            save.economy = new OperationEconomy().ToSaveData(null);
+            save.economy.upgrades = new[]
+            {
+                new UpgradeLevelSaveData { upgradeId = "upgrade.vacuum", level = 2 },
+                new UpgradeLevelSaveData { upgradeId = id, level = level }
+            };
+            bool accepted = validator.Validate(SaveData.ParseJson(JsonUtility.ToJson(save))).Count == 0;
+            Assert.That(accepted, Is.EqualTo(valid));
+        }
+
+        [TestCase(0, 1, true)]
+        [TestCase(0, 2, false)]
+        [TestCase(1, 3, false)]
+        [TestCase(2, 3, true)]
+        public void SaveRequiresVacuumOwnershipForGrownSnail(int vacuumLevel, int snailLevel, bool valid)
+        {
+            GameContent content = CreatureGrowthTests.LoadContent();
+            var snail = content.FindGrowth(ExcavationToolKind.Vacuum);
+            var validator = Validator();
+            validator.UpgradeMaxLevels = content.UpgradeMaxLevels();
+            validator.GrowthOwnershipRequirements = new Dictionary<string, (string, int)>
+            {
+                [snail.id] = (snail.ownership.id, CreatureGrowthDefinition.OwnershipLevel)
+            };
+            var save = Snapshot();
+            save.economy = new OperationEconomy().ToSaveData(null);
+            var upgrades = new List<UpgradeLevelSaveData> { new() { upgradeId = snail.id, level = snailLevel } };
+            if (vacuumLevel > 0)
+                upgrades.Add(new UpgradeLevelSaveData { upgradeId = snail.ownership.id, level = vacuumLevel });
+            save.economy.upgrades = upgrades.ToArray();
+
+            Assert.That(validator.Validate(SaveData.ParseJson(JsonUtility.ToJson(save))).Count == 0, Is.EqualTo(valid));
         }
 
         [Test]

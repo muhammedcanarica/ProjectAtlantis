@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using Atlantis.Core;
 using UnityEngine;
 
@@ -17,6 +18,8 @@ namespace Atlantis.Player
         [SerializeField] private BoatSedimentProcessor sedimentProcessor;
 
         private readonly List<Row> rows = new();
+        private static readonly CultureInfo Turkish = CultureInfo.GetCultureInfo("tr-TR");
+        private bool hasCreatureRows;
         private Collider terminalCollider;
         private PlayerInventory activeInventory;
         private PlayerInteractor interactor;
@@ -25,21 +28,27 @@ namespace Atlantis.Player
 
         private readonly struct Row
         {
-            public Row(string title, string detail, string button, Func<string> action)
+            public Row(string title, string detail, string button, Func<string> action,
+                Texture2D currentIcon = null, Texture2D nextIcon = null)
             {
                 Title = title;
                 Detail = detail;
                 Button = button;
                 Action = action;
+                CurrentIcon = currentIcon;
+                NextIcon = nextIcon;
             }
 
             public string Title { get; }
             public string Detail { get; }
             public string Button { get; }
             public Func<string> Action { get; }
+            public Texture2D CurrentIcon { get; }
+            public Texture2D NextIcon { get; }
         }
 
         public BoatTerminalKind Kind => kind;
+        public event Action<CreatureGrowthDefinition, int, int> CreatureGrowthPurchased;
 
         public void Configure(BoatTerminalKind terminalKind) => kind = terminalKind;
         public void ConfigureSedimentShop(BoatSedimentProcessor processor) => sedimentProcessor = processor;
@@ -155,6 +164,33 @@ namespace Atlantis.Player
             return result;
         }
 
+        public EconomyResult BuyGrowth(PlayerInventory actor, CreatureGrowthDefinition growth, int targetLevel)
+        {
+            if (!TryEconomy(actor, out OperationEconomy economy, out GameContent content) ||
+                kind != BoatTerminalKind.Shop || growth == null || content.FindGrowth(growth.kind) != growth)
+                return EconomyResult.UnknownItem;
+
+            int previous = economy.Level(growth.id);
+            CreatureGrowthLevel level = growth.At(targetLevel);
+            EconomyResult result = growth.TryPurchase(economy, targetLevel);
+            MarkGoal(result, "upgrade");
+            Report(actor, result switch
+            {
+                EconomyResult.Success => $"Geliştirildi: {growth.displayName} · Seviye {targetLevel} · {level.name}",
+                EconomyResult.InsufficientFunds => $"Yetersiz para · {level.price} gerekli",
+                EconomyResult.MaxLevel => $"{growth.displayName} en yüksek seviyede",
+                EconomyResult.MissingRequirement => $"Önce {growth.displayName} satın al",
+                EconomyResult.AlreadyOwned => "Bu seviye zaten açık",
+                _ => "Önce bir önceki seviyeyi aç"
+            }, result);
+            if (result == EconomyResult.Success)
+            {
+                actor.GetComponent<ExcavationTool>()?.NotifyCreatureGrowth(growth, previous, targetLevel);
+                CreatureGrowthPurchased?.Invoke(growth, previous, targetLevel);
+            }
+            return result;
+        }
+
         private void MarkGoal(EconomyResult result, string goal)
         {
             if (result == EconomyResult.Success)
@@ -238,6 +274,7 @@ namespace Atlantis.Player
         private void Rebuild()
         {
             rows.Clear();
+            hasCreatureRows = false;
             OperationEconomy economy = SalvageWorld.Find(gameObject.scene)?.Economy;
             GameContent content = activeInventory != null ? activeInventory.Content : null;
             if (economy != null && content != null)
@@ -287,12 +324,24 @@ namespace Atlantis.Player
 
         private void BuildShop(OperationEconomy economy, GameContent content)
         {
+            PlayerInventory actor = activeInventory;
+            actor.TryGetComponent(out ExcavationTool excavation);
+            var creatureOwnership = new HashSet<EquipmentUpgradeDefinition>();
+            foreach (var growth in content.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>())
+            {
+                if (growth == null || growth.At(1) == null)
+                    continue;
+                AddCreatureRow(economy, actor, excavation, growth);
+                hasCreatureRows = true;
+                if (growth.ownership != null)
+                    creatureOwnership.Add(growth.ownership);
+            }
+
             if (content.upgrades == null)
                 return;
-            PlayerInventory actor = activeInventory;
             foreach (EquipmentUpgradeDefinition upgrade in content.upgrades)
             {
-                if (!CanStock(upgrade))
+                if (!CanStock(upgrade) || creatureOwnership.Contains(upgrade))
                     continue;
                 int current = ShopLevel(actor, economy, upgrade);
                 UpgradeLevel next = upgrade.At(current + 1);
@@ -314,6 +363,49 @@ namespace Atlantis.Player
                 rows.Add(new Row(upgrade.displayName, detail, affordable ? "Satın al" : "Yetersiz para",
                     affordable ? () => { Buy(actor, captured); return null; } : null));
             }
+        }
+
+        private void AddCreatureRow(OperationEconomy economy, PlayerInventory actor, ExcavationTool excavation,
+            CreatureGrowthDefinition growth)
+        {
+            float baseWidth = excavation != null ? excavation.CreatureBaseWidth(growth.kind) : 0f;
+            if (!growth.IsOwned(economy))
+            {
+                EquipmentUpgradeDefinition ownership = growth.ownership;
+                UpgradeLevel unlock = ownership.At(CreatureGrowthDefinition.OwnershipLevel);
+                if (unlock == null)
+                    return;
+                int price = unlock.price;
+                bool affordable = economy.Balance >= price;
+                string offer = $"Kilitli · Sahip değilsin\n{GrowthSummary(growth, 1, baseWidth)} · {price}";
+                rows.Add(new Row(growth.displayName, offer, affordable ? "Satın al" : "Yetersiz para",
+                    affordable ? () => { Buy(actor, ownership); return null; } : null, nextIcon: growth.At(1).icon));
+                return;
+            }
+
+            int current = economy.Level(growth.id);
+            int next = current + 1;
+            string detail = $"Sahip · {GrowthSummary(growth, current, baseWidth)}";
+            if (growth.At(next) is not CreatureGrowthLevel level)
+            {
+                rows.Add(new Row(growth.displayName, detail + "\nEn yüksek seviye", null, null, growth.At(current).icon));
+                return;
+            }
+
+            detail += $"\nSonraki gelişim · {GrowthSummary(growth, next, baseWidth)} · {level.price}";
+            bool canGrow = economy.Balance >= level.price;
+            rows.Add(new Row(growth.displayName, detail, canGrow ? "Geliştir" : "Yetersiz para",
+                canGrow ? () => { BuyGrowth(actor, growth, next); return null; } : null, growth.At(current).icon, level.icon));
+        }
+
+        private static string GrowthSummary(CreatureGrowthDefinition growth, int level, float baseWidth)
+        {
+            CreatureGrowthLevel stats = growth.At(level);
+            string width = baseWidth > 0f ? string.Format(Turkish, "{0:0.##} m", baseWidth * stats.width) :
+                string.Format(Turkish, "×{0:0.##}", stats.width);
+            return $"Seviye {level}/{growth.MaxLevel} · {stats.name}\n" +
+                string.Format(Turkish, "Kazı gücü ×{0:0.##} · Genişlik {1} · Hız ×{2:0.##} · Boy ×{3:0.##}",
+                    stats.power, width, stats.speed, stats.size);
         }
 
         private bool CanStock(EquipmentUpgradeDefinition upgrade) =>
@@ -404,6 +496,8 @@ namespace Atlantis.Player
                 : $"Bakiye: {economy.Balance}");
 
             scroll = GUILayout.BeginScrollView(scroll, GUILayout.Height(Mathf.Max(40f, height - 130f)));
+            if (hasCreatureRows)
+                GUILayout.Label("Canlılar");
             if (rows.Count == 1)
                 GUILayout.Label(kind == BoatTerminalKind.Sales ? "Kargo boş. Ganimeti teknenin altına getir." : "Mağaza boş.");
             int clicked = -1;
@@ -434,6 +528,8 @@ namespace Atlantis.Player
             Row data = rows[row];
             GUILayout.BeginVertical(GUI.skin.box);
             GUILayout.Label(data.Title);
+            if (data.CurrentIcon != null || data.NextIcon != null)
+                DrawComparison(data.CurrentIcon, data.NextIcon);
             GUILayout.Label(data.Detail);
             bool previous = GUI.enabled;
             GUI.enabled = previous && data.Action != null;
@@ -441,6 +537,28 @@ namespace Atlantis.Player
             GUI.enabled = previous;
             GUILayout.EndVertical();
             return clicked;
+        }
+
+        private static void DrawComparison(Texture2D current, Texture2D next)
+        {
+            GUILayout.BeginHorizontal();
+            if (current != null)
+                DrawIcon(current, "Mevcut");
+            if (current != null && next != null)
+                GUILayout.Label("→", GUILayout.Width(24f), GUILayout.Height(96f));
+            if (next != null)
+                DrawIcon(next, current != null ? "Sonraki" : "Satın alınacak");
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+
+            static void DrawIcon(Texture2D texture, string caption)
+            {
+                GUILayout.BeginVertical(GUILayout.Width(96f));
+                Rect area = GUILayoutUtility.GetRect(96f, 96f, GUILayout.ExpandWidth(false));
+                GUI.DrawTexture(area, texture, ScaleMode.ScaleToFit);
+                GUILayout.Label(caption);
+                GUILayout.EndVertical();
+            }
         }
     }
 }

@@ -76,10 +76,11 @@ def write_png(path, pixels):
 
 
 def make_atlas(name, folder, charts):
+    """Paint a new atlas set or load the existing set when charts is None."""
+    defaults = {"BaseColor": (47, 51, 55), "Normal": (128, 128, 255), "Roughness": (128, 128, 128)}
     maps = {label: np.full((ATLAS_SIZE, ATLAS_SIZE, 3), rgb, dtype=np.uint8)
-            for label, rgb in (("BaseColor", (47, 51, 55)), ("Normal", (128, 128, 255)),
-                               ("Roughness", (128, 128, 128)))}
-    for index, painter in charts.items():
+            for label, rgb in defaults.items()} if charts is not None else {}
+    for index, painter in (charts or {}).items():
         col, row, width, height, wrap = chart_bounds(index)
         u = (np.arange(width, dtype=np.float32) + .5 - GUTTER) / (width - 2 * GUTTER)
         v = (np.arange(height, dtype=np.float32) + .5 - GUTTER) / (height - 2 * GUTTER)
@@ -103,11 +104,12 @@ def make_atlas(name, folder, charts):
     bsdf.inputs["Coat Weight"].default_value = .10
     bsdf.inputs["Coat Roughness"].default_value = .28
     nodes.get("Material Output").location = (540, 220)
-    for index, (label, pixels) in enumerate(maps.items()):
+    for index, label in enumerate(defaults):
         filename = name + "_" + label + ".png"
         source_path = SOURCE / "textures" / filename
-        write_png(source_path, pixels)
-        shutil.copyfile(source_path, folder / filename)
+        if charts is not None:
+            write_png(source_path, maps[label])
+            shutil.copyfile(source_path, folder / filename)
         tex = nodes.new("ShaderNodeTexImage")
         tex.label = label
         tex.location = (-560, 260 - index * 290)
@@ -158,8 +160,9 @@ def chain_weights(names, joints, blend=.13):
 
 
 class Creature:
-    def __init__(self, name):
+    def __init__(self, name, level):
         self.name = name
+        self.level = level
         self.vertices, self.faces, self.uv, self.weights = [], [], [], []
         self.bones = {}
         self.sockets = set()
@@ -172,6 +175,12 @@ class Creature:
         tail = Vector(position) + .020 * Vector(forward)
         self.bone(name, position, tail, parent, up)
         self.sockets.add(name)
+
+    def rescale(self, size):
+        self.vertices = [tuple(size * value for value in point) for point in self.vertices]
+        for name, (head, tail, parent, roll_up) in self.bones.items():
+            if name != "Grip":
+                self.bones[name] = (size * Vector(head), size * Vector(tail), parent, roll_up)
 
     def surface(self, chart, sides, rows, shape, weights, uv_map=None):
         """Build a ring loft with a sewn UV seam and pole fans at the ends."""
@@ -311,7 +320,8 @@ class Creature:
                 if weight > .00001:
                     groups[name].add([i], weight, "REPLACE")
         mesh_data.calc_loop_triangles()
-        assert 5000 <= len(mesh_data.loop_triangles) <= 15000, len(mesh_data.loop_triangles)
+        budget = 15000 if self.level == 1 else 22000
+        assert 5000 <= len(mesh_data.loop_triangles) <= budget, len(mesh_data.loop_triangles)
         assert len(mesh.data.materials) == 1 and len(mesh.data.uv_layers) == 1
         return rig, mesh
 
@@ -426,12 +436,130 @@ def studio(target, floor_z):
     return camera, floor
 
 
-def run(name, unity_folder, build, charts, animate, views, target, floor_z, review=None):
+def aim_camera(camera, label, position, aim, framing):
+    camera.location = position
+    point_at(camera, aim)
+    camera.data.type = "PERSP" if label == "FirstPerson" else "ORTHO"
+    camera.data.lens = framing if label == "FirstPerson" else 45
+    camera.data.ortho_scale = framing if label != "FirstPerson" else .5
+    camera.data.clip_start = .008
+    camera.data.clip_end = 1000
+
+
+def render_settings(scene, preview):
+    scene.render.resolution_percentage = 40 if preview else 100
+    scene.cycles.samples = 10 if preview else 24
+    cycles = bpy.context.preferences.addons["cycles"].preferences
+    if cycles.get_devices_for_type("OPTIX"):
+        cycles.compute_device_type = "OPTIX"
+        devices = cycles.get_devices_for_type("OPTIX")
+        if any(device.type == "OPTIX" for device in devices):
+            for device in devices:
+                device.use = device.type == "OPTIX"
+            scene.cycles.device = "GPU"
+    print(f"CYCLES {scene.cycles.device}", flush=True)
+
+
+def render_still(scene, path):
+    scene.render.filepath = str(path)
+    bpy.ops.render.render(write_still=True)
+
+
+def growth_stills(scene, camera, floor, rig, mesh, actions, views, folder, creature, level, review):
+    prepare = review(rig, mesh, floor, actions, level) if review else None
+    for label, clip, frame, position, aim, framing in views:
+        set_pose(rig, actions[clip], frame)
+        if prepare:
+            prepare(clip, frame)
+        aim_camera(camera, label, position, aim, framing)
+        render_still(scene, folder / f"{creature}_L{level}_{label}.png")
+    set_pose(rig, actions["Idle"], 1)
+    if prepare:
+        prepare("Idle", 1)
+
+
+def render_growth(name, creature, views, growth_views, scale, target, floor_z, review, preview):
+    scene = bpy.context.scene
+    folder = ART / "Renders" / "Growth"
+    folder.mkdir(parents=True, exist_ok=True)
+    camera, floor = studio(target, floor_z)
+    render_settings(scene, preview)
+    models = []
+    clips = list(dict.fromkeys(view[1] for view in growth_views))
+    for level, suffix in enumerate(("", "_L2", "_L3"), 1):
+        source = SOURCE / (name + suffix + ".blend")
+        with bpy.data.libraries.load(str(source)) as (_, loaded):
+            loaded.objects = [name, name + "_Mesh"]
+            loaded.actions = list(clips)
+        rig, mesh = loaded.objects
+        for obj in (rig, mesh):
+            scene.collection.objects.link(obj)
+        rig.hide_render = mesh.hide_render = False
+        actions = dict(zip(clips, loaded.actions))
+        growth_stills(scene, camera, floor, rig, mesh, actions, growth_views, folder, creature, level, review)
+        rig.hide_render = mesh.hide_render = True
+        models.append((rig, mesh))
+
+    # Put the model centres in equal columns measured in camera space. All three
+    # share one orthographic projection, world, ground plane and lighting rig.
+    stage = camera.users_collection[0]
+    for obj in stage.objects:
+        if obj.type == "LIGHT":
+            obj.location = Vector(target) + (obj.location-Vector(target))*2.2
+            obj.data.size *= 2.2
+            obj.data.energy *= 2.2**2
+    ink = bpy.data.materials.new("Lineup labels")
+    ink.use_nodes = True
+    nodes = ink.node_tree.nodes
+    glow = nodes.new("ShaderNodeEmission")
+    glow.inputs["Color"].default_value = (.82, .93, .87, 1)
+    ink.node_tree.links.new(glow.outputs[0], nodes.get("Material Output").inputs["Surface"])
+    labels = []
+    for level in range(1, 4):
+        data = bpy.data.curves.new(f"Level {level}", "FONT")
+        data.body = f"L{level}"
+        data.align_x = data.align_y = "CENTER"
+        data.materials.append(ink)
+        label = bpy.data.objects.new(data.name, data)
+        stage.objects.link(label)
+        label.parent = camera
+        labels.append(label)
+    for label, _, _, position, aim, _ in views:
+        if label not in {"Front", "ThreeQuarter", "Side"}:
+            continue
+        aim_camera(camera, label, position, aim, scale)
+        basis = camera.rotation_euler.to_matrix()
+        # Keep the near plane above the ground for wide, shallow ortho shots.
+        camera.location += basis.col[2] * 8.0
+        right = basis.col[0]
+        for column, ((rig, mesh), text) in enumerate(zip(models, labels), -1):
+            rig.hide_render = mesh.hide_render = False
+            rig.location = (0, 0, 0)
+            bpy.context.view_layer.update()
+            evaluated = mesh.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            points = [evaluated.matrix_world @ vertex.co for vertex in evaluated.data.vertices]
+            bounds = [right.dot(point-Vector(aim)) for point in points]
+            x = column*scale*.318
+            rig.location = right*(x - (min(bounds)+max(bounds))/2)
+            text.location = (x, -.158*scale, -.25)
+            text.data.size = .042*scale
+        render_still(scene, folder / f"{creature}_Growth_Lineup_{label}.png")
+
+
+def run(name, unity_folder, build, charts, animate, views, target, floor_z, *,
+        growth_views, lineup_scale, review=None):
     parser = argparse.ArgumentParser()
+    parser.add_argument("--level", type=int, choices=(1, 2, 3), default=1)
     parser.add_argument("--preview", action="store_true", help="Render all views at 40 percent for review.")
-    parser.add_argument("--no-render", action="store_true", help="Regenerate Blender, FBX and textures only.")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--no-render", action="store_true", help="Regenerate Blender, FBX and textures only.")
+    output.add_argument("--growth-renders", action="store_true", help="Render growth review from all three saved sources.")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    if args.growth_renders:
+        render_growth(name, unity_folder, views, growth_views, lineup_scale,
+                      target, floor_z, review, args.preview)
+        return
     scene = bpy.context.scene
     bpy.context.preferences.filepaths.save_version = 0
     bpy.context.preferences.filepaths.file_preview_type = "NONE"
@@ -440,10 +568,12 @@ def run(name, unity_folder, build, charts, animate, views, target, floor_z, revi
     for directory in (SOURCE / "textures", folder, renders):
         directory.mkdir(parents=True, exist_ok=True)
 
-    creature = Creature(name)
+    asset_name = name if args.level == 1 else f"{name}_L{args.level}"
+    creature = Creature(name, args.level)
     build(creature)
-    rig, mesh = creature.assemble(make_atlas(name, folder, charts))
-    actions = animate(rig)
+    level_charts = charts(args.level)
+    rig, mesh = creature.assemble(make_atlas(asset_name if level_charts else name, folder, level_charts))
+    actions = animate(rig, args.level)
     camera, floor = studio(target, floor_z)
     scene.frame_start, scene.frame_end = 1, int(actions["Idle"].frame_end)
     set_pose(rig, actions["Idle"], 1)
@@ -453,7 +583,7 @@ def run(name, unity_folder, build, charts, animate, views, target, floor_z, revi
     rig.select_set(True)
     bpy.context.view_layer.objects.active = rig
     bpy.ops.export_scene.fbx(
-        filepath=str(folder / (name + ".fbx")), use_selection=True,
+        filepath=str(folder / (asset_name + ".fbx")), use_selection=True,
         object_types={"ARMATURE", "MESH"}, global_scale=1.0, apply_unit_scale=True,
         apply_scale_options="FBX_SCALE_UNITS", use_space_transform=True,
         axis_forward="-Z", axis_up="Y", bake_space_transform=False,
@@ -464,21 +594,21 @@ def run(name, unity_folder, build, charts, animate, views, target, floor_z, revi
         bake_anim_step=1.0, bake_anim_simplify_factor=0.0, path_mode="STRIP")
 
     quads = sum(len(p.vertices) == 4 for p in mesh.data.polygons)
-    print(f"ASSET {name} triangles={len(mesh.data.loop_triangles)} quads={quads} "
+    print(f"ASSET {asset_name} triangles={len(mesh.data.loop_triangles)} quads={quads} "
           f"vertices={len(mesh.data.vertices)} bones={len(rig.data.bones)} atlas={ATLAS_SIZE}")
     print("ACTIONS " + ", ".join(f"{key} {int(a.frame_start)}–{int(a.frame_end)}" for key, a in actions.items()))
-    prepare_view = review(rig, mesh, floor, actions) if review else None
+    for socket in sorted(creature.sockets):
+        print(f"SOCKET {socket} " + " ".join(f"{v:.6f}" for v in rig.data.bones[socket].head_local))
+    prepare_view = review(rig, mesh, floor, actions, args.level) if review and args.level == 1 else None
+    if not args.no_render:
+        render_settings(scene, args.preview)
     for label, clip, frame, position, aim, framing in views:
+        if args.level > 1 and label != "ThreeQuarter":
+            continue
         set_pose(rig, actions[clip], frame)
         if prepare_view:
             prepare_view(clip, frame)
-        camera.location = position
-        point_at(camera, aim)
-        camera.data.type = "PERSP" if label == "FirstPerson" else "ORTHO"
-        camera.data.lens = framing if label == "FirstPerson" else 45
-        camera.data.ortho_scale = framing if label != "FirstPerson" else .5
-        camera.data.clip_start = .008
-        camera.data.clip_end = 1000
+        aim_camera(camera, label, position, aim, framing if args.level == 1 else framing*1.34)
         filename = f"{unity_folder}_{label}.png"
         if label == "ThreeQuarter":
             # Save a readable rigged source with a studio camera and the neutral pose.
@@ -493,12 +623,15 @@ def run(name, unity_folder, build, charts, animate, views, target, floor_z, revi
                         viewport.overlay.show_overlays = False
                     elif editor.type == "FILE_BROWSER" and editor.spaces.active.params:
                         editor.spaces.active.params.directory = b"//textures/"
-            scene.render.filepath = f"//../Renders/{filename}"
+            scene.render.filepath = (f"//../Renders/{filename}" if args.level == 1 else
+                                     f"//../Renders/Growth/{unity_folder}_L{args.level}_FirstPerson.png")
             # The paths are already relative to the destination of this first save.
-            bpy.ops.wm.save_as_mainfile(filepath=str(SOURCE / (name + ".blend")),
+            bpy.ops.wm.save_as_mainfile(filepath=str(SOURCE / (asset_name + ".blend")),
                                         relative_remap=False, compress=True)
-        if not args.no_render:
-            scene.render.filepath = str(renders / filename)
-            scene.render.resolution_percentage = 40 if args.preview else 100
-            scene.cycles.samples = 10 if args.preview else 24
-            bpy.ops.render.render(write_still=True)
+        if not args.no_render and args.level == 1:
+            render_still(scene, renders / filename)
+    if not args.no_render and args.level > 1:
+        growth_renders = renders / "Growth"
+        growth_renders.mkdir(exist_ok=True)
+        growth_stills(scene, camera, floor, rig, mesh, actions, growth_views, growth_renders,
+                      unity_folder, args.level, review)

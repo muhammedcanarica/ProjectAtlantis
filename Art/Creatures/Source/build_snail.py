@@ -1,5 +1,6 @@
 """Build and export Emici Salyangoz using Blender 5.3."""
 
+from functools import lru_cache
 from math import cos, exp, pi, sin
 from pathlib import Path
 import sys
@@ -14,56 +15,77 @@ from creature_pipeline import (TAU, band, chain_weights, color, curve, eye_paint
 
 
 SHELL_CHART = (0, 0, 2, 1, "V")
-SHELL_RINGS = 76
-SHELL_SIDES = 28
+SHELL_RINGS = (76, 92, 112)
+SHELL_SIDES = (28, 32, 36)
+BODY_SIZE = (1, 1.13, 1.24)
+MOUTH_WIDTH = (1, 1.25, 1.50)
 NECK = .40
 
 
-def shell_position(row, angle):
+def shell_position(row, angle, level):
+    growth = level - 1
     if row < 6:
         t = 0
         y_offset = (-.018, -.012, -.007, -.003, -.001, 0)[row]
         lip = (.71, .76, .83, .97, 1.04, 1.03)[row]
     else:
-        t = ((row - 5) / (SHELL_RINGS - 6)) ** 1.24
+        t = ((row - 5) / (SHELL_RINGS[growth] - 6)) ** 1.24
         y_offset, lip = 0, 1
-    theta = -.82 + 2.37*TAU*t
-    radius = .097*exp(-2.58*t)
+    theta = -.82 + (2.37 + .50*growth)*TAU*t
+    age = t * (1 + .16*growth)
+    radius = .097*exp(-2.58*age)
     c, s = cos(theta), sin(theta)
-    cross = max(.004, .059*(1-t)**1.4 + .002)
-    breadth = max(.003, .069*(1-t)**1.57 + .002)
+    cross = max(.004, .059*max(0, 1-age)**1.4 + .002)
+    breadth = max(.003, .069*max(0, 1-age)**1.57 + .002)
+    if growth:
+        taper = float(smooth(.63, .91, t))
+        tip = 1 - .62*float(smooth(.89, 1, t))
+        cross = (cross + taper*(min(cross, .58*radius)-cross))*tip
+        breadth = (breadth + taper*(min(breadth, .72*radius)-breadth))*tip
     a = angle + pi
     ridges = 1 + .009*cos(TAU*15*t) + .015*cos(6*a + 1.3*sin(t*17))
+    if growth:
+        # Low growth ribs circle each whorl. The L3 bead ridge follows the coil.
+        ribs = (.5 + .5*cos(TAU*(14*t + .10*cos(a))))**3
+        ridges += (.055 + .012*growth)*ribs*float(smooth(.018, .06, t))
+        if level == 3:
+            ridge = exp(-((1-cos(a-.40))/.056))
+            knobs = (.5+.5*cos(TAU*17*t))**4
+            ridges += (.12+.22*knobs)*ridge*float(smooth(.014, .06, t))
     radial = radius + cross*sin(a)*ridges*lip
     lift = .009*exp(-((t/.15)**2))
-    return (.009 + .088*(1-exp(-3.6*t)) + breadth*cos(a)*ridges*lip,
-            -.043 + radial*c - y_offset*s, .121 + radial*s + y_offset*c + lift)
+    x = .009 + .088*(1-exp(-3.6*age)) + breadth*cos(a)*ridges*lip
+    y = -.043 + radial*c - y_offset*s
+    z = .121 + radial*s + y_offset*c + lift
+    if growth:
+        x += (.012*growth)*float(smooth(.13, .84, t))
+        z += .010*growth*float(smooth(.009, .20, z)) + .018*growth*float(smooth(.22, .96, t))
+    return x, y, z
 
 
-def shell_metrics():
-    points = np.array([[shell_position(row, i*TAU/SHELL_SIDES) for i in range(SHELL_SIDES+1)]
-                       for row in range(SHELL_RINGS)])
+@lru_cache(maxsize=3)
+def shell_metrics(level):
+    rows, sides = SHELL_RINGS[level-1], SHELL_SIDES[level-1]
+    points = np.array([[shell_position(row, i*TAU/sides, level) for i in range(sides+1)]
+                       for row in range(rows)])
     centers = points[:, :-1].mean(axis=1)
     length = np.r_[0, np.cumsum(np.linalg.norm(np.diff(centers, axis=0), axis=1))]
     rings = np.linalg.norm(np.diff(points, axis=1), axis=2)
     circumference = rings.sum(axis=1)
-    around = np.column_stack((np.zeros(SHELL_RINGS), np.cumsum(rings, axis=1)))
+    around = np.column_stack((np.zeros(rows), np.cumsum(rings, axis=1)))
     return length, circumference, around / circumference[:, None]
 
 
-COIL_LENGTH, WHORL_WIDTH, WHORL_V = shell_metrics()
-COIL_U = COIL_LENGTH / COIL_LENGTH[-1]
-
-
-def shell_paint(u, v):
-    along = u*COIL_LENGTH[-1]
+def shell_paint(u, v, level):
+    length, width, _ = shell_metrics(level)
+    along = u*length[-1]
     bend = .16*np.cos(TAU*v) + .07*np.sin(2*TAU*v)
     threads = (.5+.5*np.cos(TAU*(along/.014+bend)))**8
     growth = .5+.5*np.sin(TAU*(along/.093+bend))
-    rows = round(COIL_LENGTH[-1]/.014)
+    rows = round(length[-1]/.014)
     spotted_u = np.clip(u+.004*np.sin(3*TAU*v),0,1)
     row_center = (np.floor(spotted_u*rows)+.5)/rows
-    columns = np.maximum(4, np.rint(np.interp(row_center, COIL_U, WHORL_WIDTH)/.014))
+    columns = np.maximum(4, np.rint(np.interp(row_center, length/length[-1], width)/.014))
     stagger = .19*np.sin(7*TAU*row_center)+.08*np.sin(17*TAU*row_center)
     spots = flecks((v+stagger)%1, spotted_u, columns, rows, .57)*(1-smooth(.91, .99, u))
     pink = .39+.20*growth+.12*np.sin(TAU*v) + .18*u
@@ -102,8 +124,14 @@ def feelers(u, v):
     return base, .15*dots + .17*band(.74, .09, v), .39
 
 
-def body_paint(u, v):
+def lip_folds(level):
+    return ((.562, 0), (.486, .8))[:level-1]
+
+
+def body_paint(u, v, level):
     base, bumps, _ = skin(u, v)
+    fold = sum(band(center, .019, v)*(.70 + .30*np.cos(9*TAU*u+phase))
+               for center, phase in lip_folds(level))
     v = np.clip((v-NECK)/(1-NECK), 0, 1)
     lobes = .5 + .5*np.cos(TAU*7*u)
     pleats = (.5 + .5*np.cos(TAU*17*u + .32*np.sin(v*17)))**6
@@ -114,35 +142,44 @@ def body_paint(u, v):
     gradient = color(gradient, (.063, .034, .078), smooth(.72, 1, v))
     throat = smooth(.52, .68, v) * (1 - smooth(.85, 1, v))
     gradient = color(gradient, (.53, .27, .39), .30*pleats*throat)
+    if level > 1:
+        gradient = color(gradient, (.94, .70, .61), .43*fold)
     rings = (.5+.5*np.cos(v*TAU*10+.6*lobes))**8
     return gradient, bumps*(1-smooth(.12,.33,v))+.07*throat*(pleats+rings), .51-.14*lip
 
 
 def shell(creature):
+    level = creature.level
+    rows, sides = SHELL_RINGS[level-1], SHELL_SIDES[level-1]
+    coil, _, ring_v = shell_metrics(level)
+    coil_u = coil / coil[-1]
+
     def fitted_position(row, angle, _v):
-        x, y, z = shell_position(row, angle)
+        x, y, z = shell_position(row, angle, level)
         # Tuck the low edge of the aperture into the foot without shifting its UVs.
         aperture = 1 - float(smooth(5, 11, row))
         lower_edge = float(smooth(.55, .90, sin(angle + pi)))
         return x, y, z + .006 * aperture * lower_edge
 
     def arc_uv(angle, length):
-        row = length*(SHELL_RINGS-1)
-        low = min(int(row), SHELL_RINGS-2)
+        row = length*(rows-1)
+        low = min(int(row), rows-2)
         blend = row-low
-        along = (1-blend)*COIL_U[low]+blend*COIL_U[low+1]
-        ring = (1-blend)*WHORL_V[low]+blend*WHORL_V[low+1]
-        s = angle*SHELL_SIDES
-        col = min(int(s), SHELL_SIDES-1)
+        along = (1-blend)*coil_u[low]+blend*coil_u[low+1]
+        ring = (1-blend)*ring_v[low]+blend*ring_v[low+1]
+        s = angle*sides
+        col = min(int(s), sides-1)
         around = ring[col] + (ring[col+1]-ring[col])*(s-col)
         return along, around
 
-    creature.surface(SHELL_CHART, SHELL_SIDES, SHELL_RINGS,
+    creature.surface(SHELL_CHART, sides, rows,
                      fitted_position, "Shell", uv_map=arc_uv)
 
 
 def body(creature):
     """Loft the foot, head, lips and inward throat as one continuous skin."""
+    growth = creature.level - 1
+    mouth_widen = MOUTH_WIDTH[growth]/BODY_SIZE[growth] - 1
     sections = list(spline([
         (-.207, .014, .003, .003), (-.188, .019, .026, .014),
         (-.149, .025, .042, .026), (-.100, .032, .052, .033),
@@ -155,7 +192,7 @@ def body(creature):
         (.137, .057, .039, .027), (.119, .059, .028, .019),
         (.105, .061, .019, .013), (.098, .061, .009, .006),
         (.095, .061, .0015, .0013),
-    ], 3))
+    ], (3, 4, 4)[growth]))
     lip_names = [f"Lip.{i+1:02}" for i in range(8)]
     spine = chain_weights(("Spine.04", "Spine.03", "Spine.01", "Spine.02", "Head"),
                           (.116, .199, .282, .346), .039)
@@ -170,6 +207,19 @@ def body(creature):
         skirt = .022*foot*float(band(-.39, .33, sin(a)))
         skirt *= 1+.25*cos(TAU*y/.048 + .65*cos(a))
         tail = -.008*float(band(.078, .081, v))
+        if growth:
+            aperture = float(band(.637, .15, v)*smooth(.43, .56, v))
+            full_neck = float(band(.52, .13, v))
+            width *= 1 + .055*growth*foot + mouth_widen*aperture + .026*growth*full_neck
+            height *= 1 + ((.08 if growth == 1 else .19)*aperture +
+                           .033*growth*full_neck)
+            # Two staggered, rounded folds behind the flared lip.
+            for center, phase in lip_folds(creature.level):
+                frill = float(band(center, .020, v)) * (.70 + .30*cos(9*a+phase))
+                width += .016*frill
+                height += .011*frill
+            scallop += .021*growth*aperture*cos(7*a+.29)
+            y += .010*growth*aperture
         return (tail + cos(a)*(width*(1+scallop+pleat)+skirt),
                 y + lip*(.0033*cos(7*a+.29) + .008*sin(a)),
                 z + height*sin(a)*(1+scallop+pleat)-.26*skirt)
@@ -187,10 +237,13 @@ def body(creature):
                 lip_names[nearest]: contact*(1-blend),
                 lip_names[(nearest+1)%len(lip_names)]: contact*blend}
 
-    creature.surface(5, 42, len(sections), shape, weights)
+    creature.surface(5, (42, 44, 48)[growth], len(sections), shape, weights)
 
 
 def build(creature):
+    growth = creature.level - 1
+    size = BODY_SIZE[growth]
+    flare = MOUTH_WIDTH[growth]/size
     b = creature.bone
     tube = creature.tube
     b("Grip", (0, 0, 0), (0, .065, 0), roll_up=(0, 0, 1))
@@ -199,12 +252,12 @@ def build(creature):
     b("Spine.03", (0, -.024, .030), (0, -.102, .016), "Spine.01", (0, 0, 1))
     b("Spine.04", (0, -.102, .016), (0, -.189, .013), "Spine.03", (0, 0, 1))
     b("Head", (0, .076, .057), (0, .134, .055), "Spine.02", (0, 0, 1))
-    b("Mouth", (0, .097, .050), (0, .177, .050), "Head", (0, 0, 1))
+    b("Mouth", (0, .097, .050), (0, .177+.010*growth, .050), "Head", (0, 0, 1))
     b("Throat", (0, .125, .058), (0, .151, .058), "Mouth", (0, 0, 1))
     b("Shell", (0, -.066, .073), (0, -.028, .141), "Spine.01", (0, 0, 1))
     for i in range(8):
         a = TAU * i / 8
-        lip = (.073*cos(a), .179, .052+.052*sin(a))
+        lip = (.073*flare*cos(a), .179+.010*growth, .052+.052*(1+.081*growth)*sin(a))
         b(f"Lip.{i+1:02}", lip, (lip[0], lip[1]+.017, lip[2]), "Mouth", (0, 0, 1))
 
     for side, suffix in ((1, "R"), (-1, "L")):
@@ -233,16 +286,19 @@ def build(creature):
 
     shell(creature)
     body(creature)
-    creature.socket("Grip_L", (-.050, -.034, .013), "Spine.01")
-    creature.socket("Grip_R", (.050, -.034, .013), "Spine.01")
-    creature.socket("MouthTip", (0, .195, .053), "Mouth")
+    grip_width = .050*(1+.071*growth)
+    creature.socket("Grip_L", (-grip_width, -.034, .013), "Spine.01")
+    creature.socket("Grip_R", (grip_width, -.034, .013), "Spine.01")
+    creature.socket("MouthTip", (0, .195+.010*growth, .053), "Mouth")
+    if growth:
+        creature.rescale(size)
 
 
 def pose(rotation=(0, 0, 0), translation=(0, 0, 0), scale=(1, 1, 1)):
     return rotation, translation, scale
 
 
-def animate(rig):
+def animate(rig, level):
     def muscles(openness, pulse, phase):
         poses = {
             "Spine.01": pose((1+openness*2, 0, 0), scale=(1+.028*openness, 1-.076*openness, 1-.055*openness)),
@@ -293,7 +349,8 @@ def animate(rig):
         poses = muscles(openness, pulse, 0)
         rotation, translation, scale = poses["Mouth"]
         closure = curve(frame, [(1, 0), (7, 0), (12, 1), (21, 0)])
-        poses["Mouth"] = pose(rotation, translation, (scale[0], scale[1], scale[2]*(1-.82*closure)))
+        compression = (.82, .86, .89)[level-1]
+        poses["Mouth"] = pose(rotation, translation, (scale[0], scale[1], scale[2]*(1-compression*closure)))
         return poses
 
     def equip(frame):
@@ -326,7 +383,16 @@ VIEWS = (
     ("Mouth_Closeup", "SuckLoop", 6, (.31, .68, .213), (0, .168, .075), .245),
 )
 
+GROWTH_VIEWS = (
+    ("FirstPerson", "Idle", 1, (.47, -.278, .413), (.029, .030, .081), 32),
+    ("Suck_Open", "SuckStart", 14, (.42, .75, .26), (.010, .042, .093), .568),
+)
+
+
 if __name__ == "__main__":
     run("Creature_SuctionSnail", "Snail", build,
-        {SHELL_CHART: shell_paint, 2: eye_paint, 3: gills, 4: feelers, 5: body_paint, 6: eyelid},
-        animate, VIEWS, (0, .004, .073), -.023)
+        lambda level: {SHELL_CHART: lambda u, v: shell_paint(u, v, level),
+                       2: eye_paint, 3: gills, 4: feelers,
+                       5: lambda u, v: body_paint(u, v, level), 6: eyelid},
+        animate, VIEWS, (0, .004, .073), -.023,
+        growth_views=GROWTH_VIEWS, lineup_scale=1.70)

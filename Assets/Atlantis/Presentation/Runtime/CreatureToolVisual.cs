@@ -23,8 +23,8 @@ namespace Atlantis.Presentation
         private AnimationClipPlayable[] poses;
         private Transform modelOrientation;
         private Quaternion modelRestRotation;
-        private Pose pose;
-        private float elapsed;
+        private Pose pose, releaseSource;
+        private float elapsed, releaseSourceTime;
         private bool equipped, repeating;
         private double strokeStart = double.NegativeInfinity;
 
@@ -115,6 +115,22 @@ namespace Atlantis.Presentation
             Sample(Pose.Idle, 0f);
         }
 
+        internal void MatchPose(CreatureToolVisual previous)
+        {
+            if (!previous.equipped)
+                return;
+            repeating = previous.repeating;
+            strokeStart = previous.strokeStart;
+            if (previous.pose == Pose.Stop)
+            {
+                Sample(previous.releaseSource, previous.releaseSourceTime);
+                BeginRelease();
+                SampleRelease(previous.elapsed);
+            }
+            else
+                Sample(previous.pose, previous.elapsed);
+        }
+
         internal void PoseCrab(float progress, double started, bool contact, float deltaTime)
         {
             bool wasDigging = pose is Pose.Start or Pose.Loop;
@@ -163,6 +179,8 @@ namespace Atlantis.Presentation
         private void BeginRelease()
         {
             // Keep the last sampled pose frozen as the blend source.
+            releaseSource = pose;
+            releaseSourceTime = elapsed;
             graph.Connect(poses[(int)pose], 0, releaseMixer, 0);
             output.SetSourcePlayable(releaseMixer);
             SampleRelease(0f);

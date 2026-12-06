@@ -51,6 +51,7 @@ namespace Atlantis.Player
         private PlayerVitals vitals;
         private PlayerInventory inventory;
         private readonly ShovelStroke shovelStroke = new();
+        private readonly Dictionary<(ExcavationToolKind Kind, int Level), ExcavationToolDefinition> growthTools = new();
         private ExcavationToolDefinition[] tools;
         private int diverToolCount;
         private OperationEconomy economy;
@@ -76,11 +77,14 @@ namespace Atlantis.Player
             sharedStock ??= new SedimentStock(site != null ? site.ConfiguredCapacityGrams : capacityGrams);
         public void RestrictDiggingToSavedSites(IEnumerable<ExcavationState> registeredSites) =>
             GetSharedStock(0).RestrictDiggingTo(registeredSites);
-        public ExcavationToolDefinition Shovel => shovel;
-        public ExcavationToolDefinition Vacuum => vacuum;
+        public ExcavationToolDefinition Shovel => tools == null ? shovel :
+            Array.Find(tools, tool => tool.kind == ExcavationToolKind.Shovel);
+        public ExcavationToolDefinition Vacuum => tools == null ? vacuum :
+            Array.Find(tools, tool => tool.kind == ExcavationToolKind.Vacuum);
         public EquipmentUpgradeDefinition VacuumUpgrade => vacuumUpgrade;
         public bool HasVacuum => vacuumAvailable;
         public ExcavationToolDefinition ActiveTool { get; private set; }
+        public float ActiveCreatureSize => ActiveTool?.Growth?.size ?? 1f;
         public int EquipmentSlotCount => tools.Length + diverToolCount;
         public int EquipmentSlot => equipment != null && equipment.Selected != DiverTool.Excavation
             ? tools.Length + (int)equipment.Selected - 1 : selectedTool;
@@ -109,6 +113,10 @@ namespace Atlantis.Player
         public bool IsWorking { get; private set; }
         public event Action<ExcavationToolDefinition, DigOutcome, Vector3> Dug;
         public event Action<bool> WorkingChanged;
+        public event Action<CreatureGrowthDefinition, int, int> CreatureGrowthPurchased;
+
+        internal void NotifyCreatureGrowth(CreatureGrowthDefinition growth, int previous, int level) =>
+            CreatureGrowthPurchased?.Invoke(growth, previous, level);
 
         public void Configure(ExcavationSite region, Transform camera, ExcavationToolDefinition shovelTool,
             ExcavationToolDefinition vacuumTool, ExcavationToolDefinition jetTool = null, ExcavationToolDefinition drillTool = null)
@@ -158,13 +166,45 @@ namespace Atlantis.Player
                 SetExcavationTool(0);
         }
 
+        private void RefreshCreatureTools()
+        {
+            if (economy != null)
+                RefreshVacuum();
+            GameContent content = inventory != null ? inventory.Content : null;
+            if (content == null)
+                return;
+
+            for (int i = 0; i < tools.Length; i++)
+            {
+                var kind = tools[i].kind;
+                CreatureGrowthDefinition growth = content.FindGrowth(kind);
+                if (growth == null)
+                    continue;
+                int level = economy?.Level(growth.id) ?? 1;
+                if (growth.At(level) is not CreatureGrowthLevel stats)
+                    continue;
+                if (!growthTools.TryGetValue((kind, level), out ExcavationToolDefinition copy))
+                {
+                    var source = kind == ExcavationToolKind.Shovel ? shovel : vacuum;
+                    copy = source.CopyForGrowth(stats);
+                    growthTools.Add((kind, level), copy);
+                }
+                tools[i] = copy;
+            }
+
+            // Finish a started crab stroke with its current timing. Snail stats can change between fixed ticks.
+            if (tools.Length > 0 && double.IsNegativeInfinity(shovelStroke.Started))
+                ActiveTool = tools[selectedTool];
+        }
+
         private void OnEnable()
         {
             input.UseToolPressed += OnToolPressed;
             vitals.Died += Stop;
             vitals.Respawned += Stop;
             if (economy != null)
-                economy.Changed += RefreshVacuum;
+                economy.Changed += RefreshCreatureTools;
+            RefreshCreatureTools();
         }
 
         private void OnDisable()
@@ -173,15 +213,36 @@ namespace Atlantis.Player
             vitals.Died -= Stop;
             vitals.Respawned -= Stop;
             if (economy != null)
-                economy.Changed -= RefreshVacuum;
+                economy.Changed -= RefreshCreatureTools;
             Stop();
             probe?.Report();
         }
 
+        private void OnDestroy()
+        {
+            foreach (ExcavationToolDefinition copy in growthTools.Values)
+                Destroy(copy);
+        }
+
         private void Start()
         {
-            probe = ExcavationProbe.FromCommandLine(site, vacuumAvailable ? tools :
-                Array.FindAll(tools, definition => definition.kind != ExcavationToolKind.Vacuum));
+            StartDigProbe(Environment.GetCommandLineArgs());
+        }
+
+        public void RefreshComparisonProbeAfterLoad(string[] args)
+        {
+            int index = Array.IndexOf(args, "-atlantisDigProbe");
+            if (index >= 0 && index + 1 < args.Length && args[index + 1] is "compare" or "progress")
+                StartDigProbe(args);
+        }
+
+        private void StartDigProbe(string[] args)
+        {
+            var available = vacuumAvailable ? tools : Array.FindAll(tools, tool => tool.kind != ExcavationToolKind.Vacuum);
+            if (probe?.RefreshComparisonTools(available) == true)
+                return;
+
+            probe = ExcavationProbe.FromCommandLine(site, available, args);
             if (probe?.Tool != null)
                 SelectExcavationTool(Array.IndexOf(tools, probe.Tool));
         }
@@ -206,7 +267,7 @@ namespace Atlantis.Player
                 Debug.LogError($"[ExcavationProbe] Region '{id}' is missing, locked or has no vacuum definition.");
                 return false;
             }
-            probe = ExcavationProbe.ForRegion(target, vacuum, args, args[index + 1], completed);
+            probe = ExcavationProbe.ForRegion(target, Vacuum, args, args[index + 1], completed);
             return true;
         }
 
@@ -224,8 +285,44 @@ namespace Atlantis.Player
             return false;
         }
 
-        public string EquipmentSlotName(int slot) => slot < tools.Length ? tools[slot].displayName :
-            DiverEquipment.ToolName((DiverTool)(slot - tools.Length + 1));
+        public string EquipmentSlotName(int slot)
+        {
+            if (slot >= tools.Length)
+                return DiverEquipment.ToolName((DiverTool)(slot - tools.Length + 1));
+            ExcavationToolDefinition tool = tools[slot];
+            CreatureGrowthDefinition growth = inventory != null && inventory.Content != null
+                ? inventory.Content.FindGrowth(tool.kind) : null;
+            return growth == null ? tool.displayName : $"{tool.displayName} · Sv {CreatureLevel(growth)}";
+        }
+
+        public int CreatureLevel(CreatureGrowthDefinition growth) => economy?.Level(growth.id) ?? 1;
+
+        public int HeldCreatureLevel(CreatureGrowthDefinition growth)
+        {
+            // The equipped crab can keep an older definition until its current stroke finishes.
+            if (ActiveTool?.kind == growth.kind && ActiveTool.Growth is CreatureGrowthLevel active)
+                return Array.IndexOf(growth.levels, active) + 1;
+            return CreatureLevel(growth);
+        }
+
+        public Texture2D EquipmentSlotIcon(int slot)
+        {
+            GameContent content = inventory != null ? inventory.Content : null;
+            if (content == null)
+                return null;
+            CreatureGrowthDefinition growth = slot < tools.Length ? content.FindGrowth(tools[slot].kind) : null;
+            Texture2D icon = growth != null ? growth.At(CreatureLevel(growth))?.icon : null;
+            return icon != null ? icon : content.EquipmentIcon(EquipmentSlotKind(slot));
+        }
+
+        internal float CreatureBaseWidth(ExcavationToolKind kind)
+        {
+            var source = kind == ExcavationToolKind.Shovel ? shovel : vacuum;
+            if (source == null)
+                return 0f;
+            DigBrush brush = site != null && site.State != null ? site.Brush(source, 0f, 0f) : source.Brush(0f, 0f);
+            return 2f * brush.OuterHalfWidth;
+        }
 
         public EquipmentKind EquipmentSlotKind(int slot)
         {
@@ -338,6 +435,8 @@ namespace Atlantis.Player
                 Site.ResetDrill();
             targetSite = null;
             SetWorking(false);
+            if (tools is { Length: > 0 })
+                ActiveTool = tools[selectedTool];
         }
 
         private void Update()
@@ -390,6 +489,7 @@ namespace Atlantis.Player
                 shovelStroke.Cancel();
                 nextUse = double.NegativeInfinity;
                 targetSite = owner;
+                ActiveTool = tools[selectedTool];
             }
             // Both edges can arrive in one Input System update while the action ends the frame held.
             if (Site != null && Site.UsesArcadeMasks && ActiveTool.kind == ExcavationToolKind.Drill && input.ReleasedUseToolThisFrame)
@@ -406,9 +506,12 @@ namespace Atlantis.Player
                 return;
             if (ActiveTool.mode == ExcavationToolMode.Press)
             {
+                bool finishing = ActiveTool != tools[selectedTool];
                 if (shovelStroke.Tick(Time.timeAsDouble, Site.IntervalSeconds(ActiveTool), press, acceptedHold,
-                    Target == ExcavationTarget.Diggable) && Target == ExcavationTarget.Diggable)
+                    !finishing && Target == ExcavationTarget.Diggable) && Target == ExcavationTarget.Diggable)
                     ApplyDig(point, null);
+                if (finishing && double.IsNegativeInfinity(shovelStroke.Started))
+                    ActiveTool = tools[selectedTool];
             }
             else
                 UpdateContinuous(point, rock);
@@ -490,8 +593,8 @@ namespace Atlantis.Player
         {
             ExcavationToolDefinition definition = kind switch
             {
-                EquipmentKind.Shovel => shovel,
-                EquipmentKind.Vacuum when vacuumAvailable => vacuum,
+                EquipmentKind.Shovel => Shovel,
+                EquipmentKind.Vacuum when vacuumAvailable => Vacuum,
                 EquipmentKind.Jet when fullToolSet => jet,
                 EquipmentKind.Drill when fullToolSet => drill,
                 _ => null

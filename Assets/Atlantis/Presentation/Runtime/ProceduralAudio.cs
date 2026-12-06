@@ -8,7 +8,7 @@ namespace Atlantis.Presentation
         private const int Rate = 22050;
         private static AudioClip chime, coin, thud, scrape, whoosh, pop, suction, reveal, surface;
         private static AudioClip water, ruins, woodCreak, metalCreak, excavationGurgle, excavationSuction;
-        private static AudioClip snailStart, snailStop, crabContact;
+        private static AudioClip snailStart, snailStop, crabContact, creatureGrowth;
 
         private static AudioClip excavationJet, excavationDrill, cutter;
         private static AudioClip sieve, sluice, mineral;
@@ -29,6 +29,7 @@ namespace Atlantis.Presentation
             SuctionBreath("Snail Suction Stop", 0.25f, opening: false);
         public static AudioClip CrabContact => crabContact != null ? crabContact : crabContact =
             Noise("Crab Claw Clack and Scrape", 0.19f, 720f, 0.57f);
+        public static AudioClip CreatureGrowth => creatureGrowth != null ? creatureGrowth : creatureGrowth = GrowthChime();
         public static AudioClip ExcavationJet => excavationJet != null ? excavationJet : excavationJet =
             ToolLoop("Excavation Water Jet", drill: false);
         public static AudioClip ExcavationDrill => excavationDrill != null ? excavationDrill : excavationDrill =
@@ -56,6 +57,24 @@ namespace Atlantis.Presentation
                 data[i] = (Mathf.Sin(2f * Mathf.PI * a * t) + 0.6f * Mathf.Sin(2f * Mathf.PI * b * t)) * 0.3f * envelope;
             }
             return Clip(name, data);
+        }
+
+        private static AudioClip GrowthChime()
+        {
+            var data = new float[Mathf.RoundToInt(0.72f * Rate)];
+            float[] notes = { 523.25f, 659.25f, 783.99f, 1046.5f };
+            for (int note = 0; note < notes.Length; note++)
+            {
+                int onset = Mathf.RoundToInt(note * 0.075f * Rate);
+                for (int i = onset; i < data.Length; i++)
+                {
+                    float age = (i - onset) / (float)Rate;
+                    float phase = 2f * Mathf.PI * notes[note] * age;
+                    float fade = Mathf.Min(1f, age * 100f) * Mathf.Exp(-11f * age);
+                    data[i] += (0.21f * Mathf.Sin(phase) + 0.06f * Mathf.Sin(phase * 2.01f)) * fade;
+                }
+            }
+            return Clip("Creature Growth", data);
         }
 
         // Low-passed noise burst: thuds, sand and water rushes. Deterministic seed, identical every run.

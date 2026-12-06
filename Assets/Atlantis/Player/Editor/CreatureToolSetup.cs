@@ -16,6 +16,98 @@ namespace Atlantis.Player.Editor
         public const string CrabPrefab = Content + "Crab/Tool_Crab.prefab";
         public const string SnailPrefab = Content + "Snail/Tool_Snail.prefab";
 
+        public static string GrowthPrefabPath(ExcavationToolKind kind, int level)
+        {
+            string basePath = kind == ExcavationToolKind.Shovel ? CrabPrefab : SnailPrefab;
+            return level == 1 ? basePath : basePath.Replace(".prefab", $"_L{level}.prefab");
+        }
+
+        [MenuItem("Atlantis/Setup Creature Growth")]
+        public static void SetupGrowth()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+                throw new InvalidOperationException("Set up creature growth in Edit Mode.");
+
+            const string data = "Assets/Atlantis/Content/Data";
+            const string folder = data + "/Creatures";
+            var content = AssetDatabase.LoadAssetAtPath<GameContent>(data + "/GameContent.asset");
+            var ownership = content != null ? content.FindUpgrade(UpgradeStat.Vacuum) : null;
+            if (ownership == null || ownership.id != "upgrade.vacuum" || ownership.At(CreatureGrowthDefinition.OwnershipLevel) == null)
+                throw new InvalidOperationException("GameContent must reference the vacuum upgrade with its ownership level.");
+
+            if (!AssetDatabase.IsValidFolder(folder))
+                AssetDatabase.CreateFolder(data, "Creatures");
+            var crab = Create("Crab", "creature.crab", "Kazıcı Yengeç", ExcavationToolKind.Shovel, null,
+                Level("Kum Kazıcısı", 0), Level("Resif Kazıcısı", 600, 1.35f, 1.2f, 1.2f, 1.15f),
+                Level("Derinlik Kazıcısı", 1500, 1.75f, 1.4f, 1.4f, 1.3f));
+            var snail = Create("Snail", "creature.snail", "Emici Salyangoz", ExcavationToolKind.Vacuum, ownership,
+                Level("Kum Emicisi", 0), Level("Akıntı Emicisi", 1300, 1.3f, 1.2f, 1.25f, 1.15f),
+                Level("Derinlik Emicisi", 3000, 1.6f, 1.45f, 1.5f, 1.3f));
+            var tracks = new[] { crab, snail };
+            foreach (var growth in tracks)
+            {
+                bool changed = false;
+                for (int level = 1; level <= growth.MaxLevel; level++)
+                {
+                    CreatureGrowthLevel dataAtLevel = growth.At(level);
+                    GameObject prefab = LoadPrefab(GrowthPrefabPath(growth.kind, level));
+                    if (dataAtLevel.prefab == prefab)
+                        continue;
+                    dataAtLevel.prefab = prefab;
+                    changed = true;
+                }
+                if (changed)
+                {
+                    EditorUtility.SetDirty(growth);
+                    AssetDatabase.SaveAssetIfDirty(growth);
+                }
+            }
+            if (content.creatureGrowth == null || !content.creatureGrowth.SequenceEqual(tracks))
+            {
+                content.creatureGrowth = tracks;
+                EditorUtility.SetDirty(content);
+                AssetDatabase.SaveAssetIfDirty(content);
+            }
+
+            static CreatureGrowthLevel Level(string name, int price, float power = 1f, float width = 1f,
+                float speed = 1f, float size = 1f) => new()
+                { name = name, price = price, power = power, width = width, speed = speed, size = size };
+
+            static CreatureGrowthDefinition Create(string file, string id, string displayName, ExcavationToolKind kind,
+                EquipmentUpgradeDefinition ownership, params CreatureGrowthLevel[] levels)
+            {
+                string path = $"{folder}/Growth_{file}.asset";
+                var growth = AssetDatabase.LoadAssetAtPath<CreatureGrowthDefinition>(path);
+                if (growth != null)
+                {
+                    bool changed = false;
+                    for (int level = 1; level <= Mathf.Min(growth.MaxLevel, levels.Length); level++)
+                    {
+                        CreatureGrowthLevel existing = growth.At(level);
+                        int price = levels[level - 1].price;
+                        if (existing.price == price)
+                            continue;
+                        existing.price = price;
+                        changed = true;
+                    }
+                    if (changed)
+                    {
+                        EditorUtility.SetDirty(growth);
+                        AssetDatabase.SaveAssetIfDirty(growth);
+                    }
+                    return growth;
+                }
+                growth = ScriptableObject.CreateInstance<CreatureGrowthDefinition>();
+                growth.id = id;
+                growth.displayName = displayName;
+                growth.kind = kind;
+                growth.ownership = ownership;
+                growth.levels = levels;
+                AssetDatabase.CreateAsset(growth, path);
+                return growth;
+            }
+        }
+
         [MenuItem("Atlantis/Setup Creature Tools")]
         public static void Setup()
         {
@@ -29,8 +121,18 @@ namespace Atlantis.Player.Editor
             var preview = EditorSceneManager.NewPreviewScene();
             try
             {
-                Build(CrabPrefab, "Creature_DiggerCrab", lit, "DigStrike", "DigHold", null);
-                Build(SnailPrefab, "Creature_SuctionSnail", lit, "SuckStart", "SuckLoop", "SuckStop");
+                const string crabModel = Content + "Crab/Creature_DiggerCrab";
+                const string snailModel = Content + "Snail/Creature_SuctionSnail";
+                Material crabMaterial = SetUpMaterial(crabModel, lit);
+                for (int level = 1; level <= 3; level++)
+                {
+                    string suffix = level == 1 ? "" : $"_L{level}";
+                    Build(GrowthPrefabPath(ExcavationToolKind.Shovel, level), crabModel + suffix,
+                        crabMaterial, "DigStrike", "DigHold", null);
+                    string model = snailModel + suffix;
+                    Build(GrowthPrefabPath(ExcavationToolKind.Vacuum, level), model,
+                        SetUpMaterial(model, lit), "SuckStart", "SuckLoop", "SuckStop");
+                }
                 Debug.Log("Creature tools are ready for icon baking and scene rebuilds.");
             }
             finally
@@ -38,11 +140,9 @@ namespace Atlantis.Player.Editor
                 EditorSceneManager.ClosePreviewScene(preview);
             }
 
-            void Build(string prefabPath, string name, Shader shader, string start, string loop, string stop)
+            void Build(string prefabPath, string modelPath, Material material, string start, string loop, string stop)
             {
-                string modelPath = Path.GetDirectoryName(prefabPath).Replace('\\', '/') + "/" + name;
                 ConfigureModel(modelPath + ".fbx", loop);
-                Material material = SetUpMaterial(modelPath, shader);
                 var modelAsset = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath + ".fbx");
                 var clips = AssetDatabase.LoadAllAssetsAtPath(modelPath + ".fbx").OfType<AnimationClip>().ToArray();
                 AnimationClip Clip(string clipName) => clips.Single(clip => clip.name == clipName);

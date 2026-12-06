@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using Atlantis.Presentation;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -18,6 +20,8 @@ namespace Atlantis.Player.Editor
         public const string ContentPath = ContentFolder + "/Data/GameContent.asset";
 
         public static string IconPath(EquipmentKind kind) => $"{IconFolder}/Tool_{kind}.png";
+        public static string GrowthIconPath(EquipmentKind kind, int level) =>
+            level == 1 ? IconPath(kind) : $"{IconFolder}/Tool_{kind}_L{level}.png";
 
         [MenuItem("Atlantis/Bake Equipment Icons")]
         public static void Bake()
@@ -29,9 +33,10 @@ namespace Atlantis.Player.Editor
             if (content == null)
                 throw new InvalidOperationException($"Missing {ContentPath}.");
 
-            CreatureToolSetup.RequirePrefabs();
+            var crab = RequireGrowth(ExcavationToolKind.Shovel);
+            var snail = RequireGrowth(ExcavationToolKind.Vacuum);
             var kinds = (EquipmentKind[])Enum.GetValues(typeof(EquipmentKind));
-            var pngs = new byte[kinds.Length][];
+            var pngs = new Dictionary<string, byte[]>();
             var preview = new PreviewRenderUtility();
             var target = new RenderTexture(RenderSize, RenderSize, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear)
                 { hideFlags = HideFlags.HideAndDontSave };
@@ -59,30 +64,63 @@ namespace Atlantis.Player.Editor
 
                 foreach (EquipmentKind kind in kinds)
                 {
-                    GameObject model = kind switch
+                    if (kind is EquipmentKind.Shovel or EquipmentKind.Vacuum)
                     {
-                        EquipmentKind.Shovel => preview.InstantiatePrefabInScene(CreatureToolSetup.LoadPrefab(CreatureToolSetup.CrabPrefab)),
-                        EquipmentKind.Vacuum => preview.InstantiatePrefabInScene(CreatureToolSetup.LoadPrefab(CreatureToolSetup.SnailPrefab)),
-                        _ => PlaceModel(preview, ModelName(kind))
-                    };
+                        BakeGrowth(kind, kind == EquipmentKind.Shovel ? crab : snail);
+                        continue;
+                    }
+                    GameObject model = PlaceModel(preview, ModelName(kind));
                     Mesh iconMesh = null;
                     try
                     {
                         iconMesh = RepairShaftForIcon(model, kind);
-                        if (model.TryGetComponent(out Atlantis.Presentation.CreatureToolVisual creature))
-                            creature.IdleClip.SampleAnimation(creature.Rig.gameObject, 0f);
                         if (kind == EquipmentKind.Drill)
                             AddPart(preview, model.transform, "Gear_DrillBit", new Vector3(0f, 0.075f, 0.249f));
                         Frame(camera, model);
-                        Color32[] dark = Render(Color.black);
-                        Color32[] light = Render(Color.white);
-                        pngs[(int)kind] = Encode(kind, dark, light);
+                        pngs.Add(IconPath(kind), Encode(kind.ToString(), Render(Color.black), Render(Color.white)));
                     }
                     finally
                     {
                         Object.DestroyImmediate(model);
                         if (iconMesh != null)
                             Object.DestroyImmediate(iconMesh);
+                    }
+                }
+
+                void BakeGrowth(EquipmentKind kind, CreatureGrowthDefinition growth)
+                {
+                    var models = new GameObject[growth.MaxLevel];
+                    try
+                    {
+                        for (int i = 0; i < models.Length; i++)
+                        {
+                            models[i] = preview.InstantiatePrefabInScene(growth.At(i + 1).prefab);
+                            SampleIdle(models[i]);
+                        }
+                        // One camera transform, projection and set of lights for all three life stages.
+                        Frame(camera, models);
+                        foreach (GameObject model in models)
+                            model.SetActive(false);
+                        for (int i = 0; i < models.Length; i++)
+                        {
+                            models[i].SetActive(true);
+                            SampleIdle(models[i]);
+                            pngs.Add(GrowthIconPath(kind, i + 1),
+                                Encode($"{kind} L{i + 1}", Render(Color.black), Render(Color.white)));
+                            models[i].SetActive(false);
+                        }
+                    }
+                    finally
+                    {
+                        foreach (GameObject model in models)
+                            if (model != null)
+                                Object.DestroyImmediate(model);
+                    }
+
+                    static void SampleIdle(GameObject model)
+                    {
+                        var creature = model.GetComponent<CreatureToolVisual>();
+                        creature.IdleClip.SampleAnimation(creature.Rig.gameObject, 0f);
                     }
                 }
 
@@ -111,29 +149,53 @@ namespace Atlantis.Player.Editor
             using var serialized = new SerializedObject(content);
             SerializedProperty icons = serialized.FindProperty("equipmentIcons");
             icons.arraySize = kinds.Length;
+            var imported = new Dictionary<string, Texture2D>();
+            foreach (var png in pngs)
+                imported.Add(png.Key, ImportIcon(png.Key, png.Value));
             foreach (EquipmentKind kind in kinds)
-            {
-                string path = IconPath(kind);
-                File.WriteAllBytes(path, pngs[(int)kind]);
-                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
-                var importer = (TextureImporter)AssetImporter.GetAtPath(path);
-                importer.textureType = TextureImporterType.Sprite;
-                importer.spriteImportMode = SpriteImportMode.Single;
-                importer.alphaSource = TextureImporterAlphaSource.FromInput;
-                importer.alphaIsTransparency = true;
-                importer.sRGBTexture = true;
-                importer.textureCompression = TextureImporterCompression.Uncompressed;
-                importer.mipmapEnabled = false;
-                importer.wrapMode = TextureWrapMode.Clamp;
-                importer.SaveAndReimport();
-                Texture2D texture = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
-                if (texture == null)
-                    throw new InvalidOperationException($"Could not load the baked icon at {path}.");
-                icons.GetArrayElementAtIndex((int)kind).objectReferenceValue = texture;
-            }
+                icons.GetArrayElementAtIndex((int)kind).objectReferenceValue = imported[IconPath(kind)];
             serialized.ApplyModifiedPropertiesWithoutUndo();
             AssetDatabase.SaveAssetIfDirty(content);
-            Debug.Log($"Baked {kinds.Length} equipment icons in {IconFolder}.", content);
+            SaveGrowthIcons(crab, EquipmentKind.Shovel);
+            SaveGrowthIcons(snail, EquipmentKind.Vacuum);
+            Debug.Log($"Baked {pngs.Count} equipment and creature icons in {IconFolder}.", content);
+
+            CreatureGrowthDefinition RequireGrowth(ExcavationToolKind kind)
+            {
+                CreatureGrowthDefinition growth = content.FindGrowth(kind);
+                if (growth != null && growth.MaxLevel == 3 && growth.At(1)?.prefab != null &&
+                    growth.At(2)?.prefab != null && growth.At(3)?.prefab != null)
+                    return growth;
+                throw new InvalidOperationException($"Missing {kind} growth prefabs. Run Atlantis > Setup Creature Growth.");
+            }
+
+            void SaveGrowthIcons(CreatureGrowthDefinition growth, EquipmentKind kind)
+            {
+                for (int level = 1; level <= growth.MaxLevel; level++)
+                    growth.At(level).icon = imported[GrowthIconPath(kind, level)];
+                EditorUtility.SetDirty(growth);
+                AssetDatabase.SaveAssetIfDirty(growth);
+            }
+        }
+
+        private static Texture2D ImportIcon(string path, byte[] png)
+        {
+            File.WriteAllBytes(path, png);
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+            importer.textureType = TextureImporterType.Sprite;
+            importer.spriteImportMode = SpriteImportMode.Single;
+            importer.alphaSource = TextureImporterAlphaSource.FromInput;
+            importer.alphaIsTransparency = true;
+            importer.sRGBTexture = true;
+            importer.textureCompression = TextureImporterCompression.Uncompressed;
+            importer.mipmapEnabled = false;
+            importer.wrapMode = TextureWrapMode.Clamp;
+            importer.SaveAndReimport();
+            Texture2D texture = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            if (texture == null)
+                throw new InvalidOperationException($"Could not load the baked icon at {path}.");
+            return texture;
         }
 
         private static void SetLight(Light light, Vector3 euler, Color color, float intensity)
@@ -172,35 +234,38 @@ namespace Atlantis.Player.Editor
             return mesh;
         }
 
-        private static void Frame(Camera camera, GameObject model)
+        private static void Frame(Camera camera, params GameObject[] models)
         {
             Quaternion rotation = Quaternion.LookRotation(new Vector3(-1.05f, -0.78f, -1.12f));
             Quaternion inverse = Quaternion.Inverse(rotation);
             Vector3 min = Vector3.positiveInfinity, max = Vector3.negativeInfinity;
-            foreach (MeshRenderer renderer in model.GetComponentsInChildren<MeshRenderer>())
+            foreach (GameObject model in models)
             {
-                if (!renderer.enabled || !renderer.TryGetComponent(out MeshFilter filter) || filter.sharedMesh == null)
-                    continue;
-                Include(filter.sharedMesh, filter.transform);
-            }
-            foreach (SkinnedMeshRenderer renderer in model.GetComponentsInChildren<SkinnedMeshRenderer>())
-            {
-                if (!renderer.enabled || renderer.sharedMesh == null)
-                    continue;
-                renderer.updateWhenOffscreen = true;
-                var posed = new Mesh();
-                try
+                foreach (MeshRenderer renderer in model.GetComponentsInChildren<MeshRenderer>())
                 {
-                    renderer.BakeMesh(posed);
-                    Include(posed, renderer.transform);
+                    if (!renderer.enabled || !renderer.TryGetComponent(out MeshFilter filter) || filter.sharedMesh == null)
+                        continue;
+                    Include(filter.sharedMesh, filter.transform);
                 }
-                finally
+                foreach (SkinnedMeshRenderer renderer in model.GetComponentsInChildren<SkinnedMeshRenderer>())
                 {
-                    Object.DestroyImmediate(posed);
+                    if (!renderer.enabled || renderer.sharedMesh == null)
+                        continue;
+                    renderer.updateWhenOffscreen = true;
+                    var posed = new Mesh();
+                    try
+                    {
+                        renderer.BakeMesh(posed);
+                        Include(posed, renderer.transform);
+                    }
+                    finally
+                    {
+                        Object.DestroyImmediate(posed);
+                    }
                 }
             }
             if (float.IsPositiveInfinity(min.x))
-                throw new InvalidOperationException($"No mesh in {model.name}.");
+                throw new InvalidOperationException($"No mesh in {models[0].name}.");
             Vector3 size = max - min;
             Vector3 center = rotation * ((max + min) * 0.5f);
             float distance = size.z + 2f;
@@ -220,7 +285,7 @@ namespace Atlantis.Player.Editor
             }
         }
 
-        private static byte[] Encode(EquipmentKind kind, Color32[] dark, Color32[] light)
+        private static byte[] Encode(string kind, Color32[] dark, Color32[] light)
         {
             // Recover coverage from two backgrounds so the result also works with URP renderers that discard alpha.
             var pixels = new Color32[Size * Size];

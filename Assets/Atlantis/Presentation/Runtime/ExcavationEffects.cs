@@ -19,8 +19,8 @@ namespace Atlantis.Presentation
 
         private ExcavationTool tool;
         private AudioSource speaker, gurgle, suction, waterLoop, drillLoop;
-        private AudioClip shovelContact, crabClack, snailStart, snailStop, revealSound;
-        private ParticleSystem particles, suctionParticles, waterParticles, foamParticles, stoneParticles;
+        private AudioClip shovelContact, crabClack, snailStart, snailStop, revealSound, growthChime;
+        private ParticleSystem particles, suctionParticles, waterParticles, foamParticles, stoneParticles, growthParticles;
         private LineRenderer jetCore, suctionCore;
         private readonly ParticleSystem.Particle[] liveSand = new ParticleSystem.Particle[SuctionParticleCap];
         private readonly SuctionGrain[] snailSand = new SuctionGrain[SuctionParticleCap];
@@ -62,6 +62,11 @@ namespace Atlantis.Presentation
             snailStart = ProceduralAudio.SnailStart;
             snailStop = ProceduralAudio.SnailStop;
             revealSound = ProceduralAudio.Reveal;
+            if (viewModel != null && (viewModel.HasCrab || viewModel.HasSnail))
+            {
+                growthChime = ProceduralAudio.CreatureGrowth;
+                growthParticles = CreateParticles("Creature Growth Sparkles", 32);
+            }
             gurgle = CreateLoop(audio, ProceduralAudio.ExcavationGurgle);
             suction = CreateLoop(audio, ProceduralAudio.ExcavationSuction);
             waterLoop = CreateLoop(audio, ProceduralAudio.ExcavationJet);
@@ -156,6 +161,8 @@ namespace Atlantis.Presentation
                 excavatedEntrance.Revealed += OnRevealed;
             tool.Dug += OnDug;
             tool.WorkingChanged += OnWorkingChanged;
+            if (growthParticles != null)
+                viewModel.GrowthFeedbackStarted += OnCreatureGrowth;
         }
 
         private void OnDisable()
@@ -168,6 +175,11 @@ namespace Atlantis.Presentation
                 excavatedEntrance.Revealed -= OnRevealed;
             tool.Dug -= OnDug;
             tool.WorkingChanged -= OnWorkingChanged;
+            if (growthParticles != null)
+            {
+                viewModel.GrowthFeedbackStarted -= OnCreatureGrowth;
+                growthParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            }
             OnWorkingChanged(false);
             ClearSuctionSand();
             gurgle.Stop();
@@ -233,6 +245,27 @@ namespace Atlantis.Presentation
             CancelInvoke(nameof(StopRevealFlash));
             Invoke(nameof(StopRevealFlash), 0.22f);
             speaker.PlayOneShot(revealSound, 0.58f);
+        }
+
+        private void OnCreatureGrowth(ExcavationToolKind kind, Vector3 grip)
+        {
+            // Route the chime through the same speaker as bites, suction starts and reveals.
+            speaker.PlayOneShot(growthChime, 0.6f);
+            growthParticles.Play();
+            Color color = kind == ExcavationToolKind.Shovel ? new Color(1f, 0.50f, 0.23f) :
+                new Color(0.38f, 0.95f, 0.86f);
+            const int count = 18;
+            var emit = new ParticleSystem.EmitParams { startLifetime = 0.52f };
+            for (int i = 0; i < count; i++)
+            {
+                float angle = i * (2f * Mathf.PI / count);
+                Vector3 radial = new(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+                emit.startColor = i % 3 == 0 ? Color.Lerp(color, Color.white, 0.68f) : color;
+                emit.startSize = i % 3 == 0 ? 0.024f : 0.015f;
+                emit.position = grip + 0.12f * radial;
+                emit.velocity = radial * 0.28f + Vector3.up * 0.18f;
+                growthParticles.Emit(emit, 1);
+            }
         }
 
         private void StopRevealFlash() => revealFlash.enabled = false;

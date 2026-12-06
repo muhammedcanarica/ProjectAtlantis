@@ -53,13 +53,15 @@ namespace Atlantis.Player
             _ => 0f
         };
 
-        public DigBrush Brush(ExcavationToolMode mode, float x, float z)
+        public DigBrush Brush(ExcavationToolMode mode, float x, float z, CreatureGrowthLevel growth = null)
         {
             ToolBalance balance = Balance(mode);
             double litres = balance.targetLitres;
+            float power = growth?.power ?? 1f;
             if (mode == ExcavationToolMode.Hold)
-                litres *= balance.intervalSeconds;
-            return new DigBrush(x, z, balance.radius, balance.maxDepth, litres * densityKgPerM3, radiusGrowthPerMetre);
+                litres *= balance.intervalSeconds * (growth?.speed ?? 1f);
+            return new DigBrush(x, z, balance.radius * (growth?.width ?? 1f), balance.maxDepth * power,
+                litres * densityKgPerM3 * power, radiusGrowthPerMetre);
         }
     }
 }

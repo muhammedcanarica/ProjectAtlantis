@@ -8,6 +8,8 @@ namespace Atlantis.Presentation
 
         public const string StrokeTime = "StrokeTime";
         private const float ArmBlendSeconds = 0.18f;
+        private const float StarterSnailFunnelLength = 0.10f;
+        private const float GrownSnailFunnelBlendLength = 0.02f;
         private const int ArmsLayer = 1;
         private static readonly int StrokeTimeHash = Animator.StringToHash(StrokeTime);
         private static readonly int[] ArmStates =
@@ -23,12 +25,27 @@ namespace Atlantis.Presentation
         [SerializeField] private GameObject bubble;
         [SerializeField] private Transform[] accessorySockets;
         [SerializeField] private float eyeOffset, waveDuration;
+        private const float SteepSnailMouthViewportY = 0.48f;
+        private const float GrownSnailMouthViewportY = 0.485f;
+        private const float SnailFunnelClearanceScale = 3f;
+        // Grown funnels sit lower on steep dives; shift them right so the hips do not cover the lips.
+        private const float SnailSideClearanceScale = 6.5f;
+        private const float SnailSandAngle = 78f;
+        private const float SnailRimViewAngle = 69f;
+        private static readonly Vector2[] SnailApproachDirections =
+        {
+            new(0.96f, -0.28f), new(0.80f, -0.60f), new(0.50f, -0.866f), new(0f, -1f),
+            new(-0.50f, -0.866f), new(-0.80f, -0.60f), new(-0.96f, -0.28f)
+        };
 
         private Arm left, right;
+        private Transform leftThumb, rightThumb;
         private int locomotion;
         private Arms arms;
         private Transform aimedJoint;
         private Quaternion unsteeredRotation;
+        private Vector3 unsteeredPosition;
+        private bool shiftedFunnel;
         private float waveEnds = float.NegativeInfinity;
 
         public Animator Rig => rig;
@@ -58,6 +75,11 @@ namespace Atlantis.Presentation
         {
             left = new Arm(leftGrip);
             right = new Arm(rightGrip);
+            if (rig != null && rig.isHuman)
+            {
+                leftThumb = rig.GetBoneTransform(HumanBodyBones.LeftThumbIntermediate);
+                rightThumb = rig.GetBoneTransform(HumanBodyBones.RightThumbIntermediate);
+            }
         }
 
         public void SetLocomotion(bool submerged, bool moving)
@@ -99,8 +121,13 @@ namespace Atlantis.Presentation
         internal void RestoreToolPose()
         {
             if (aimedJoint != null)
+            {
                 aimedJoint.localRotation = unsteeredRotation;
+                if (shiftedFunnel)
+                    aimedJoint.localPosition = unsteeredPosition;
+            }
             aimedJoint = null;
+            shiftedFunnel = false;
         }
 
         internal void Hold(CreatureToolVisual tool, Camera camera, bool hasTarget, Vector3 target,
@@ -114,6 +141,7 @@ namespace Atlantis.Presentation
             gripMid = shoulderMid + Quaternion.Slerp(Quaternion.identity, pitch, 0.62f) * (gripMid - shoulderMid);
             float lookDown = Mathf.Clamp01(-view.forward.y);
             float steepSnailHold = snail ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.35f, 0.85f, lookDown)) : 0f;
+            float steepSuction = snail && sucking ? Mathf.InverseLerp(0.75f, 0.85f, lookDown) : 0f;
             float shallowBiteRaise = 0.08f * (1f - lookDown) * strikeReach;
             gripMid += view.right * (snail ? 0.11f : 0.12f) + view.forward * 0.075f +
                 view.up * (Mathf.Lerp(0.10f, 0.045f, lookDown) + lift + shallowBiteRaise + (snail ? 0.10f : 0f));
@@ -141,6 +169,8 @@ namespace Atlantis.Presentation
             root.position += gripMid - (tool.LeftGrip.position + tool.RightGrip.position) * 0.5f;
 
             Transform tip = tool.EffectSocket;
+            // The authored mouth socket measures the funnel from its pivot. L1 fits inside the starter allowance.
+            float extraFunnel = snail && sucking ? Mathf.Max(0f, tip.localPosition.magnitude - StarterSnailFunnelLength) : 0f;
             // The claw arm carries both jaws. The snail's funnel pivots independently of its eye stalks.
             Transform joint = snail ? tip.parent : tip.parent.parent.parent;
             Quaternion animationRotation = joint.localRotation;
@@ -154,7 +184,8 @@ namespace Atlantis.Presentation
             // Raise the entire rim above the body silhouette, then let both arms limit the reach.
             if (snail)
                 // Push along the horizontal bearing: view.forward points into the body/hips on steep dives.
-                root.position += (heading * Vector3.forward * 0.10f + Vector3.up * 0.14f) * steepSnailHold;
+                root.position += (heading * Vector3.forward * 0.10f + Vector3.up * 0.14f) * steepSnailHold +
+                    (heading * Vector3.forward * SnailFunnelClearanceScale + view.right * SnailSideClearanceScale) * (extraFunnel * steepSnailHold);
             // Keep the crab's grips right of center at rest while the claw can still aim across them.
             else
                 root.position += view.right * (0.08f * (1f - strikeReach));
@@ -171,6 +202,9 @@ namespace Atlantis.Presentation
             aimedJoint = joint;
             unsteeredRotation = animationRotation;
             AimWorkingEnd();
+            float snoutLimit = Mathf.Lerp(SteepSnailMouthViewportY, GrownSnailMouthViewportY,
+                Mathf.Clamp01(extraFunnel / GrownSnailFunnelBlendLength));
+            float mouthLimit = Mathf.Lerp(0.5f, snoutLimit, steepSuction);
 
             // Fit the strike along the aim ray inside the reach of both wrists.
             if (!snail && hasTarget && strikeReach > 0f)
@@ -186,10 +220,146 @@ namespace Atlantis.Presentation
                         root.position += (goal - tip.position) * strikeReach;
                 }
             }
+            else if (steepSuction > 0f)
+            {
+                // The steep hold lift and the wrist clamps can raise the mouth after the initial aim fit.
+                Vector3 mouth = camera.WorldToViewportPoint(tip.position);
+                if (mouth.z > camera.nearClipPlane && mouth.y > mouthLimit)
+                {
+                    mouth.y = mouthLimit;
+                    Vector3 correction = camera.ViewportToWorldPoint(mouth) - tip.position;
+                    if ((extraFunnel > 0f && TryLowerWithoutLosingClearance(mouth, out Vector3 goal)) ||
+                        TryReach(new Ray(tip.position, correction.normalized), correction.magnitude, out goal))
+                    {
+                        root.position += goal - tip.position;
+                        joint.localRotation = animationRotation;
+                        AimWorkingEnd();
+                    }
+                }
+            }
+            if (snail && sucking && hasTarget)
+            {
+                FitSnailApproach();
+                // At shallow pitch the wrists can run out of room to translate the shell.
+                // Turn the flexible funnel around its rim to retain the fitted mouth position and hand clearance.
+                Vector3 rim = tip.position;
+                float sandAngle = Vector3.Angle(tip.forward, target - rim);
+                float shallowAim = (1f - steepSuction) * Mathf.InverseLerp(86f, 90f, sandAngle);
+                if (shallowAim > 0f)
+                {
+                    unsteeredPosition = joint.localPosition;
+                    shiftedFunnel = true;
+                    joint.rotation = Quaternion.Slerp(Quaternion.identity, SnailAimTurn(rim), shallowAim) * joint.rotation;
+                    joint.position += rim - tip.position;
+                }
+            }
             // On steep dives, bend both elbows down in the view so the cuffs stay behind the foot.
             Vector3 elbowDown = Vector3.Lerp(-transform.up, -1.5f * view.up, steepSnailHold);
             left.Solve(tool.LeftGrip.position, leftWrist, elbowDown - transform.right);
             right.Solve(tool.RightGrip.position, rightWrist, elbowDown + transform.right);
+
+            bool TryLowerWithoutLosingClearance(Vector3 viewport, out Vector3 goal)
+            {
+                goal = default;
+                // Drop along world vertical when both wrists can reach the screen-height plane from here.
+                Ray edge = camera.ViewportPointToRay(viewport);
+                var heightPlane = new Plane(Vector3.Cross(view.right, edge.direction), edge.origin);
+                var drop = new Ray(tip.position, Vector3.down);
+                return heightPlane.Raycast(drop, out float distance) &&
+                    TryReach(drop, distance, out goal) && (goal - drop.GetPoint(distance)).sqrMagnitude <= 0.000001f;
+            }
+
+            void FitSnailApproach()
+            {
+                // Keep the authored hold as the fallback. Fit the rim within both wrists' reach
+                // so the two sight lines can open up without moving the grips into the funnel.
+                Vector3 sand = camera.WorldToViewportPoint(target);
+                float span = Mathf.Lerp(0.285f, 0.24f, steepSuction);
+                Vector3 extension = tip.position - joint.position;
+                Vector3 gripMidpoint = (tool.LeftGrip.position + tool.RightGrip.position) * 0.5f;
+                Vector3 leftThumbOffset = leftThumb != null ? leftThumb.position - leftGrip.position : Vector3.zero;
+                Vector3 rightThumbOffset = rightThumb != null ? rightThumb.position - rightGrip.position : Vector3.zero;
+                float thumbClearance = 0.038f + 0.4f * extraFunnel;
+                float bestScore = AimError(Vector3.Angle(tip.forward, target - tip.position));
+                Vector3 bestShift = Vector3.zero;
+                Quaternion bestTurn = Quaternion.identity;
+
+                Consider(tip.position);
+                foreach (Vector2 direction in SnailApproachDirections)
+                {
+                    ConsiderRay(direction * span);
+                    ConsiderRay(direction * (span * 0.82f));
+                }
+                root.position += bestShift;
+                joint.rotation = bestTurn * joint.rotation;
+
+                void ConsiderRay(Vector2 offset)
+                {
+                    var viewport = new Vector3(sand.x + offset.x / camera.aspect, sand.y + offset.y);
+                    Ray ray = camera.ViewportPointToRay(viewport);
+                    if (!TryReach(ray, float.MaxValue, out Vector3 furthest))
+                        return;
+                    // Funnel rotation moves the rim relative to the shell. Refit the wrist interval with that offset.
+                    Vector3 rimShift = SnailAimTurn(furthest) * extension - extension;
+                    if (TryReach(new Ray(ray.origin - rimShift, ray.direction), float.MaxValue, out Vector3 refit))
+                        furthest = refit + rimShift;
+                    Consider(furthest - ray.direction * 0.005f);
+                    Consider(furthest - ray.direction * 0.025f);
+                }
+
+                // Keep clearance for marginal fits, but always favor a funnel that opens toward the sand.
+                static float AimError(float angle) => Mathf.Max(0f, angle - SnailSandAngle) + (angle >= 90f ? 15f : 0f);
+
+                void Consider(Vector3 mouth)
+                {
+                    Vector3 projected = camera.WorldToViewportPoint(mouth);
+                    if (projected.z <= camera.nearClipPlane || projected.y > mouthLimit ||
+                        projected.x < 0.04f || projected.x > 0.96f || projected.y < 0.08f)
+                        return;
+
+                    Quaternion turn = SnailAimTurn(mouth);
+                    Vector3 shift = mouth - joint.position - turn * extension;
+                    Vector3 leftTarget = tool.LeftGrip.position + shift;
+                    Vector3 rightTarget = tool.RightGrip.position + shift;
+                    Vector3 gripScreen = camera.WorldToViewportPoint(gripMidpoint + shift);
+                    if (gripScreen.x <= 0.524f || gripScreen.y >= 0.5f ||
+                        left.ReachCorrection(leftTarget, leftWrist).sqrMagnitude > 0.000001f ||
+                        right.ReachCorrection(rightTarget, rightWrist).sqrMagnitude > 0.000001f)
+                        return;
+
+                    Vector3 sight = mouth - view.position;
+                    float distance = sight.magnitude;
+                    Vector3 sightAxis = sight / distance;
+                    if (ThumbCoversRim(leftTarget + leftThumbOffset) || ThumbCoversRim(rightTarget + rightThumbOffset))
+                        return;
+
+                    float error = Vector3.Angle(turn * tip.forward, target - mouth);
+                    float score = AimError(error) + shift.magnitude * 6f;
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        bestShift = shift;
+                        bestTurn = turn;
+                    }
+
+                    bool ThumbCoversRim(Vector3 thumb)
+                    {
+                        Vector3 offset = thumb - view.position;
+                        float depth = Vector3.Dot(offset, sightAxis);
+                        return depth > 0f && depth < distance &&
+                            (offset - sightAxis * depth).sqrMagnitude < thumbClearance * thumbClearance;
+                    }
+                }
+            }
+
+            Quaternion SnailAimTurn(Vector3 mouth)
+            {
+                Vector3 toEye = (view.position - mouth).normalized;
+                Vector3 toSand = (target - mouth).normalized;
+                float fromEye = Mathf.Clamp(Vector3.Angle(toEye, toSand) - SnailSandAngle, 0f, SnailRimViewAngle);
+                Vector3 normal = Vector3.RotateTowards(toEye, toSand, fromEye * Mathf.Deg2Rad, 0f);
+                return Quaternion.FromToRotation(tip.forward, normal);
+            }
 
             bool TryReach(Ray path, float desired, out Vector3 goal)
             {
@@ -228,7 +398,7 @@ namespace Atlantis.Presentation
                     if (tangent.sqrMagnitude < 0.001f)
                         tangent = Vector3.ProjectOnPlane(view.up, toEye).normalized;
 
-                    // Reserve room for the change in viewing angle between the funnel pivot and the lips.
+                    // Place the shell from its authored hold before fitting the independent funnel.
                     float lipDistance = Vector3.Distance(joint.position, tip.position);
                     float parallax = Mathf.Asin(Mathf.Clamp01(lipDistance / Mathf.Max(toEye.magnitude, 0.001f)));
                     float openingAngle = Mathf.Clamp(65f * Mathf.Deg2Rad - parallax, 0f, 52f * Mathf.Deg2Rad);
