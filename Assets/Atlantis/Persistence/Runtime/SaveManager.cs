@@ -237,6 +237,10 @@ namespace Atlantis.Persistence
             !string.IsNullOrWhiteSpace(id) && id != "." && id != ".." &&
             id.All(character => char.IsLetterOrDigit(character) || character == '.' || character == '_' || character == '-');
 
+        // Growth-level runs and malformed sediment launches must never open a writable store.
+        internal static bool SedimentProbeIsReadOnly(string[] args) => SedimentLoopProbe.Requested(args) &&
+            (EquipmentProbe.RequestsGrowthLevel(args) || !SedimentLoopProbe.TryParseSyntax(args, out _, out _));
+
         private static bool IsProbeRun(string[] args) => Array.IndexOf(args, FpsProbeArgument) >= 0 ||
             Array.IndexOf(args, "-atlantisDigProbe") >= 0 || SedimentLoopProbe.Requested(args) ||
             EquipmentProbe.Requested(args) || SceneArgument.RequestsWheelProbe(args);
@@ -293,7 +297,7 @@ namespace Atlantis.Persistence
             bool sedimentProbe = SedimentLoopProbe.Requested(args);
             bool regionDigProbe = ExcavationTool.RequestsRegionDigProbe(args);
             bool readOnly = wheelProbe || digProbe || equipmentProbe ||
-                (sedimentProbe && (EquipmentProbe.RequestsGrowthLevel(args) || !SedimentLoopProbe.TryParseSyntax(args, out _, out _)));
+                SedimentProbeIsReadOnly(args);
             if (equipmentProbe && sedimentProbe)
             {
                 Debug.LogError("Equipment and sediment probes require separate runs.", this);

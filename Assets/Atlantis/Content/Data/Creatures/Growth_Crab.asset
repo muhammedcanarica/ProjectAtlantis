@@ -26,7 +26,7 @@ MonoBehaviour:
     prefab: {fileID: 6718084133939814481, guid: ce8c54a31ea4fb04589b46ecebdcc9fb, type: 3}
     icon: {fileID: 2800000, guid: a9fb4ac12ebcd524aadf2ebd419d8800, type: 3}
   - name: "Resif Kaz\u0131c\u0131s\u0131"
-    price: 600
+    price: 2000
     power: 1.35
     width: 1.2
     speed: 1.2
@@ -34,7 +34,7 @@ MonoBehaviour:
     prefab: {fileID: 5743271082865601126, guid: 74045a1a0c117c04888dea7183ada2f4, type: 3}
     icon: {fileID: 2800000, guid: 9f078a87eefa6be4ca0cc764d5bdbdfb, type: 3}
   - name: "Derinlik Kaz\u0131c\u0131s\u0131"
-    price: 1500
+    price: 3000
     power: 1.75
     width: 1.4
     speed: 1.4

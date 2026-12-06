@@ -26,6 +26,9 @@ namespace Atlantis.Persistence
 
         internal static bool RequestsGrowthLevel(string[] args) => Array.Exists(args, IsGrowthArgument);
 
+        internal static bool PitchConflictsWithStartPose(string[] args) =>
+            Array.Exists(args, arg => arg?.StartsWith("-atlantisStartAt", StringComparison.Ordinal) == true);
+
         public static void TryStart(SaveManager owner, string[] args, PlayerInventory inventory, string root)
         {
             int index = Array.IndexOf(args, Argument);
@@ -68,7 +71,7 @@ namespace Atlantis.Persistence
             }
             // -atlantisStartAt would replace the camera pose after the probe sets its pitch.
             if (pitch.HasValue && (playground || mode > (int)ExcavationToolKind.Vacuum ||
-                Array.Exists(args, arg => arg?.StartsWith("-atlantisStartAt", StringComparison.Ordinal) == true)))
+                PitchConflictsWithStartPose(args)))
             {
                 Fail($"{PitchArgument} requires the Coral Gardens shovel or vacuum probe without -atlantisStartAt.");
                 return;

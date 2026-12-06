@@ -83,13 +83,13 @@ namespace Atlantis.Tests.EditMode
             Assert.That(snail.TryPurchase(economy, 2), Is.EqualTo(EconomyResult.MissingRequirement));
             Assert.That(economy.Balance, Is.Zero);
 
-            const int funds = 10_000;
+            const int funds = 20_000;
             Sell(economy, "test.sale", funds);
             Assert.That(crab.TryPurchase(economy, 3), Is.EqualTo(EconomyResult.RequiresPreviousLevel));
             int unlockPrice = snail.ownership.At(2).price;
             Assert.That(unlockPrice, Is.EqualTo(500));
-            Assert.That(new[] { crab.At(2).price, crab.At(3).price }, Is.EqualTo(new[] { 600, 1500 }));
-            Assert.That(new[] { snail.At(2).price, snail.At(3).price }, Is.EqualTo(new[] { 1300, 3000 }));
+            Assert.That(new[] { crab.At(2).price, crab.At(3).price }, Is.EqualTo(new[] { 2000, 3000 }));
+            Assert.That(new[] { snail.At(2).price, snail.At(3).price }, Is.EqualTo(new[] { 3000, 5000 }));
             BuyEquipment(economy, snail.ownership, 2);
             Assert.That(snail.IsOwned(economy), Is.True);
             Assert.That(economy.Level(snail.id), Is.EqualTo(1));
@@ -208,7 +208,7 @@ namespace Atlantis.Tests.EditMode
 
                     // West outer quarter, first 10 cm only. This avoids the central buried loads and needs only the starter crab.
                     long available = SedimentMass(grid, distribution, 100, grid.CellsX / 4);
-                    long sampleMass = 32_000L * distribution.profile.DensityKgPerM3;
+                    long sampleMass = 48_000L * distribution.profile.DensityKgPerM3;
                     Assert.That(available, Is.GreaterThanOrEqualTo(sampleMass));
                     shallowIncome = MineralValue(distribution, sampleMass);
                 }

@@ -46,7 +46,7 @@ namespace Atlantis.Tests.EditMode
             var crab = content.FindGrowth(ExcavationToolKind.Shovel);
             var snail = content.FindGrowth(ExcavationToolKind.Vacuum);
             var economy = new OperationEconomy();
-            economy.Restore(new EconomySaveData { balance = 10_000 });
+            economy.Restore(new EconomySaveData { balance = 20_000 });
             var oxygen = content.FindUpgrade(UpgradeStat.OxygenCapacity);
             foreach (var upgrade in new[] { snail.ownership, oxygen })
                 Assert.That(economy.TryPurchase(upgrade.id, 2, upgrade.MaxLevel, upgrade.At(2).price),

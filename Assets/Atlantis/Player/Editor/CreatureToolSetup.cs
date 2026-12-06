@@ -74,11 +74,12 @@ namespace Atlantis.Player.Editor
             if (!AssetDatabase.IsValidFolder(folder))
                 AssetDatabase.CreateFolder(data, "Creatures");
             var crab = Create("Crab", "creature.crab", "Kazıcı Yengeç", ExcavationToolKind.Shovel, null,
-                Level("Kum Kazıcısı", 0), Level("Resif Kazıcısı", 600, 1.35f, 1.2f, 1.2f, 1.15f),
-                Level("Derinlik Kazıcısı", 1500, 1.75f, 1.4f, 1.4f, 1.3f));
+                // Prices ≈ two minutes of measured active income at the previous level (TDD §27).
+                Level("Kum Kazıcısı", 0), Level("Resif Kazıcısı", 2000, 1.35f, 1.2f, 1.2f, 1.15f),
+                Level("Derinlik Kazıcısı", 3000, 1.75f, 1.4f, 1.4f, 1.3f));
             var snail = Create("Snail", "creature.snail", "Emici Salyangoz", ExcavationToolKind.Vacuum, ownership,
-                Level("Kum Emicisi", 0), Level("Akıntı Emicisi", 1300, 1.3f, 1.2f, 1.25f, 1.15f),
-                Level("Derinlik Emicisi", 3000, 1.6f, 1.45f, 1.5f, 1.3f));
+                Level("Kum Emicisi", 0), Level("Akıntı Emicisi", 3000, 1.3f, 1.2f, 1.25f, 1.15f),
+                Level("Derinlik Emicisi", 5000, 1.6f, 1.45f, 1.5f, 1.3f));
             var tracks = new[] { crab, snail };
             foreach (var growth in tracks)
             {

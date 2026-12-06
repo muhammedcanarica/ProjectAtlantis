@@ -43,6 +43,22 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(SedimentLoopProbe.TryParseSyntax(new[] { "-atlantisSedimentProbe", "0", "1" }, out _, out _), Is.False);
         }
 
+        [Test]
+        public void SaveManagerKeepsMalformedOrGrowthSedimentProbesReadOnly()
+        {
+            Assert.That(SaveManager.SedimentProbeIsReadOnly(new[] { "-atlantisSedimentProbe=420", "-atlantisSaveRoot", "x" }), Is.True);
+            Assert.That(SaveManager.SedimentProbeIsReadOnly(new[] { "-atlantisSedimentProbe", "3000", "1", "-atlantisGrowthLevel", "2" }), Is.True);
+            Assert.That(SaveManager.SedimentProbeIsReadOnly(new[] { "-atlantisSedimentProbe", "3000", "1" }), Is.False);
+        }
+
+        [Test]
+        public void ProbePitchRejectsAnyStartPoseArgument()
+        {
+            Assert.That(EquipmentProbe.PitchConflictsWithStartPose(new[] { "-atlantisProbePitch", "45", "-atlantisStartAt", "0,-5,0,0,20" }), Is.True);
+            Assert.That(EquipmentProbe.PitchConflictsWithStartPose(new[] { "-atlantisProbePitch", "45", "-atlantisStartAt=0,-5,0,0,20" }), Is.True);
+            Assert.That(EquipmentProbe.PitchConflictsWithStartPose(new[] { "-atlantisProbePitch", "45" }), Is.False);
+        }
+
         [TestCase("1", 1)]
         [TestCase("2", 2)]
         [TestCase("3", 3)]

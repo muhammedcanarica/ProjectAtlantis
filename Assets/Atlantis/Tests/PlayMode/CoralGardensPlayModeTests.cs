@@ -193,7 +193,7 @@ namespace Atlantis.Tests.PlayMode
         {
             yield return Load(Prototype);
             var economy = SalvageWorld.Find().Economy;
-            economy.Restore(new EconomySaveData { balance = 10_000 });
+            economy.Restore(new EconomySaveData { balance = 20_000 });
             var dig = vitals.GetComponent<ExcavationTool>();
             var shop = InScene<BoatTerminal>().Single(terminal => terminal.Kind == BoatTerminalKind.Shop);
             var crab = inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
@@ -237,7 +237,7 @@ namespace Atlantis.Tests.PlayMode
             [ValueSource(nameof(GrowthCreatureSlots))] int slot)
         {
             yield return Load(Prototype);
-            SalvageWorld.Find().Economy.Restore(new EconomySaveData { balance = 10_000 });
+            SalvageWorld.Find().Economy.Restore(new EconomySaveData { balance = 20_000 });
             var dig = vitals.GetComponent<ExcavationTool>();
             var view = vitals.GetComponentInChildren<DiverViewModel>();
             var shop = InScene<BoatTerminal>().Single(terminal => terminal.Kind == BoatTerminalKind.Shop);
@@ -1496,12 +1496,13 @@ namespace Atlantis.Tests.PlayMode
                 Assert.That(outcome.Result, Is.EqualTo(DigResult.Dug));
                 bites++;
             };
-            for (int batch = 0; batch < 4 && economy.Balance < price; batch++)
+            for (int batch = 0; batch < 8 && economy.Balance < price; batch++)
             {
-                while (boat.State.RawGrams + dig.Stock.Grams < batchGrams && nextSpot < 160)
+                while (boat.State.RawGrams + dig.Stock.Grams < batchGrams && nextSpot < 400)
                 {
                     // Fresh sand in the west strip, outside the central buried loads.
-                    int spot = nextSpot++;
+                    // 160 spots fit the west strip; later batches re-dig them deeper.
+                    int spot = nextSpot++ % 160;
                     var point = new Vector3(-84f + spot % 10, 0f, 22f + spot / 10);
                     Assert.That(site.TryGroundHeight(point, out point.y), Is.True);
                     PlaceEye(point + new Vector3(0f, 1.55f, -0.65f), point);
