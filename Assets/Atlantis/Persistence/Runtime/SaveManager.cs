@@ -293,7 +293,7 @@ namespace Atlantis.Persistence
             bool sedimentProbe = SedimentLoopProbe.Requested(args);
             bool regionDigProbe = ExcavationTool.RequestsRegionDigProbe(args);
             bool readOnly = wheelProbe || digProbe || equipmentProbe ||
-                (sedimentProbe && EquipmentProbe.RequestsGrowthLevel(args));
+                (sedimentProbe && (EquipmentProbe.RequestsGrowthLevel(args) || !SedimentLoopProbe.TryParseSyntax(args, out _, out _)));
             if (equipmentProbe && sedimentProbe)
             {
                 Debug.LogError("Equipment and sediment probes require separate runs.", this);

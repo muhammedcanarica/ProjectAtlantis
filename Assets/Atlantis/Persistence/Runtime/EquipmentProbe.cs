@@ -66,9 +66,11 @@ namespace Atlantis.Persistence
                 Fail($"Use {PitchArgument} <10–89 degrees> once.");
                 return;
             }
-            if (pitch.HasValue && (playground || mode > (int)ExcavationToolKind.Vacuum))
+            // -atlantisStartAt would replace the camera pose after the probe sets its pitch.
+            if (pitch.HasValue && (playground || mode > (int)ExcavationToolKind.Vacuum ||
+                Array.Exists(args, arg => arg?.StartsWith("-atlantisStartAt", StringComparison.Ordinal) == true)))
             {
-                Fail($"{PitchArgument} requires the Coral Gardens shovel or vacuum probe.");
+                Fail($"{PitchArgument} requires the Coral Gardens shovel or vacuum probe without -atlantisStartAt.");
                 return;
             }
             if (growthLevel > 0)

@@ -35,6 +35,14 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(EquipmentProbe.Requested(new[] { "-atlantisSaveRoot", "x" }), Is.False);
         }
 
+        [Test]
+        public void MalformedSedimentProbeSyntaxIsRejectedBeforeSavesOpen()
+        {
+            Assert.That(SedimentLoopProbe.TryParseSyntax(new[] { "-atlantisSedimentProbe", "3000", "1" }, out _, out _), Is.True);
+            Assert.That(SedimentLoopProbe.TryParseSyntax(new[] { "-atlantisSedimentProbe=420" }, out _, out _), Is.False);
+            Assert.That(SedimentLoopProbe.TryParseSyntax(new[] { "-atlantisSedimentProbe", "0", "1" }, out _, out _), Is.False);
+        }
+
         [TestCase("1", 1)]
         [TestCase("2", 2)]
         [TestCase("3", 3)]

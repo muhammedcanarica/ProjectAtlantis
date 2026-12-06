@@ -18,17 +18,25 @@ namespace Atlantis.Persistence
         private static bool IsArgument(string arg) => arg == Argument ||
             arg?.StartsWith(Argument + "=", StringComparison.Ordinal) == true;
 
+        // SaveManager also calls this before opening a writable store, so malformed launches stay read-only.
+        internal static bool TryParseSyntax(string[] args, out int litres, out int count)
+        {
+            litres = count = 0;
+            int index = Array.FindIndex(args, IsArgument);
+            return index >= 0 && args[index] == Argument && index == Array.FindLastIndex(args, IsArgument) &&
+                index + 2 < args.Length &&
+                int.TryParse(args[index + 1], NumberStyles.None, CultureInfo.InvariantCulture, out litres) &&
+                int.TryParse(args[index + 2], NumberStyles.None, CultureInfo.InvariantCulture, out count) &&
+                litres > 0 && count > 0 && Array.IndexOf(args, "-atlantisDigProbe") < 0 &&
+                Array.IndexOf(args, "-atlantisFpsAt") < 0;
+        }
+
         public static void TryStart(SaveManager owner, string[] args, PlayerInventory actor,
             BoatSedimentProcessor processor, string root)
         {
-            int index = Array.FindIndex(args, IsArgument);
-            if (index < 0)
+            if (Array.FindIndex(args, IsArgument) < 0)
                 return;
-            if (args[index] != Argument || index != Array.FindLastIndex(args, IsArgument) || index + 2 >= args.Length ||
-                !int.TryParse(args[index + 1], NumberStyles.None, CultureInfo.InvariantCulture, out int litres) ||
-                !int.TryParse(args[index + 2], NumberStyles.None, CultureInfo.InvariantCulture, out int count) ||
-                litres <= 0 || count <= 0 || Array.IndexOf(args, "-atlantisDigProbe") >= 0 ||
-                Array.IndexOf(args, "-atlantisFpsAt") >= 0)
+            if (!TryParseSyntax(args, out int litres, out int count))
             {
                 Fail($"{Argument} requires positive litres and manual batch count. Use a fresh isolated save.");
                 return;
