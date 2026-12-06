@@ -244,6 +244,14 @@ namespace Atlantis.Tests.PlayMode
             var kind = slot == 0 ? ExcavationToolKind.Shovel : ExcavationToolKind.Vacuum;
             var growth = inventory.Content.FindGrowth(kind);
             int feedbackCount = 0;
+            int chimeCount = 0;
+            var speaker = vitals.transform.Find("Excavation Audio").GetComponent<AudioSource>();
+            vitals.GetComponent<ExcavationEffects>().GrowthChimePlayed += (source, clip) =>
+            {
+                Assert.That(source, Is.SameAs(speaker));
+                Assert.That(clip, Is.SameAs(ProceduralAudio.CreatureGrowth));
+                chimeCount++;
+            };
             view.GrowthFeedbackStarted += (species, _) =>
             {
                 Assert.That(species, Is.EqualTo(kind));
@@ -269,6 +277,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(grown.gameObject.activeSelf, Is.True);
             Assert.That(grown.CurrentClip.name, Is.EqualTo("Equip"));
             Assert.That(feedbackCount, Is.EqualTo(1));
+            Assert.That(chimeCount, Is.EqualTo(1));
             var particles = vitals.transform.Find("Creature Growth Sparkles").GetComponent<ParticleSystem>();
             Assert.That(particles.particleCount, Is.Positive);
 
@@ -277,16 +286,19 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(shop.BuyGrowth(inventory, growth, 3), Is.EqualTo(EconomyResult.Success));
             yield return null;
             Assert.That(feedbackCount, Is.EqualTo(1));
+            Assert.That(chimeCount, Is.EqualTo(1));
             Assert.That(dig.SelectEquipmentSlot(slot), Is.True);
             yield return null;
             yield return null;
             Assert.That(Model(3).gameObject.activeSelf, Is.True);
             Assert.That(feedbackCount, Is.EqualTo(2));
+            Assert.That(chimeCount, Is.EqualTo(2));
             Assert.That(dig.SelectEquipmentSlot(2), Is.True);
             yield return null;
             Assert.That(dig.SelectEquipmentSlot(slot), Is.True);
             yield return null;
             Assert.That(feedbackCount, Is.EqualTo(2));
+            Assert.That(chimeCount, Is.EqualTo(2));
 
             CreatureToolVisual Model(int level) => vitals.GetComponentsInChildren<CreatureToolVisual>(true)
                 .Single(model => model.name == growth.At(level).prefab.name);

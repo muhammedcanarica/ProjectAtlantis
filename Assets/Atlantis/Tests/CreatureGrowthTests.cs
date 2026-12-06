@@ -20,6 +20,24 @@ namespace Atlantis.Tests.EditMode
         private const string CoralGardens = "Assets/Atlantis/Scenes/Prototype_CoralGardens.unity";
         private const BindingFlags InstanceMethod = BindingFlags.Instance | BindingFlags.NonPublic;
 
+        [Test]
+        public void GrowthChimeIsAudibleAndStartsAndEndsNearSilence()
+        {
+            AudioClip clip = ProceduralAudio.CreatureGrowth;
+            Assert.That(clip.length, Is.InRange(0.3f, 1.5f));
+            var samples = new float[clip.samples * clip.channels];
+            Assert.That(clip.GetData(samples, 0), Is.True);
+            Assert.That(samples.Any(float.IsNaN), Is.False);
+            Assert.That(samples.Max(sample => Mathf.Abs(sample)), Is.LessThanOrEqualTo(1f));
+            Assert.That(Math.Sqrt(samples.Average(sample => (double)sample * sample)), Is.GreaterThan(0.02d));
+
+            int edgeSamples = Mathf.CeilToInt(clip.frequency * 0.005f) * clip.channels;
+            float startPeak = samples.Take(edgeSamples).Max(sample => Mathf.Abs(sample));
+            float endPeak = samples.Skip(samples.Length - edgeSamples).Max(sample => Mathf.Abs(sample));
+            Assert.That(startPeak, Is.LessThan(0.05f), "First 5 ms");
+            Assert.That(endPeak, Is.LessThan(0.05f), "Last 5 ms");
+        }
+
         [TestCase(160.6f, 65f, true)]
         [TestCase(160.6f, 69f, true)]
         [TestCase(154.3f, 65.3f, false)]

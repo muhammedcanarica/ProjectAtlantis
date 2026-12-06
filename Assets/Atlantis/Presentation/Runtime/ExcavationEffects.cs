@@ -2,6 +2,10 @@ using Atlantis.Core;
 using Atlantis.Player;
 using UnityEngine;
 
+#if UNITY_EDITOR
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Atlantis.Tests.PlayMode")]
+#endif
+
 namespace Atlantis.Presentation
 {
     [RequireComponent(typeof(ExcavationTool))]
@@ -30,6 +34,10 @@ namespace Atlantis.Presentation
         private float load, waterEmission;
         private float chipSize = 0.085f;
         private bool snailRunning;
+
+#if UNITY_EDITOR
+        internal event System.Action<AudioSource, AudioClip> GrowthChimePlayed;
+#endif
 
         private struct SuctionGrain
         {
@@ -251,6 +259,9 @@ namespace Atlantis.Presentation
         {
             // Route the chime through the same speaker as bites, suction starts and reveals.
             speaker.PlayOneShot(growthChime, 0.6f);
+#if UNITY_EDITOR
+            GrowthChimePlayed?.Invoke(speaker, growthChime);
+#endif
             growthParticles.Play();
             Color color = kind == ExcavationToolKind.Shovel ? new Color(1f, 0.50f, 0.23f) :
                 new Color(0.38f, 0.95f, 0.86f);

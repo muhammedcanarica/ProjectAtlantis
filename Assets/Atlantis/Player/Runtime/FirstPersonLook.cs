@@ -22,10 +22,14 @@ namespace Atlantis.Player
         public float Pitch { get; private set; }
         public bool AppliedLook { get; private set; }
 
-        public void SetView(float yaw, float pitch)
+        public void SetView(float yaw, float pitch) => ApplyView(yaw, Mathf.Clamp(pitch, minPitch, maxPitch));
+
+        public void SetViewForEquipmentProbe(float yaw, float pitch) => ApplyView(yaw, pitch);
+
+        private void ApplyView(float yaw, float pitch)
         {
             transform.rotation = Quaternion.Euler(0f, yaw, 0f);
-            Pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
+            Pitch = pitch;
             if (cameraPivot != null)
                 cameraPivot.localRotation = Quaternion.Euler(Pitch, 0f, 0f);
         }

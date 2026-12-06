@@ -70,7 +70,8 @@ namespace Atlantis.Presentation
                 {
                     float age = (i - onset) / (float)Rate;
                     float phase = 2f * Mathf.PI * notes[note] * age;
-                    float fade = Mathf.Min(1f, age * 100f) * Mathf.Exp(-11f * age);
+                    // 25 ms soft attack keeps the first note from clicking.
+                    float fade = Mathf.SmoothStep(0f, 1f, age / 0.025f) * Mathf.Exp(-11f * age);
                     data[i] += (0.21f * Mathf.Sin(phase) + 0.06f * Mathf.Sin(phase * 2.01f)) * fade;
                 }
             }

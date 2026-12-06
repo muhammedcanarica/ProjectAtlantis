@@ -238,9 +238,8 @@ namespace Atlantis.Persistence
             id.All(character => char.IsLetterOrDigit(character) || character == '.' || character == '_' || character == '-');
 
         private static bool IsProbeRun(string[] args) => Array.IndexOf(args, FpsProbeArgument) >= 0 ||
-            Array.IndexOf(args, "-atlantisDigProbe") >= 0 || Array.IndexOf(args, SedimentLoopProbe.Argument) >= 0 ||
-            EquipmentProbe.Requested(args) || SceneArgument.RequestsWheelProbe(args) ||
-            Array.Exists(args, arg => arg?.StartsWith(SedimentLoopProbe.Argument + "=", StringComparison.Ordinal) == true);
+            Array.IndexOf(args, "-atlantisDigProbe") >= 0 || SedimentLoopProbe.Requested(args) ||
+            EquipmentProbe.Requested(args) || SceneArgument.RequestsWheelProbe(args);
 
         private void Start()
         {
@@ -291,11 +290,19 @@ namespace Atlantis.Persistence
             bool wheelProbe = wheelSlot >= 0;
             bool digProbe = Array.IndexOf(args, "-atlantisDigProbe") >= 0;
             bool equipmentProbe = EquipmentProbe.Requested(args);
+            bool sedimentProbe = SedimentLoopProbe.Requested(args);
             bool regionDigProbe = ExcavationTool.RequestsRegionDigProbe(args);
-            bool readOnly = wheelProbe || digProbe || equipmentProbe;
+            bool readOnly = wheelProbe || digProbe || equipmentProbe ||
+                (sedimentProbe && EquipmentProbe.RequestsGrowthLevel(args));
+            if (equipmentProbe && sedimentProbe)
+            {
+                Debug.LogError("Equipment and sediment probes require separate runs.", this);
+                Application.Quit(1);
+                return;
+            }
             if (wheelProbe)
             {
-                if (equipmentProbe || digProbe || Array.IndexOf(args, SedimentLoopProbe.Argument) >= 0 ||
+                if (equipmentProbe || digProbe || sedimentProbe ||
                     Array.IndexOf(args, FpsProbeArgument) >= 0)
                 {
                     Debug.LogError($"{SceneArgument.WheelProbeArgument} must run separately from other probes.", this);
@@ -320,7 +327,7 @@ namespace Atlantis.Persistence
                 {
                     bool probe = IsProbeRun(args);
                     string probeName = Array.IndexOf(args, FpsProbeArgument) >= 0 ? "FPS" :
-                        Array.IndexOf(args, SedimentLoopProbe.Argument) >= 0 ? "Sediment" :
+                        sedimentProbe ? "Sediment" :
                         equipmentProbe ? "Equipment" :
                         wheelProbe ? "Wheel" : "Dig";
                     ReportSaveDisabled(probe ? "Ölçüm oturumunda kayıt kapalı."
@@ -332,7 +339,7 @@ namespace Atlantis.Persistence
                     else
                         Debug.LogWarning($"{SaveRootArgument} requires an absolute directory isolated from the live save tree. Saving is disabled.", this);
                     if (Array.IndexOf(args, GameViewCapture.Argument) >= 0 &&
-                        Array.IndexOf(args, SedimentLoopProbe.Argument) < 0 &&
+                        !sedimentProbe &&
                         !equipmentProbe)
                         Debug.LogError($"{GameViewCapture.Argument} requires a valid save root.", this);
                     if (wheelProbe)
@@ -426,7 +433,7 @@ namespace Atlantis.Persistence
                 vitals.Respawned += RequestSave;
                 nextAutosave = WorldClock + AutosaveSeconds;
             }
-            SedimentLoopProbe.TryStart(this, args, inventory, sedimentProcessor, store != null ? resolvedRoot : null);
+            SedimentLoopProbe.TryStart(this, args, inventory, sedimentProcessor, resolvedRoot);
             EquipmentProbe.TryStart(this, args, inventory, resolvedRoot);
         }
 

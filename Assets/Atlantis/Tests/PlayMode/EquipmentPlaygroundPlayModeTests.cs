@@ -21,11 +21,82 @@ namespace Atlantis.Tests.PlayMode
 {
     public sealed class EquipmentPlaygroundPlayModeTests
     {
-        [Test]
-        public void StrayGrowthLevelFlagIsTreatedAsAProbeRequestSoItRunsReadOnly()
+        private const string GrowthFlag = "-atlantisGrowthLevel";
+        private const string PitchFlag = "-atlantisProbePitch";
+
+        [TestCase(GrowthFlag)]
+        [TestCase(GrowthFlag + "=4")]
+        [TestCase(PitchFlag)]
+        [TestCase(PitchFlag + "=45")]
+        public void StrayProbeOptionDisablesDefaultSaveRoot(string option)
         {
-            Assert.That(EquipmentProbe.Requested(new[] { "-atlantisGrowthLevel", "4" }), Is.True);
+            Assert.That(EquipmentProbe.Requested(new[] { option }), Is.True);
+            Assert.That(SaveManager.ResolveSaveRoot(new[] { option }, Path.GetTempPath()), Is.Null);
             Assert.That(EquipmentProbe.Requested(new[] { "-atlantisSaveRoot", "x" }), Is.False);
+        }
+
+        [TestCase("1", 1)]
+        [TestCase("2", 2)]
+        [TestCase("3", 3)]
+        public void GrowthLevelIsAcceptedByTheSedimentAndEquipmentProbes(string value, int expected)
+        {
+            var sediment = new[] { SceneArgument.SedimentProbeArgument, "420", "4", GrowthFlag, value };
+            var equipment = new[] { SceneArgument.EquipmentProbeArgument, "vacuum", GrowthFlag, value };
+            Assert.That(SedimentLoopProbe.Requested(sediment), Is.True);
+            Assert.That(EquipmentProbe.Requested(sediment), Is.False);
+            Assert.That(EquipmentProbe.RequestsGrowthLevel(sediment), Is.True);
+            Assert.That(EquipmentProbe.Requested(equipment), Is.True);
+            foreach (var args in new[] { sediment, equipment })
+            {
+                Assert.That(EquipmentProbe.TryParseGrowthLevel(args, out int level, out string error), Is.True, error);
+                Assert.That(level, Is.EqualTo(expected));
+            }
+        }
+
+        [TestCase(GrowthFlag)]
+        [TestCase(GrowthFlag + "=2")]
+        [TestCase(GrowthFlag, "0")]
+        [TestCase(GrowthFlag, "4")]
+        [TestCase(GrowthFlag, "2.5")]
+        [TestCase(GrowthFlag, "2", GrowthFlag, "3")]
+        [TestCase(GrowthFlag, "2", GrowthFlag + "=3")]
+        public void GrowthLevelRejectsInvalidOrRepeatedValues(params string[] args)
+        {
+            Assert.That(EquipmentProbe.TryParseGrowthLevel(args, out _, out string error), Is.False);
+            Assert.That(error, Does.Contain(GrowthFlag));
+        }
+
+        [TestCase("10", 10f)]
+        [TestCase("45", 45f)]
+        [TestCase("45.5", 45.5f)]
+        [TestCase("89", 89f)]
+        public void ProbePitchAcceptsInvariantDegrees(string value, float expected)
+        {
+            Assert.That(EquipmentProbe.TryParsePitch(new[] { PitchFlag, value }, out float? pitch), Is.True);
+            Assert.That(pitch, Is.EqualTo(expected));
+        }
+
+        [TestCase(PitchFlag)]
+        [TestCase(PitchFlag + "=45")]
+        [TestCase(PitchFlag, "9.9")]
+        [TestCase(PitchFlag, "89.1")]
+        [TestCase(PitchFlag, "45,5")]
+        [TestCase(PitchFlag, "NaN")]
+        [TestCase(PitchFlag, "Infinity")]
+        [TestCase(PitchFlag, "45", PitchFlag, "60")]
+        [TestCase(PitchFlag, "45", PitchFlag + "=60")]
+        public void ProbePitchRejectsInvalidOrRepeatedValues(params string[] args)
+        {
+            Assert.That(EquipmentProbe.TryParsePitch(args, out _), Is.False);
+        }
+
+        [Test]
+        public void AbsentProbeOptionsLeaveTheDefaults()
+        {
+            Assert.That(EquipmentProbe.TryParseGrowthLevel(Array.Empty<string>(), out int level, out _), Is.True);
+            Assert.That(level, Is.Zero);
+            Assert.That(EquipmentProbe.TryParsePitch(Array.Empty<string>(), out float? pitch), Is.True);
+            Assert.That(pitch, Is.Null);
         }
 
         private const string SceneFolder = "Assets/Atlantis/Scenes/";

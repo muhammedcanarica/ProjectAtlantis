@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text;
 using Atlantis.Presentation;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -20,6 +21,41 @@ namespace Atlantis.Player.Editor
         {
             string basePath = kind == ExcavationToolKind.Shovel ? CrabPrefab : SnailPrefab;
             return level == 1 ? basePath : basePath.Replace(".prefab", $"_L{level}.prefab");
+        }
+
+        [MenuItem("Atlantis/Export Growth Chime")]
+        public static void ExportGrowthChime()
+        {
+            AudioClip clip = ProceduralAudio.CreatureGrowth;
+            var samples = new float[clip.samples * clip.channels];
+            if (!clip.GetData(samples, 0))
+                throw new InvalidOperationException("Could not read the growth chime samples.");
+
+            string directory = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Builds", "Reports", "D06.1"));
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, "Buyume_Sesi.wav");
+            const short bitsPerSample = 16;
+            int blockAlign = clip.channels * sizeof(short);
+            int dataSize = samples.Length * sizeof(short);
+            using (var writer = new BinaryWriter(File.Create(path)))
+            {
+                writer.Write(Encoding.ASCII.GetBytes("RIFF"));
+                writer.Write(36 + dataSize);
+                writer.Write(Encoding.ASCII.GetBytes("WAVE"));
+                writer.Write(Encoding.ASCII.GetBytes("fmt "));
+                writer.Write(16);
+                writer.Write((short)1); // PCM
+                writer.Write((short)clip.channels);
+                writer.Write(clip.frequency);
+                writer.Write(clip.frequency * blockAlign);
+                writer.Write((short)blockAlign);
+                writer.Write(bitsPerSample);
+                writer.Write(Encoding.ASCII.GetBytes("data"));
+                writer.Write(dataSize);
+                foreach (float sample in samples)
+                    writer.Write((short)Mathf.Clamp(Mathf.RoundToInt(sample * 32768f), short.MinValue, short.MaxValue));
+            }
+            Debug.Log($"Exported growth chime to {path}");
         }
 
         [MenuItem("Atlantis/Setup Creature Growth")]

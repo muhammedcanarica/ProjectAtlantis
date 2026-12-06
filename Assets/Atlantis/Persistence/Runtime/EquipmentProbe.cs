@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using Atlantis.Core;
@@ -14,12 +15,16 @@ namespace Atlantis.Persistence
     {
         private const string Argument = SceneArgument.EquipmentProbeArgument;
         private const string GrowthArgument = "-atlantisGrowthLevel";
+        private const string PitchArgument = "-atlantisProbePitch";
         private static readonly float[] Marks = { 0.16f, 0.58f, 1.15f, 2.07f, 3.2f };
         private static readonly string[] Names = { "shovel", "vacuum", "jet", "drill", "detector", "scanner", "magnet", "cutter", "winch" };
 
-        // The growth flag counts as a probe request so a stray flag runs read-only and then fails instead of being ignored.
-        internal static bool Requested(string[] args) => args.Any(arg => arg == Argument || arg == "-atlantisGrowthLevel" ||
-            arg?.StartsWith(Argument + "=", StringComparison.Ordinal) == true);
+        // Stray options enter the read-only probe path and report an error.
+        internal static bool Requested(string[] args) =>
+            args.Any(arg => IsArgument(arg, Argument) || IsArgument(arg, PitchArgument)) ||
+            (!SedimentLoopProbe.Requested(args) && RequestsGrowthLevel(args));
+
+        internal static bool RequestsGrowthLevel(string[] args) => Array.Exists(args, IsGrowthArgument);
 
         public static void TryStart(SaveManager owner, string[] args, PlayerInventory inventory, string root)
         {
@@ -46,38 +51,35 @@ namespace Atlantis.Persistence
                 return;
             }
 
-            if (!TryParseGrowthLevel(args, playground, out int growthLevel, out string growthError))
+            if (!TryParseGrowthLevel(args, out int growthLevel, out string growthError))
             {
                 Fail(growthError);
                 return;
             }
+            if (growthLevel > 0 && playground)
+            {
+                Fail($"{GrowthArgument} requires a Coral Gardens probe.");
+                return;
+            }
+            if (!TryParsePitch(args, out float? pitch))
+            {
+                Fail($"Use {PitchArgument} <10–89 degrees> once.");
+                return;
+            }
+            if (pitch.HasValue && (playground || mode > (int)ExcavationToolKind.Vacuum))
+            {
+                Fail($"{PitchArgument} requires the Coral Gardens shovel or vacuum probe.");
+                return;
+            }
             if (growthLevel > 0)
             {
-                var crab = inventory.Content?.FindGrowth(ExcavationToolKind.Shovel);
-                var snail = inventory.Content?.FindGrowth(ExcavationToolKind.Vacuum);
-                if (crab?.At(growthLevel)?.prefab == null || snail?.At(growthLevel)?.prefab == null ||
-                    SalvageWorld.Find(inventory.gameObject.scene)?.Economy is not OperationEconomy economy)
+                string error = ApplyGrowthLevel(inventory, excavation, growthLevel);
+                if (error != null)
                 {
-                    Fail($"Creature growth level {growthLevel} is unavailable in this scene.");
+                    Fail(error);
                     return;
                 }
-
-                economy.Restore(new EconomySaveData
-                {
-                    upgrades = new[]
-                    {
-                        new UpgradeLevelSaveData { upgradeId = "upgrade.vacuum", level = 2 },
-                        new UpgradeLevelSaveData { upgradeId = crab.id, level = growthLevel },
-                        new UpgradeLevelSaveData { upgradeId = snail.id, level = growthLevel }
-                    }
-                });
-                int appliedLevel = excavation.CreatureLevel(snail);
-                if (appliedLevel != growthLevel || excavation.CreatureLevel(crab) != growthLevel)
-                {
-                    Fail($"Could not apply creature growth level {growthLevel}.");
-                    return;
-                }
-                Debug.Log($"[EquipmentProbe] growthLevel={appliedLevel}");
+                Debug.Log($"[EquipmentProbe] growthLevel={growthLevel}");
             }
 
             try
@@ -86,7 +88,7 @@ namespace Atlantis.Persistence
                 if (root == null && Array.IndexOf(args, SceneArgument.CaptureArgument) >= 0)
                     throw new ArgumentException("Equipment captures require an isolated -atlantisSaveRoot.");
                 owner.StartCoroutine(playground ? RunPlayground(inventory, mode, captures) :
-                    Run(inventory, excavation, equipment, mode, captures));
+                    Run(inventory, excavation, equipment, mode, captures, pitch));
             }
             catch (Exception error) when (error is IOException or ArgumentException or UnauthorizedAccessException)
             {
@@ -94,28 +96,61 @@ namespace Atlantis.Persistence
             }
         }
 
-        internal static bool TryParseGrowthLevel(string[] args, bool playground, out int level, out string error)
+        internal static bool TryParseGrowthLevel(string[] args, out int level, out string error)
         {
             level = 0;
             error = null;
             int index = Array.FindIndex(args, IsGrowthArgument);
             if (index < 0)
                 return true;
-            if (playground)
-            {
-                error = $"{GrowthArgument} is only supported by the Coral Gardens equipment probe.";
-                return false;
-            }
             if (args[index] == GrowthArgument && index + 1 < args.Length &&
                 Array.FindLastIndex(args, IsGrowthArgument) == index &&
                 int.TryParse(args[index + 1], out level) && level is >= 1 and <= 3)
                 return true;
 
-            error = $"Use {GrowthArgument} <1|2|3> once with the Coral Gardens equipment probe.";
+            error = $"Use {GrowthArgument} <1|2|3> once with a Coral Gardens equipment or sediment probe.";
             return false;
+        }
 
-            static bool IsGrowthArgument(string arg) => arg == GrowthArgument ||
-                arg?.StartsWith(GrowthArgument + "=", StringComparison.Ordinal) == true;
+        internal static bool TryParsePitch(string[] args, out float? pitch)
+        {
+            pitch = null;
+            int index = Array.FindIndex(args, IsPitchArgument);
+            if (index < 0)
+                return true;
+            if (args[index] != PitchArgument || index + 1 >= args.Length ||
+                Array.FindLastIndex(args, IsPitchArgument) != index ||
+                !float.TryParse(args[index + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out float degrees) ||
+                !(degrees is >= 10f and <= 89f))
+                return false;
+            pitch = degrees;
+            return true;
+        }
+
+        private static bool IsGrowthArgument(string arg) => IsArgument(arg, GrowthArgument);
+        private static bool IsPitchArgument(string arg) => IsArgument(arg, PitchArgument);
+        private static bool IsArgument(string arg, string option) => arg == option ||
+            arg?.StartsWith(option + "=", StringComparison.Ordinal) == true;
+
+        internal static string ApplyGrowthLevel(PlayerInventory inventory, ExcavationTool excavation, int level)
+        {
+            var crab = inventory.Content?.FindGrowth(ExcavationToolKind.Shovel);
+            var snail = inventory.Content?.FindGrowth(ExcavationToolKind.Vacuum);
+            if (crab?.At(level)?.prefab == null || snail?.At(level)?.prefab == null ||
+                SalvageWorld.Find(inventory.gameObject.scene)?.Economy is not OperationEconomy economy)
+                return $"Creature growth level {level} is unavailable in this scene.";
+
+            economy.Restore(new EconomySaveData
+            {
+                upgrades = new[]
+                {
+                    new UpgradeLevelSaveData { upgradeId = "upgrade.vacuum", level = 2 },
+                    new UpgradeLevelSaveData { upgradeId = crab.id, level = level },
+                    new UpgradeLevelSaveData { upgradeId = snail.id, level = level }
+                }
+            });
+            return excavation.CreatureLevel(snail) == level && excavation.CreatureLevel(crab) == level
+                ? null : $"Could not apply creature growth level {level}.";
         }
 
         private static IEnumerator RunPlayground(PlayerInventory player, int mode, string directory)
@@ -155,7 +190,7 @@ namespace Atlantis.Persistence
         }
 
         private static IEnumerator Run(PlayerInventory player, ExcavationTool excavation, DiverEquipment equipment,
-            int mode, string directory)
+            int mode, string directory, float? pitch)
         {
             SalvageWorld world = SalvageWorld.Find(player.gameObject.scene);
             ExcavationSite site = excavation.HomeSite;
@@ -190,6 +225,8 @@ namespace Atlantis.Persistence
                 if (site.TryGroundHeight(focus, out float y))
                     focus.y = y;
                 eye = focus + new Vector3(0f, 1.73f, -0.85f);
+                if (pitch.HasValue)
+                    eye = focus - Quaternion.Euler(pitch.Value, 0f, 0f) * Vector3.forward * Vector3.Distance(eye, focus);
             }
             else if (selected == DiverTool.Cutter)
             {
@@ -241,7 +278,9 @@ namespace Atlantis.Persistence
             player.GetComponent<PlayerSwimController>().enabled = false;
             player.GetComponent<PlayerInputReader>().enabled = false;
             look.enabled = false;
-            Pose(player, look, eye, focus);
+            Pose(player, look, eye, focus, pitch);
+            if (pitch.HasValue)
+                Debug.Log(FormattableString.Invariant($"[EquipmentProbe] pitch={look.Pitch}"));
             Debug.Log(FormattableString.Invariant($"[EquipmentProbe] tool={Names[mode]} point={focus.x:F2},{focus.y:F2},{focus.z:F2}"));
             if (anchor == null)
                 yield return end;
@@ -282,6 +321,7 @@ namespace Atlantis.Persistence
             int mark = 0;
             int captureFrames = 0;
             bool capturedLastFrame = false;
+            bool activeCapturePending = directory != null && pitch.HasValue;
             try
             {
                 // A press queued at end of frame needs the next Update to attempt attachment.
@@ -310,6 +350,18 @@ namespace Atlantis.Persistence
                         frames.Add(dt);
                     capturedLastFrame = false;
                     jetWorked |= excavation.IsWorking;
+                    if (activeCapturePending && (mode == (int)ExcavationToolKind.Shovel
+                            ? excavation.ShovelProgress is >= ShovelStroke.BiteProgress and < 1f
+                            : excavation.IsSuctionActive))
+                    {
+                        if (!GameViewCapture.TryWriteFrame(Path.Combine(directory, $"{Names[mode]}_active.png")))
+                        {
+                            Fail("Could not write the active tool capture.");
+                            yield break;
+                        }
+                        activeCapturePending = false;
+                        capturedLastFrame = true;
+                    }
                     if (directory != null && mark < Marks.Length && elapsed >= Marks[mark])
                     {
                         if (!GameViewCapture.TryWriteFrame(Path.Combine(directory, $"{Names[mode]}_{mark + 1:00}.png")))
@@ -352,16 +404,21 @@ namespace Atlantis.Persistence
             float low = slowest / frames.Skip(frames.Count - slowest).Sum();
             Debug.Log(FormattableString.Invariant(
                 $"[EquipmentProbe] tool={Names[mode]} success={success} marks={mark} frames={frames.Count} avgFps={frames.Count / frames.Sum():F1} onePercentLowFps={low:F1} p99FrameMs={p99 * 1000f:F2} warmupMaxMs={warmupMax * 1000f:F2} firstUseFrameMs={firstUse * 1000f:F2} captureFramesExcluded={captureFrames} signal={signal:F2} contacts={equipment.Contacts.Count} collected={equipment.MagnetCollections} cut={barrier?.Progress ?? 0f:F2} towedMetres={moved:F2}"));
-            if (success && (directory == null || mark == Marks.Length))
+            if (activeCapturePending)
+                Fail("The tool did not reach an active bite or suction for capture.");
+            else if (success && (directory == null || mark == Marks.Length))
                 Application.Quit();
             else
                 Fail("The tool did not complete its Coral Gardens scenario.");
         }
 
-        private static void Pose(PlayerInventory player, FirstPersonLook look, Vector3 eye, Vector3 focus)
+        private static void Pose(PlayerInventory player, FirstPersonLook look, Vector3 eye, Vector3 focus, float? pitch = null)
         {
             Vector3 angles = Quaternion.LookRotation(focus - eye).eulerAngles;
-            look.SetView(angles.y, Mathf.DeltaAngle(0f, angles.x));
+            if (pitch.HasValue)
+                look.SetViewForEquipmentProbe(angles.y, pitch.Value);
+            else
+                look.SetView(angles.y, Mathf.DeltaAngle(0f, angles.x));
             CharacterController controller = player.GetComponent<CharacterController>();
             bool enabled = controller.enabled;
             controller.enabled = false;

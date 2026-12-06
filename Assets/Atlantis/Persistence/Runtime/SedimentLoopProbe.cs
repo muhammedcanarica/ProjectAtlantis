@@ -13,13 +13,18 @@ namespace Atlantis.Persistence
     {
         public const string Argument = SceneArgument.SedimentProbeArgument;
 
+        internal static bool Requested(string[] args) => Array.Exists(args, IsArgument);
+
+        private static bool IsArgument(string arg) => arg == Argument ||
+            arg?.StartsWith(Argument + "=", StringComparison.Ordinal) == true;
+
         public static void TryStart(SaveManager owner, string[] args, PlayerInventory actor,
             BoatSedimentProcessor processor, string root)
         {
-            int index = Array.IndexOf(args, Argument);
+            int index = Array.FindIndex(args, IsArgument);
             if (index < 0)
                 return;
-            if (index != Array.LastIndexOf(args, Argument) || index + 2 >= args.Length ||
+            if (args[index] != Argument || index != Array.FindLastIndex(args, IsArgument) || index + 2 >= args.Length ||
                 !int.TryParse(args[index + 1], NumberStyles.None, CultureInfo.InvariantCulture, out int litres) ||
                 !int.TryParse(args[index + 2], NumberStyles.None, CultureInfo.InvariantCulture, out int count) ||
                 litres <= 0 || count <= 0 || Array.IndexOf(args, "-atlantisDigProbe") >= 0 ||
@@ -28,19 +33,34 @@ namespace Atlantis.Persistence
                 Fail($"{Argument} requires positive litres and manual batch count. Use a fresh isolated save.");
                 return;
             }
+            if (!EquipmentProbe.TryParseGrowthLevel(args, out int growthLevel, out string growthError))
+            {
+                Fail(growthError);
+                return;
+            }
             if (root == null)
             {
-                Fail($"{Argument} requires -atlantisSaveRoot with a fresh isolated root for final save verification.");
+                Fail($"{Argument} requires -atlantisSaveRoot with a fresh isolated root.");
                 return;
             }
             if (processor == null || owner.LoadResult != SaveLoadResult.Missing ||
-                !actor.TryGetComponent(out ExcavationTool tool) || !tool.HomeSite.IsOceanPatch ||
+                !actor.TryGetComponent(out ExcavationTool tool) || tool.HomeSite?.IsOceanPatch != true ||
                 (long)litres * processor.Density > processor.State.CapacityGrams ||
                 litres < (long)count * processor.CapacityLitres(SedimentStation.Manual) +
                     processor.CapacityLitres(SedimentStation.Sluice))
             {
                 Fail("Use fresh Coral Gardens and enough litres for every full batch, within boat storage capacity.");
                 return;
+            }
+            if (growthLevel > 0)
+            {
+                string error = EquipmentProbe.ApplyGrowthLevel(actor, tool, growthLevel);
+                if (error != null)
+                {
+                    Fail(error);
+                    return;
+                }
+                Log($"growthLevel={growthLevel}");
             }
 
             try
@@ -51,7 +71,8 @@ namespace Atlantis.Persistence
                     float.TryParse(args[fpsIndex + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out float seconds) &&
                     seconds > 0f && seconds <= 600f;
                 processor.ProbeRunning = true;
-                string savePath = Path.Combine(root, owner.WorldId, SaveFileStore.MainFile);
+                // Growth comparisons use the live processing rules with persistence disabled.
+                string savePath = growthLevel == 0 ? Path.Combine(root, owner.WorldId, SaveFileStore.MainFile) : null;
                 owner.StartCoroutine(Run(owner, actor, tool, processor, litres, count, captures, savePath, fps));
             }
             catch (Exception error) when (error is IOException or ArgumentException or UnauthorizedAccessException)
@@ -90,7 +111,8 @@ namespace Atlantis.Persistence
             var site = tool.HomeSite;
             long target = (long)litres * processor.Density;
             double started = Time.realtimeSinceStartupAsDouble;
-            double nextDig = Time.timeAsDouble;
+            double gameStarted = Time.timeAsDouble;
+            double nextDig = gameStarted;
             int digs = 0;
             while (tool.Stock.Grams + processor.State.RawGrams < target)
             {
@@ -111,19 +133,20 @@ namespace Atlantis.Persistence
                 }
                 yield return null;
             }
-            Log(FormattableString.Invariant($"stage=dig targetL={litres} grams={tool.Stock.Grams} attempts={digs} seconds={Time.realtimeSinceStartupAsDouble - started:0.00}"));
+            Log(FormattableString.Invariant($"stage=dig targetL={litres} grams={tool.Stock.Grams} attempts={digs} seconds={Time.realtimeSinceStartupAsDouble - started:0.00} gameSeconds={Time.timeAsDouble - gameStarted:0.00}"));
 
             long dugGrams = tool.Stock.Grams + processor.State.RawGrams;
             long moved = processor.Deposit(actor);
             Log($"stage=deposit movedGrams={moved} rawGrams={processor.State.RawGrams} carriedGrams={tool.Stock.Grams}");
             var economy = SalvageWorld.Find(actor.gameObject.scene).Economy;
+            long manualEarnings = 0;
             for (int i = 0; i <= count; i++)
             {
                 bool manual = i < count;
                 SedimentStation kind = manual ? SedimentStation.Manual : SedimentStation.Sluice;
                 if (!manual)
                 {
-                    long manualEarnings = sales.SellAll(actor);
+                    manualEarnings = sales.SellAll(actor);
                     if (shop.Buy(actor, processor.Equipment) != EconomyResult.Success)
                     {
                         Fail($"Manual sales earned {manualEarnings}; sluice purchase failed.");
@@ -193,20 +216,25 @@ namespace Atlantis.Persistence
                 Fail("The requested processing volume or duplicate-sale check failed.");
                 yield break;
             }
-            long previousSequence = owner.SaveSequence;
-            owner.SaveOnExit();
-            if (owner.SaveSequence <= previousSequence)
+            if (savePath != null)
             {
-                Fail("The final sediment sale was not saved.");
-                yield break;
+                long previousSequence = owner.SaveSequence;
+                owner.SaveOnExit();
+                if (owner.SaveSequence <= previousSequence)
+                {
+                    Fail("The final sediment sale was not saved.");
+                    yield break;
+                }
+                string saveError = VerifyFinalSnapshot();
+                if (saveError != null)
+                {
+                    Fail(saveError);
+                    yield break;
+                }
             }
-            string saveError = VerifyFinalSnapshot();
-            if (saveError != null)
-            {
-                Fail(saveError);
-                yield break;
-            }
-            Log(FormattableString.Invariant($"stage=done sluiceEarned={earned} balance={economy.Balance} rawGrams={processor.State.RawGrams} processedGrams={processor.State.ProcessedGrams} saveSequence={owner.SaveSequence} realSeconds={Time.realtimeSinceStartupAsDouble - started:0.00}"));
+            double realSeconds = Time.realtimeSinceStartupAsDouble - started;
+            long grossEarned = manualEarnings + earned;
+            Log(FormattableString.Invariant($"stage=done sluiceEarned={earned} balance={economy.Balance} rawGrams={processor.State.RawGrams} processedGrams={processor.State.ProcessedGrams} saveSequence={owner.SaveSequence} realSeconds={realSeconds:0.00} grossEarned={grossEarned} grossMoneyPerMinute={grossEarned * 60d / realSeconds:0.00}"));
             yield return null;
             processor.ProbeRunning = false;
             if (!fps)
