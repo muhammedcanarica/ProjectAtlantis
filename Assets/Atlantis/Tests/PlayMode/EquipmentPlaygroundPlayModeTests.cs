@@ -21,6 +21,13 @@ namespace Atlantis.Tests.PlayMode
 {
     public sealed class EquipmentPlaygroundPlayModeTests
     {
+        [Test]
+        public void StrayGrowthLevelFlagIsTreatedAsAProbeRequestSoItRunsReadOnly()
+        {
+            Assert.That(EquipmentProbe.Requested(new[] { "-atlantisGrowthLevel", "4" }), Is.True);
+            Assert.That(EquipmentProbe.Requested(new[] { "-atlantisSaveRoot", "x" }), Is.False);
+        }
+
         private const string SceneFolder = "Assets/Atlantis/Scenes/";
         private const string Playground = SceneFolder + EquipmentPlayground.SceneName + ".unity";
         private const string Coral = SceneFolder + "Prototype_CoralGardens.unity";

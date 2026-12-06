@@ -17,7 +17,8 @@ namespace Atlantis.Persistence
         private static readonly float[] Marks = { 0.16f, 0.58f, 1.15f, 2.07f, 3.2f };
         private static readonly string[] Names = { "shovel", "vacuum", "jet", "drill", "detector", "scanner", "magnet", "cutter", "winch" };
 
-        internal static bool Requested(string[] args) => args.Any(arg => arg == Argument ||
+        // The growth flag counts as a probe request so a stray flag runs read-only and then fails instead of being ignored.
+        internal static bool Requested(string[] args) => args.Any(arg => arg == Argument || arg == "-atlantisGrowthLevel" ||
             arg?.StartsWith(Argument + "=", StringComparison.Ordinal) == true);
 
         public static void TryStart(SaveManager owner, string[] args, PlayerInventory inventory, string root)
