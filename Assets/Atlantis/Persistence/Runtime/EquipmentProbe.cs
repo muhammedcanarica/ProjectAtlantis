@@ -44,6 +44,21 @@ namespace Atlantis.Persistence
                 return;
             }
 
+            // Review captures of grown creatures: -atlantisGrowthLevel 2|3 owns the snail and sets both creature levels.
+            int growthIndex = Array.IndexOf(args, "-atlantisGrowthLevel");
+            if (growthIndex >= 0 && !playground && growthIndex + 1 < args.Length &&
+                int.TryParse(args[growthIndex + 1], out int growthLevel) && growthLevel is >= 1 and <= 3 &&
+                SalvageWorld.Find(inventory.gameObject.scene)?.Economy is OperationEconomy economy)
+                economy.Restore(new EconomySaveData
+                {
+                    upgrades = new[]
+                    {
+                        new UpgradeLevelSaveData { upgradeId = "upgrade.vacuum", level = 2 },
+                        new UpgradeLevelSaveData { upgradeId = "creature.crab", level = growthLevel },
+                        new UpgradeLevelSaveData { upgradeId = "creature.snail", level = growthLevel }
+                    }
+                });
+
             try
             {
                 string captures = GameViewCapture.PrepareMarks(args, root);
