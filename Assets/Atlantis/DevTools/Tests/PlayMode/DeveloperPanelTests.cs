@@ -449,6 +449,78 @@ namespace Atlantis.DevTools.Tests
         }
 
         [UnityTest]
+        public IEnumerator ResetRollsBackWhenSceneReloadReturnsNullOrThrows()
+        {
+            Run("+1.000");
+            SaveNow();
+            Run("+10.000");
+            SaveNow();
+            string main = MainFile;
+            string worldDirectory = Path.GetDirectoryName(main);
+            string backup = Path.Combine(worldDirectory, SaveFileStore.BackupFile);
+            byte[] originalMain = File.ReadAllBytes(main);
+            byte[] originalBackup = File.ReadAllBytes(backup);
+            SaveManager originalSave = Save;
+            bool throwOnReload = false;
+            bool worldMovedBeforeReload = false;
+            session = new DevSession(input, reloadScene: () =>
+            {
+                worldMovedBeforeReload = !Directory.Exists(worldDirectory) &&
+                    Directory.GetDirectories(root, "reset-*").Length == 1 && !originalSave.CanUseDeveloperMode;
+                if (throwOnReload)
+                    throw new InvalidOperationException("forced reload start failure");
+                return null;
+            });
+            Assert.That(Find<DeveloperMode>().TryOpen(), Is.True);
+            Run("+100.000");
+            DevCommand reset = Command("Test kaydını sıfırla");
+            foreach (bool throws in new[] { false, true })
+            {
+                throwOnReload = throws;
+                worldMovedBeforeReload = false;
+                LogAssert.Expect(LogType.Warning, throws
+                    ? "Developer save reset failed to start the scene reload: forced reload start failure"
+                    : "Developer save reset failed: scene reload did not start.");
+                Assert.That(session.TryRun(reset, confirmed: true), Is.False);
+                Assert.That(worldMovedBeforeReload, Is.True);
+                Assert.That(session.Message, Is.EqualTo("Test kaydı sıfırlanamadı"));
+                Assert.That(session.ReloadOperation, Is.Null);
+                Assert.That(originalSave.CanUseDeveloperMode, Is.True);
+                Assert.That(input.Menu, Is.EqualTo(PlayerMenu.Developer));
+                Assert.That(session.CanRun(reset), Is.True);
+                Assert.That(File.ReadAllBytes(main), Is.EqualTo(originalMain));
+                Assert.That(File.ReadAllBytes(backup), Is.EqualTo(originalBackup));
+                Assert.That(Directory.GetDirectories(root, "reset-*"), Is.Empty);
+            }
+
+            yield return null;
+            yield return null;
+            Assert.That(Save, Is.SameAs(originalSave));
+            Assert.That(SaveData.ParseJson(File.ReadAllText(main)).economy.balance, Is.EqualTo(111_000),
+                "The restored writer should flush the pending save in LateUpdate.");
+        }
+
+        [UnityTest]
+        public IEnumerator HoardTeleportButtonRequiresAnActiveUnrecoveredTarget()
+        {
+            var world = SalvageWorld.Find();
+            var hoard = world.FindObject("salvage.large_dig.hoard.01");
+            DevCommand teleport = Command("Derin hazine (gömülü nokta)");
+            Assert.That(session.CanRun(teleport), Is.True);
+            Vector3 before = input.transform.position;
+            hoard.gameObject.SetActive(false);
+            Assert.That(session.CanRun(teleport), Is.False);
+            Assert.That(session.TryRun(teleport), Is.False);
+            hoard.gameObject.SetActive(true);
+            world.Authority.MarkGone(hoard.SalvageId, SalvageStatus.Delivered);
+            Assert.That(hoard.gameObject.activeInHierarchy, Is.True, "The delivery is recorded before LateUpdate hides the target.");
+            Assert.That(session.CanRun(teleport), Is.False);
+            Assert.That(session.TryRun(teleport), Is.False);
+            Assert.That(input.transform.position, Is.EqualTo(before));
+            yield return null;
+        }
+
+        [UnityTest]
         public IEnumerator StartupCommandsRunInOrderAgainstAReadOnlyIsolatedWorld()
         {
             Run("+1.000");
@@ -470,12 +542,33 @@ namespace Atlantis.DevTools.Tests
                 Assert.That(startup.RunAutomation("creatures.snail.unlock").Success, Is.True);
                 Assert.That(startup.RunAutomation("creatures.snail.level.3").Success, Is.True);
                 Assert.That(startup.RunAutomation("world.teleport.largeDig").Success, Is.True);
+                const string hoardCommand = "world.teleport.deepHoard";
+                var world = SalvageWorld.Find();
+                var hoard = world.FindObject("salvage.large_dig.hoard.01");
+                Assert.That(startup.RunAutomation(hoardCommand).Success, Is.True);
+                Vector3 before = input.transform.position;
+                hoard.gameObject.SetActive(false);
+                DevResult inactive = startup.RunAutomation(hoardCommand);
+                Assert.That(inactive.Success, Is.False);
+                Assert.That(inactive.Message, Is.EqualTo("Derin hazine bu sahnede etkin değil"));
+                hoard.gameObject.SetActive(true);
+                world.Authority.MarkGone(hoard.SalvageId, SalvageStatus.Delivered);
+                DevResult delivered = startup.RunAutomation(hoardCommand);
+                Assert.That(delivered.Success, Is.False);
+                Assert.That(delivered.Message, Is.EqualTo("Derin hazine zaten teslim edildi"));
+                Assert.That(input.transform.position, Is.EqualTo(before));
                 Assert.That(startup.RunAutomation("money.add.1000").Success, Is.True);
                 Assert.That(startup.RunAutomation("missing.command").Message, Is.EqualTo("unknown command"));
                 Assert.That(startup.Balance, Is.EqualTo(102_000));
                 Assert.That(SalvageWorld.Find().Economy.Level("creature.snail"), Is.EqualTo(3));
                 Assert.That(Save.SaveDeveloperWorld(), Is.False);
-                Assert.That(Save.ResetDeveloperWorld(out _), Is.False);
+                bool resetStarted = false;
+                Assert.That(Save.ResetDeveloperWorld(() =>
+                {
+                    resetStarted = true;
+                    return null;
+                }), Is.Null);
+                Assert.That(resetStarted, Is.False);
                 Save.SaveOnExit();
                 yield return null;
                 Assert.That(File.ReadAllBytes(main), Is.EqualTo(original));

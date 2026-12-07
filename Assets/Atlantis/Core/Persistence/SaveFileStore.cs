@@ -21,6 +21,7 @@ namespace Atlantis.Core
         private readonly Func<string, SaveData> parse;
         private readonly Func<SaveData, bool> isValid;
         private readonly bool readOnly;
+        private readonly bool strictLinks;
         private bool writesBlocked;
         private long sequence;
 
@@ -28,13 +29,14 @@ namespace Atlantis.Core
         private string BackupPath => Path.Combine(directory, BackupFile);
 
         public SaveFileStore(string directory, Func<SaveData, string> serialize,
-            Func<string, SaveData> parse, Func<SaveData, bool> isValid, bool readOnly = false)
+            Func<string, SaveData> parse, Func<SaveData, bool> isValid, bool readOnly = false, bool strictLinks = false)
         {
             this.directory = directory;
             this.serialize = serialize;
             this.parse = parse;
             this.isValid = isValid;
             this.readOnly = readOnly;
+            this.strictLinks = strictLinks;
         }
 
         public SaveLoadResult Load(out SaveData save)
@@ -133,7 +135,7 @@ namespace Atlantis.Core
                 {
                     try
                     {
-                        if (IsDirectDirectoryPath(directory))
+                        if (!strictLinks || IsDirectDirectoryPath(directory))
                             File.Delete(temporary);
                     }
                     catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { }
@@ -212,7 +214,7 @@ namespace Atlantis.Core
 
         private void RequireDirectDirectory()
         {
-            if (!IsDirectDirectoryPath(directory))
+            if (strictLinks && !IsDirectDirectoryPath(directory))
                 throw new IOException("The save directory must not contain reparse points.");
         }
 
@@ -234,8 +236,11 @@ namespace Atlantis.Core
             catch (IOException error) when (error is FileNotFoundException || error is DirectoryNotFoundException) { return null; }
         }
 
-        private static void CheckExistingFile(string path)
+        private void CheckExistingFile(string path)
         {
+            if (!strictLinks)
+                return;
+
             FileAttributes? attributes = GetAttributes(path);
             if (!attributes.HasValue)
                 return;

@@ -32,12 +32,14 @@ namespace Atlantis.DevTools
         private readonly RefillZone camp;
         private readonly BuriedExcavationObject hoard;
         private readonly bool automation;
+        private readonly Func<AsyncOperation> reloadScene;
         private bool switchingScene;
 
-        internal DevSession(PlayerInputReader input, bool automation = false)
+        internal DevSession(PlayerInputReader input, bool automation = false, Func<AsyncOperation> reloadScene = null)
         {
             Input = input;
             this.automation = automation;
+            this.reloadScene = reloadScene ?? ReloadScene;
             scene = Input.gameObject.scene;
             inventory = Input.GetComponent<PlayerInventory>();
             vitals = Input.GetComponent<PlayerVitals>();
@@ -184,18 +186,20 @@ namespace Atlantis.DevTools
             if (scene.buildIndex < 0 || !Application.CanStreamedLevelBeLoaded(scene.buildIndex))
                 return DevResult.Failed("Sahne build listesinde yok");
 #endif
-            if (!save.ResetDeveloperWorld(out Action cleanup))
-                return DevResult.Failed("Test kaydı sıfırlanamadı");
             switchingScene = true;
+            ReloadOperation = save.ResetDeveloperWorld(reloadScene);
+            switchingScene = ReloadOperation != null;
+            return switchingScene ? DevResult.Ok("Test kaydı sıfırlandı") :
+                DevResult.Failed("Test kaydı sıfırlanamadı");
+        }
+
+        private AsyncOperation ReloadScene()
+        {
 #if UNITY_EDITOR
-            ReloadOperation = EditorSceneManager.LoadSceneAsyncInPlayMode(scene.path, new LoadSceneParameters(LoadSceneMode.Single));
+            return EditorSceneManager.LoadSceneAsyncInPlayMode(scene.path, new LoadSceneParameters(LoadSceneMode.Single));
 #else
-            ReloadOperation = SceneManager.LoadSceneAsync(scene.buildIndex);
+            return SceneManager.LoadSceneAsync(scene.buildIndex);
 #endif
-            if (ReloadOperation != null && cleanup != null)
-                ReloadOperation.completed += _ => cleanup();
-            return ReloadOperation != null ? DevResult.Ok("Test kaydı sıfırlandı") :
-                DevResult.Failed("Test kaydı taşındı, sahne yeniden yüklenemedi");
         }
 
         private string ChangeScene(string name, bool arriveAtBoat = false)

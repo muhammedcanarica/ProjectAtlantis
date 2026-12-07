@@ -95,9 +95,6 @@ namespace Atlantis.Persistence
         public static bool IsolatedRootRequested(string[] args, string defaultRoot, string worldId = DefaultWorldId) =>
             IsIsolatedRoot(ResolveSaveRoot(args, defaultRoot, worldId), defaultRoot);
 
-        private static bool IsIsolatedRoot(string root, string defaultRoot) =>
-            root != null && !string.Equals(root, defaultRoot, StringComparison.OrdinalIgnoreCase);
-
         public bool SaveDeveloperWorld()
         {
             if (!CanUseDeveloperMode || !RevalidateDeveloperRoot())
@@ -106,33 +103,73 @@ namespace Atlantis.Persistence
             return !pending;
         }
 
-        public bool ResetDeveloperWorld(out Action cleanup)
+        public AsyncOperation ResetDeveloperWorld(Func<AsyncOperation> startReload)
         {
-            cleanup = null;
             if (!CanUseDeveloperMode || !RevalidateDeveloperRoot())
-                return false;
+                return null;
+
+            string root = ResolvedSaveRoot;
+            string liveRoot = defaultSaveRoot;
+            string directory = Path.Combine(root, worldId);
+            string retiredId = null;
             try
             {
-                string root = ResolvedSaveRoot;
-                string directory = Path.Combine(root, worldId);
                 if (Directory.Exists(directory))
                 {
-                    string retiredId = "reset-" + Guid.NewGuid().ToString("N");
-                    string liveRoot = defaultSaveRoot;
+                    retiredId = "reset-" + Guid.NewGuid().ToString("N");
                     Directory.Move(directory, Path.Combine(root, retiredId));
-                    cleanup = () => DeleteRetiredDeveloperWorld(root, liveRoot, retiredId);
                 }
-                // A failed move leaves the old writer and any pending save available for a retry.
-                store = null;
-                pending = false;
-                reportSuccess = false;
-                return true;
             }
             catch (Exception error) when (IsSaveError(error))
             {
                 Debug.LogWarning($"Developer save reset failed: {error.Message}", this);
-                return false;
+                return null;
             }
+
+            SaveFileStore previousStore = store;
+            bool wasPending = pending;
+            bool wasReportingSuccess = reportSuccess;
+            store = null;
+            pending = false;
+            reportSuccess = false;
+
+            AsyncOperation reload = null;
+            try
+            {
+                reload = startReload();
+                if (reload == null)
+                    Debug.LogWarning("Developer save reset failed: scene reload did not start.", this);
+            }
+            catch (Exception error)
+            {
+                Debug.LogWarning($"Developer save reset failed to start the scene reload: {error.Message}", this);
+            }
+
+            if (reload != null)
+            {
+                if (retiredId != null)
+                    reload.completed += _ => DeleteRetiredDeveloperWorld(root, liveRoot, retiredId);
+                return reload;
+            }
+
+            try
+            {
+                if (retiredId != null)
+                {
+                    if (!RevalidateDeveloperRoot() ||
+                        !IsolatedRootRequested(new[] { SaveRootArgument, root }, liveRoot, retiredId))
+                        throw new IOException("The world directories are no longer direct isolated paths.");
+                    Directory.Move(Path.Combine(root, retiredId), directory);
+                }
+                store = previousStore;
+                pending = wasPending;
+                reportSuccess = wasReportingSuccess;
+            }
+            catch (Exception error) when (IsSaveError(error))
+            {
+                Debug.LogWarning($"Developer save reset rollback left {retiredId}: {error.Message}", this);
+            }
+            return null;
         }
 
         private static void DeleteRetiredDeveloperWorld(string root, string liveRoot, string retiredId)
@@ -167,6 +204,9 @@ namespace Atlantis.Persistence
         private bool RevalidateDeveloperRoot() =>
             IsolatedRootRequested(new[] { SaveRootArgument, ResolvedSaveRoot }, defaultSaveRoot, worldId);
 #endif
+
+        private static bool IsIsolatedRoot(string root, string defaultRoot) =>
+            root != null && !string.Equals(root, defaultRoot, StringComparison.OrdinalIgnoreCase);
 
         // Null disables saving, including probes without an explicit isolated root.
         public static string ResolveSaveRoot(string[] args, string defaultRoot, string worldId = DefaultWorldId) =>
@@ -420,10 +460,11 @@ namespace Atlantis.Persistence
             try
             {
                 string root = resolvedRoot = ResolveSaveRoot(args, defaultRoot, worldId, readOnlyProbe ? null : testRoot);
+                bool isolatedRoot = IsIsolatedRoot(root, defaultRoot);
 #if UNITY_EDITOR || ATLANTIS_DEV
                 defaultSaveRoot = defaultRoot;
                 ResolvedSaveRoot = root;
-                IsIsolatedSaveRoot = IsIsolatedRoot(root, defaultRoot);
+                IsIsolatedSaveRoot = isolatedRoot;
                 if (root != null && !IsIsolatedSaveRoot)
                 {
                     ReportSaveDisabled("Gerçek kayıt — geliştirici modu kapalı");
@@ -462,7 +503,7 @@ namespace Atlantis.Persistence
                     throw new InvalidDataException("Invalid save world ID.");
 
                 string worldDirectory = Path.Combine(root, worldId);
-                if (!readOnly && !string.Equals(root, defaultRoot, StringComparison.Ordinal))
+                if (!readOnly && isolatedRoot)
                     Directory.CreateDirectory(worldDirectory);
 
                 nodes = InScene<ResourceNode>();
@@ -481,7 +522,8 @@ namespace Atlantis.Persistence
                     throw new InvalidDataException("All active excavation regions must use the local player's sediment stock.");
                 SaveValidator validator = MakeValidator();
                 var loadStore = new SaveFileStore(worldDirectory, save => JsonUtility.ToJson(save),
-                    SaveData.ParseJson, save => validator.Validate(save).Count == 0, readOnly: readOnly);
+                    SaveData.ParseJson, save => validator.Validate(save).Count == 0, readOnly: readOnly,
+                    strictLinks: isolatedRoot);
                 store = readOnly ? null : loadStore;
                 var loadWatch = System.Diagnostics.Stopwatch.StartNew();
                 LoadResult = loadStore.Load(out SaveData data);

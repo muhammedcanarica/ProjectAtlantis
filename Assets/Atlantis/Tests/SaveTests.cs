@@ -675,11 +675,11 @@ namespace Atlantis.Tests.EditMode
             Assert.That(File.ReadAllText(Path.Combine(directory, SaveFileStore.OlderSchemaFile(2))), Is.EqualTo(legacy));
         }
 
-        private SaveFileStore Store(bool readOnly = false, string saveDirectory = null)
+        private SaveFileStore Store(bool readOnly = false, string saveDirectory = null, bool strictLinks = false)
         {
             SaveValidator validator = Validator();
             return new SaveFileStore(saveDirectory ?? directory, save => JsonUtility.ToJson(save), SaveData.ParseJson,
-                save => validator.Validate(save).Count == 0, readOnly: readOnly);
+                save => validator.Validate(save).Count == 0, readOnly: readOnly, strictLinks: strictLinks);
         }
 
         [TestCase(SaveFileStore.MainFile, long.MaxValue)]
@@ -754,7 +754,7 @@ namespace Atlantis.Tests.EditMode
             if (!created)
                 Assert.Ignore($"Cannot create the link on this filesystem (Win32 error {Marshal.GetLastWin32Error()}).");
 
-            SaveFileStore store = Store(saveDirectory: isolated);
+            SaveFileStore store = Store(saveDirectory: isolated, strictLinks: true);
             Assert.Throws<IOException>(() => store.Load(out _));
             Assert.Throws<IOException>(() => store.Write(Snapshot()));
             Assert.That(File.ReadAllText(dummyLive), Is.EqualTo(original));

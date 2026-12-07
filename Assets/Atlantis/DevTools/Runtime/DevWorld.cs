@@ -34,10 +34,20 @@ namespace Atlantis.DevTools
                 DevResult.Failed("Büyük kazı alanı bu sahnede yok");
         }
 
+        private string DeepHoardUnavailableReason()
+        {
+            SalvageRecord record = world != null ? world.Authority.Get(DeepHoard) : null;
+            if (record?.IsGone == true)
+                return "Derin hazine zaten teslim edildi";
+            return hoard != null && hoard.isActiveAndEnabled && record != null
+                ? null : "Derin hazine bu sahnede etkin değil";
+        }
+
         private DevResult TeleportDeepHoard()
         {
-            if (hoard == null)
-                return DevResult.Failed("Derin hazine bu sahnede yok");
+            string unavailable = DeepHoardUnavailableReason();
+            if (unavailable != null)
+                return DevResult.Failed(unavailable);
             Vector3 position = hoard.transform.position;
             const float clearance = 1.4f;
             return hoard.IsExposed ? Teleport(position + Vector3.up * clearance) :

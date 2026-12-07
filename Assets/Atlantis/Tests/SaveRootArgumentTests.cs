@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using Atlantis.Core;
 using Atlantis.Persistence;
 using Atlantis.Player;
 using NUnit.Framework;
@@ -137,6 +138,40 @@ namespace Atlantis.Tests.EditMode
             finally
             {
                 Directory.Delete(junction);
+            }
+        }
+
+        [Test]
+        public void DefaultRootStoreLoadsAndWritesThroughJunction()
+        {
+            if (Path.DirectorySeparatorChar != '\\')
+                Assert.Ignore("Creating a test junction requires Windows.");
+
+            string targetWorld = Directory.CreateDirectory(Path.Combine(testDirectory, "target", WorldId)).FullName;
+            string defaultRoot = Path.Combine(testDirectory, "saves");
+            CreateJunctionOrIgnore(defaultRoot, Path.GetDirectoryName(targetWorld));
+            try
+            {
+                var original = new SaveData { schemaVersion = SaveData.CurrentSchema, worldId = WorldId, saveSequence = 4 };
+                string main = Path.Combine(targetWorld, SaveFileStore.MainFile);
+                string payload = UnityEngine.JsonUtility.ToJson(original);
+                File.WriteAllText(main, payload);
+
+                string resolvedRoot = SaveManager.ResolveSaveRoot(Array.Empty<string>(), defaultRoot);
+                var store = new SaveFileStore(Path.Combine(resolvedRoot, WorldId),
+                    data => UnityEngine.JsonUtility.ToJson(data), SaveData.ParseJson, data => data.worldId == WorldId);
+                Assert.That(SaveFileStore.IsDirectDirectoryPath(Path.Combine(resolvedRoot, WorldId)), Is.False);
+                Assert.That(store.Load(out SaveData loaded), Is.EqualTo(SaveLoadResult.LoadedMain));
+                Assert.That(loaded.saveSequence, Is.EqualTo(4));
+                store.Write(loaded);
+
+                Assert.That(SaveData.ParseJson(File.ReadAllText(main)).saveSequence, Is.EqualTo(5));
+                Assert.That(File.ReadAllText(Path.Combine(targetWorld, SaveFileStore.BackupFile)), Is.EqualTo(payload));
+                Assert.That(Directory.GetFiles(targetWorld, SaveFileStore.TemporaryFile + "*"), Is.Empty);
+            }
+            finally
+            {
+                Directory.Delete(defaultRoot);
             }
         }
 

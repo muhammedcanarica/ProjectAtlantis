@@ -164,7 +164,7 @@ namespace Atlantis.DevTools
             RegisterResult(DevTab.World, "Büyük kazı alanına ışınlan", TeleportLargeDig,
                 () => world != null && LargeDig != null, saves: false, automationId: "world.teleport.largeDig");
             RegisterResult(DevTab.World, "Derin hazine (gömülü nokta)", TeleportDeepHoard,
-                () => hoard != null, saves: false, automationId: "world.teleport.deepHoard");
+                () => DeepHoardUnavailableReason() == null, saves: false, automationId: "world.teleport.deepHoard");
             Register(DevTab.World, "Eğitim alanına git", () => ChangeScene(EquipmentPlayground.SceneName),
                 () => scene.name != EquipmentPlayground.SceneName, saves: false);
             Register(DevTab.World, "Kazı alanını başlangıç durumuna döndür", ResetDig,
