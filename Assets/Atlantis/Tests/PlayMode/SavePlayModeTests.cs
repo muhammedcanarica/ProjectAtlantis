@@ -324,8 +324,8 @@ namespace Atlantis.Tests.PlayMode
             yield return WaitUntil(() => manager.SaveSequence > 0, 1, "Initial checkpoint must save.");
             long previous = manager.SaveSequence;
             inventory.State.Bag.TryAdd(ScrapId, 2);
-            string temporary = Path.Combine(Path.GetDirectoryName(MainPath()), SaveFileStore.TemporaryFile);
-            using (File.Open(temporary, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+            // Each write uses a unique temporary file, so lock the main save against replacement instead (reads stay allowed).
+            using (File.Open(MainPath(), FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 LogAssert.Expect(LogType.Warning, new Regex("^Save write failed:"));
                 Assert.That(manager.RequestManualSave(), Is.True);

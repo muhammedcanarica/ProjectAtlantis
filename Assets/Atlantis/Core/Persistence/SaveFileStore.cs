@@ -1,6 +1,8 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace Atlantis.Core
 {
@@ -38,6 +40,8 @@ namespace Atlantis.Core
         public SaveLoadResult Load(out SaveData save)
         {
             save = null;
+            RequireDirectDirectory();
+            CheckExistingFile(Path.Combine(directory, TemporaryFile));
             FileState main = Read(MainPath, out SaveData primary);
             FileState backup = Read(BackupPath, out SaveData fallback);
             if (main == FileState.Newer || backup == FileState.Newer)
@@ -74,6 +78,8 @@ namespace Atlantis.Core
             if (readOnly || writesBlocked)
                 throw new InvalidOperationException("Saving is disabled for this file set.");
 
+            RequireDirectDirectory();
+            CheckExistingFile(Path.Combine(directory, TemporaryFile));
             FileState main = Read(MainPath, out SaveData primary);
             FileState backup = Read(BackupPath, out SaveData fallback);
             if (main == FileState.Newer || backup == FileState.Newer)
@@ -86,36 +92,62 @@ namespace Atlantis.Core
                 Math.Max(primary?.saveSequence ?? 0, fallback?.saveSequence ?? 0)) + 1);
             save.saveSequence = next;
             Directory.CreateDirectory(directory);
-            string temporary = Path.Combine(directory, TemporaryFile);
+            RequireDirectDirectory();
+            string temporary = Path.Combine(directory, $"{TemporaryFile}-{Guid.NewGuid():N}");
             string payload = serialize(save);
-            using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+            bool ownsTemporary = false;
+            try
             {
-                byte[] bytes = Encoding.UTF8.GetBytes(payload);
-                stream.Write(bytes, 0, bytes.Length);
-                stream.Flush(flushToDisk: true);
+                RequireDirectDirectory();
+                using (var stream = OpenNewTemporaryFile(temporary))
+                {
+                    ownsTemporary = true;
+                    byte[] bytes = Encoding.UTF8.GetBytes(payload);
+                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Flush(flushToDisk: true);
+                }
+
+                RequireDirectDirectory();
+                if (Read(temporary, out SaveData verified, payload) != FileState.Valid || verified.saveSequence != next)
+                    throw new InvalidDataException("The temporary save did not pass verification.");
+
+                CheckExistingFile(MainPath);
+                CheckExistingFile(BackupPath);
+                if (main == FileState.Corrupt)
+                    PreserveCorrupt(MainPath);
+                if (backup == FileState.Corrupt)
+                    PreserveCorrupt(BackupPath);
+                PreserveOlderSchema(main == FileState.Valid ? MainPath : backup == FileState.Valid ? BackupPath : null);
+
+                if (main == FileState.Valid)
+                    File.Replace(temporary, MainPath, BackupPath);
+                else
+                    File.Move(temporary, MainPath);
+
+                ownsTemporary = false;
+                sequence = next;
             }
-
-            if (!string.Equals(File.ReadAllText(temporary, Encoding.UTF8), payload, StringComparison.Ordinal) ||
-                Read(temporary, out SaveData verified) != FileState.Valid || verified.saveSequence != next)
-                throw new InvalidDataException("The temporary save did not pass verification.");
-
-            if (main == FileState.Corrupt)
-                PreserveCorrupt(MainPath);
-            if (backup == FileState.Corrupt)
-                PreserveCorrupt(BackupPath);
-            PreserveOlderSchema(main == FileState.Valid ? MainPath : backup == FileState.Valid ? BackupPath : null);
-
-            if (main == FileState.Valid)
-                File.Replace(temporary, MainPath, BackupPath);
-            else
-                File.Move(temporary, MainPath);
-
-            sequence = next;
+            finally
+            {
+                if (ownsTemporary)
+                {
+                    try
+                    {
+                        if (IsDirectDirectoryPath(directory))
+                            File.Delete(temporary);
+                    }
+                    catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { }
+                }
+            }
         }
 
-        private FileState Read(string path, out SaveData save)
+        internal static FileStream OpenNewTemporaryFile(string path) =>
+            new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+
+        private FileState Read(string path, out SaveData save, string expectedPayload = null)
         {
             save = null;
+            CheckExistingFile(path);
             string json;
             try
             {
@@ -129,6 +161,8 @@ namespace Atlantis.Core
             {
                 return FileState.Missing;
             }
+            if (expectedPayload != null && !string.Equals(json, expectedPayload, StringComparison.Ordinal))
+                return FileState.Corrupt;
 
             SaveData parsed;
             try
@@ -168,9 +202,79 @@ namespace Atlantis.Core
                 return;
             }
             string copy = Path.Combine(directory, OlderSchemaFile(schema));
-            if (schema < SaveData.CurrentSchema && !File.Exists(copy))
-                File.Copy(path, copy);
+            if (schema < SaveData.CurrentSchema)
+            {
+                CheckExistingFile(copy);
+                if (!File.Exists(copy))
+                    File.Copy(path, copy);
+            }
         }
+
+        private void RequireDirectDirectory()
+        {
+            if (!IsDirectDirectoryPath(directory))
+                throw new IOException("The save directory must not contain reparse points.");
+        }
+
+        public static bool IsDirectDirectoryPath(string path)
+        {
+            for (var part = new DirectoryInfo(path); part != null; part = part.Parent)
+            {
+                FileAttributes? attributes = GetAttributes(part.FullName);
+                if (attributes.HasValue &&
+                    (attributes.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                    return false;
+            }
+            return true;
+        }
+
+        private static FileAttributes? GetAttributes(string path)
+        {
+            try { return File.GetAttributes(path); }
+            catch (IOException error) when (error is FileNotFoundException || error is DirectoryNotFoundException) { return null; }
+        }
+
+        private static void CheckExistingFile(string path)
+        {
+            FileAttributes? attributes = GetAttributes(path);
+            if (!attributes.HasValue)
+                return;
+            if ((attributes.Value & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+                throw new IOException($"Save file is not a direct file: {Path.GetFileName(path)}");
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                return;
+
+            string nativePath = Path.GetFullPath(path);
+            if (!nativePath.StartsWith(@"\\?\", StringComparison.Ordinal))
+                nativePath = nativePath.StartsWith(@"\\", StringComparison.Ordinal)
+                    ? @"\\?\UNC\" + nativePath.Substring(2)
+                    : @"\\?\" + nativePath;
+            // Metadata access works even when another reader holds the file open.
+            using SafeFileHandle handle = CreateFileW(nativePath, 0, FileShare.ReadWrite | FileShare.Delete,
+                IntPtr.Zero, FileMode.Open, 0x00200000, IntPtr.Zero); // FILE_FLAG_OPEN_REPARSE_POINT
+            if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info))
+                throw new IOException($"Could not inspect save file {Path.GetFileName(path)} (Win32 error {Marshal.GetLastWin32Error()}).");
+            if (info.NumberOfLinks != 1 || (info.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+                throw new IOException($"Save file is linked: {Path.GetFileName(path)}");
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FileInformation
+        {
+            internal FileAttributes Attributes;
+            private System.Runtime.InteropServices.ComTypes.FILETIME creationTime, lastAccessTime, lastWriteTime;
+            private uint volumeSerialNumber, fileSizeHigh, fileSizeLow;
+            internal uint NumberOfLinks;
+            private uint fileIndexHigh, fileIndexLow;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share, IntPtr security,
+            FileMode disposition, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation information);
 
         public static string OlderSchemaFile(int schema) => $"world.v{schema}.json";
 

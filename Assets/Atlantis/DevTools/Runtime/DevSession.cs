@@ -140,8 +140,13 @@ namespace Atlantis.DevTools
         private string MaxUpgrades()
         {
             foreach (var upgrade in Content.upgrades ?? Array.Empty<EquipmentUpgradeDefinition>())
-                if (upgrade != null)
-                    SetUpgrade(upgrade, upgrade.MaxLevel);
+            {
+                if (upgrade == null)
+                    continue;
+                int previous = Economy.Level(upgrade.id);
+                if (SetUpgrade(upgrade, upgrade.MaxLevel) && previous < upgrade.MaxLevel)
+                    BoatTerminal.MarkUpgradeGoal(world, EconomyResult.Success);
+            }
             return "Yükseltmeler en yüksek seviyede";
         }
 
@@ -179,7 +184,7 @@ namespace Atlantis.DevTools
             if (scene.buildIndex < 0 || !Application.CanStreamedLevelBeLoaded(scene.buildIndex))
                 return DevResult.Failed("Sahne build listesinde yok");
 #endif
-            if (!save.ResetDeveloperWorld())
+            if (!save.ResetDeveloperWorld(out Action cleanup))
                 return DevResult.Failed("Test kaydı sıfırlanamadı");
             switchingScene = true;
 #if UNITY_EDITOR
@@ -187,8 +192,10 @@ namespace Atlantis.DevTools
 #else
             ReloadOperation = SceneManager.LoadSceneAsync(scene.buildIndex);
 #endif
+            if (ReloadOperation != null && cleanup != null)
+                ReloadOperation.completed += _ => cleanup();
             return ReloadOperation != null ? DevResult.Ok("Test kaydı sıfırlandı") :
-                DevResult.Failed("Test kaydı silindi, sahne yeniden yüklenemedi");
+                DevResult.Failed("Test kaydı taşındı, sahne yeniden yüklenemedi");
         }
 
         private string ChangeScene(string name, bool arriveAtBoat = false)

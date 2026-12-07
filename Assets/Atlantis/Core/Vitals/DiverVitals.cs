@@ -46,7 +46,12 @@ namespace Atlantis.Core
         public bool IsDead { get; private set; }
         public bool IsLowOxygen { get; private set; }
         public bool IsOverSafeDepth => PressureSeconds > 0f;
+#if UNITY_EDITOR || ATLANTIS_DEV
+        private bool pressureDamageImmune;
+        public bool IsTakingPressureDamage => !pressureDamageImmune && PressureSeconds > Settings.pressureGraceSeconds;
+#else
         public bool IsTakingPressureDamage => PressureSeconds > Settings.pressureGraceSeconds;
+#endif
 
         public VitalsEvents Tick(VitalsInput input)
         {
@@ -88,12 +93,15 @@ namespace Atlantis.Core
                 events |= lowOxygen ? VitalsEvents.LowOxygenEntered : VitalsEvents.LowOxygenCleared;
             }
 
+            bool wasTakingDamage = IsTakingPressureDamage;
+#if UNITY_EDITOR || ATLANTIS_DEV
+            pressureDamageImmune = input.IgnorePressureDamage;
+#endif
             if (input.Depth > SafeDepth)
             {
                 if (!IsOverSafeDepth)
                     events |= VitalsEvents.PressureWarningStarted;
 
-                bool wasTakingDamage = IsTakingPressureDamage;
                 float remainingGrace = Math.Max(0f, Settings.pressureGraceSeconds - PressureSeconds);
                 PressureSeconds += duration;
                 if (!wasTakingDamage && IsTakingPressureDamage)

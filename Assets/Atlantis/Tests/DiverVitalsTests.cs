@@ -117,6 +117,31 @@ namespace Atlantis.Tests.EditMode
         }
 
         [Test]
+        public void PressureImmunityTracksGraceWithoutFlaggingDamage()
+        {
+            float beyondGrace = vitals.Settings.pressureGraceSeconds + 1f;
+            float depth = vitals.SafeDepth + 1f;
+            float startHealth = vitals.Health;
+            Assert.That(vitals.Tick(new VitalsInput { DeltaTime = beyondGrace, Depth = depth, IgnorePressureDamage = true }),
+                Is.EqualTo(VitalsEvents.PressureWarningStarted));
+            Assert.That(vitals.IsOverSafeDepth, Is.True);
+            Assert.That(vitals.PressureSeconds, Is.EqualTo(beyondGrace));
+            Assert.That(vitals.IsTakingPressureDamage, Is.False);
+            Assert.That(vitals.Health, Is.EqualTo(startHealth));
+
+            Assert.That(Tick(1f, depth: depth), Is.EqualTo(VitalsEvents.PressureDamageStarted));
+            Assert.That(vitals.IsTakingPressureDamage, Is.True);
+            float damagedHealth = vitals.Health;
+            Assert.That(damagedHealth, Is.LessThan(startHealth));
+            Assert.That(vitals.Tick(new VitalsInput { DeltaTime = 1f, Depth = depth, IgnorePressureDamage = true }),
+                Is.EqualTo(VitalsEvents.None));
+            Assert.That(vitals.IsTakingPressureDamage, Is.False);
+            Assert.That(vitals.Health, Is.EqualTo(damagedHealth));
+            Assert.That(Tick(1f, depth: vitals.SafeDepth), Is.EqualTo(VitalsEvents.PressureCleared));
+            Assert.That(vitals.PressureSeconds, Is.Zero);
+        }
+
+        [Test]
         public void PressureAndSuffocationDamageStack()
         {
             Tick(115f);

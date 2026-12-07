@@ -106,40 +106,61 @@ namespace Atlantis.Persistence
             return !pending;
         }
 
-        public bool ResetDeveloperWorld()
+        public bool ResetDeveloperWorld(out Action cleanup)
         {
+            cleanup = null;
             if (!CanUseDeveloperMode || !RevalidateDeveloperRoot())
                 return false;
             try
             {
-                string directory = Path.Combine(ResolvedSaveRoot, worldId);
-                bool directoryExists = Directory.Exists(directory);
-                if (directoryExists)
+                string root = ResolvedSaveRoot;
+                string directory = Path.Combine(root, worldId);
+                if (Directory.Exists(directory))
                 {
-                    var uncheckedDirectories = new Stack<string>();
-                    uncheckedDirectories.Push(directory);
-                    while (uncheckedDirectories.Count > 0)
-                    {
-                        foreach (string child in Directory.EnumerateDirectories(uncheckedDirectories.Pop()))
-                        {
-                            if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) != 0)
-                                return false;
-                            uncheckedDirectories.Push(child);
-                        }
-                    }
+                    string retiredId = "reset-" + Guid.NewGuid().ToString("N");
+                    string liveRoot = defaultSaveRoot;
+                    Directory.Move(directory, Path.Combine(root, retiredId));
+                    cleanup = () => DeleteRetiredDeveloperWorld(root, liveRoot, retiredId);
                 }
-                // Keep this scene's writer closed through unload, even if deletion fails partway.
+                // A failed move leaves the old writer and any pending save available for a retry.
                 store = null;
                 pending = false;
                 reportSuccess = false;
-                if (directoryExists)
-                    Directory.Delete(directory, recursive: true);
                 return true;
             }
             catch (Exception error) when (IsSaveError(error))
             {
                 Debug.LogWarning($"Developer save reset failed: {error.Message}", this);
                 return false;
+            }
+        }
+
+        private static void DeleteRetiredDeveloperWorld(string root, string liveRoot, string retiredId)
+        {
+            try
+            {
+                if (!IsolatedRootRequested(new[] { SaveRootArgument, root }, liveRoot, retiredId))
+                    throw new IOException("The retired world is no longer inside a direct isolated directory.");
+                string directory = Path.Combine(root, retiredId);
+                if (!Directory.Exists(directory))
+                    return;
+
+                var uncheckedDirectories = new Stack<string>();
+                uncheckedDirectories.Push(directory);
+                while (uncheckedDirectories.Count > 0)
+                {
+                    foreach (string child in Directory.EnumerateDirectories(uncheckedDirectories.Pop()))
+                    {
+                        if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) != 0)
+                            throw new IOException("The retired world contains a directory link.");
+                        uncheckedDirectories.Push(child);
+                    }
+                }
+                Directory.Delete(directory, recursive: true);
+            }
+            catch (Exception error) when (IsSaveError(error))
+            {
+                Debug.LogWarning($"Developer save reset cleanup left {retiredId}: {error.Message}");
             }
         }
 
@@ -223,19 +244,7 @@ namespace Atlantis.Persistence
         private static bool DirectoriesOverlap(string first, string second) =>
             IsWithin(first, second) || IsWithin(second, first);
 
-        internal static bool IsDirectDirectoryPath(string path)
-        {
-            // Start at the world directory and check every component back to the filesystem root.
-            for (var directory = new DirectoryInfo(path); directory != null; directory = directory.Parent)
-            {
-                FileAttributes? attributes = GetDirectoryPathAttributes(directory.FullName);
-                if (attributes.HasValue &&
-                    (attributes.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
-                    return false;
-            }
-
-            return true;
-        }
+        internal static bool IsDirectDirectoryPath(string path) => SaveFileStore.IsDirectDirectoryPath(path);
 
         private static FileAttributes? GetDirectoryPathAttributes(string path)
         {

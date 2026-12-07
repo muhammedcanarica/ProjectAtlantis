@@ -163,7 +163,7 @@ namespace Atlantis.DevTools
             Register(DevTab.World, "Tekneye ışınlan", Boat, saves: false);
             RegisterResult(DevTab.World, "Büyük kazı alanına ışınlan", TeleportLargeDig,
                 () => world != null && LargeDig != null, saves: false, automationId: "world.teleport.largeDig");
-            RegisterResult(DevTab.World, "Derin hazineye ışınlan", TeleportDeepHoard,
+            RegisterResult(DevTab.World, "Derin hazine (gömülü nokta)", TeleportDeepHoard,
                 () => hoard != null, saves: false, automationId: "world.teleport.deepHoard");
             Register(DevTab.World, "Eğitim alanına git", () => ChangeScene(EquipmentPlayground.SceneName),
                 () => scene.name != EquipmentPlayground.SceneName, saves: false);
@@ -174,7 +174,7 @@ namespace Atlantis.DevTools
             Register(DevTab.World, "Nişan alınan yere test hazinesi göm", SpawnTreasure,
                 () => camera != null && world != null, saves: false);
             Register(DevTab.World, "Tortu stoklarını doldur", FillSediment, CanAddSediment);
-            Register(DevTab.World, "Ham tortu stoklarını boşalt", EmptySediment, () => Stock != null);
+            Register(DevTab.World, "Ham tortu stoklarını boşalt", EmptySediment, () => HasRawSediment, () => true);
 
             Register(DevTab.Save, "Şimdi kaydet", () => save.SaveDeveloperWorld() ? "Kaydedildi" : "Kayıt yazılamadı",
                 saves: false);

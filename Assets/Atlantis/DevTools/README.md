@@ -8,7 +8,9 @@
 - **Canlılar** sahipliği ve seviyeleri `GameContent.creatureGrowth` üzerinden yönetir.
 - **Oyuncu** oksijen, basınç, ölümsüzlük, tortu ve hareket seçeneklerini değiştirir. Sprintin süre sınırı olmadığı için sprint anahtarı oyun davranışını değiştirmez. Oyuncu seçenekleri sahne değişince sıfırlanır.
 - **Dünya** ışınlanma, kazı alanı ve test kaynaklarını yönetir. Gömdüğün test hazinesi o sahne oturumunda kalır. Topladığın ganimet çantaya normal yoldan girer. Mercan Bahçeleri'nde kazı alanını sıfırlamak zemini ve yerel gömüleri geri getirir. Daha önce işlenen tortu ve çantadaki ganimet korunur. Ham tortuyu boşaltmak devam eden eleme partilerini etkilemez.
-- **Kayıt** kökü gösterir, bulunduğun yerden hemen kaydeder veya ikinci tıklamayla yalnız açık dünyanın test kaydını silip sahneyi yeniden yükler.
+- **Kayıt** kökü gösterir ve bulunduğun yerden hemen kaydeder. Sıfırlama, ikinci tıklamada açık dünyanın dizinini aynı izole kökte taşır. Taşıma başarısız olursa tekrar deneyebilirsin. Yeni sahne yüklendikten sonra eski dizin temizlenir. Temizlik başarısız olursa günlüğe yazılır ve taşınan dizin kalır.
+
+Kayıt yazıcısı her yazmada yeni bir geçici dosya açar. Kayıt yollarında yeniden ayrıştırma noktalarını, Windows'ta da birden fazla sabit bağlantısı olan dosyaları reddeder. Sabit bağlantı sayısı Windows dışındaki platformlarda denetlenmez.
 
 **Her yeni görev, test için gereken kontrolleri Developer Panel'e ekler.** `DevSession` içinde bir kayıt metodu ekle ve `RegisterCommands` içinden çağır. `Register` ile sekmeyi, etiketi, oyun API'sini çağıran eylemi ve gerekiyorsa `enabled` ile `confirm` koşullarını ver. Oyuncu anahtarları `DevToggle` kullanır. Panelin `TryRun` ve `TrySet` girişleri izole kayıt kontrolünü uygular. Yeni komutlar mevcut oyun otoritelerini ve kayıt olaylarını kullanır.
 

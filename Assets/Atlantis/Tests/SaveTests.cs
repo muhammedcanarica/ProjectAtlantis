@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using Atlantis.Core;
 using Atlantis.Player;
 using NUnit.Framework;
@@ -399,7 +400,7 @@ namespace Atlantis.Tests.EditMode
             string backup = Path.Combine(directory, SaveFileStore.BackupFile);
             Assert.That(Read(main).saveSequence, Is.EqualTo(2));
             Assert.That(Read(backup).saveSequence, Is.EqualTo(1));
-            Assert.That(File.Exists(Path.Combine(directory, SaveFileStore.TemporaryFile)), Is.False);
+            Assert.That(Directory.GetFiles(directory, SaveFileStore.TemporaryFile + "*"), Is.Empty);
 
             SaveFileStore restarted = Store();
             Assert.That(restarted.Load(out SaveData loaded), Is.EqualTo(SaveLoadResult.LoadedMain));
@@ -420,6 +421,7 @@ namespace Atlantis.Tests.EditMode
             Assert.That(Store().Load(out SaveData loaded), Is.EqualTo(SaveLoadResult.LoadedMain));
             Assert.That(loaded.saveSequence, Is.EqualTo(2));
             Assert.That(Read(Path.Combine(directory, SaveFileStore.BackupFile)).saveSequence, Is.EqualTo(1));
+            Assert.That(Directory.GetFiles(directory, SaveFileStore.TemporaryFile + "*"), Is.Empty);
         }
 
         [Test]
@@ -673,10 +675,10 @@ namespace Atlantis.Tests.EditMode
             Assert.That(File.ReadAllText(Path.Combine(directory, SaveFileStore.OlderSchemaFile(2))), Is.EqualTo(legacy));
         }
 
-        private SaveFileStore Store(bool readOnly = false)
+        private SaveFileStore Store(bool readOnly = false, string saveDirectory = null)
         {
             SaveValidator validator = Validator();
-            return new SaveFileStore(directory, save => JsonUtility.ToJson(save), SaveData.ParseJson,
+            return new SaveFileStore(saveDirectory ?? directory, save => JsonUtility.ToJson(save), SaveData.ParseJson,
                 save => validator.Validate(save).Count == 0, readOnly: readOnly);
         }
 
@@ -719,21 +721,53 @@ namespace Atlantis.Tests.EditMode
         }
 
         [Test]
-        public void LockedTemporaryFileCanBeWrittenAfterRelease()
+        public void NewTemporaryFileDoesNotTruncateAnExistingCandidate()
         {
             Directory.CreateDirectory(directory);
-            SaveFileStore store = Store();
-            SaveData save = Snapshot();
-            using (File.Open(Path.Combine(directory, SaveFileStore.TemporaryFile), FileMode.Create,
-                FileAccess.ReadWrite, FileShare.None))
-            {
-                Assert.Throws<IOException>(() => store.Write(save));
-                Assert.That(store.Load(out _), Is.EqualTo(SaveLoadResult.Missing));
-            }
-            store.Write(save);
-            Assert.That(store.Load(out SaveData loaded), Is.EqualTo(SaveLoadResult.LoadedMain));
-            Assert.That(loaded.saveSequence, Is.EqualTo(1L));
+            string candidate = Path.Combine(directory, SaveFileStore.TemporaryFile + "-collision");
+            File.WriteAllText(candidate, "keep existing content");
+            Assert.Throws<IOException>(() => { using var stream = SaveFileStore.OpenNewTemporaryFile(candidate); });
+            Assert.That(File.ReadAllText(candidate), Is.EqualTo("keep existing content"));
+            Store().Write(Snapshot());
+            Assert.That(File.ReadAllText(candidate), Is.EqualTo("keep existing content"));
+            Assert.That(Directory.GetFiles(directory, SaveFileStore.TemporaryFile + "*"), Is.EquivalentTo(new[] { candidate }));
         }
+
+        [TestCase(SaveFileStore.TemporaryFile, true)]
+        [TestCase(SaveFileStore.TemporaryFile, false)]
+        [TestCase(SaveFileStore.MainFile, false)]
+        [TestCase(SaveFileStore.BackupFile, false)]
+        public void LinkedSaveFileCannotModifyADummyLiveSave(string name, bool symbolic)
+        {
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                Assert.Ignore("Windows link fixture.");
+
+            string isolated = Path.Combine(directory, "isolated");
+            Directory.CreateDirectory(isolated);
+            string dummyLive = Path.Combine(directory, "dummy-live.json");
+            const string original = "outside the isolated save directory";
+            File.WriteAllText(dummyLive, original);
+            string linked = Path.Combine(isolated, name);
+            bool created = symbolic
+                ? CreateSymbolicLinkW(linked, dummyLive, 2) || CreateSymbolicLinkW(linked, dummyLive, 0)
+                : CreateHardLinkW(linked, dummyLive, IntPtr.Zero);
+            if (!created)
+                Assert.Ignore($"Cannot create the link on this filesystem (Win32 error {Marshal.GetLastWin32Error()}).");
+
+            SaveFileStore store = Store(saveDirectory: isolated);
+            Assert.Throws<IOException>(() => store.Load(out _));
+            Assert.Throws<IOException>(() => store.Write(Snapshot()));
+            Assert.That(File.ReadAllText(dummyLive), Is.EqualTo(original));
+            Assert.That(Directory.GetFiles(isolated), Is.EquivalentTo(new[] { linked }));
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        private static extern bool CreateSymbolicLinkW(string link, string target, uint flags);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CreateHardLinkW(string link, string target, IntPtr security);
 
         private static SaveData Read(string path) => SaveData.ParseJson(File.ReadAllText(path));
 

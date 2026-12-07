@@ -18,6 +18,7 @@ namespace Atlantis.DevTools
         private ExcavationSite CurrentDig => Array.Find(sites, site => site.Contains(Input.transform.position));
         private ExcavationSite DigRegion => CurrentDig ?? LargeDig;
         private ExcavationSite SedimentSource => CurrentDig ?? excavation?.HomeSite ?? LargeDig;
+        private bool HasRawSediment => Stock != null && (Stock.Grams > 0 || processor?.State.RawGrams > 0);
 
         internal string Boat()
         {
@@ -33,9 +34,15 @@ namespace Atlantis.DevTools
                 DevResult.Failed("Büyük kazı alanı bu sahnede yok");
         }
 
-        private DevResult TeleportDeepHoard() => hoard != null
-            ? TeleportAbove(hoard.Site, hoard.DeveloperAuthoredPosition, 1.4f)
-            : DevResult.Failed("Derin hazine bu sahnede yok");
+        private DevResult TeleportDeepHoard()
+        {
+            if (hoard == null)
+                return DevResult.Failed("Derin hazine bu sahnede yok");
+            Vector3 position = hoard.transform.position;
+            const float clearance = 1.4f;
+            return hoard.IsExposed ? Teleport(position + Vector3.up * clearance) :
+                TeleportAbove(hoard.Site, position, clearance);
+        }
 
         private DevResult TeleportAbove(ExcavationSite site, Vector3 point, float clearance) =>
             site != null && site.TryGroundHeight(point, out float height)
@@ -62,6 +69,13 @@ namespace Atlantis.DevTools
             if (site == null || site.IsLocked)
                 return "Bu kazı alanı sıfırlanamıyor";
 
+            var burials = InScene<BuriedExcavationObject>().Where(item => item.Site == site).ToArray();
+            foreach (var buried in burials.Where(item => item.DeveloperTransient))
+            {
+                buried.gameObject.SetActive(false);
+                UnityEngine.Object.Destroy(buried.gameObject);
+            }
+
             var practice = InScene<EquipmentPracticeStation>().FirstOrDefault(station => station.Patch == site);
             if (practice != null)
             {
@@ -71,14 +85,8 @@ namespace Atlantis.DevTools
             }
 
             site.ResetDeveloperPatch();
-            foreach (var buried in InScene<BuriedExcavationObject>().Where(item => item.Site == site))
+            foreach (var buried in burials.Where(item => !item.DeveloperTransient))
             {
-                if (buried.DeveloperTransient)
-                {
-                    buried.gameObject.SetActive(false);
-                    UnityEngine.Object.Destroy(buried.gameObject);
-                    continue;
-                }
                 var target = buried.GetComponent<SalvageObject>();
                 Economy.RemoveDeveloperCargo(target.SalvageId);
                 world.Expedition.ResetDeveloperDig(buried.LegacyBuriedId);

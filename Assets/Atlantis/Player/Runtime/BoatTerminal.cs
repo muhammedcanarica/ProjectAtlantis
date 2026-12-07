@@ -152,7 +152,7 @@ namespace Atlantis.Player
                     upgrade.requiredLevel, current);
             if (result == EconomyResult.Success && upgrade.grantsItem != null)
                 actor.State.Equipment.Add(upgrade.grantsItem.id);
-            MarkGoal(result, "upgrade");
+            MarkUpgradeGoal(SalvageWorld.Find(gameObject.scene), result);
             Report(actor, result switch
             {
                 EconomyResult.Success => $"Satın alındı: {LevelName(upgrade, next)} ({upgrade.Format(level.value)})",
@@ -173,7 +173,7 @@ namespace Atlantis.Player
             int previous = economy.Level(growth.id);
             CreatureGrowthLevel level = growth.At(targetLevel);
             EconomyResult result = growth.TryPurchase(economy, targetLevel);
-            MarkGoal(result, "upgrade");
+            MarkUpgradeGoal(SalvageWorld.Find(gameObject.scene), result);
             Report(actor, result switch
             {
                 EconomyResult.Success => $"Geliştirildi: {growth.displayName} · Seviye {targetLevel} · {level.name}",
@@ -195,6 +195,12 @@ namespace Atlantis.Player
         {
             if (result == EconomyResult.Success)
                 SalvageWorld.Find(gameObject.scene)?.Goals.Mark(goal);
+        }
+
+        internal static void MarkUpgradeGoal(SalvageWorld world, EconomyResult result)
+        {
+            if (result == EconomyResult.Success)
+                world?.Goals.Mark("upgrade");
         }
 
         private static (int Sellable, long Reserved) SaleAmounts(GameContent content, InventoryState state, string itemId, long owned)

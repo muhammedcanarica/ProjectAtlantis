@@ -21,6 +21,27 @@ namespace Atlantis.Tests.EditMode
         private const BindingFlags InstanceMethod = BindingFlags.Instance | BindingFlags.NonPublic;
 
         [Test]
+        public void ExtraAuthoredGrowthLevelsRequireDeveloperBuild()
+        {
+            var growth = ScriptableObject.CreateInstance<CreatureGrowthDefinition>();
+            try
+            {
+                growth.levels = Enumerable.Range(1, 4).Select(_ => new CreatureGrowthLevel()).ToArray();
+#if ATLANTIS_DEV
+                Assert.That(growth.MaxLevel, Is.EqualTo(4));
+                Assert.That(growth.At(4), Is.SameAs(growth.levels[3]));
+#else
+                Assert.That(growth.MaxLevel, Is.EqualTo(3));
+                Assert.That(growth.At(4), Is.Null);
+#endif
+            }
+            finally
+            {
+                Object.DestroyImmediate(growth);
+            }
+        }
+
+        [Test]
         public void GrowthChimeIsAudibleAndStartsAndEndsNearSilence()
         {
             AudioClip clip = ProceduralAudio.CreatureGrowth;

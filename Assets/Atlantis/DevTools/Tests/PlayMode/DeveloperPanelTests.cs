@@ -3,6 +3,8 @@ using System.Collections;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using Atlantis.Core;
 using Atlantis.Persistence;
 using Atlantis.Player;
@@ -110,7 +112,9 @@ namespace Atlantis.DevTools.Tests
                 Assert.That(Inventory.State.Equipment, Does.Contain(recipe.output.id));
             foreach (var growth in Inventory.Content.creatureGrowth)
                 Assert.That(growth.IsOwned(SalvageWorld.Find().Economy), Is.True);
+            Assert.That(SalvageWorld.Find().Goals.IsDone("upgrade"), Is.False);
             Run("Tüm yükseltmeleri en yüksek seviyeye çıkar");
+            Assert.That(SalvageWorld.Find().Goals.IsDone("upgrade"), Is.True);
             foreach (var upgrade in Inventory.Content.upgrades)
             {
                 Assert.That(SalvageWorld.Find().Economy.Level(upgrade.id), Is.EqualTo(upgrade.MaxLevel));
@@ -252,13 +256,28 @@ namespace Atlantis.DevTools.Tests
             Run("Tekneye ışınlan");
             var camp = UnityEngine.Object.FindObjectsByType<RefillZone>(FindObjectsSortMode.None).First(zone => zone.IsCamp);
             Assert.That(input.transform.position, Is.EqualTo(camp.RespawnPoint.position));
-            Run("Derin hazineye ışınlan");
+            const string deepHoardCommand = "Derin hazine (gömülü nokta)";
+            const string drainCommand = "Ham tortu stoklarını boşalt";
             var hoard = SalvageWorld.Find().FindObject("salvage.large_dig.hoard.01");
-            Assert.That(input.transform.position.x, Is.EqualTo(hoard.HomePosition.x));
-            Assert.That(input.transform.position.z, Is.EqualTo(hoard.HomePosition.z));
+            var hoardBurial = hoard.GetComponent<BuriedExcavationObject>();
+            var site = hoardBurial.Site;
+            Assert.That(hoardBurial.IsExposed, Is.False);
+            Assert.That(site.TryGroundHeight(hoard.transform.position, out float groundAboveHoard), Is.True);
+            Run(deepHoardCommand);
+            Assert.That(input.transform.position.x, Is.EqualTo(hoard.transform.position.x));
+            Assert.That(input.transform.position.z, Is.EqualTo(hoard.transform.position.z));
+            Assert.That(input.transform.position.y, Is.EqualTo(groundAboveHoard + 1.4f).Within(0.001f));
+
+            site.MarkExposed(hoard.SalvageId);
+            site.RefreshPublishedWorld();
+            Assert.That(hoardBurial.IsExposed, Is.True);
+            Vector3 exposedPosition = hoard.transform.position + new Vector3(2f, 8f, -2f);
+            hoard.transform.position = exposedPosition;
+            Run(deepHoardCommand);
+            Assert.That(input.transform.position, Is.EqualTo(exposedPosition + Vector3.up * 1.4f));
             Run("Büyük kazı alanına ışınlan");
-            var site = UnityEngine.Object.FindObjectsByType<ExcavationSite>(FindObjectsSortMode.None).Single(item => item.IsLargeDig);
             Assert.That(site.Contains(input.transform.position), Is.True);
+            Assert.That(session.CanRun(Command(drainCommand)), Is.False);
             Vector3 sample = input.transform.position + new Vector3(6f, 0f, 6f);
             Assert.That(site.TryGroundHeight(sample, out float originalY), Is.True);
             sample.y = originalY;
@@ -267,7 +286,10 @@ namespace Atlantis.DevTools.Tests
 
             Run("Çantaya test mineralleri ekle");
             Assert.That(Inventory.State.Bag.Total, Is.Positive);
-            Run("Ham tortu stoklarını boşalt");
+            Assert.That(session.CanRun(Command(drainCommand)), Is.True);
+            Assert.That(session.TryRun(Command(drainCommand)), Is.False);
+            Assert.That(Tool.Stock.Grams, Is.Positive);
+            Run(drainCommand, confirmed: true);
             Run("100 L test tortusu ekle");
             Assert.That(Tool.Stock.Grams, Is.Positive);
             Run("Tortu stoklarını doldur");
@@ -292,9 +314,14 @@ namespace Atlantis.DevTools.Tests
             yield return LoadOcean();
             Assert.That(Save.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
             Assert.That(Find<BoatSedimentProcessor>().State.RawGrams, Is.Positive);
-            Run("Ham tortu stoklarını boşalt");
+            Assert.That(Tool.Stock.Grams, Is.Zero, "Resetting the excavation patch clears the region's carried sediment.");
+            Assert.That(session.CanRun(Command(drainCommand)), Is.True, "Boat sediment alone can be drained.");
+            Assert.That(session.TryRun(Command(drainCommand)), Is.False);
+            Assert.That(Find<BoatSedimentProcessor>().State.RawGrams, Is.Positive);
+            Run(drainCommand, confirmed: true);
             Assert.That(Tool.Stock.Grams, Is.Zero);
             Assert.That(Find<BoatSedimentProcessor>().State.RawGrams, Is.Zero);
+            Assert.That(session.CanRun(Command(drainCommand)), Is.False);
             SaveNow();
 
             Run("Eğitim alanına git");
@@ -304,6 +331,23 @@ namespace Atlantis.DevTools.Tests
             Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(EquipmentPlayground.SceneName));
             Assert.That(Save.ResolvedSaveRoot, Is.EqualTo(root));
             Assert.That(Save.WorldId, Is.EqualTo(EquipmentPlayground.WorldId));
+
+            input = Find<PlayerInputReader>();
+            session = new DevSession(input);
+            var shovelStation = UnityEngine.Object.FindObjectsByType<EquipmentPracticeStation>(FindObjectsSortMode.None)
+                .Single(station => station.Slot == 0);
+            Vector3 spawnPoint = shovelStation.Position + new Vector3(0.6f, 2.5f, 0.6f);
+            Move(input, spawnPoint);
+            input.GetComponent<FirstPersonLook>().SetView(0f, 85f);
+            Physics.SyncTransforms();
+            Run("Nişan alınan yere test hazinesi göm");
+            var practiceTreasure = SalvageWorld.Find().Objects.Single(item => item.SalvageId.StartsWith("salvage.dev.", StringComparison.Ordinal));
+            Assert.That(practiceTreasure.GetComponent<BuriedExcavationObject>().Site, Is.SameAs(shovelStation.Patch));
+            Run("Kazı alanını başlangıç durumuna döndür", confirmed: true);
+            Assert.That(shovelStation.ResetCount, Is.EqualTo(1));
+            Assert.That(practiceTreasure.gameObject.activeSelf, Is.False);
+            yield return null;
+            Assert.That(practiceTreasure == null, Is.True);
         }
 
         [UnityTest]
@@ -363,12 +407,27 @@ namespace Atlantis.DevTools.Tests
             Assert.That(File.Exists(main), Is.True);
 
             SaveManager originalSave = Save;
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                // Hold the world directory itself without delete sharing so the rename fails.
+                const uint listDirectory = 1;
+                const uint backupSemantics = 0x02000000;
+                using var heldDirectory = CreateFileW(worldDirectory, listDirectory, FileShare.ReadWrite, IntPtr.Zero,
+                    FileMode.Open, backupSemantics, IntPtr.Zero);
+                Assert.That(heldDirectory.IsInvalid, Is.False, $"Could not lock test directory (Win32 {Marshal.GetLastWin32Error()}).");
+                Assert.That(session.TryRun(Command("Test kaydını sıfırla"), confirmed: true), Is.False);
+                Assert.That(originalSave.CanUseDeveloperMode, Is.True);
+                Assert.That(session.ReloadOperation, Is.Null);
+                Assert.That(SaveData.ParseJson(File.ReadAllText(main)).economy.balance, Is.EqualTo(11_000));
+                Assert.That(Directory.GetDirectories(root, "reset-*"), Is.Empty);
+            }
             Inventory.RequestSave();
             bool started = session.TryRun(Command("Test kaydını sıfırla"), confirmed: true);
             Assert.That(started, Is.True, session.Message);
             Assert.That(originalSave.CanUseDeveloperMode, Is.False);
             originalSave.SaveOnExit();
-            Assert.That(Directory.Exists(worldDirectory), Is.False, "The old writer must not recreate the deleted world.");
+            Assert.That(Directory.Exists(worldDirectory), Is.False, "The old writer must not recreate the moved world.");
+            Assert.That(Directory.GetDirectories(root, "reset-*"), Has.Length.EqualTo(1));
             AsyncOperation reload = session.ReloadOperation;
             Assert.That(reload, Is.Not.Null, "Reset must start an asynchronous scene load.");
             float deadline = Time.realtimeSinceStartup + 15f;
@@ -377,6 +436,7 @@ namespace Atlantis.DevTools.Tests
             Assert.That(reload.isDone, Is.True, "The scene reload did not complete.");
             yield return null;
             Assert.That(originalSave == null, Is.True, "The old scene's SaveManager was not unloaded.");
+            Assert.That(Directory.GetDirectories(root, "reset-*"), Is.Empty, "The retired directory should be cleaned after the load.");
             Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(Ocean));
             Assert.That(Save.LoadResult, Is.EqualTo(SaveLoadResult.Missing));
             Assert.That(SalvageWorld.Find().Economy.Balance, Is.Zero);
@@ -415,7 +475,7 @@ namespace Atlantis.DevTools.Tests
                 Assert.That(startup.Balance, Is.EqualTo(102_000));
                 Assert.That(SalvageWorld.Find().Economy.Level("creature.snail"), Is.EqualTo(3));
                 Assert.That(Save.SaveDeveloperWorld(), Is.False);
-                Assert.That(Save.ResetDeveloperWorld(), Is.False);
+                Assert.That(Save.ResetDeveloperWorld(out _), Is.False);
                 Save.SaveOnExit();
                 yield return null;
                 Assert.That(File.ReadAllBytes(main), Is.EqualTo(original));
@@ -426,6 +486,10 @@ namespace Atlantis.DevTools.Tests
                 SaveManager.ConfigureDeveloperAutomation(false);
             }
         }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share, IntPtr security,
+            FileMode disposition, uint flags, IntPtr template);
 
         [UnityTest]
         public IEnumerator DefaultRootDisablesAllCommandsAndLeavesItsFilesUntouched()
