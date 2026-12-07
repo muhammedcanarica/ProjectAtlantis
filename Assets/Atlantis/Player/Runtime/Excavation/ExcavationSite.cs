@@ -928,7 +928,24 @@ namespace Atlantis.Player
         {
             if (!UsePlaygroundProfile || State == null || IsLocked)
                 return;
+            ResetPatch();
+        }
+
+#if UNITY_EDITOR || ATLANTIS_DEV
+        internal void ResetDeveloperPatch()
+        {
+            if (State == null || IsLocked)
+                return;
+            ResetPatch();
+        }
+#endif
+
+        private void ResetPatch()
+        {
             ExcavationState replacement = CreateState();
+#if UNITY_EDITOR || ATLANTIS_DEV
+            replacement.PreserveDeveloperSedimentOnReset(State, Stock);
+#endif
             Stock.ReplaceResetRegion(State, replacement);
             ResetDrill();
             exposed.Clear();

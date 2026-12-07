@@ -1,0 +1,191 @@
+using System;
+using System.Linq;
+using Atlantis.Core;
+using Atlantis.Player;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace Atlantis.DevTools
+{
+    internal sealed partial class DevSession
+    {
+        private const string OceanScene = "Prototype_CoralGardens";
+        private const string LargeDigPoi = "poi.large_dig";
+        private const string DeepHoard = "salvage.large_dig.hoard.01";
+        private const float TreasureAimRange = 30f;
+
+        private ExcavationSite LargeDig => Array.Find(sites, site => site.IsLargeDig);
+        private ExcavationSite CurrentDig => Array.Find(sites, site => site.Contains(Input.transform.position));
+        private ExcavationSite DigRegion => CurrentDig ?? LargeDig;
+        private ExcavationSite SedimentSource => CurrentDig ?? excavation?.HomeSite ?? LargeDig;
+
+        internal string Boat()
+        {
+            if (EquipmentPlayground.IsPlayground(scene))
+                return ChangeScene(OceanScene, arriveAtBoat: true);
+            return camp != null ? Teleport(camp.RespawnPoint.position).Message : "Bu sahnede tekne bulunamadı";
+        }
+
+        private DevResult TeleportLargeDig()
+        {
+            PointOfInterest point = world != null ? world.FindPoint(LargeDigPoi) : null;
+            return point != null && LargeDig != null ? TeleportAbove(LargeDig, point.transform.position, 2f) :
+                DevResult.Failed("Büyük kazı alanı bu sahnede yok");
+        }
+
+        private DevResult TeleportDeepHoard() => hoard != null
+            ? TeleportAbove(hoard.Site, hoard.DeveloperAuthoredPosition, 1.4f)
+            : DevResult.Failed("Derin hazine bu sahnede yok");
+
+        private DevResult TeleportAbove(ExcavationSite site, Vector3 point, float clearance) =>
+            site != null && site.TryGroundHeight(point, out float height)
+                ? Teleport(new Vector3(point.x, height + clearance, point.z))
+                : DevResult.Failed("Güvenli varış noktası bulunamadı");
+
+        private DevResult Teleport(Vector3 point)
+        {
+            CharacterController controller = Input.GetComponent<CharacterController>();
+            if (swim == null || controller == null || !controller.enabled)
+                return DevResult.Failed("Işınlanmak için önce binekten in");
+            Input.GetComponent<SalvageCarrier>()?.Release();
+            Input.GetComponent<DiverEquipment>()?.ReleaseDeveloperTow();
+            controller.enabled = false;
+            Input.transform.position = point;
+            controller.enabled = true;
+            Physics.SyncTransforms();
+            return DevResult.Ok($"Işınlanıldı · {point:F2}");
+        }
+
+        private string ResetDig()
+        {
+            ExcavationSite site = DigRegion;
+            if (site == null || site.IsLocked)
+                return "Bu kazı alanı sıfırlanamıyor";
+
+            var practice = InScene<EquipmentPracticeStation>().FirstOrDefault(station => station.Patch == site);
+            if (practice != null)
+            {
+                practice.Interact(inventory);
+                MoveAboveRestoredSand(site);
+                return "Eğitim istasyonu sıfırlandı";
+            }
+
+            site.ResetDeveloperPatch();
+            foreach (var buried in InScene<BuriedExcavationObject>().Where(item => item.Site == site))
+            {
+                if (buried.DeveloperTransient)
+                {
+                    buried.gameObject.SetActive(false);
+                    UnityEngine.Object.Destroy(buried.gameObject);
+                    continue;
+                }
+                var target = buried.GetComponent<SalvageObject>();
+                Economy.RemoveDeveloperCargo(target.SalvageId);
+                world.Expedition.ResetDeveloperDig(buried.LegacyBuriedId);
+                buried.RestoreDeveloperHome(target);
+                target.ResetPracticeTarget(world);
+            }
+            foreach (var entrance in InScene<ExcavatedEntrance>().Where(item => item.Site == site))
+                entrance.ResetDeveloperEntrance();
+            Physics.SyncTransforms();
+            site.RefreshPublishedWorld();
+            MoveAboveRestoredSand(site);
+            return "Kazı alanı sıfırlandı";
+        }
+
+        private void MoveAboveRestoredSand(ExcavationSite site)
+        {
+            Vector3 position = Input.transform.position;
+            if (site.TryGroundHeight(position, out float ground) && position.y < ground + 0.9f)
+                Teleport(new Vector3(position.x, ground + 1.4f, position.z));
+        }
+
+        private string AddMinerals()
+        {
+            int added = 0;
+            foreach (var mineral in Content.items.OfType<SedimentMineralDefinition>())
+            {
+                int units = 1;
+                added += inventory.State.Harvest(mineral.id, ref units, 0).Accepted;
+            }
+            return added > 0 ? $"Çantaya {added} mineral eklendi" : "Çantada yer yok veya mineral tanımı bulunamadı";
+        }
+
+        private string AddSediment()
+        {
+            ExcavationSite site = SedimentSource;
+            long grams = site.State.AddDeveloperSediment(Stock, 100L * site.State.DensityKgPerM3);
+            return grams > 0 ? $"Tortu eklendi · {SedimentDepositZone.Litres(grams, site.State.DensityKgPerM3)} L"
+                : "Tortu eklenemedi";
+        }
+
+        private string FillSediment()
+        {
+            ExcavationSite site = SedimentSource;
+            long added = site.State.AddDeveloperSediment(Stock, Stock.NormalCapacityGrams - Stock.Grams);
+            if (processor != null)
+            {
+                var boat = processor.State;
+                var delivery = new SedimentStock(boat.CapacityGrams);
+                site.State.AddDeveloperSediment(delivery, boat.CapacityGrams - boat.RawGrams);
+                added += boat.Deposit(delivery);
+            }
+            return added > 0 ? "Tortu stokları dolduruldu" : "Tortu stokları zaten dolu";
+        }
+
+        private string EmptySediment()
+        {
+            if (processor != null)
+                processor.State.DrainDeveloperRaw(Stock);
+            else
+                Stock.DepositAll();
+            return "Ham tortu stokları boşaltıldı";
+        }
+
+        private string SpawnTreasure()
+        {
+            if (!Physics.Raycast(camera.transform.position, camera.transform.forward, out var hit,
+                    TreasureAimRange, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) ||
+                !(ExcavationSite.OwnerOf(hit.collider) is ExcavationSite site) || site.IsLocked)
+                return "Kazılabilir kuma nişan al";
+
+            SalvageObject source = TreasureTemplate();
+            if (source == null)
+                return "Küçük hazine tanımı bulunamadı";
+
+            // Configure the existing collectible and burial components before either Awake runs.
+            var staging = new GameObject("Test hazinesi hazırlığı");
+            SceneManager.MoveGameObjectToScene(staging, scene);
+            staging.SetActive(false);
+            GameObject clone = UnityEngine.Object.Instantiate(source.gameObject, staging.transform);
+            clone.SetActive(false);
+            clone.transform.SetParent(null, true);
+            UnityEngine.Object.Destroy(staging);
+            clone.name = "Test hazinesi";
+            var item = clone.GetComponent<SalvageObject>();
+            item.Configure(source.Definition, "salvage.dev." + Guid.NewGuid().ToString("N"), 0f);
+            item.Spawned = true;
+            item.SealBehind(null);
+            item.SealBehindEntrance(null);
+            var burial = clone.GetComponent<BuriedExcavationObject>();
+            if (burial == null)
+                burial = clone.AddComponent<BuriedExcavationObject>();
+            burial.Configure(site);
+            burial.ConfigureLegacyDig(null, 0);
+            burial.ConfigureLiftFootprint(default);
+            burial.DeveloperTransient = true;
+            BoxCollider box = clone.GetComponent<BoxCollider>();
+            float top = box != null ? Vector3.Scale(box.center + box.size * 0.5f, clone.transform.lossyScale).y : 0f;
+            clone.transform.SetPositionAndRotation(hit.point - Vector3.up * (0.2f + top), Quaternion.identity);
+            // The template may have been collected in this session.
+            clone.GetComponent<Collider>().enabled = true;
+            clone.SetActive(true);
+            return "Nişan alınan kuma test hazinesi gömüldü";
+        }
+
+        private SalvageObject TreasureTemplate() => InScene<SalvageObject>()
+            .FirstOrDefault(item => !item.Spawned && item.GetComponent<BuriedExcavationObject>() != null &&
+                item.Definition != null && item.Definition.methods == SalvageTransport.Inventory &&
+                !string.IsNullOrEmpty(item.Definition.inventoryItemId));
+    }
+}

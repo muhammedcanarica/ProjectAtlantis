@@ -1,0 +1,501 @@
+using System;
+using System.Collections;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using Atlantis.Core;
+using Atlantis.Persistence;
+using Atlantis.Player;
+using Atlantis.Presentation;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+
+namespace Atlantis.DevTools.Tests
+{
+    public sealed class DeveloperPanelTests
+    {
+        private const string Ocean = "Assets/Atlantis/Scenes/Prototype_CoralGardens.unity";
+        private const string ActionsPath = "Assets/Atlantis/Player/Input/AtlantisControls.inputactions";
+        private string root;
+        private string previousRoot;
+        private float previousDelta;
+        private InputSettings previousSettings;
+        private InputSettings testSettings;
+        private InputActionAsset actions;
+        private UnityEngine.InputSystem.Utilities.ReadOnlyArray<InputDevice>? previousDevices;
+        private Keyboard keyboard;
+        private PlayerInputReader input;
+        private DevSession session;
+
+        private PlayerInventory Inventory => input.GetComponent<PlayerInventory>();
+        private SaveManager Save => Find<SaveManager>();
+        private ExcavationTool Tool => input.GetComponent<ExcavationTool>();
+        private string MainFile => Path.Combine(root, Save.WorldId, SaveFileStore.MainFile);
+
+        [UnitySetUp]
+        public IEnumerator SetUp()
+        {
+            root = Path.Combine(Path.GetTempPath(), "AtlantisDevTests-" + Guid.NewGuid().ToString("N"));
+            previousRoot = SaveManager.TestSaveRoot;
+            SaveManager.TestSaveRoot = root;
+            previousDelta = Time.captureDeltaTime;
+            Time.captureDeltaTime = 0.05f;
+
+            previousSettings = InputSystem.settings;
+            testSettings = ScriptableObject.CreateInstance<InputSettings>();
+            EditorUtility.CopySerialized(previousSettings, testSettings);
+            testSettings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            testSettings.editorInputBehaviorInPlayMode =
+                InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+            InputSystem.settings = testSettings;
+            keyboard = InputSystem.AddDevice<Keyboard>();
+            actions = AssetDatabase.LoadAssetAtPath<InputActionAsset>(ActionsPath);
+            previousDevices = actions.devices;
+            actions.devices = new InputDevice[] { keyboard };
+            yield return LoadOcean();
+        }
+
+        [UnityTearDown]
+        public IEnumerator TearDown()
+        {
+            SaveManager.TestSaveRoot = string.Empty;
+            try
+            {
+                Scene loaded = SceneManager.GetActiveScene();
+                Scene empty = SceneManager.CreateScene("Developer panel test cleanup");
+                SceneManager.SetActiveScene(empty);
+                yield return SceneManager.UnloadSceneAsync(loaded);
+            }
+            finally
+            {
+                SaveManager.TestSaveRoot = previousRoot;
+                Time.captureDeltaTime = previousDelta;
+                if (actions != null)
+                    actions.devices = previousDevices;
+                if (keyboard != null && keyboard.added)
+                    InputSystem.RemoveDevice(keyboard);
+                if (previousSettings != null)
+                    InputSystem.settings = previousSettings;
+                if (testSettings != null)
+                    UnityEngine.Object.Destroy(testSettings);
+                if (Directory.Exists(root))
+                    Directory.Delete(root, recursive: true);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator EconomyCommandsApplyAndPersist()
+        {
+            long balance = session.Balance;
+            Run("+1.000");
+            Run("+10.000");
+            Run("+100.000");
+            session.Amount = "-5";
+            Assert.That(session.TryRun(Command("Ekle")), Is.False);
+            session.Amount = "3456";
+            Run("Ekle");
+            Assert.That(session.Balance, Is.EqualTo(balance + 114_456));
+            Assert.That(session.TryRun(Command("Bakiyeyi sıfırla")), Is.False);
+            Run("Bakiyeyi sıfırla", confirmed: true);
+            Assert.That(session.Balance, Is.Zero);
+
+            Run("Tüm ekipmanları aç");
+            foreach (var recipe in Inventory.Content.recipes)
+                Assert.That(Inventory.State.Equipment, Does.Contain(recipe.output.id));
+            foreach (var growth in Inventory.Content.creatureGrowth)
+                Assert.That(growth.IsOwned(SalvageWorld.Find().Economy), Is.True);
+            Run("Tüm yükseltmeleri en yüksek seviyeye çıkar");
+            foreach (var upgrade in Inventory.Content.upgrades)
+            {
+                Assert.That(SalvageWorld.Find().Economy.Level(upgrade.id), Is.EqualTo(upgrade.MaxLevel));
+                if (upgrade.grantsItem != null)
+                    Assert.That(Inventory.State.Equipment, Does.Contain(upgrade.grantsItem.id));
+            }
+            Assert.That(Find<PlayerVitals>().Vitals.SafeDepth,
+                Is.GreaterThanOrEqualTo(Inventory.Content.FindUpgrade(UpgradeStat.SafeDepth).levels.Last().value));
+            Assert.That(Find<PlayerVitals>().Vitals.OxygenCapacity,
+                Is.GreaterThanOrEqualTo(Inventory.Content.FindUpgrade(UpgradeStat.OxygenCapacity).levels.Last().value));
+            SaveNow();
+            yield return LoadOcean();
+            Assert.That(Save.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(session.Balance, Is.Zero);
+        }
+
+        [UnityTest]
+        public IEnumerator CreatureLevelsChangeToolsSlotNamesAndVisibleModels()
+        {
+            var snail = Inventory.Content.FindGrowth(ExcavationToolKind.Vacuum);
+            Run("Ücretsiz aç", group: snail.id);
+            Assert.That(snail.IsOwned(SalvageWorld.Find().Economy), Is.True);
+            Assert.That(Tool.SelectEquipmentSlot(1), Is.True);
+            yield return null;
+            var original = Tool.ActiveTool;
+            AssertModel(1);
+
+            Run("Sv 3", group: snail.id);
+            yield return null;
+            Assert.That(Tool.ActiveTool.radius, Is.EqualTo(original.radius * snail.At(3).width).Within(0.0001f));
+            Assert.That(Tool.EquipmentSlotName(1), Is.EqualTo(snail.displayName + " · Sv 3"));
+            var grown = AssertModel(3);
+            Assert.That(grown.CurrentClip, Is.Not.Null);
+
+            Assert.That(session.TryRun(Command("Sv 1", snail.id)), Is.False);
+            Run("Sv 1", true, snail.id);
+            yield return null;
+            Assert.That(Tool.ActiveTool, Is.SameAs(original));
+            Assert.That(Tool.EquipmentSlotName(1), Is.EqualTo(snail.displayName + " · Sv 1"));
+            AssertModel(1);
+
+            CreatureToolVisual AssertModel(int level)
+            {
+                var model = input.GetComponentsInChildren<CreatureToolVisual>(true)
+                    .Single(item => item.name == snail.At(level).prefab.name);
+                Assert.That(model.gameObject.activeSelf, Is.True);
+                return model;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator VitalsAndCapacityResumeNormallyAfterToggles()
+        {
+            var player = Find<PlayerVitals>();
+            var vitals = player.Vitals;
+            var settings = vitals.Settings;
+            Run("Büyük kazı alanına ışınlan");
+            Move(input, new Vector3(input.transform.position.x, settings.waterSurfaceY - vitals.SafeDepth - 3f,
+                input.transform.position.z));
+            SetToggle("Sınırsız oksijen", true);
+            SetToggle("Basınç hasarı bağışıklığı", true);
+            vitals.Tick(new VitalsInput { DeltaTime = settings.pressureGraceSeconds, Depth = vitals.SafeDepth + 3f });
+            float healthy = vitals.Health;
+            yield return null;
+            yield return null;
+            Assert.That(vitals.Oxygen, Is.EqualTo(vitals.OxygenCapacity));
+            Assert.That(vitals.Health, Is.EqualTo(healthy));
+
+            SetToggle("Sınırsız oksijen", false);
+            SetToggle("Basınç hasarı bağışıklığı", false);
+            yield return null;
+            yield return null;
+            Assert.That(vitals.Oxygen, Is.LessThan(vitals.OxygenCapacity));
+            Assert.That(vitals.Health, Is.LessThan(healthy));
+
+            int deaths = 0;
+            player.Died += () => deaths++;
+            SetToggle("Ölümsüzlük", true);
+            vitals.Tick(new VitalsInput
+            {
+                DeltaTime = (vitals.Health - 0.05f) / settings.pressureDamage,
+                Depth = vitals.SafeDepth + 3f,
+                UnlimitedOxygen = true
+            });
+            yield return null;
+            yield return null;
+            Assert.That(deaths, Is.Zero);
+            Assert.That(vitals.Health, Is.EqualTo(1f));
+            SetToggle("Ölümsüzlük", false);
+            for (int frame = 0; frame < 8 && deaths == 0; frame++)
+                yield return null;
+            Assert.That(deaths, Is.EqualTo(1));
+
+            long capacity = Tool.Stock.CapacityGrams;
+            SetToggle("Sınırsız tortu kapasitesi", true);
+            Assert.That(Tool.Stock.CapacityGrams, Is.EqualTo(long.MaxValue));
+            SetToggle("Sınırsız tortu kapasitesi", false);
+            Assert.That(Tool.Stock.CapacityGrams, Is.EqualTo(capacity));
+            SetToggle("Sınırsız sprint", true);
+            SetToggle("Sınırsız sprint", false);
+        }
+
+        [UnityTest]
+        public IEnumerator NoclipPassesThroughWallAndSpeedReturnsToNormal()
+        {
+            Run("Büyük kazı alanına ışınlan");
+            var origin = input.transform.position + Vector3.up * 5f;
+            Move(input, origin);
+            input.GetComponent<FirstPersonLook>().SetView(0f, 0f);
+            var wall = new GameObject("Developer test wall").AddComponent<BoxCollider>();
+            wall.transform.position = origin + Vector3.forward * 2f;
+            wall.size = new Vector3(8f, 8f, 0.3f);
+            Physics.SyncTransforms();
+            SetToggle("Noclip", true);
+            session.SetSpeed(2f);
+            Press(Key.W);
+            for (int frame = 0; frame < 13; frame++)
+                yield return null;
+            Assert.That(input.transform.position.z, Is.GreaterThan(wall.bounds.max.z + 0.4f));
+            float distance = input.transform.position.z - origin.z;
+            Assert.That(distance, Is.GreaterThan(input.GetComponent<PlayerSwimController>().SwimSpeed * 0.75f));
+
+            Press();
+            yield return null;
+            Move(input, origin);
+            SetToggle("Noclip", false);
+            session.SetSpeed(1f);
+            Press(Key.W);
+            for (int frame = 0; frame < 30; frame++)
+                yield return null;
+            Assert.That(input.transform.position.z, Is.LessThan(wall.bounds.min.z));
+            Assert.That(session.Speed, Is.EqualTo(1f));
+            Press();
+        }
+
+        [UnityTest]
+        public IEnumerator WorldCommandsTeleportResetSpawnAndPreserveAnIsolatedSave()
+        {
+            Run("Tekneye ışınlan");
+            var camp = UnityEngine.Object.FindObjectsByType<RefillZone>(FindObjectsSortMode.None).First(zone => zone.IsCamp);
+            Assert.That(input.transform.position, Is.EqualTo(camp.RespawnPoint.position));
+            Run("Derin hazineye ışınlan");
+            var hoard = SalvageWorld.Find().FindObject("salvage.large_dig.hoard.01");
+            Assert.That(input.transform.position.x, Is.EqualTo(hoard.HomePosition.x));
+            Assert.That(input.transform.position.z, Is.EqualTo(hoard.HomePosition.z));
+            Run("Büyük kazı alanına ışınlan");
+            var site = UnityEngine.Object.FindObjectsByType<ExcavationSite>(FindObjectsSortMode.None).Single(item => item.IsLargeDig);
+            Assert.That(site.Contains(input.transform.position), Is.True);
+            Vector3 sample = input.transform.position + new Vector3(6f, 0f, 6f);
+            Assert.That(site.TryGroundHeight(sample, out float originalY), Is.True);
+            sample.y = originalY;
+            Assert.That(site.DigWide(sample).Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(site.State.RemovedGrams, Is.Positive);
+
+            Run("Çantaya test mineralleri ekle");
+            Assert.That(Inventory.State.Bag.Total, Is.Positive);
+            Run("Ham tortu stoklarını boşalt");
+            Run("100 L test tortusu ekle");
+            Assert.That(Tool.Stock.Grams, Is.Positive);
+            Run("Tortu stoklarını doldur");
+            var boat = Find<BoatSedimentProcessor>().State;
+            Assert.That(boat.RawGrams, Is.EqualTo(boat.CapacityGrams));
+            Assert.That(Tool.Stock.Grams, Is.EqualTo(Tool.Stock.CapacityGrams));
+
+            Run("Kazı alanını başlangıç durumuna döndür", confirmed: true);
+            Assert.That(site.State.RemovedGrams, Is.Zero);
+            Assert.That(site.HasPendingRebuilds, Is.False);
+            Assert.That(site.TryGroundHeight(sample, out float restoredY), Is.True);
+            Assert.That(restoredY, Is.EqualTo(originalY));
+
+            Move(input, sample + Vector3.up * 2.5f);
+            input.GetComponent<FirstPersonLook>().SetView(0f, 85f);
+            Physics.SyncTransforms();
+            Run("Nişan alınan yere test hazinesi göm");
+            var treasure = SalvageWorld.Find().Objects.Single(item => item.SalvageId.StartsWith("salvage.dev.", StringComparison.Ordinal));
+            Assert.That(treasure.GetComponent<BuriedExcavationObject>().IsExposed, Is.False);
+            Assert.That(Vector3.Distance(treasure.transform.position, sample), Is.LessThan(2f));
+            SaveNow();
+            yield return LoadOcean();
+            Assert.That(Save.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(Find<BoatSedimentProcessor>().State.RawGrams, Is.Positive);
+            Run("Ham tortu stoklarını boşalt");
+            Assert.That(Tool.Stock.Grams, Is.Zero);
+            Assert.That(Find<BoatSedimentProcessor>().State.RawGrams, Is.Zero);
+            SaveNow();
+
+            Run("Eğitim alanına git");
+            for (int frame = 0; frame < 240 && SceneManager.GetActiveScene().name != EquipmentPlayground.SceneName; frame++)
+                yield return null;
+            yield return null;
+            Assert.That(SceneManager.GetActiveScene().name, Is.EqualTo(EquipmentPlayground.SceneName));
+            Assert.That(Save.ResolvedSaveRoot, Is.EqualTo(root));
+            Assert.That(Save.WorldId, Is.EqualTo(EquipmentPlayground.WorldId));
+        }
+
+        [UnityTest]
+        public IEnumerator F10AndEscapeUseTheExistingMenuGate()
+        {
+            Assert.That(input.TryOpenMenu(PlayerMenu.Inventory), Is.True);
+            Press(Key.F10);
+            yield return null;
+            yield return null;
+            Assert.That(input.Menu, Is.EqualTo(PlayerMenu.Inventory));
+            input.CloseMenu(PlayerMenu.Inventory);
+            Press();
+            yield return null;
+            Press(Key.F10, Key.W);
+            yield return null;
+            yield return null;
+            Assert.That(input.Menu, Is.EqualTo(PlayerMenu.Developer));
+            Assert.That(input.GetComponent<PlayerSwimController>().enabled, Is.False);
+            if (!Application.isBatchMode)
+                Assert.That(Cursor.lockState, Is.EqualTo(CursorLockMode.None));
+
+            Press(Key.Escape);
+            yield return null;
+            yield return null;
+            Assert.That(input.HasMenu, Is.False);
+            Assert.That(input.GetComponent<PlayerSwimController>().enabled, Is.True);
+            Press();
+            yield return null;
+            Press(Key.F10);
+            yield return null;
+            yield return null;
+            Assert.That(input.Menu, Is.EqualTo(PlayerMenu.Developer));
+            Press();
+            yield return null;
+            Press(Key.F10);
+            yield return null;
+            yield return null;
+            Assert.That(input.HasMenu, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator ResetDeletesOnlyTheConfirmedWorldAndReloads()
+        {
+            Run("+1.000");
+            SaveNow();
+            Run("+10.000");
+            SaveNow();
+            string main = MainFile;
+            string worldDirectory = Path.GetDirectoryName(main);
+            string backup = Path.Combine(worldDirectory, SaveFileStore.BackupFile);
+            Assert.That(SaveData.ParseJson(File.ReadAllText(main)).economy.balance, Is.EqualTo(11_000));
+            Assert.That(SaveData.ParseJson(File.ReadAllText(backup)).economy.balance, Is.EqualTo(1_000));
+            string sibling = Path.Combine(root, EquipmentPlayground.WorldId, "preserve.txt");
+            Directory.CreateDirectory(Path.GetDirectoryName(sibling));
+            File.WriteAllText(sibling, "keep");
+            Assert.That(session.TryRun(Command("Test kaydını sıfırla")), Is.False);
+            Assert.That(File.Exists(main), Is.True);
+
+            SaveManager originalSave = Save;
+            Inventory.RequestSave();
+            bool started = session.TryRun(Command("Test kaydını sıfırla"), confirmed: true);
+            Assert.That(started, Is.True, session.Message);
+            Assert.That(originalSave.CanUseDeveloperMode, Is.False);
+            originalSave.SaveOnExit();
+            Assert.That(Directory.Exists(worldDirectory), Is.False, "The old writer must not recreate the deleted world.");
+            AsyncOperation reload = session.ReloadOperation;
+            Assert.That(reload, Is.Not.Null, "Reset must start an asynchronous scene load.");
+            float deadline = Time.realtimeSinceStartup + 15f;
+            while (!reload.isDone && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            Assert.That(reload.isDone, Is.True, "The scene reload did not complete.");
+            yield return null;
+            Assert.That(originalSave == null, Is.True, "The old scene's SaveManager was not unloaded.");
+            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(Ocean));
+            Assert.That(Save.LoadResult, Is.EqualTo(SaveLoadResult.Missing));
+            Assert.That(SalvageWorld.Find().Economy.Balance, Is.Zero);
+            // Spawning in the boat's refill zone can already have saved the new world.
+            Assert.That(Save.SaveDeveloperWorld(), Is.True);
+            Assert.That(SaveData.ParseJson(File.ReadAllText(main)).economy.balance, Is.Zero);
+            if (File.Exists(backup))
+                Assert.That(SaveData.ParseJson(File.ReadAllText(backup)).economy.balance, Is.Zero);
+            Assert.That(File.ReadAllText(sibling), Is.EqualTo("keep"));
+        }
+
+        [UnityTest]
+        public IEnumerator StartupCommandsRunInOrderAgainstAReadOnlyIsolatedWorld()
+        {
+            Run("+1.000");
+            SaveNow();
+            string main = MainFile;
+            byte[] original = File.ReadAllBytes(main);
+            string[] files = Directory.GetFiles(Path.GetDirectoryName(main));
+
+            SaveManager.ConfigureDeveloperAutomation(true);
+            try
+            {
+                yield return LoadOcean();
+                var startup = new DevSession(input, automation: true);
+                Assert.That(startup.CanStartAutomation, Is.True);
+                Assert.That(Save.CanUseDeveloperMode, Is.False);
+                Assert.That(startup.Balance, Is.EqualTo(1_000));
+                Assert.That(startup.RunAutomation("creatures.snail.level.3").Success, Is.False);
+                Assert.That(startup.RunAutomation("money.add.100000").Success, Is.True);
+                Assert.That(startup.RunAutomation("creatures.snail.unlock").Success, Is.True);
+                Assert.That(startup.RunAutomation("creatures.snail.level.3").Success, Is.True);
+                Assert.That(startup.RunAutomation("world.teleport.largeDig").Success, Is.True);
+                Assert.That(startup.RunAutomation("money.add.1000").Success, Is.True);
+                Assert.That(startup.RunAutomation("missing.command").Message, Is.EqualTo("unknown command"));
+                Assert.That(startup.Balance, Is.EqualTo(102_000));
+                Assert.That(SalvageWorld.Find().Economy.Level("creature.snail"), Is.EqualTo(3));
+                Assert.That(Save.SaveDeveloperWorld(), Is.False);
+                Assert.That(Save.ResetDeveloperWorld(), Is.False);
+                Save.SaveOnExit();
+                yield return null;
+                Assert.That(File.ReadAllBytes(main), Is.EqualTo(original));
+                Assert.That(Directory.GetFiles(Path.GetDirectoryName(main)), Is.EquivalentTo(files));
+            }
+            finally
+            {
+                SaveManager.ConfigureDeveloperAutomation(false);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator DefaultRootDisablesAllCommandsAndLeavesItsFilesUntouched()
+        {
+            SaveManager.TestSaveRoot = string.Empty;
+            yield return LoadOcean();
+            string fakeDefault = Path.Combine(root, "FakeLocalLow", "saves");
+            string world = Path.Combine(fakeDefault, Save.WorldId);
+            Directory.CreateDirectory(world);
+            string sentinel = Path.Combine(world, SaveFileStore.MainFile);
+            File.WriteAllText(sentinel, "existing save");
+
+            // Exercise the normal initializer with a stand-in for LocalLow, never the user's actual directory.
+            typeof(SaveManager).GetMethod("Initialize", BindingFlags.NonPublic | BindingFlags.Instance)
+                .Invoke(Save, new object[] { Array.Empty<string>(), fakeDefault, null });
+            session = new DevSession(input);
+            Assert.That(Save.ResolvedSaveRoot, Is.EqualTo(fakeDefault));
+            Assert.That(Save.IsIsolatedSaveRoot, Is.False);
+            Assert.That(Find<DeveloperMode>().TryOpen(), Is.True);
+            foreach (var command in session.Commands)
+                Assert.That(session.TryRun(command, true), Is.False, command.Label);
+            foreach (var toggle in session.Toggles)
+                Assert.That(session.TrySet(toggle, true), Is.False, toggle.Label);
+            Assert.That(Save.RequestManualSave(), Is.False);
+            Save.SaveOnExit();
+            yield return null;
+            Assert.That(Directory.GetFiles(world), Is.EqualTo(new[] { sentinel }));
+            Assert.That(File.ReadAllText(sentinel), Is.EqualTo("existing save"));
+        }
+
+        private IEnumerator LoadOcean()
+        {
+            EditorSceneManager.LoadSceneInPlayMode(Ocean, new LoadSceneParameters(LoadSceneMode.Single));
+            yield return null;
+            input = Find<PlayerInputReader>();
+            session = new DevSession(input);
+        }
+
+        private static T Find<T>() where T : Component =>
+            UnityEngine.Object.FindObjectsByType<T>(FindObjectsSortMode.None).Single();
+
+        private DevCommand Command(string label, string group = null) =>
+            session.Commands.Single(command => command.Label == label && command.Group == group);
+
+        private void Run(string label, bool confirmed = false, string group = null) =>
+            Assert.That(session.TryRun(Command(label, group), confirmed), Is.True, label);
+
+        private void SetToggle(string label, bool value)
+        {
+            var toggle = session.Toggles.Single(item => item.Label.StartsWith(label, StringComparison.Ordinal));
+            Assert.That(session.TrySet(toggle, value), Is.True, label);
+            Assert.That(toggle.Read(), Is.EqualTo(value), label);
+        }
+
+        private void SaveNow()
+        {
+            Run("Şimdi kaydet");
+            Assert.That(session.Message, Is.EqualTo("Kaydedildi"));
+            Assert.That(File.Exists(MainFile), Is.True);
+        }
+
+        private void Press(params Key[] keys) => InputSystem.QueueStateEvent(keyboard, new KeyboardState(keys));
+
+        private static void Move(PlayerInputReader reader, Vector3 point)
+        {
+            var capsule = reader.GetComponent<CharacterController>();
+            capsule.enabled = false;
+            reader.transform.position = point;
+            capsule.enabled = true;
+            Physics.SyncTransforms();
+        }
+    }
+}

@@ -98,6 +98,19 @@ namespace Atlantis.Player
                 return result;
             }
 
+            ApplyRecipeEffect(recipe);
+
+            Report($"{recipe.displayName} üretildi", changed: true);
+            if (recipe.output.id == "item.saddle")
+                CompleteTutorial("saddle");
+            if (recipe.output.id == "item.shark_sonar")
+                CompleteTutorial("sonar");
+            RequestSave();
+            return result;
+        }
+
+        private void ApplyRecipeEffect(RecipeDefinition recipe)
+        {
             switch (recipe.effect)
             {
                 case RecipeEffect.BagCapacity:
@@ -109,15 +122,19 @@ namespace Atlantis.Player
                         Mathf.Max(current.SafeDepth, recipe.safeDepth));
                     break;
             }
-
-            Report($"{recipe.displayName} üretildi", changed: true);
-            if (recipe.output.id == "item.saddle")
-                CompleteTutorial("saddle");
-            if (recipe.output.id == "item.shark_sonar")
-                CompleteTutorial("sonar");
-            RequestSave();
-            return result;
         }
+
+#if UNITY_EDITOR || ATLANTIS_DEV
+        internal void GrantDeveloperRecipe(RecipeDefinition recipe)
+        {
+            if (!string.IsNullOrEmpty(recipe.requiredPlanId))
+                State.Plans.Add(recipe.requiredPlanId);
+            if (!State.Equipment.Add(recipe.output.id))
+                return;
+            if (GetUpgradeError(recipe) == null)
+                ApplyRecipeEffect(recipe);
+        }
+#endif
 
         private bool ClearRiskAtRefill()
         {

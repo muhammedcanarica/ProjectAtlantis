@@ -13,12 +13,13 @@ namespace Atlantis.Persistence
         public const string Argument = SceneArgument.CaptureArgument;
         private const string FixedArgument = "-atlantisCaptureFixed";
 
-        public static void TryStart(MonoBehaviour owner, string[] args, string root, ExcavationSite site, bool wheelProbe = false)
+        public static void TryStart(MonoBehaviour owner, string[] args, string root, ExcavationSite site,
+            bool wheelProbe = false, bool quitWhenDone = false)
         {
             int index = Array.IndexOf(args, Argument);
             if (index < 0)
             {
-                if (wheelProbe)
+                if (wheelProbe || quitWhenDone)
                     Reject($"{SceneArgument.WheelProbeArgument} requires {Argument}.");
                 return;
             }
@@ -70,7 +71,7 @@ namespace Atlantis.Persistence
                 Action releasePose = null;
                 if (Array.IndexOf(args, FixedArgument) >= 0 && Array.IndexOf(args, "-atlantisFpsAt") < 0)
                     releasePose = FixPose(camera, site, Array.IndexOf(args, "-atlantisFpsProbe") < 0);
-                owner.StartCoroutine(Capture(directory, fps, seconds, releasePose, quitWhenDone: wheelProbe));
+                owner.StartCoroutine(Capture(directory, fps, seconds, releasePose, quitWhenDone: wheelProbe || quitWhenDone));
             }
             catch (Exception error) when (IsCaptureError(error))
             {
@@ -80,7 +81,7 @@ namespace Atlantis.Persistence
             void Reject(string message)
             {
                 Debug.LogError(message);
-                if (wheelProbe)
+                if (wheelProbe || quitWhenDone)
                     Application.Quit(1);
             }
         }

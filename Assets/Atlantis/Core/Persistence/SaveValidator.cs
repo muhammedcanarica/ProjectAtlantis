@@ -39,6 +39,7 @@ namespace Atlantis.Core
         public ISet<string> SedimentOutputs { get; set; }
         public string SluiceUpgradeId { get; set; }
         public Func<SedimentProcessingSaveData, bool, bool> IsSedimentProcessingValid { get; set; }
+        public bool AllowDeveloperSedimentSupply { get; set; }
 
         public IReadOnlyList<string> Validate(SaveData save)
         {
@@ -99,7 +100,8 @@ namespace Atlantis.Core
                 errors.Add("Invalid economy");
 
             if (!ExcavationState.IsEmpty(save.excavation) ||
-                !SedimentSaveData.Balances(save.excavationRegions, player?.sediment, save.sedimentProcessing) ||
+                !SedimentSaveData.Balances(save.excavationRegions, player?.sediment, save.sedimentProcessing,
+                    AllowDeveloperSedimentSupply) ||
                 !ValidProcessing(save) ||
                 (IsExcavationValid != null && save.excavationRegions != null &&
                     save.excavationRegions.Any(region => !IsExcavationValid(region))))

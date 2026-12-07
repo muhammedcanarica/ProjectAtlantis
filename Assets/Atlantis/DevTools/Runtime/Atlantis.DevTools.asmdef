@@ -1,0 +1,11 @@
+{
+    "name": "Atlantis.DevTools",
+    "rootNamespace": "Atlantis.DevTools",
+    "references": [
+        "Atlantis.Core",
+        "Atlantis.Player",
+        "Atlantis.Persistence",
+        "Unity.InputSystem"
+    ],
+    "defineConstraints": ["UNITY_EDITOR || ATLANTIS_DEV"]
+}

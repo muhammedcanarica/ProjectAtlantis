@@ -67,6 +67,15 @@ namespace Atlantis.Player
 
         private void OnDisable() => site.ChunksRebuilt -= Evaluate;
 
+#if UNITY_EDITOR || ATLANTIS_DEV
+        internal void ResetDeveloperEntrance()
+        {
+            Opened = false;
+            displayedPercent = -1;
+            sandPlug.SetActive(true);
+        }
+#endif
+
         private void Evaluate()
         {
             if (Opened || !site.WasPublishedInCurrentRefresh(footprint) || !site.IsPublished(footprint))

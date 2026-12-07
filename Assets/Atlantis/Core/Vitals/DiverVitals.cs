@@ -8,6 +8,11 @@ namespace Atlantis.Core
         public bool Sprinting;
         public bool Refilling;
         public float Depth;
+#if UNITY_EDITOR || ATLANTIS_DEV
+        public bool UnlimitedOxygen;
+        public bool IgnorePressureDamage;
+        public bool Immortal;
+#endif
     }
 
     [Flags]
@@ -52,6 +57,15 @@ namespace Atlantis.Core
             VitalsEvents events = VitalsEvents.None;
             float healthChange = 0f;
 
+#if UNITY_EDITOR || ATLANTIS_DEV
+            if (input.UnlimitedOxygen)
+            {
+                Oxygen = OxygenCapacity;
+                if (input.Refilling)
+                    healthChange = Settings.healthRefillRate * duration;
+            }
+            else
+#endif
             if (input.Refilling)
             {
                 Oxygen = Math.Clamp(Oxygen + Settings.oxygenRefillRate * duration, 0f, OxygenCapacity);
@@ -85,7 +99,10 @@ namespace Atlantis.Core
                 if (!wasTakingDamage && IsTakingPressureDamage)
                     events |= VitalsEvents.PressureDamageStarted;
 
-                healthChange -= Settings.pressureDamage * Math.Max(0f, duration - remainingGrace);
+#if UNITY_EDITOR || ATLANTIS_DEV
+                if (!input.IgnorePressureDamage)
+#endif
+                    healthChange -= Settings.pressureDamage * Math.Max(0f, duration - remainingGrace);
             }
             else if (IsOverSafeDepth)
             {
@@ -93,7 +110,12 @@ namespace Atlantis.Core
                 events |= VitalsEvents.PressureCleared;
             }
 
-            Health = Math.Clamp(Health + healthChange, 0f, Settings.maxHealth);
+            float minimumHealth = 0f;
+#if UNITY_EDITOR || ATLANTIS_DEV
+            if (input.Immortal)
+                minimumHealth = Math.Min(1f, Settings.maxHealth);
+#endif
+            Health = Math.Clamp(Health + healthChange, minimumHealth, Settings.maxHealth);
             if (Health == 0f)
             {
                 IsDead = true;

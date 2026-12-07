@@ -86,6 +86,15 @@ namespace Atlantis.Core
         public bool IsExcavated(string buriedId) => buriedId != null && excavated.Contains(buriedId);
         public int DigProgress(string buriedId) => buriedId != null && digProgress.TryGetValue(buriedId, out int value) ? value : 0;
         public int DigRequired(string buriedId) => buriedId != null && digRequired.TryGetValue(buriedId, out int value) ? value : 0;
+#if UNITY_EDITOR || ATLANTIS_DEV
+        internal void ResetDeveloperDig(string id)
+        {
+            if (string.IsNullOrEmpty(id))
+                return;
+            digProgress.Remove(id);
+            excavated.Remove(id);
+        }
+#endif
         public ClueRule Clue(string clueId) => clueId != null && clues.TryGetValue(clueId, out ClueRule rule) ? rule : null;
 
         // A point is unlocked when it needs no clue or its clue was found.

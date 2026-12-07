@@ -27,7 +27,7 @@ namespace Atlantis.Player
         public EquipmentUpgradeDefinition ownership;
         public CreatureGrowthLevel[] levels;
 
-        public int MaxLevel => Math.Min(levels?.Length ?? 0, 3);
+        public int MaxLevel => levels?.Length ?? 0;
         public CreatureGrowthLevel At(int level) => level >= 1 && level <= MaxLevel ? levels[level - 1] : null;
         public bool IsOwned(OperationEconomy economy) => ownership == null || economy?.Level(ownership.id) >= OwnershipLevel;
 

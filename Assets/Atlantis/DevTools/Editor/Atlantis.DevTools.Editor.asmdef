@@ -1,0 +1,5 @@
+{
+    "name": "Atlantis.DevTools.Editor",
+    "rootNamespace": "Atlantis.DevTools",
+    "includePlatforms": ["Editor"]
+}

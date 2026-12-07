@@ -1,0 +1,17 @@
+{
+    "name": "Atlantis.DevTools.Tests.PlayMode",
+    "references": [
+        "Atlantis.Core",
+        "Atlantis.DevTools",
+        "Atlantis.Persistence",
+        "Atlantis.Player",
+        "Atlantis.Presentation",
+        "Unity.InputSystem",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "overrideReferences": true,
+    "precompiledReferences": ["nunit.framework.dll"],
+    "autoReferenced": false,
+    "defineConstraints": ["UNITY_INCLUDE_TESTS", "UNITY_EDITOR"]
+}

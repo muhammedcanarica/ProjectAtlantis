@@ -66,6 +66,45 @@ namespace Atlantis.Core
 
         public int Level(string upgradeId) => upgradeId != null && levels.TryGetValue(upgradeId, out int level) ? level : 1;
 
+#if UNITY_EDITOR || ATLANTIS_DEV
+        internal bool AdjustDeveloperBalance(int amount)
+        {
+            if (amount <= 0 || Balance > long.MaxValue - amount)
+                return false;
+            Balance += amount;
+            Changed?.Invoke();
+            return true;
+        }
+
+        internal void ClearDeveloperBalance()
+        {
+            if (Balance == 0)
+                return;
+            Balance = 0;
+            Changed?.Invoke();
+        }
+
+        internal bool SetDeveloperLevel(string id, int level, int maxLevel)
+        {
+            if (string.IsNullOrWhiteSpace(id) || level < 1 || level > maxLevel)
+                return false;
+            if (level == Level(id))
+                return true;
+            if (level == 1)
+                levels.Remove(id);
+            else
+                levels[id] = level;
+            Changed?.Invoke();
+            return true;
+        }
+
+        internal void RemoveDeveloperCargo(string id)
+        {
+            if (cargo.RemoveAll(entry => entry.Id == id) > 0)
+                Changed?.Invoke();
+        }
+#endif
+
         public bool TryAddCargo(CargoEntry entry)
         {
             if (entry == null || string.IsNullOrWhiteSpace(entry.Id) || string.IsNullOrWhiteSpace(entry.DefinitionId) ||

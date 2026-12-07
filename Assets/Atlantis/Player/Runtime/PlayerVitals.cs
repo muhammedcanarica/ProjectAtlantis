@@ -22,6 +22,11 @@ namespace Atlantis.Player
         public bool IsAtCamp { get; private set; }
         public Vector3 CheckpointPosition { get; private set; }
         public bool FreezeVitals { get; set; }
+#if UNITY_EDITOR || ATLANTIS_DEV
+        internal bool DeveloperUnlimitedOxygen { get; set; }
+        internal bool DeveloperPressureImmunity { get; set; }
+        internal bool DeveloperImmortality { get; set; }
+#endif
 
         public event Action<VitalsEvents> VitalsChanged;
         public event Action Died;
@@ -71,7 +76,12 @@ namespace Atlantis.Player
                 DeltaTime = Time.deltaTime,
                 Sprinting = swim.enabled && swim.IsSprinting,
                 Refilling = IsRefilling,
-                Depth = Depth
+                Depth = Depth,
+#if UNITY_EDITOR || ATLANTIS_DEV
+                UnlimitedOxygen = DeveloperUnlimitedOxygen,
+                IgnorePressureDamage = DeveloperPressureImmunity,
+                Immortal = DeveloperImmortality
+#endif
             });
 
             if (events != VitalsEvents.None)

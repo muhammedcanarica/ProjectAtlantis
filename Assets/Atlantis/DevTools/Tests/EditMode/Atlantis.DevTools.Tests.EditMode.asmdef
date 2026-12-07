@@ -1,0 +1,14 @@
+{
+    "name": "Atlantis.DevTools.Tests.EditMode",
+    "references": [
+        "Atlantis.DevTools",
+        "Atlantis.Persistence",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": ["Editor"],
+    "overrideReferences": true,
+    "precompiledReferences": ["nunit.framework.dll"],
+    "autoReferenced": false,
+    "defineConstraints": ["UNITY_INCLUDE_TESTS"]
+}

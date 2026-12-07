@@ -73,7 +73,23 @@ namespace Atlantis.Core
         private readonly HashSet<string> registeredRegions = new(StringComparer.Ordinal);
         private HashSet<ExcavationState> savedRegions;
         public long Grams { get; private set; }
-        public long CapacityGrams { get; set; }
+        private long capacityGrams;
+        public long CapacityGrams
+        {
+            get
+            {
+#if UNITY_EDITOR || ATLANTIS_DEV
+                if (DeveloperUnlimitedCapacity)
+                    return long.MaxValue;
+#endif
+                return capacityGrams;
+            }
+            set => capacityGrams = value;
+        }
+#if UNITY_EDITOR || ATLANTIS_DEV
+        internal bool DeveloperUnlimitedCapacity { get; set; }
+        internal long NormalCapacityGrams => capacityGrams;
+#endif
         public long DepositedGrams { get; private set; }
         public long DispersedGrams { get; private set; }
         public long Free => Math.Max(0, CapacityGrams - Grams);
@@ -181,6 +197,27 @@ namespace Atlantis.Core
         public long Remainder { get; private set; }
         public long DispersedGrams { get; private set; }
         public long RemovedGrams { get; private set; }
+#if UNITY_EDITOR || ATLANTIS_DEV
+        // Test supply is accounted separately from the mass measured by the excavation grid.
+        private long developerSupplyGrams;
+
+        internal long AddDeveloperSediment(SedimentStock stock, long grams)
+        {
+            if (stock == null || grams <= 0 || IsLockedFor(stock))
+                return 0;
+            long added = Math.Min(grams, stock.Free);
+            developerSupplyGrams = checked(developerSupplyGrams + added);
+            stock.Add(RegionId, added);
+            return added;
+        }
+
+        public void PreserveDeveloperSedimentOnReset(ExcavationState previous, SedimentStock stock)
+        {
+            long carried = Array.Find(stock.CaptureRegions(), entry => entry.regionId == RegionId).grams;
+            developerSupplyGrams = checked(previous.RemovedGrams - previous.DispersedGrams +
+                previous.developerSupplyGrams - carried);
+        }
+#endif
         public bool DiscardOverflow { get; }
         public long LastCommandId { get; private set; }
         public int DrillStage { get; private set; }
@@ -681,6 +718,9 @@ namespace Atlantis.Core
                 depositedGrams = shared ? 0 : stock?.DepositedGrams ?? 0,
                 dispersedGrams = DispersedGrams,
                 removedGrams = shared ? RemovedGrams : 0,
+#if UNITY_EDITOR || ATLANTIS_DEV
+                developerSupplyGrams = shared ? developerSupplyGrams : 0,
+#endif
                 vacuumRemainders = fractions?.ToArray(),
                 brokenRocks = new List<string>(brokenRocks).ToArray(),
                 damagedRocks = partial.ToArray(),
@@ -854,6 +894,9 @@ namespace Atlantis.Core
             Remainder = data.remainder;
             DispersedGrams = data.dispersedGrams;
             RemovedGrams = shared ? data.removedGrams : data.sedimentGrams + data.depositedGrams + data.dispersedGrams;
+#if UNITY_EDITOR || ATLANTIS_DEV
+            developerSupplyGrams = shared ? data.developerSupplyGrams : 0;
+#endif
             if (vacuumRemainders != null)
                 Array.Clear(vacuumRemainders, 0, vacuumRemainders.Length);
             if (data.vacuumRemainders?.Length > 0)

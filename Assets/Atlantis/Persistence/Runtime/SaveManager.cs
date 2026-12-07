@@ -68,6 +68,84 @@ namespace Atlantis.Persistence
         public long SaveSequence { get; private set; }
         public SaveLoadResult? LoadResult { get; private set; }
         public string WorldId => worldId;
+#if UNITY_EDITOR || ATLANTIS_DEV
+        public string ResolvedSaveRoot { get; private set; }
+        public bool IsIsolatedSaveRoot { get; private set; }
+        public bool CanUseDeveloperMode => IsIsolatedSaveRoot && store != null;
+        public bool CanUseDeveloperAutomation => developerAutomation && IsIsolatedSaveRoot &&
+            LoadResult.HasValue && LoadResult != SaveLoadResult.NewerVersion;
+        private static bool developerAutomation;
+        private string defaultSaveRoot;
+
+        public static void ConfigureDeveloperAutomation(bool active) => developerAutomation = active;
+
+        public bool ValidateDeveloperAutomationRoot() => CanUseDeveloperAutomation && RevalidateDeveloperRoot();
+
+        public void StartDeveloperPanelCapture(string[] args, ExcavationSite site)
+        {
+            if (!ValidateDeveloperAutomationRoot())
+            {
+                Debug.LogError("[DevMode] capture failed: a valid isolated -atlantisSaveRoot is required.");
+                Application.Quit(1);
+                return;
+            }
+            GameViewCapture.TryStart(this, args, ResolvedSaveRoot, site, quitWhenDone: true);
+        }
+
+        public static bool IsolatedRootRequested(string[] args, string defaultRoot, string worldId = DefaultWorldId) =>
+            IsIsolatedRoot(ResolveSaveRoot(args, defaultRoot, worldId), defaultRoot);
+
+        private static bool IsIsolatedRoot(string root, string defaultRoot) =>
+            root != null && !string.Equals(root, defaultRoot, StringComparison.OrdinalIgnoreCase);
+
+        public bool SaveDeveloperWorld()
+        {
+            if (!CanUseDeveloperMode || !RevalidateDeveloperRoot())
+                return false;
+            SaveOnExit();
+            return !pending;
+        }
+
+        public bool ResetDeveloperWorld()
+        {
+            if (!CanUseDeveloperMode || !RevalidateDeveloperRoot())
+                return false;
+            try
+            {
+                string directory = Path.Combine(ResolvedSaveRoot, worldId);
+                bool directoryExists = Directory.Exists(directory);
+                if (directoryExists)
+                {
+                    var uncheckedDirectories = new Stack<string>();
+                    uncheckedDirectories.Push(directory);
+                    while (uncheckedDirectories.Count > 0)
+                    {
+                        foreach (string child in Directory.EnumerateDirectories(uncheckedDirectories.Pop()))
+                        {
+                            if ((File.GetAttributes(child) & FileAttributes.ReparsePoint) != 0)
+                                return false;
+                            uncheckedDirectories.Push(child);
+                        }
+                    }
+                }
+                // Keep this scene's writer closed through unload, even if deletion fails partway.
+                store = null;
+                pending = false;
+                reportSuccess = false;
+                if (directoryExists)
+                    Directory.Delete(directory, recursive: true);
+                return true;
+            }
+            catch (Exception error) when (IsSaveError(error))
+            {
+                Debug.LogWarning($"Developer save reset failed: {error.Message}", this);
+                return false;
+            }
+        }
+
+        private bool RevalidateDeveloperRoot() =>
+            IsolatedRootRequested(new[] { SaveRootArgument, ResolvedSaveRoot }, defaultSaveRoot, worldId);
+#endif
 
         // Null disables saving, including probes without an explicit isolated root.
         public static string ResolveSaveRoot(string[] args, string defaultRoot, string worldId = DefaultWorldId) =>
@@ -286,19 +364,24 @@ namespace Atlantis.Persistence
                 return;
             }
 
-            if (!SceneArgument.TryParseWheelProbe(args, input != null ? input.EquipmentSlotCount : 0, out int wheelSlot))
+            bool developerRun = false;
+#if UNITY_EDITOR || ATLANTIS_DEV
+            developerRun = developerAutomation;
+#endif
+            int wheelSlot = -1;
+            if (!developerRun && !SceneArgument.TryParseWheelProbe(args, input != null ? input.EquipmentSlotCount : 0, out wheelSlot))
             {
                 Debug.LogError($"{SceneArgument.WheelProbeArgument} requires one zero-based equipment slot in this scene.", this);
                 Application.Quit(1);
                 return;
             }
             bool wheelProbe = wheelSlot >= 0;
-            bool digProbe = Array.IndexOf(args, "-atlantisDigProbe") >= 0;
-            bool equipmentProbe = EquipmentProbe.Requested(args);
-            bool sedimentProbe = SedimentLoopProbe.Requested(args);
-            bool regionDigProbe = ExcavationTool.RequestsRegionDigProbe(args);
-            bool readOnly = wheelProbe || digProbe || equipmentProbe ||
-                SedimentProbeIsReadOnly(args);
+            bool digProbe = !developerRun && Array.IndexOf(args, "-atlantisDigProbe") >= 0;
+            bool equipmentProbe = !developerRun && EquipmentProbe.Requested(args);
+            bool sedimentProbe = !developerRun && SedimentLoopProbe.Requested(args);
+            bool regionDigProbe = !developerRun && ExcavationTool.RequestsRegionDigProbe(args);
+            bool readOnlyProbe = !developerRun && (wheelProbe || digProbe || equipmentProbe || SedimentProbeIsReadOnly(args));
+            bool readOnly = developerRun || readOnlyProbe;
             if (equipmentProbe && sedimentProbe)
             {
                 Debug.LogError("Equipment and sediment probes require separate runs.", this);
@@ -327,7 +410,17 @@ namespace Atlantis.Persistence
             string resolvedRoot = null;
             try
             {
-                string root = resolvedRoot = ResolveSaveRoot(args, defaultRoot, worldId, readOnly ? null : testRoot);
+                string root = resolvedRoot = ResolveSaveRoot(args, defaultRoot, worldId, readOnlyProbe ? null : testRoot);
+#if UNITY_EDITOR || ATLANTIS_DEV
+                defaultSaveRoot = defaultRoot;
+                ResolvedSaveRoot = root;
+                IsIsolatedSaveRoot = IsIsolatedRoot(root, defaultRoot);
+                if (root != null && !IsIsolatedSaveRoot)
+                {
+                    ReportSaveDisabled("Gerçek kayıt — geliştirici modu kapalı");
+                    return;
+                }
+#endif
                 if (root == null)
                 {
                     bool probe = IsProbeRun(args);
@@ -343,14 +436,17 @@ namespace Atlantis.Persistence
                             : $"[SaveManager] {probeName} probe saves are disabled. Pass {SaveRootArgument} with an isolated absolute path to enable them.", this);
                     else
                         Debug.LogWarning($"{SaveRootArgument} requires an absolute directory isolated from the live save tree. Saving is disabled.", this);
-                    if (Array.IndexOf(args, GameViewCapture.Argument) >= 0 &&
+                    if (!developerRun && Array.IndexOf(args, GameViewCapture.Argument) >= 0 &&
                         !sedimentProbe &&
                         !equipmentProbe)
                         Debug.LogError($"{GameViewCapture.Argument} requires a valid save root.", this);
                     if (wheelProbe)
                         Application.Quit(1);
-                    SedimentLoopProbe.TryStart(this, args, inventory, sedimentProcessor, null);
-                    EquipmentProbe.TryStart(this, args, inventory, null);
+                    if (!developerRun)
+                    {
+                        SedimentLoopProbe.TryStart(this, args, inventory, sedimentProcessor, null);
+                        EquipmentProbe.TryStart(this, args, inventory, null);
+                    }
                     return;
                 }
                 if (!IsValidWorldId(worldId))
@@ -412,13 +508,17 @@ namespace Atlantis.Persistence
                 }
                 if (regionDigProbe && LoadResult != SaveLoadResult.NewerVersion)
                     excavationTool?.StartRegionDigProbe(args, excavationSites, site => ReportDigProbeSave(site, worldDirectory));
-                if (!EquipmentProbe.RequestsGrowthAudio(args))
+                if (!developerRun && !EquipmentProbe.RequestsGrowthAudio(args))
                     GameViewCapture.TryStart(this, args, root, excavationTool?.RegionProbeSite ?? excavationTool?.HomeSite, wheelProbe);
             }
             catch (Exception error) when (IsSaveError(error))
             {
                 store = null;
                 resolvedRoot = null;
+#if UNITY_EDITOR || ATLANTIS_DEV
+                ResolvedSaveRoot = null;
+                IsIsolatedSaveRoot = false;
+#endif
                 ReportSaveDisabled("Kayıt açılamadı. Bu oturumda kayıt kapalı.");
                 Debug.LogWarning($"Save load failed: {error.Message}", this);
                 if (wheelProbe)
@@ -439,8 +539,11 @@ namespace Atlantis.Persistence
                 vitals.Respawned += RequestSave;
                 nextAutosave = WorldClock + AutosaveSeconds;
             }
-            SedimentLoopProbe.TryStart(this, args, inventory, sedimentProcessor, resolvedRoot);
-            EquipmentProbe.TryStart(this, args, inventory, resolvedRoot);
+            if (!developerRun)
+            {
+                SedimentLoopProbe.TryStart(this, args, inventory, sedimentProcessor, resolvedRoot);
+                EquipmentProbe.TryStart(this, args, inventory, resolvedRoot);
+            }
         }
 
         private void ReportDigProbeSave(ExcavationSite site, string worldDirectory)
@@ -586,6 +689,10 @@ namespace Atlantis.Persistence
             attemptedFrame = Time.frameCount;
             try
             {
+#if UNITY_EDITOR || ATLANTIS_DEV
+                if (IsIsolatedSaveRoot && !RevalidateDeveloperRoot())
+                    throw new InvalidDataException("The developer save directory is no longer isolated.");
+#endif
                 SaveData snapshot = Capture();
                 store.Write(snapshot);
                 sedimentProcessor?.MarkSavedResults(snapshot.sedimentProcessing);
@@ -653,6 +760,9 @@ namespace Atlantis.Persistence
                 SedimentOutputs = Ids(items.OfType<SedimentMineralDefinition>().Select(item => item.id)),
                 SluiceUpgradeId = content.FindUpgrade(UpgradeStat.SedimentProcessing)?.id,
                 IsSedimentProcessingValid = sedimentProcessor != null ? sedimentProcessor.IsValidSave : null,
+#if UNITY_EDITOR || ATLANTIS_DEV
+                AllowDeveloperSedimentSupply = IsIsolatedSaveRoot,
+#endif
                 SpawnPoints = Ids(InScene<SalvageSpawnPoint>().Select(point => point.PointId)),
                 PointsOfInterest = Ids(InScene<PointOfInterest>().Select(point => point.Id)),
                 Clues = Ids(InScene<PointOfInterest>().Where(point => point.Clue != null).Select(point => point.Clue.id)),

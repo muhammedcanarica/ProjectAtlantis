@@ -121,6 +121,22 @@ namespace Atlantis.Core
             return moved;
         }
 
+#if UNITY_EDITOR || ATLANTIS_DEV
+        internal long DrainDeveloperRaw(SedimentStock stock)
+        {
+            long drained = RawGrams;
+            foreach (var region in regions.Values)
+            {
+                stock.Add(region.regionId, region.rawGrams);
+                region.rawGrams = 0;
+            }
+            RawGrams = 0;
+            drainingLegacyRaw = false;
+            stock.DepositAll();
+            return drained;
+        }
+#endif
+
         public bool TryStart(SedimentStation station, long capacityGrams, double fullSeconds,
             Func<string, SedimentDistribution> distribution, int ruleVersion = 0)
         {

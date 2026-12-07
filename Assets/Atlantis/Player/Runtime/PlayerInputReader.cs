@@ -5,7 +5,13 @@ using UnityEngine.InputSystem.Controls;
 
 namespace Atlantis.Player
 {
-    public enum PlayerMenu { None, Map, Inventory, Pause, Workbench, MantaBond, Shark, ExpeditionResult, Terminal }
+    public enum PlayerMenu
+    {
+        None, Map, Inventory, Pause, Workbench, MantaBond, Shark, ExpeditionResult, Terminal,
+#if UNITY_EDITOR || ATLANTIS_DEV
+        Developer
+#endif
+    }
 
     [DefaultExecutionOrder(-100)]
     public sealed class PlayerInputReader : MonoBehaviour

@@ -1,0 +1,220 @@
+using System;
+using System.Collections.Generic;
+using Atlantis.Player;
+
+namespace Atlantis.DevTools
+{
+    internal enum DevTab { Economy, Creatures, Player, World, Save }
+
+    internal readonly struct DevResult
+    {
+        internal DevResult(bool success, string message)
+        {
+            Success = success;
+            Message = message;
+        }
+
+        internal bool Success { get; }
+        internal string Message { get; }
+        internal static DevResult Ok(string message) => new(true, message);
+        internal static DevResult Failed(string message) => new(false, message);
+    }
+
+    internal sealed class DevCommand
+    {
+        internal DevCommand(DevTab category, string label, Func<DevResult> action, Func<bool> enabled,
+            Func<bool> confirm, bool saves, string automationId)
+        {
+            Category = category;
+            Label = label;
+            Action = action;
+            Enabled = enabled;
+            Confirm = confirm;
+            Saves = saves;
+            AutomationId = automationId;
+        }
+
+        internal DevTab Category { get; }
+        internal string Label { get; }
+        internal Func<DevResult> Action { get; }
+        internal Func<bool> Enabled { get; }
+        internal Func<bool> Confirm { get; }
+        internal bool Saves { get; }
+        internal string AutomationId { get; }
+        internal string Group { get; set; }
+    }
+
+    internal sealed class DevToggle
+    {
+        internal DevToggle(string label, Func<bool> read, Action<bool> write, Func<bool> enabled)
+        {
+            Label = label;
+            Read = read;
+            Write = write;
+            Enabled = enabled;
+        }
+
+        internal string Label { get; }
+        internal Func<bool> Read { get; }
+        internal Action<bool> Write { get; }
+        internal Func<bool> Enabled { get; }
+    }
+
+    internal sealed partial class DevSession
+    {
+        internal static IReadOnlyList<(DevTab Tab, string Label)> Tabs { get; } = new[]
+        {
+            (DevTab.Economy, "Ekonomi"), (DevTab.Creatures, "Canlılar"), (DevTab.Player, "Oyuncu"),
+            (DevTab.World, "Dünya"), (DevTab.Save, "Kayıt")
+        };
+
+        private readonly List<DevCommand> commands = new();
+        private readonly List<DevToggle> toggles = new();
+        private bool unlimitedSprint;
+        internal IReadOnlyList<DevCommand> Commands => commands;
+        internal IReadOnlyList<DevToggle> Toggles => toggles;
+
+        private DevCommand Register(DevTab tab, string label, Func<string> action,
+            Func<bool> enabled = null, Func<bool> confirm = null, bool saves = true) =>
+            RegisterResult(tab, label, () => DevResult.Ok(action()), enabled, confirm, saves);
+
+        private DevCommand RegisterResult(DevTab tab, string label, Func<DevResult> action,
+            Func<bool> enabled = null, Func<bool> confirm = null, bool saves = true, string automationId = null)
+        {
+            var command = new DevCommand(tab, label, action, enabled, confirm, saves, automationId);
+            commands.Add(command);
+            return command;
+        }
+
+        internal bool CanRun(DevCommand command) => Enabled && (!automation || command.Category != DevTab.Save) &&
+            (command.Enabled?.Invoke() ?? true);
+
+        internal bool TryRun(DevCommand command, bool confirmed = false)
+        {
+            if (!CanRun(command) || (command.Confirm?.Invoke() == true && !confirmed))
+                return false;
+            return Run(command).Success;
+        }
+
+        internal DevResult RunAutomation(string id)
+        {
+            if (!CanStartAutomation)
+                return DevResult.Failed("a valid isolated -atlantisSaveRoot is required");
+            DevCommand command = commands.Find(candidate => candidate.AutomationId != null && candidate.AutomationId == id);
+            if (command == null)
+                return DevResult.Failed("unknown command");
+            if (command.Confirm?.Invoke() == true)
+                return DevResult.Failed("destructive changes require panel confirmation");
+            // The startup command reports idempotent actions (already unlocked/at level) as success.
+            return Run(command);
+        }
+
+        private DevResult Run(DevCommand command)
+        {
+            DevResult result = command.Action();
+            Message = result.Message;
+            if (result.Success && command.Saves)
+            {
+                inventory.Report(Message, changed: true);
+                if (!automation)
+                    inventory.RequestSave();
+            }
+            return result;
+        }
+
+        internal bool CanSet(DevToggle toggle) => Enabled && toggle.Enabled();
+
+        internal bool TrySet(DevToggle toggle, bool value)
+        {
+            if (!CanSet(toggle))
+                return false;
+            toggle.Write(value);
+            return true;
+        }
+
+        private void RegisterCommands()
+        {
+            RegisterResult(DevTab.Economy, "+1.000", () => AddMoney(1_000), () => HasEconomy, automationId: "money.add.1000");
+            RegisterResult(DevTab.Economy, "+10.000", () => AddMoney(10_000), () => HasEconomy, automationId: "money.add.10000");
+            RegisterResult(DevTab.Economy, "+100.000", () => AddMoney(100_000), () => HasEconomy, automationId: "money.add.100000");
+            RegisterResult(DevTab.Economy, "Ekle", () => CanAddAmount(out int amount) ? AddMoney(amount) : DevResult.Failed("Geçersiz tutar"),
+                () => HasEconomy && CanAddAmount(out _));
+            Register(DevTab.Economy, "Bakiyeyi sıfırla", ClearMoney, () => HasEconomy && Balance > 0, () => true);
+            Register(DevTab.Economy, "Tüm ekipmanları aç", UnlockEquipment, () => HasEconomy);
+            Register(DevTab.Economy, "Tüm yükseltmeleri en yüksek seviyeye çıkar", MaxUpgrades, () => HasEconomy);
+
+            foreach (var growth in Content?.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>())
+                if (growth != null && !string.IsNullOrWhiteSpace(growth.id))
+                    RegisterCreature(growth);
+
+            toggles.Add(new DevToggle("Sınırsız oksijen", () => vitals != null && vitals.DeveloperUnlimitedOxygen,
+                value => vitals.DeveloperUnlimitedOxygen = value, () => vitals != null));
+            toggles.Add(new DevToggle("Sınırsız sprint · sprint süresi zaten sınırsız", () => unlimitedSprint,
+                value => unlimitedSprint = value, () => swim != null));
+            toggles.Add(new DevToggle("Basınç hasarı bağışıklığı", () => vitals != null && vitals.DeveloperPressureImmunity,
+                value => vitals.DeveloperPressureImmunity = value, () => vitals != null));
+            toggles.Add(new DevToggle("Ölümsüzlük", () => vitals != null && vitals.DeveloperImmortality,
+                value => vitals.DeveloperImmortality = value, () => vitals != null));
+            toggles.Add(new DevToggle("Sınırsız tortu kapasitesi", () => Stock?.DeveloperUnlimitedCapacity == true,
+                value => Stock.DeveloperUnlimitedCapacity = value, () => Stock != null));
+            toggles.Add(new DevToggle("Noclip", () => swim != null && swim.DeveloperNoclip,
+                value => swim.SetDeveloperNoclip(value), () => swim != null));
+
+            Register(DevTab.World, "Tekneye ışınlan", Boat, saves: false);
+            RegisterResult(DevTab.World, "Büyük kazı alanına ışınlan", TeleportLargeDig,
+                () => world != null && LargeDig != null, saves: false, automationId: "world.teleport.largeDig");
+            RegisterResult(DevTab.World, "Derin hazineye ışınlan", TeleportDeepHoard,
+                () => hoard != null, saves: false, automationId: "world.teleport.deepHoard");
+            Register(DevTab.World, "Eğitim alanına git", () => ChangeScene(EquipmentPlayground.SceneName),
+                () => scene.name != EquipmentPlayground.SceneName, saves: false);
+            Register(DevTab.World, "Kazı alanını başlangıç durumuna döndür", ResetDig,
+                () => world != null && DigRegion is { IsLocked: false }, () => true);
+            Register(DevTab.World, "Çantaya test mineralleri ekle", AddMinerals);
+            Register(DevTab.World, "100 L test tortusu ekle", AddSediment, CanAddSediment);
+            Register(DevTab.World, "Nişan alınan yere test hazinesi göm", SpawnTreasure,
+                () => camera != null && world != null, saves: false);
+            Register(DevTab.World, "Tortu stoklarını doldur", FillSediment, CanAddSediment);
+            Register(DevTab.World, "Ham tortu stoklarını boşalt", EmptySediment, () => Stock != null);
+
+            Register(DevTab.Save, "Şimdi kaydet", () => save.SaveDeveloperWorld() ? "Kaydedildi" : "Kayıt yazılamadı",
+                saves: false);
+            RegisterResult(DevTab.Save, "Test kaydını sıfırla", ReloadWorld, confirm: () => true, saves: false);
+        }
+
+        private bool CanAddSediment() => Stock != null && SedimentSource is { IsLocked: false };
+
+        private void RegisterCreature(CreatureGrowthDefinition growth)
+        {
+            string id = growth.id;
+            string species = id.StartsWith("creature.", StringComparison.Ordinal) ? id.Substring("creature.".Length) : id;
+            RegisterResult(DevTab.Creatures, "Ücretsiz aç", () => UnlockCreature(growth),
+                () => HasEconomy && !growth.IsOwned(Economy), automationId: $"creatures.{species}.unlock").Group = id;
+
+            for (int i = 1; i <= growth.MaxLevel; i++)
+            {
+                int target = i;
+                RegisterResult(DevTab.Creatures, $"Sv {target}", () => SetCreatureLevel(growth, target),
+                    () => OwnsCreature(growth) && Economy.Level(id) != target && growth.At(target) != null,
+                    () => HasEconomy && target < Economy.Level(id),
+                    automationId: $"creatures.{species}.level.{target}").Group = id;
+            }
+
+            RegisterResult(DevTab.Creatures, "−", () => SetCreatureLevel(growth, Economy.Level(id) - 1),
+                () => OwnsCreature(growth) && growth.At(Economy.Level(id) - 1) != null,
+                () => true).Group = id;
+            RegisterResult(DevTab.Creatures, "+", () => SetCreatureLevel(growth, Economy.Level(id) + 1),
+                () => OwnsCreature(growth) && growth.At(Economy.Level(id) + 1) != null).Group = id;
+        }
+
+        internal string CreatureSummary(string group)
+        {
+            foreach (var growth in Content.creatureGrowth)
+                if (growth != null && growth.id == group)
+                    return OwnsCreature(growth) ? $"{growth.displayName} · Sv {Economy.Level(growth.id)}/{growth.MaxLevel}"
+                        : $"{growth.displayName} · Kilitli";
+            return group;
+        }
+
+        private bool OwnsCreature(CreatureGrowthDefinition growth) => HasEconomy && growth.IsOwned(Economy);
+    }
+}

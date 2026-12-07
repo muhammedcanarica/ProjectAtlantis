@@ -31,6 +31,19 @@ namespace Atlantis.Player
         public float SpeedMultiplier { get; set; } = 1f;
         // Fin upgrades; separate from SpeedMultiplier, which carried loads overwrite every frame.
         public float UpgradeSpeedMultiplier { get; set; } = 1f;
+#if UNITY_EDITOR || ATLANTIS_DEV
+        internal float DeveloperSpeedMultiplier { get; set; } = 1f;
+        internal bool DeveloperNoclip { get; private set; }
+
+        internal void SetDeveloperNoclip(bool enabled)
+        {
+            if (enabled == DeveloperNoclip)
+                return;
+            DeveloperNoclip = enabled;
+            Velocity = Vector3.zero;
+            hitNormals.Clear();
+        }
+#endif
 
         private void Awake()
         {
@@ -60,6 +73,18 @@ namespace Atlantis.Player
             float speed = (SprintInput ? sprintSpeed : swimSpeed) * Mathf.Clamp01(SpeedMultiplier) * Mathf.Clamp(UpgradeSpeedMultiplier, 1f, 2f);
             if (equipment != null && equipment.Towed != null)
                 speed = Mathf.Min(speed, DiverEquipment.TowSwimSpeed);
+#if UNITY_EDITOR || ATLANTIS_DEV
+            speed *= DeveloperSpeedMultiplier;
+            if (DeveloperNoclip)
+            {
+                FirstPersonLook look = GetComponent<FirstPersonLook>();
+                Quaternion view = Quaternion.Euler(look != null ? look.Pitch : 0f, transform.eulerAngles.y, 0f);
+                Vector3 direction = view * new Vector3(MoveInput.x, 0f, MoveInput.y) + Vector3.up * VerticalInput;
+                Velocity = Vector3.ClampMagnitude(direction, 1f) * speed;
+                transform.position += Velocity * deltaTime;
+                return;
+            }
+#endif
             Vector3 desired = SwimMath.DesiredVelocity(MoveInput, VerticalInput, transform.eulerAngles.y, speed);
             // Use the previous move's contacts before spending any acceleration on blocked directions.
             desired = RemoveInwardVelocity(desired);

@@ -32,6 +32,16 @@ namespace Atlantis.Player
         private float pinpointAfter;
 
         public ExcavationSite Site => site;
+#if UNITY_EDITOR || ATLANTIS_DEV
+        internal bool DeveloperTransient { get; set; }
+        internal Vector3 DeveloperAuthoredPosition { get; private set; }
+
+        internal void RestoreDeveloperHome(SalvageObject item)
+        {
+            item.transform.position = DeveloperAuthoredPosition;
+            item.ResetHomeToCurrentPosition();
+        }
+#endif
         public ExcavationLoot Loot => loot;
         public bool IsExposed { get; private set; }
         public string LegacyBuriedId => legacyBuriedId;
@@ -124,6 +134,9 @@ namespace Atlantis.Player
             body = GetComponent<Collider>();
             if (loot != ExcavationLoot.None && site != null && site.Profile != null)
                 transform.position += Vector3.down * (site.Profile.LootDepth(loot) - authoredDepth);
+#if UNITY_EDITOR || ATLANTIS_DEV
+            DeveloperAuthoredPosition = transform.position;
+#endif
             salvage.enabled = salvage.HasLiftSockets;
             if (SalvageWorld.Find(gameObject.scene) is SalvageWorld world)
             {
@@ -220,7 +233,10 @@ namespace Atlantis.Player
                 return;
             }
 
-            site.MarkExposed(id);
+#if UNITY_EDITOR || ATLANTIS_DEV
+            if (!DeveloperTransient)
+#endif
+                site.MarkExposed(id);
             Open();
             Revealed?.Invoke(new Vector3(footprint.center.x, top, footprint.center.z));
         }

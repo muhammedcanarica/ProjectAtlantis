@@ -31,6 +31,10 @@ namespace Atlantis.Core
         public long dispersedGrams;
         [DataMember]
         public long removedGrams;
+#if UNITY_EDITOR || ATLANTIS_DEV
+        [DataMember(EmitDefaultValue = false)]
+        public long developerSupplyGrams;
+#endif
         // Zero means schema 3 did not record the old layout's sample spacing.
         [DataMember]
         public int sampleSpacingMm;
@@ -57,7 +61,7 @@ namespace Atlantis.Core
         [DataMember(EmitDefaultValue = false)] public SedimentRegionMass[] carriedRegions;
 
         public static bool Balances(ExcavationSaveData[] regions, SedimentSaveData stock,
-            SedimentProcessingSaveData processing = null)
+            SedimentProcessingSaveData processing = null, bool allowDeveloperSupply = false)
         {
             long removed = 0, dispersed = 0;
             var availableByRegion = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -69,10 +73,17 @@ namespace Atlantis.Core
                         region.gridVersion <= 0 || region.chunks == null || region.exposed == null ||
                         region.sedimentGrams != 0 || region.depositedGrams != 0 ||
                         region.dispersedGrams < 0 || region.removedGrams < region.dispersedGrams ||
-                        !ValidRegionMass(region) ||
-                        !availableByRegion.TryAdd(region.regionId, region.removedGrams - region.dispersedGrams))
+                        !ValidRegionMass(region))
                         return false;
-                    removed = checked(removed + region.removedGrams);
+                    long supply = 0;
+#if UNITY_EDITOR || ATLANTIS_DEV
+                    supply = region.developerSupplyGrams;
+                    if (supply < 0 || (supply != 0 && !allowDeveloperSupply))
+                        return false;
+#endif
+                    if (!availableByRegion.TryAdd(region.regionId, checked(region.removedGrams - region.dispersedGrams + supply)))
+                        return false;
+                    removed = checked(removed + region.removedGrams + supply);
                     dispersed = checked(dispersed + region.dispersedGrams);
                 }
 

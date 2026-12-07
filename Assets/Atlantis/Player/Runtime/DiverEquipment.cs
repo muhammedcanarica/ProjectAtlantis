@@ -632,6 +632,10 @@ namespace Atlantis.Player
             inventory.Report("Vinç halatı koptu");
         }
 
+#if UNITY_EDITOR || ATLANTIS_DEV
+        internal void ReleaseDeveloperTow() => ReleaseTow();
+#endif
+
         private void SaveCut()
         {
             if (cutDirty)
