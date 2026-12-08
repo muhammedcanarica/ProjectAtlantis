@@ -45,6 +45,10 @@ namespace Atlantis.Player
 
         private static readonly float[] Detours = { 0f, 35f, -35f, 65f, -65f };
         private static readonly float[] RecallBearings = { 0f, 55f, -55f, 100f, -100f };
+        private static readonly Vector2[] PlacementOffsets =
+        {
+            new(0.9f, -0.5f), new(-0.9f, -0.5f), new(0f, -1.3f), new(1.4f, 0.3f), new(-1.4f, 0.3f)
+        };
         private readonly RouteProgress route = new(1.25d, 3);
         private RaycastHit[] hits = new RaycastHit[16];
 
@@ -112,31 +116,37 @@ namespace Atlantis.Player
         internal bool TryPlace()
         {
             Transform player = owner.transform;
-            Vector3 side = Vector3.Cross(Vector3.up, Flat(player.forward)).normalized;
+            Vector3 forward = Flat(player.forward).normalized;
+            Vector3 side = Vector3.Cross(Vector3.up, forward);
             if (Growth.kind == ExcavationToolKind.Shovel)
                 side = -side;
-            Vector3 point = player.position + side * 0.9f - Flat(player.forward).normalized * 0.5f;
-            if (!TryGround(point + Vector3.up * 0.4f, 120f, out var ground) ||
-                ground.normal.y < MinWalkableNormalY || Blocked(point + Vector3.up * 0.2f, ground.point))
-                return false;
 
-            if (model == null)
+            foreach (Vector2 offset in PlacementOffsets)
             {
-                if (!HasWorldVisual)
-                    return false;
-                // Both L4 rigs are authored with their sole at Y=0.
-                model = Instantiate(stats.prefab, transform);
-                visual = model.GetComponentInChildren<ICreatureCompanionVisual>();
-                modelScale = model.transform.localScale;
-                foreach (Collider collider in model.GetComponentsInChildren<Collider>(true))
-                    collider.enabled = false;
+                Vector3 point = player.position + side * offset.x + forward * offset.y;
+                if (!TryGround(point + Vector3.up * 0.4f, 120f, out var ground) ||
+                    ground.normal.y < MinWalkableNormalY || Blocked(point + Vector3.up * 0.2f, ground.point))
+                    continue;
+
+                if (model == null)
+                {
+                    if (!HasWorldVisual)
+                        return false;
+                    // Both L4 rigs are authored with their sole at Y=0.
+                    model = Instantiate(stats.prefab, transform);
+                    visual = model.GetComponentInChildren<ICreatureCompanionVisual>();
+                    modelScale = model.transform.localScale;
+                    foreach (Collider collider in model.GetComponentsInChildren<Collider>(true))
+                        collider.enabled = false;
+                }
+                hopping = false;
+                swimUntil = 0d;
+                PlaceOn(ground, player.forward);
+                placedAt = Time.timeAsDouble;
+                model.transform.localScale = modelScale * 0.72f;
+                return true;
             }
-            hopping = false;
-            swimUntil = 0d;
-            PlaceOn(ground, player.forward);
-            placedAt = Time.timeAsDouble;
-            model.transform.localScale = modelScale * 0.72f;
-            return true;
+            return false;
         }
 
         internal bool Issue(CompanionOrder order, ExcavationSite digSite, Vector3 target, bool inRange)

@@ -169,31 +169,48 @@ namespace Atlantis.DevTools.Tests
         public IEnumerator HandHoldCommandsFollowTheFieldOnlyMidSizeRule()
         {
             var crab = Inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
-            Run("Elde tut", group: crab.id);
-            yield return null;
-            Assert.That(Tool.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Shovel));
-            Run("Aşağı bak 85°");
-            Assert.That(input.GetComponent<FirstPersonLook>().Pitch, Is.EqualTo(85f).Within(0.01f));
-            Run("Aşağı bak 0°");
-            Assert.That(input.GetComponent<FirstPersonLook>().Pitch, Is.EqualTo(0f).Within(0.01f));
+            Tool.RestoreSelectedTool(nameof(DiverTool.Detector));
+            Assert.That(Find<DeveloperMode>().TryOpen(), Is.True);
+            try
+            {
+                Assert.That(input.Menu, Is.EqualTo(PlayerMenu.Developer));
+                Assert.That(Tool.SelectEquipmentSlot(0), Is.False);
+                Run("Elde tut", group: crab.id);
+                yield return null;
+                Assert.That(Tool.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Shovel));
+                Assert.That(Tool.EquipmentSlotKind(Tool.EquipmentSlot), Is.EqualTo(EquipmentKind.Shovel));
+                Run("Aşağı bak 85°");
+                Assert.That(input.GetComponent<FirstPersonLook>().Pitch, Is.EqualTo(85f).Within(0.01f));
+                Run("Aşağı bak 0°");
+                Assert.That(input.GetComponent<FirstPersonLook>().Pitch, Is.EqualTo(0f).Within(0.01f));
 
-            Run("Sv 4", group: crab.id);
-            yield return null;
-            Assert.That(Tool.ActiveTool?.kind, Is.Not.EqualTo(ExcavationToolKind.Shovel));
-            Assert.That(session.TryRun(Command("Elde tut", crab.id)), Is.False);
-            Run("Sahaya bırak", group: crab.id);
-            var actor = Tool.Companions.Get(crab.kind);
-            Assert.That(actor.State, Is.EqualTo(CompanionState.Following));
-            // The diver floats above the seabed here; step down beside the creature to be in pickup range.
-            var capsule = input.GetComponent<CharacterController>();
-            capsule.enabled = false;
-            input.transform.position = actor.transform.position + Vector3.up * 0.4f + Vector3.right;
-            capsule.enabled = true;
-            Physics.SyncTransforms();
-            Run("Topla", group: crab.id);
-            Assert.That(actor.State, Is.EqualTo(CompanionState.Held), actor.Reason);
-            Assert.That(session.CreatureSummary(crab.id), Does.Contain("Yanında"));
-            Assert.That(Tool.ActiveTool?.kind, Is.Not.EqualTo(ExcavationToolKind.Shovel));
+                Run("Sv 4", group: crab.id);
+                yield return null;
+                Assert.That(Tool.ActiveTool?.kind, Is.Not.EqualTo(ExcavationToolKind.Shovel));
+                Assert.That(session.TryRun(Command("Elde tut", crab.id)), Is.False);
+                Assert.That(session.Message, Is.EqualTo(ExcavationTool.FieldOnlyReason));
+                Run("Sahaya bırak", group: crab.id);
+                var actor = Tool.Companions.Get(crab.kind);
+                Assert.That(actor.State, Is.EqualTo(CompanionState.Following));
+                Assert.That(session.TryRun(Command("Sv 3", crab.id), confirmed: true), Is.False);
+                Assert.That(session.Message, Is.EqualTo("Önce canlıyı topla"));
+
+                // The diver floats above the seabed here; step down beside the creature to be in pickup range.
+                var capsule = input.GetComponent<CharacterController>();
+                capsule.enabled = false;
+                input.transform.position = actor.transform.position + Vector3.up * 0.4f + Vector3.right;
+                capsule.enabled = true;
+                Physics.SyncTransforms();
+                Run("Topla", group: crab.id);
+                Assert.That(actor.State, Is.EqualTo(CompanionState.Held), actor.Reason);
+                Assert.That(session.CreatureSummary(crab.id), Does.Contain("Yanında"));
+                Assert.That(Tool.ActiveTool?.kind, Is.Not.EqualTo(ExcavationToolKind.Shovel));
+                Run("Sv 3", confirmed: true, group: crab.id);
+            }
+            finally
+            {
+                input.CloseMenu(PlayerMenu.Developer);
+            }
         }
 
         [UnityTest]

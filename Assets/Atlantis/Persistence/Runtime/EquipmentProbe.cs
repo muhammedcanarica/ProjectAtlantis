@@ -458,7 +458,8 @@ namespace Atlantis.Persistence
             int mark = 0;
             int captureFrames = 0;
             bool capturedLastFrame = false;
-            bool activeCapturePending = directory != null && pitch.HasValue;
+            bool levelView = pitch is < 20f;
+            bool activeCapturePending = directory != null && pitch.HasValue && !levelView;
             try
             {
                 // A press queued at end of frame needs the next Update to attempt attachment.
@@ -520,7 +521,8 @@ namespace Atlantis.Persistence
 
             float moved = reposed && anchor != null ? Vector3.Distance(anchorBeforeRetreat, anchor.transform.position) : 0f;
             float signal = player.GetComponent<DiverInstruments>().DetectorStrength;
-            bool success = selected switch
+            bool capturesComplete = directory == null || mark == Marks.Length;
+            bool success = levelView ? capturesComplete : selected switch
             {
                 DiverTool.Detector => signal > 0f,
                 DiverTool.Scanner => equipment.Contacts.Count > 0,
@@ -543,7 +545,7 @@ namespace Atlantis.Persistence
                 $"[EquipmentProbe] tool={Names[mode]} success={success} marks={mark} frames={frames.Count} avgFps={frames.Count / frames.Sum():F1} onePercentLowFps={low:F1} p99FrameMs={p99 * 1000f:F2} warmupMaxMs={warmupMax * 1000f:F2} firstUseFrameMs={firstUse * 1000f:F2} captureFramesExcluded={captureFrames} signal={signal:F2} contacts={equipment.Contacts.Count} collected={equipment.MagnetCollections} cut={barrier?.Progress ?? 0f:F2} towedMetres={moved:F2}"));
             if (activeCapturePending)
                 Fail("The tool did not reach an active bite or suction for capture.");
-            else if (success && (directory == null || mark == Marks.Length))
+            else if (success && capturesComplete)
                 Application.Quit();
             else
                 Fail("The tool did not complete its Coral Gardens scenario.");

@@ -168,9 +168,14 @@ namespace Atlantis.DevTools
             if (!OwnsCreature(growth))
                 return DevResult.Failed($"Önce {growth.displayName} açılmalı");
             int previous = Economy.Level(growth.id);
-            if (level < CreatureGrowthDefinition.CommandLevel &&
-                excavation?.ExistingCompanions?.Get(growth.kind)?.Stock.Grams > 0)
-                return DevResult.Failed("Önce canlının tortusunu boşalt");
+            if (level < CreatureGrowthDefinition.CommandLevel)
+            {
+                var companion = excavation?.ExistingCompanions?.Get(growth.kind);
+                if (companion is { IsHeld: false })
+                    return DevResult.Failed("Önce canlıyı topla");
+                if (companion?.Stock.Grams > 0)
+                    return DevResult.Failed("Önce canlının tortusunu boşalt");
+            }
             if (growth.At(level) == null || !Economy.SetDeveloperLevel(growth.id, level, growth.MaxLevel))
                 return DevResult.Failed("Canlı seviyesi değiştirilemedi");
             if (level > previous && excavation != null)

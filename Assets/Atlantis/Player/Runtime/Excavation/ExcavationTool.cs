@@ -98,8 +98,7 @@ namespace Atlantis.Player
             ? tools.Length + (int)equipment.Selected - 1 : selectedTool;
         public string SelectedToolId => equipment != null && equipment.Selected != DiverTool.Excavation
             ? equipment.Selected.ToString() : ActiveTool?.kind.ToString();
-        public bool CanSelectEquipment => isActiveAndEnabled && !input.HasMenu &&
-            vitals.Vitals?.IsDead == false && probe == null && tools.Length > 0;
+        public bool CanSelectEquipment => CanSelectEquipmentSlot(ignoreMenu: false);
         public ExcavationTarget Target { get; private set; }
         public Vector3 AimPoint { get; private set; }
         public Vector3 AimNormal { get; private set; } = Vector3.up;
@@ -389,8 +388,8 @@ namespace Atlantis.Player
 
         private bool OutOfHand(ExcavationToolKind kind) => IsDeployed(kind) || IsFieldOnly(kind);
 
-        private bool IsLockedSlot(int slot) => slot >= 0 && slot < tools.Length &&
-            (OutOfHand(tools[slot].kind) || (!vacuumAvailable && tools[slot].kind == ExcavationToolKind.Vacuum));
+        private bool IsLockedSlot(int slot, bool ignoreVacuumLock = false) => slot >= 0 && slot < tools.Length &&
+            (OutOfHand(tools[slot].kind) || (!ignoreVacuumLock && !vacuumAvailable && tools[slot].kind == ExcavationToolKind.Vacuum));
 
         internal void CompanionAvailabilityChanged(ExcavationToolKind kind, bool held)
         {
@@ -413,10 +412,16 @@ namespace Atlantis.Player
             Stop();
         }
 
-        public bool SelectEquipmentSlot(int slot)
+        public bool SelectEquipmentSlot(int slot) => CanSelectEquipment && ApplyEquipmentSlot(slot);
+
+        internal bool SelectEquipmentSlotForDeveloper(int slot) =>
+            CanSelectEquipmentSlot(ignoreMenu: true) && ApplyEquipmentSlot(slot);
+
+        private bool CanSelectEquipmentSlot(bool ignoreMenu) => isActiveAndEnabled && (ignoreMenu || !input.HasMenu) &&
+            vitals.Vitals?.IsDead == false && probe == null && tools.Length > 0;
+
+        private bool ApplyEquipmentSlot(int slot)
         {
-            if (!CanSelectEquipment)
-                return false;
             if (slot < 0 || slot >= EquipmentSlotCount)
             {
                 SelectExcavationTool(0);
@@ -466,8 +471,25 @@ namespace Atlantis.Player
 
         private void SelectExcavationTool(int index, bool ignoreVacuumLock = false)
         {
+            index = Mathf.Max(0, index);
+            if (IsLockedSlot(index, ignoreVacuumLock))
+            {
+                index = 0;
+                while (index < tools.Length && IsLockedSlot(index))
+                    index++;
+                if (index == tools.Length)
+                {
+                    if (equipment != null && diverToolCount > 0)
+                    {
+                        equipment.Select(DiverTool.Detector);
+                        Stop();
+                        return;
+                    }
+                    index = 0;
+                }
+            }
             equipment?.Select(DiverTool.Excavation);
-            SetExcavationTool(!ignoreVacuumLock && IsLockedSlot(index) ? 0 : index);
+            SetExcavationTool(index);
         }
 
         internal void SetExcavationTool(int index)

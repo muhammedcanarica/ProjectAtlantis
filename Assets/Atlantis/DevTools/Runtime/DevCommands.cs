@@ -195,7 +195,7 @@ namespace Atlantis.DevTools
             EquipmentKind kind = growth.kind == ExcavationToolKind.Shovel ? EquipmentKind.Shovel : EquipmentKind.Vacuum;
             for (int slot = 0; slot < excavation.EquipmentSlotCount; slot++)
                 if (excavation.EquipmentSlotKind(slot) == kind)
-                    return excavation.SelectEquipmentSlot(slot)
+                    return excavation.SelectEquipmentSlotForDeveloper(slot)
                         ? DevResult.Ok($"{growth.displayName} · elde")
                         : DevResult.Failed(excavation.EquipmentSlotLockReason(slot) ?? "Seçilemedi");
             return DevResult.Failed("Canlı yuvası yok");

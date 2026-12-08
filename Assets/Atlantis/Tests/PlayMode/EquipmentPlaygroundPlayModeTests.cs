@@ -846,6 +846,55 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator WorkingHeldCreatureLeavesTheAimClearAtEightyFiveDegrees([Values(0, 1)] int slot,
+            [Values(1, 3)] int level)
+        {
+            yield return Load(Playground);
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            var dig = player.GetComponent<ExcavationTool>();
+            Assert.That(dig.SelectEquipmentSlot(slot), Is.True);
+            var creature = CreatureAtLevel(slot, level);
+            var camera = player.GetComponentInChildren<Camera>();
+            var body = player.GetComponent<AtlanteanPlayerVisual>().Character;
+            var station = Station(slot);
+            const float eyeHeight = 1.55f, pitch = 85f;
+            AimAtPatch(station.Position, station.Patch, eyeHeight, eyeHeight / Mathf.Tan(pitch * Mathf.Deg2Rad));
+            yield return WaitForClip(creature, "Idle");
+            Assert.That(player.GetComponent<FirstPersonLook>().Pitch, Is.EqualTo(pitch).Within(0.01f));
+            Assert.That(dig.Target, Is.EqualTo(ExcavationTarget.Diggable));
+
+            bool biteOccurred = false;
+            void RecordBite(ExcavationToolDefinition definition, DigOutcome outcome, Vector3 point) => biteOccurred = true;
+            if (slot == 0)
+                dig.Dug += RecordBite;
+            Use(true);
+            try
+            {
+                if (slot == 0)
+                {
+                    for (int frame = 0; frame < 30 && !biteOccurred; frame++)
+                        yield return null;
+                    Assert.That(biteOccurred, Is.True, "The crab never reached its first bite.");
+                    // Sample the pose applied in LateUpdate of the first bite frame.
+                    yield return null;
+                }
+                else
+                {
+                    yield return WaitForClip(creature, "SuckLoop");
+                    Assert.That(dig.IsSuctionActive, Is.True);
+                }
+
+                Assert.That(creature.gameObject.activeInHierarchy, Is.True);
+                AssertAimRayClear(camera, creature, body);
+            }
+            finally
+            {
+                Use(false);
+                dig.Dug -= RecordBite;
+            }
+        }
+
+        [UnityTest]
         public IEnumerator BuyingMidSizeMovesTheCreatureFromTheHandToTheField()
         {
             yield return Load(Playground);
@@ -872,7 +921,30 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator FollowingCompanionEscapesAWallPocketAndRejoinsThePlayer()
+        public IEnumerator RestoringALockedCreatureSlotSelectsAnAvailableTool()
+        {
+            yield return Load(Coral);
+            var dig = player.GetComponent<ExcavationTool>();
+            BuyMidSize(0);
+            CreatureAtLevel(1, 1);
+            dig.RestoreSelectedTool("Shovel");
+            Assert.That(dig.ActiveTool?.kind, Is.EqualTo(ExcavationToolKind.Vacuum));
+
+            BuyMidSize(1);
+            dig.RestoreSelectedTool("Shovel");
+            Assert.That(dig.ActiveTool?.kind, Is.Not.EqualTo(ExcavationToolKind.Shovel));
+            Assert.That(dig.EquipmentSlotKind(dig.EquipmentSlot), Is.EqualTo(EquipmentKind.Detector));
+        }
+
+        [UnityTest]
+        public IEnumerator FollowingCompanionEscapesAWallPocketAndRejoinsThePlayer() =>
+            CheckFollowingCompanionEscapesWallPocket(blockPlacementSides: false);
+
+        [UnityTest]
+        public IEnumerator FollowingCompanionRejoinsWhenBothSidePlacementPointsAreBlocked() =>
+            CheckFollowingCompanionEscapesWallPocket(blockPlacementSides: true);
+
+        private IEnumerator CheckFollowingCompanionEscapesWallPocket(bool blockPlacementSides)
         {
             yield return Load(Playground);
             var growth = BuyMidSize(0);
@@ -892,7 +964,7 @@ namespace Atlantis.Tests.PlayMode
             // A pocket open away from the diver: the follower cannot detour backwards out of it.
             Vector3 inside = actor.transform.position;
             float top = floor.bounds.max.y;
-            var walls = new[]
+            var walls = new List<GameObject>
             {
                 Wall(new Vector3(inside.x, top + 1f, inside.z + 1.2f), new Vector3(3.4f, 2f, 0.3f)),
                 Wall(new Vector3(inside.x - 1.6f, top + 1f, inside.z + 0.4f), new Vector3(0.3f, 2f, 1.9f)),
@@ -901,6 +973,15 @@ namespace Atlantis.Tests.PlayMode
             capsule.enabled = false;
             player.transform.position = new Vector3(inside.x, player.transform.position.y, inside.z + 7f);
             capsule.enabled = true;
+            if (blockPlacementSides)
+            {
+                Vector3 behind = player.transform.position - player.transform.forward * 0.5f;
+                behind.y = top + 1f;
+                Vector3 side = player.transform.right * 0.9f;
+                var size = new Vector3(0.6f, 2f, 0.6f);
+                walls.Add(Wall(behind - side, size));
+                walls.Add(Wall(behind + side, size));
+            }
             Physics.SyncTransforms();
             Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Follow, out message), Is.True, message);
 
@@ -1673,7 +1754,8 @@ namespace Atlantis.Tests.PlayMode
         // Nothing held, and no part of the diver's own body, may sit on the aim ray in front of the dig point.
         private static void AssertAimRayClear(Camera camera, CreatureToolVisual creature, AtlanteanCharacter body)
         {
-            var ray = new Ray(camera.transform.position, camera.transform.forward);
+            // Geometry nearer than the near clip plane is never rendered, so the visible aim ray starts there.
+            var ray = new Ray(camera.transform.position + camera.transform.forward * camera.nearClipPlane, camera.transform.forward);
             float limit = Physics.Raycast(ray, out RaycastHit ground, 4f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
                 ? ground.distance : 4f;
             var blockers = new List<string>();
