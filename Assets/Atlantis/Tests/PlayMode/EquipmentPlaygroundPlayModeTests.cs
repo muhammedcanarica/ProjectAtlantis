@@ -1540,6 +1540,75 @@ namespace Atlantis.Tests.PlayMode
             Use(false);
         }
 
+        // ATL-D06.3 balance report: litres per second of hand L3, field L4 and ridden L5 at the same station.
+        [UnityTest]
+        public IEnumerator DigRatesAcrossHandFieldAndRideLevels([ValueSource(nameof(RideSpecies))] int slot)
+        {
+            const int frames = 300;
+            float previousCapture = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60f;
+            try
+            {
+                yield return Load(Playground);
+                player.GetComponent<PlayerSwimController>().enabled = false;
+                var dig = player.GetComponent<ExcavationTool>();
+                Assert.That(dig.SelectEquipmentSlot(slot), Is.True);
+                CreatureAtLevel(slot, 3);
+                dig.Stock.CapacityGrams = long.MaxValue / 4;
+                AimAtStation(slot);
+                yield return null;
+                long before = dig.Stock.Grams;
+                Use(true);
+                for (int i = 0; i < frames; i++)
+                    yield return null;
+                Use(false);
+                float hand = (dig.Stock.Grams - before) / 1000f / (frames / 60f);
+
+                yield return Load(Playground);
+                player.GetComponent<PlayerSwimController>().enabled = false;
+                dig = player.GetComponent<ExcavationTool>();
+                var growth = BuyMidSize(slot);
+                AimAtStation(slot);
+                Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Dig, out string message), Is.True, message);
+                var field = dig.Companions.Get(growth.kind);
+                field.Stock.CapacityGrams = long.MaxValue / 4;
+                for (int i = 0; i < 300 && field.State != CompanionState.Digging; i++)
+                    yield return null;
+                before = field.Stock.Grams;
+                for (int i = 0; i < frames; i++)
+                    yield return null;
+                float fieldRate = (field.Stock.Grams - before) / 1000f / (frames / 60f);
+
+                yield return Load(Playground);
+                var actor = DeployRide(slot);
+                var station = Station(slot);
+                Vector3 stance = station.Position - Vector3.forward * 1.4f;
+                Assert.That(station.Patch.TryGroundHeight(stance, out float floor), Is.True);
+                stance.y = floor + 0.025f;
+                actor.transform.SetPositionAndRotation(stance, Quaternion.identity);
+                PositionForMount(actor);
+                Assert.That(actor.TryMount(out message), Is.True, message);
+                player.GetComponent<FirstPersonLook>().SetView(0f, 12f);
+                actor.Stock.CapacityGrams = long.MaxValue / 4;
+                before = actor.Stock.Grams;
+                Use(true);
+                for (int i = 0; i < frames; i++)
+                    yield return null;
+                Use(false);
+                float ride = (actor.Stock.Grams - before) / 1000f / (frames / 60f);
+                var level5 = growth.At(CreatureGrowthDefinition.RideLevel);
+                string report = $"[D063Rate] {growth.id} handL3={hand:F1} L/s fieldL4={fieldRate:F1} L/s rideL5={ride:F1} L/s " +
+                    $"L5fill={level5.companionCapacityLitres / Mathf.Max(ride, 0.001f):F0} s";
+                Debug.Log(report);
+                TestContext.WriteLine(report);
+                Assert.That(ride, Is.Positive);
+            }
+            finally
+            {
+                Time.captureDeltaTime = previousCapture;
+            }
+        }
+
         [UnityTest]
         public IEnumerator RideTracksWalkableSlopeWithoutLeavingTheGround()
         {
