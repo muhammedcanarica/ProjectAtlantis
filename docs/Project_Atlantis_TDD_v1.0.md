@@ -620,3 +620,36 @@ Kullanım kılavuzu `docs/ATL-DEV01_Gelistirici_Modu.md`, komut ekleme düzeni `
 **Kullanıcı kabulü (08.12.2026):** DEV01 ve D06.1 kullanıcı manuel testinde 8/8 PASS; push e2a9978.
 
 Açık risk (korunuyor): sembolik bağlantı güvenlik testi (`LinkedSaveFileCannotModifyADummyLiveSave`, symlink varyantı) bu makinede yetki olmadığı için atlanıyor (Win32 1314); yetkili ortamda koşulmalı; sprint anahtarı şu an davranış değiştirmez (sprint sınırsız). Silinen `InitTestScene2b953c98…unity`: gölge kopya sorgusu reddedildi, Dosya Geçmişi kapalı, proje OneDrive dışında, Temp/Library kopyası yok; Unity Test Framework'ün otomatik ürettiği geçici sahneydi, kurtarılamadı; yerinde boş sahne ve özgün `.meta` duruyor, kullanıcı dosyalarına dokunulmadı.
+
+## 29 | ATL-D06.2: komutla çalışan canlılar (08.12.2026)
+Durum: uygulandı, kullanıcı kabulü bekliyor; push yok. D06.3 başlamadı.
+
+**Aşama.** Kazıcı Yengeç ve Emici Salyangoz için Seviye 4 "Orta" (Orta Kazıcı 5000, Orta Emici 4000; `CreatureGrowthDefinition.CommandLevel = 4`). Elde kullanım Sv 3 modeli ve değerleriyle sürer (`LastHandLevel = 3`); Sv 1–3 davranışı ve D06.1 testleri değişmedi. Sv 4 sahaya konulabilen dünya canlısını açar.
+
+**Durum makinesi.** `CreatureCompanion` (Player/Runtime), durumlar `CompanionState`: Elde (Held), Takip ediyor (Following), Hedefe ilerliyor (MovingToTarget), Kazıyor (Digging), Bekliyor (Waiting), Geri dönüyor (Returning). Geçişler `ChangeState` ile tek yerden; her geçiş `[CreatureCompanion]` günlüğüne ve gerekirse gerekçeyle (Dolu, Ulaşılamıyor, Çalışma alanı tamamlandı…) HUD'a yazılır. Komutlar `CompanionOrder`: Takip et, Burayı kaz, Bekle, Geri çağır, Eline al; menü G (`CreatureCommands` eylemi; Q manta komutu olarak kalır), `CreatureCompanionCommands` yönetir. Kapasite sağlayıcısı `CompanionCapacity` = 2 (D07 gemisi buna bağlanacak).
+
+**Hedef ve hareket.** Kazı hedefi oyuncunun nişanından `ExcavationTool.DescribeAim(..., groundProbe: true)` ile çözülür: el aleti erişimi yerine 20 m komut menzili (`CompanionCommandRange`); alan, kilit, kaya/sert katman, giriş noktası ve dolu/korunan kontrolleri korunur. Geçersiz hedef nedenini söyler ("Kazı alanı dışında", "Menzil dışı", "Sert zemin…", "Eserin çevresinde kazı durdu"...). Canlı her karede zemine ışın atar, eğim sınırı ve kapsül taramasıyla engel/kaya içinden geçmez, yüzmez, gömülmez; çukurdan dönüşte kenar arar. Hedef rotası süre ve ilerleme sınırıyla durur ("Hedefe ulaşılamıyor" → Bekliyor); sonsuz arama yok. Takipte hedef oyuncuyla hareket ettiği için durma sınırı uygulanmaz; 12 m'den uzak kalan canlı oyuncunun yanına yeniden yerleşir, yer bulunamazsa yürümeye devam eder.
+
+**Kazı.** Mevcut kazı altyapısı (`ExcavationSite`, kazı maskeleri, `ExcavationState`) aynen kullanılır; vuruş animasyonun temas karesinde uygulanır (yengeç DigStrike f12 / DigHold f9, salyangoz SuckStart f14). Çalışma alanı nişan noktası çevresinde dört nokta; fırça yarıçapı (`WorkRadius`, arcade maskede `ArcadeRadius`) ile yayılır ve halka gösterilir. 40 boş vuruştan sonra sonraki noktaya geçer veya "Çalışma alanı tamamlandı" ile durur. Oyuncu elindeki canlıyla aynı anda kazabilir; iki kazı aynı alan durumunu sırayla değiştirir.
+
+**Tortu.** Her canlının kendi `SedimentStock`'u: yengeç 300 L, salyangoz 600 L. Dolunca durur, "… dolu · 600/600 L" bildirir. Aktarma elle: canlıya bakıp E ile oyuncuya; otomatik aktarma, hortum, üretim hattı yok. Tortu ne kaybolur ne çoğalır (test: kaldırılan = canlı stoku + oyuncu stoku + dağılan).
+
+**Görsel.** Sv 4 modelleri Blender betikleriyle (`build_crab.py`/`build_snail.py --level 4`), yengeç 26.488 / salyangoz 27.948 üçgen; yeni `Walk` ve `Swim` klipleri, dönüş `Walk` kullanır (Art Bible §5). HUD'da ayrı canlı paneli: durum ve doluluk çubuğu, panel metne göre genişler. Aşağı bakarken elde salyangozun ekranı kapatması düzeltildi (`AtlanteanCharacter` tutuş eğimi).
+
+**Kayıt.** Sahiplik ve seviye mevcut büyüme kaydında; canlı tortusu yeni alanla kaydedilir, eski kayıtlar sıfır tortuyla göç eder (`SaveValidator`). Yüklemede canlılar güvenli başlangıç için Elde durumunda başlar. D06.0.1 kaydı build'de yüklendi (LoadedMain, 0 istisna).
+
+**Geliştirici Modu (DEV01 standardı).** Canlılar sekmesine: Sv 4'ü ücretsiz açma, sahaya koyma/geri çağırma, anlık durum, tortu doldur/boşalt, birlikte kazı testi, konum sıfırlama. Otomasyon komutları `creatures.<crab|snail>.companion.deploy|recall|resetPosition|fill|empty|digTogether|lookAt|digAhead`; `-atlantisDevPerf <1–300 sn>` geliştirici komutlarından sonra kare süresi örnekler (`[DevMode] perf …`). Gerçek kayıt yalıtımı ve yayın dışlaması korunur. Build `DeveloperBuild.BuildWindows64D062` → `Builds/ATL-D06.2`, başlatıcı `Canli_Komut_Testi.cmd` (`-atlantisSaveRoot "%~dp0KomutKayit"`).
+
+**Doğrulama (0d6d74f).** EditMode 425/426 (sembolik bağlantı testi atlandı, Win32 1314). PlayMode 347/347 (batchmode 342, kalan 5 `Cursor.lockState` testi simge durumundaki pencereli Editor'de 5/5). Geliştirici build'i `ATL-D06.2 · 0d6d74f` PASS; normal build PASS, `Atlantis.DevTools.dll` yok. Build smoke (izole kök): yengeç ve salyangoz Elde → Takip → Hedefe → Kazıyor → Bekliyor (Dolu); iki canlı birlikte sahada; eski kayıt yüklendi; 0 istisna. Görüntüler `Builds/Reports/D06.2` (oyun içi 6, Blender Sv 1–4 dizileri ve Sv 4 eylem render'ları). Performans (1600×900 pencere, simge durumunda, 64 m kazı alanı, 30 sn, `-atlantisDevPerf`; ort. FPS / 1 %-düşük / p99): 6f22245'te canlısız 565,8 / 333,0 / 2,67 ms, yengeç kazarken + salyangoz sahada 480,4 / 282,2 / 3,12 ms; 0d6d74f'te aynı ölçüm 454,5 / 120,9 / 4,65 ms ve 300,6 / 153,1 / 5,69 ms. Makine yükü ölçümler arasında değişiyor (canlısız taban da düştü); iki canlıyla p99 6 ms altında, 60 FPS hedefinin çok üstünde.
+
+**Ajanlar ve inceleme.** Codex developer-0adce6 (çekirdek, 4 tur), developer-7de71c (sanat ve entegrasyon); developer-939f96 Codex çalışma alanının kredisi bittiği için çalışmadı, sonraki düzeltmeleri Claude yaptı. Bağımsız inceleme salt okunur Claude alt ajanlarıyla: tur 1 FAIL (2 P2: takip hızlı oyuncuda duruyordu, Burayı kaz 3 m el erişimiyle sınırlıydı; P3'ler) → düzeltildi; tur 2 PASS (P1/P2 yok), iki P3 (yakalama başarısızsa donma, boş vuruş sayacının noktalar arası taşınması) ayrıca düzeltildi ve yakalama testi eklendi.
+
+Açık riskler:
+- Sembolik bağlantı güvenlik testi bu makinede atlanıyor (Win32 1314).
+- G komut menüsünün gamepad bağlantısı yok.
+- HUD canlı paneli her OnGUI olayında metin üretiyor (küçük GC baskısı).
+- Kaya kontrolü çalışma noktası yerine canlı gövdesi altında.
+- Takip rotası yerel bir duvara takılırsa oyuncu 12 m uzaklaşana kadar itmeye devam eder; yakalama yerleştirmesi yerleşme animasyonunu yeniden oynatır (görsel).
+- Yengeç boş alanda 40 vuruş (~28 sn) bekleyip durur.
+- Sv 4 fiyatları (5000/4000) uzun oyunda ölçülmedi; dengeleme kullanıcı oyununa bağlı.
+- Codex kredisi bitti; sonraki görevlerde ajan devri bu düzelene kadar sınırlı.

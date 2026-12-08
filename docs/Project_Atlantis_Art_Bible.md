@@ -44,6 +44,8 @@ GDD §00.1 ve TDD §25. Aynı sanat ailesi: yuvarlak gövdeler, büyük parlak g
 | Kazıcı Yengeç | "Güçlü Yengeç": büyük kıskaç ×1,25 (kalın avuç, geniş kesici kenar, iri yuvarlak dişler), kabukta kenar sırtı ve iki yuvarlak çıkıntı, daha kalın bacaklar | "Dev Kazıcı": kepçe gibi derin büyük kıskaç ×1,5, üç üst üste zırh bandı, alçak sırt tepesi, dört yuvarlak çıkıntı |
 | Emici Salyangoz | "Geniş Ağızlı": ağız ×1,25, kalın dudak kenarı ve bir fırfır sırası, kabukta +½ tur ve büyüme çizgileri | "Büyük Emici": trompet biçimli ağız ×1,5, ikinci fırfır sırası, +1 tur, yüksek sivri kabuk ve sarmal sırt boyunca yuvarlak kabartılar |
 
+**Orta boy (Sv 4, ATL-D06.2).** Sahada çalışan dünya modeli, toplam boy ≈ ×1,9. Yengeç: kepçe gibi geniş kazı kıskacı ve güçlendirilmiş menteşe, sağlam kazma kıskacı, tam zırhlı kenar ve sırt tepesi, kum için geniş ayak tabanları. Salyangoz: çift fırfırlı geniş emiş ağzı ve görünür iç halka, +1,5 kabuk turu ve kabartılı sarmal sırt, dalgalı etekli geniş ayak. Yüz, gözler, palet ve sevimlilik aynı. Yeni yerinde klipler `Walk` (yengeç 1–31, salyangoz 1–49) ve `Swim` (yengeç 1–37, salyangoz 1–43); dönüş `Walk` kullanır. Elde Sv 3 modeli kullanılır.
+
 Satın almada kısa (~0,7 sn) büyüme geçişi, canlının renklerinde parıltı halkası ve yumuşak bir çan sesi oynar. Mağaza ikonları her seviyede aynı kamera ve ışıkla pişirilir ki boy farkı görünsün.
 
 **Karakterler (03.12–05.12.2026).** Üç 3D karakter denemesi reddedildi ve `Art/Characters/Archive` altında saklanıyor. Son karakter modellemesi oyunun son geliştirme aşamasına ertelendi; §3 kuralları ve onaylı konsept geçerlidir. Oyundaki gövde geçici yer tutucudur, görsel kabul almış sayılmaz.
@@ -52,7 +54,7 @@ Satın almada kısa (~0,7 sn) büyüme geçişi, canlının renklerinde parılt�
 
 | Varlık | Üçgen | Doku | Not |
 |---|---|---|---|
-| Küçük canlı | 5.000–15.000 (büyüme seviyesi 3'te ≤ 22.000) | 1–2K | Tek malzeme tercih. D06.1 ölçümü: yengeç 14.704 / 17.368 / 20.032, salyangoz 14.976 / 18.612 / 21.436. |
+| Küçük canlı | 5.000–15.000 (büyüme seviyesi 3'te ≤ 22.000) | 1–2K | Tek malzeme tercih. D06.1 ölçümü: yengeç 14.704 / 17.368 / 20.032, salyangoz 14.976 / 18.612 / 21.436. Orta boy (Sv 4) sahada ≤ 30.000: yengeç 26.488, salyangoz 27.948. |
 | Oyuncu karakteri | 15.000–40.000 (aksesuarsız taban) | 2K | Ortak iskelet, yüz blendshape'leri, LOD önerilir. |
 | Büyük canlı (gelecek) | 15.000–40.000 | 2K | LOD. |
 
