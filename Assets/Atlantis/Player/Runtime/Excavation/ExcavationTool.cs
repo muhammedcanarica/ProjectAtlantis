@@ -203,7 +203,10 @@ namespace Atlantis.Player
 
             // Finish a started crab stroke with its current timing. Snail stats can change between fixed ticks.
             if (tools.Length > 0 && double.IsNegativeInfinity(shovelStroke.Started))
-                ActiveTool = IsDeployed(tools[selectedTool].kind) ? null : tools[selectedTool];
+                ActiveTool = OutOfHand(tools[selectedTool].kind) ? null : tools[selectedTool];
+            // A creature that grew to mid size leaves the hand; pick the next usable tool.
+            if (tools.Length > 0 && IsFieldOnly(tools[selectedTool].kind))
+                CompanionAvailabilityChanged(tools[selectedTool].kind, false);
         }
 
         private void OnEnable()
@@ -367,14 +370,27 @@ namespace Atlantis.Player
 
         public bool IsEquipmentSlotDeployed(int slot) => slot >= 0 && slot < tools.Length && IsDeployed(tools[slot].kind);
 
+        public const string FieldOnlyReason = "Orta boy · G ile sahaya koy";
+
         public string EquipmentSlotLockReason(int slot) =>
             IsEquipmentSlotDeployed(slot) ? "Sahada" :
+                slot >= 0 && slot < tools.Length && IsFieldOnly(tools[slot].kind) ? FieldOnlyReason :
                 IsLockedSlot(slot) ? vacuumLockReason : null;
 
         private bool IsDeployed(ExcavationToolKind kind) => companionCommands != null && companionCommands.IsDeployed(kind);
 
+        // Mid-size creatures are too big to hold: they only work in the field by command.
+        public bool IsFieldOnly(ExcavationToolKind kind)
+        {
+            GameContent content = inventory != null ? inventory.Content : null;
+            CreatureGrowthDefinition growth = content != null ? content.FindGrowth(kind) : null;
+            return growth != null && CreatureLevel(growth) >= CreatureGrowthDefinition.CommandLevel;
+        }
+
+        private bool OutOfHand(ExcavationToolKind kind) => IsDeployed(kind) || IsFieldOnly(kind);
+
         private bool IsLockedSlot(int slot) => slot >= 0 && slot < tools.Length &&
-            (IsDeployed(tools[slot].kind) || (!vacuumAvailable && tools[slot].kind == ExcavationToolKind.Vacuum));
+            (OutOfHand(tools[slot].kind) || (!vacuumAvailable && tools[slot].kind == ExcavationToolKind.Vacuum));
 
         internal void CompanionAvailabilityChanged(ExcavationToolKind kind, bool held)
         {
@@ -385,7 +401,7 @@ namespace Atlantis.Player
             {
                 // Deploy can be issued from a menu, where the normal wheel is suspended.
                 int replacement = Array.FindIndex(tools, candidate => candidate.kind != kind &&
-                    !IsDeployed(candidate.kind) && (candidate.kind != ExcavationToolKind.Vacuum || vacuumAvailable));
+                    !OutOfHand(candidate.kind) && (candidate.kind != ExcavationToolKind.Vacuum || vacuumAvailable));
                 if (replacement >= 0)
                 {
                     SelectExcavationTool(replacement);
@@ -395,13 +411,6 @@ namespace Atlantis.Player
                     equipment.Select(DiverTool.Detector);
             }
             Stop();
-        }
-
-        internal void EquipRecoveredCompanion(ExcavationToolKind kind)
-        {
-            int slot = Array.FindIndex(tools, tool => tool.kind == kind);
-            if (slot >= 0 && !IsLockedSlot(slot))
-                SelectExcavationTool(slot);
         }
 
         public bool SelectEquipmentSlot(int slot)
@@ -415,7 +424,8 @@ namespace Atlantis.Player
             }
             if (IsLockedSlot(slot))
             {
-                string reason = IsDeployed(tools[slot].kind) ? "Sahada" : $"kilitli · {vacuumLockReason}";
+                string reason = IsDeployed(tools[slot].kind) ? "Sahada" :
+                    IsFieldOnly(tools[slot].kind) ? FieldOnlyReason : $"kilitli · {vacuumLockReason}";
                 inventory?.Report($"{tools[slot].displayName} · {reason}");
                 return false;
             }
@@ -464,7 +474,7 @@ namespace Atlantis.Player
         {
             Stop();
             selectedTool = Mathf.Max(0, index);
-            ActiveTool = tools.Length == 0 || IsDeployed(tools[selectedTool].kind) ? null : tools[selectedTool];
+            ActiveTool = tools.Length == 0 || OutOfHand(tools[selectedTool].kind) ? null : tools[selectedTool];
         }
 
         public void SetEquipmentProbeUse(bool held)
@@ -492,7 +502,7 @@ namespace Atlantis.Player
             targetSite = null;
             SetWorking(false);
             if (tools is { Length: > 0 })
-                ActiveTool = IsDeployed(tools[selectedTool].kind) ? null : tools[selectedTool];
+                ActiveTool = OutOfHand(tools[selectedTool].kind) ? null : tools[selectedTool];
         }
 
         private void Update()

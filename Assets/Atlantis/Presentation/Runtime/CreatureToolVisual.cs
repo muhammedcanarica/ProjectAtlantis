@@ -17,6 +17,8 @@ namespace Atlantis.Presentation
         private const float CrabStride = 0.36f;
         private const float SnailStride = 0.58f;
         private const float Stance = 17f / 30f;
+        // Palms cup the lower flanks a little behind the body centre, so both hands show beside the creature.
+        private const float RearSupportShare = 0.6f, FlankLiftShare = 0.3f;
 
         [SerializeField] private Animator rig;
         [SerializeField] private Transform effectSocket, leftGrip, rightGrip;
@@ -34,8 +36,13 @@ namespace Atlantis.Presentation
         private double strokeStart = double.NegativeInfinity;
         private CrabLeg[] legs;
         private float gaitPhase;
+        private Vector3 holdCenter, leftSupport, rightSupport;
+        private float holdSpan;
 
         public Animator Rig => rig;
+        // Root-space center and largest extent of the rest mesh; the hand hold frames every species and level from these.
+        internal Vector3 HoldCenter => holdCenter;
+        internal float HoldSpan => holdSpan * transform.lossyScale.x;
         public Transform EffectSocket => effectSocket;
         public Transform LeftGrip => leftGrip;
         public Transform RightGrip => rightGrip;
@@ -72,6 +79,7 @@ namespace Atlantis.Presentation
         {
             modelOrientation = rig.transform.parent;
             modelRestRotation = modelOrientation.localRotation;
+            MeasureHold();
             graph = PlayableGraph.Create(name);
             graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
             output = AnimationPlayableOutput.Create(graph, "Creature Tool", rig);
@@ -105,6 +113,78 @@ namespace Atlantis.Presentation
 
         // Turn the skin and its grip sockets together while the equipment root keeps its hold bearing.
         internal void SetModelFacing(Quaternion facing) => modelOrientation.rotation = facing * modelRestRotation;
+
+        // Replace the authored side sockets with palm supports on the lower flanks, measured from this model's rest mesh.
+        // The supports ride the body bone, so the palms follow the creature's own animation.
+        private void MeasureHold()
+        {
+            var skin = rig.GetComponentInChildren<SkinnedMeshRenderer>(true);
+            if (skin == null || leftGrip == null || rightGrip == null || leftGrip.parent == null)
+                return;
+            var mesh = new Mesh();
+            try
+            {
+                skin.BakeMesh(mesh);
+                Vector3[] vertices = mesh.vertices;
+                if (vertices.Length == 0)
+                    return;
+                Matrix4x4 toRoot = transform.worldToLocalMatrix * skin.transform.localToWorldMatrix;
+                for (int i = 0; i < vertices.Length; i++)
+                    vertices[i] = toRoot.MultiplyPoint3x4(vertices[i]);
+                var bounds = new Bounds(vertices[0], Vector3.zero);
+                foreach (Vector3 vertex in vertices)
+                    bounds.Encapsulate(vertex);
+                holdCenter = bounds.center;
+                holdSpan = Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
+
+                Transform body = leftGrip.parent;
+                Vector3 bodyCenter = transform.InverseTransformPoint(body.position);
+                float halfWidth = 0.5f * Mathf.Abs(transform.InverseTransformPoint(rightGrip.position).x -
+                    transform.InverseTransformPoint(leftGrip.position).x);
+                // The belly is the lowest skin in a column under the body, not a leg tip or claw.
+                float belly = float.PositiveInfinity;
+                float columnX = Mathf.Max(halfWidth, 0.15f * bounds.size.x), columnZ = 0.2f * bounds.size.z;
+                foreach (Vector3 vertex in vertices)
+                    if (Mathf.Abs(vertex.x) <= columnX && Mathf.Abs(vertex.z - bodyCenter.z) <= columnZ)
+                        belly = Mathf.Min(belly, vertex.y);
+                if (float.IsInfinity(belly))
+                    belly = bounds.min.y;
+                float rear = bodyCenter.z - RearSupportShare * halfWidth;
+                float flank = belly + FlankLiftShare * halfWidth;
+                leftSupport = body.InverseTransformPoint(transform.TransformPoint(new Vector3(-halfWidth, flank, rear)));
+                rightSupport = body.InverseTransformPoint(transform.TransformPoint(new Vector3(halfWidth, flank, rear)));
+                leftGrip = Support("Hand Support L", leftSupport);
+                rightGrip = Support("Hand Support R", rightSupport);
+            }
+            finally
+            {
+                Destroy(mesh);
+            }
+
+            Transform Support(string supportName, Vector3 local)
+            {
+                var support = new GameObject(supportName).transform;
+                support.SetParent(leftGrip.parent, false);
+                support.localPosition = local;
+                return support;
+            }
+        }
+
+        // Two palms side by side need at least a hand's width; small creatures widen their supports to fit.
+        // The outset moves both palms past the flanks so the fingers show around the body from above.
+        internal void SetGripSpacing(float minimumHalfWidth, float outset)
+        {
+            Transform body = leftGrip.parent;
+            Vector3 left = body.TransformPoint(leftSupport), right = body.TransformPoint(rightSupport);
+            Vector3 axis = right - left;
+            float half = 0.5f * axis.magnitude;
+            if (half < 0.0001f)
+                return;
+            axis /= 2f * half;
+            float extra = Mathf.Max(outset, minimumHalfWidth - half);
+            leftGrip.position = left - axis * extra;
+            rightGrip.position = right + axis * extra;
+        }
 
         private void OnEnable() => equipped = false;
 

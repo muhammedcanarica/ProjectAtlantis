@@ -21,8 +21,15 @@ namespace Atlantis.Player
         private const float MinWalkableNormalY = 0.67f;
         private const float FollowDistance = 2.5f;
         private const float CatchUpDistance = 12f;
-        private const int MaxIdleTicks = 40;
-        private int idleTicks;
+        // Dig attempts that change nothing for this long move to the next work point (any dig interval).
+        private const double MaxIdleSeconds = 4d;
+        private double idleSince = double.NaN;
+        // A follower that moves less than this in the window is blocked: flip the detour, then rejoin the diver.
+        private const double FollowStallSeconds = 2d;
+        private const float FollowStallDistance = 0.15f;
+        private Vector3 followCheck;
+        private double followCheckAt;
+        private int followStalls;
         // Real brush radius of the companion's tool (the growth width multiplier is already applied to the copy).
         private float WorkRadius => site != null && site.UsesArcadeMasks ? Tool.ArcadeRadius : Tool.radius;
         private const float RecallDistance = 1.1f;
@@ -82,7 +89,8 @@ namespace Atlantis.Player
             CompanionState.Digging => "Kazıyor",
             CompanionState.Returning => "Geri geliyor",
             CompanionState.Waiting => Reason ?? "Bekliyor",
-            _ => "Elde"
+            // Mid-size creatures are carried, never held in the hands (ATL-D06.2.1).
+            _ => "Yanında"
         };
         public string Summary => $"{Species} · {Status} · {FillText}";
 
@@ -140,7 +148,8 @@ namespace Atlantis.Player
             if (order == CompanionOrder.Dig)
             {
                 orderPoint = workPoint = target;
-                sample = workTicks = idleTicks = 0;
+                sample = workTicks = 0;
+                idleSince = double.NaN;
                 ShowRing();
             }
             if (next == CompanionState.Held)
@@ -166,11 +175,8 @@ namespace Atlantis.Player
             ChangeState(CompanionState.Held);
         }
 
-        private void PickUp()
-        {
-            Hold();
-            owner.Tool.EquipRecoveredCompanion(Growth.kind);
-        }
+        // Mid-size creatures are carried, never held, so picking one up does not equip a hand tool.
+        private void PickUp() => Hold();
 
         private void ChangeState(CompanionState next, string reason = null)
         {
@@ -181,6 +187,9 @@ namespace Atlantis.Player
             route.Reset(now);
             deadline = now + RouteTimeLimit;
             detourSign = 1;
+            followCheck = transform.position;
+            followCheckAt = now;
+            followStalls = 0;
             strikeStart = nextTick = now;
             swimUntil = 0d;
             contact = false;
@@ -251,8 +260,24 @@ namespace Atlantis.Player
                     deadline = now + RouteTimeLimit;
                     // If catch-up finds no free ground beside the player, keep walking instead of freezing.
                     bool far = Flat(owner.transform.position - transform.position).sqrMagnitude > CatchUpDistance * CatchUpDistance;
-                    if (!(far && TryPlace()))
-                        MoveTo(PlayerGroundGoal(FollowDistance), now);
+                    if (far && TryPlace())
+                        break;
+                    bool arrived = MoveTo(PlayerGroundGoal(FollowDistance), now);
+                    if (arrived || Flat(transform.position - followCheck).sqrMagnitude > FollowStallDistance * FollowStallDistance)
+                    {
+                        followCheck = transform.position;
+                        followCheckAt = now;
+                        followStalls = 0;
+                    }
+                    else if (now - followCheckAt >= FollowStallSeconds)
+                    {
+                        // Pressed against a wall or ledge: try the other side first, then rejoin the diver.
+                        followCheck = transform.position;
+                        followCheckAt = now;
+                        detourSign *= -1;
+                        if (++followStalls >= 2 && TryPlace())
+                            followStalls = 0;
+                    }
                     break;
                 case CompanionState.Returning:
                     UpdateRecall(now);
@@ -296,7 +321,7 @@ namespace Atlantis.Player
             else if (pickupOnArrival && owner.InPickupRange(this))
                 PickUp();
             else
-                ChangeState(CompanionState.Waiting, pickupOnArrival ? "Eline almak için yaklaş" : null);
+                ChangeState(CompanionState.Waiting, pickupOnArrival ? "Toplamak için yaklaş" : null);
         }
 
         private bool FindRecallGround()
@@ -508,11 +533,13 @@ namespace Atlantis.Player
             if (!ready || (!crab && now < nextTick))
                 return;
 
-            if (Physics.Raycast(transform.position + Vector3.up * BodyHeight, Vector3.down, out var hit, BodyHeight + MaxStep,
+            // Rock is checked where the tool bites, not under the body: the creature may stand on rock beside sand.
+            if (Physics.Raycast(workSurface + Vector3.up * BodyHeight, Vector3.down, out var hit, BodyHeight + MaxStep,
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
                 hit.collider.GetComponentInParent<ExcavationRock>() != null)
             {
-                ChangeState(CompanionState.Waiting, owner.Tool.TargetHint(ExcavationTarget.HardLayer));
+                if (!AdvanceWorkPoint())
+                    ChangeState(CompanionState.Waiting, owner.Tool.TargetHint(ExcavationTarget.HardLayer));
                 return;
             }
 
@@ -524,12 +551,13 @@ namespace Atlantis.Player
                 if (result.ChangedSamples > 0)
                 {
                     workTicks++;
-                    idleTicks = 0;
+                    idleSince = double.NaN;
                 }
-                // Fractional vacuum ticks can report Dug without changing the grid; never stay here forever.
-                else if (++idleTicks >= MaxIdleTicks)
+                // Fractional ticks can report Dug without changing the grid; bound the wait in time, not attempts.
+                else if (double.IsNaN(idleSince))
+                    idleSince = now;
+                else if (now - idleSince >= MaxIdleSeconds)
                 {
-                    idleTicks = 0;
                     if (!AdvanceWorkPoint())
                         ChangeState(CompanionState.Waiting, "Çalışma alanı tamamlandı");
                     return;
@@ -563,7 +591,8 @@ namespace Atlantis.Player
                 if (!site.Contains(point))
                     continue;
                 workPoint = point;
-                workTicks = idleTicks = 0;
+                workTicks = 0;
+                idleSince = double.NaN;
                 ChangeState(CompanionState.MovingToTarget);
                 return true;
             }

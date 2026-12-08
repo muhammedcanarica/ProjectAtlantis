@@ -161,6 +161,12 @@ namespace Atlantis.DevTools
             toggles.Add(new DevToggle("Noclip", () => swim != null && swim.DeveloperNoclip,
                 value => swim.SetDeveloperNoclip(value), () => swim != null));
 
+            // Hand-hold checks look down at the angles the D06.2.1 review uses; the game caps pitch at 85°.
+            foreach (int degrees in new[] { 0, 45, 67, 85 })
+                RegisterResult(DevTab.Player, $"Aşağı bak {degrees}°", () => LookDown(degrees),
+                    () => camera != null && Input.TryGetComponent(out FirstPersonLook _), saves: false,
+                    automationId: $"player.look.{degrees}");
+
             Register(DevTab.World, "Tekneye ışınlan", Boat, saves: false);
             RegisterResult(DevTab.World, "Büyük kazı alanına ışınlan", TeleportLargeDig,
                 () => world != null && LargeDig != null, saves: false, automationId: "world.teleport.largeDig");
@@ -184,6 +190,25 @@ namespace Atlantis.DevTools
 
         private bool CanAddSediment() => Stock != null && SedimentSource is { IsLocked: false };
 
+        private DevResult HoldCreature(CreatureGrowthDefinition growth)
+        {
+            EquipmentKind kind = growth.kind == ExcavationToolKind.Shovel ? EquipmentKind.Shovel : EquipmentKind.Vacuum;
+            for (int slot = 0; slot < excavation.EquipmentSlotCount; slot++)
+                if (excavation.EquipmentSlotKind(slot) == kind)
+                    return excavation.SelectEquipmentSlot(slot)
+                        ? DevResult.Ok($"{growth.displayName} · elde")
+                        : DevResult.Failed(excavation.EquipmentSlotLockReason(slot) ?? "Seçilemedi");
+            return DevResult.Failed("Canlı yuvası yok");
+        }
+
+        private DevResult LookDown(int degrees)
+        {
+            if (!Input.TryGetComponent(out FirstPersonLook look))
+                return DevResult.Failed("Bakış yok");
+            look.SetView(Input.transform.eulerAngles.y, degrees);
+            return DevResult.Ok($"Bakış {look.Pitch:0}°");
+        }
+
         private void RegisterCreature(CreatureGrowthDefinition growth)
         {
             string id = growth.id;
@@ -205,6 +230,10 @@ namespace Atlantis.DevTools
                 () => true).Group = id;
             RegisterResult(DevTab.Creatures, "+", () => SetCreatureLevel(growth, Economy.Level(id) + 1),
                 () => OwnsCreature(growth) && growth.At(Economy.Level(id) + 1) != null).Group = id;
+            // Sv 1–3 go to the hand; Sv 4 reports that it only works in the field.
+            RegisterResult(DevTab.Creatures, "Elde tut", () => HoldCreature(growth),
+                () => OwnsCreature(growth) && excavation != null, saves: false,
+                automationId: $"creatures.{species}.hold").Group = id;
             RegisterCompanion(growth, species);
         }
 
@@ -229,6 +258,8 @@ namespace Atlantis.DevTools
                 CanCommand, saves: false, automationId: prefix + ".digAhead").Group = growth.id;
             RegisterResult(DevTab.Creatures, "Geri çağır", () => Order(CompanionOrder.Recall),
                 () => Actor() is { IsHeld: false }, saves: false, automationId: prefix + ".recall").Group = growth.id;
+            RegisterResult(DevTab.Creatures, "Topla", () => Order(CompanionOrder.PickUp),
+                () => Actor() is { IsHeld: false }, saves: false, automationId: prefix + ".pickUp").Group = growth.id;
             RegisterResult(DevTab.Creatures, "Konumu oyuncunun yanına al", () =>
                 Actor().TryPlace() ? Order(CompanionOrder.Wait) : DevResult.Failed("Yakında uygun zemin yok"),
                 () => Actor() is { IsHeld: false }, saves: false, automationId: prefix + ".resetPosition").Group = growth.id;

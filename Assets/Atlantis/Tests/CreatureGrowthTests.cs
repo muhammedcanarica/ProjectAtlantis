@@ -96,37 +96,6 @@ namespace Atlantis.Tests.EditMode
             Assert.That(endPeak, Is.LessThan(0.05f), "Last 5 ms");
         }
 
-        [TestCase(160.6f, 65f, true)]
-        [TestCase(160.6f, 69f, true)]
-        [TestCase(154.3f, 65.3f, false)]
-        public void WristLimitedSnailFunnelYieldsTheCameraAngleWhenItCannotFaceTheSand(
-            float separation, float cameraCap, bool needsFallback)
-        {
-            var funnel = new GameObject("Funnel");
-            try
-            {
-                var mouth = new GameObject("Mouth").transform;
-                mouth.SetParent(funnel.transform, false);
-                mouth.localPosition = new Vector3(0.01f, 0f, 0.12f);
-                funnel.transform.rotation = Quaternion.AngleAxis(cameraCap, Vector3.up);
-                Vector3 rim = mouth.position;
-                Vector3 eye = rim + Vector3.forward * 0.54f;
-                Vector3 target = rim + Quaternion.AngleAxis(separation, Vector3.up) * Vector3.forward * 2.5f;
-                Assert.That(Vector3.Angle(mouth.forward, target - rim) >= 90f, Is.EqualTo(needsFallback));
-
-                var aim = typeof(AtlanteanCharacter).GetMethod("KeepSnailOpenToSand", BindingFlags.Static | BindingFlags.NonPublic);
-                Assert.That(aim.Invoke(null, new object[] { mouth, eye, target }), Is.EqualTo(needsFallback));
-                Assert.That(Vector3.Distance(mouth.position, rim), Is.LessThan(0.0001f));
-                Assert.That(Vector3.Angle(mouth.forward, target - rim), Is.LessThan(90f));
-                float expectedCameraAngle = needsFallback ? separation - 88f : cameraCap;
-                Assert.That(Vector3.Angle(mouth.forward, eye - rim), Is.EqualTo(expectedCameraAngle).Within(0.01f));
-            }
-            finally
-            {
-                Object.DestroyImmediate(funnel);
-            }
-        }
-
         [Test]
         public void GrowthRequiresOwnershipAndChargesEachLevelOnlyOnce()
         {

@@ -9,7 +9,7 @@ namespace Atlantis.Player
     [RequireComponent(typeof(ExcavationTool))]
     public sealed class CreatureCompanionCommands : MonoBehaviour
     {
-        private static readonly string[] Labels = { "Takip et", "Burayı kaz", "Bekle", "Geri çağır", "Eline al" };
+        private static readonly string[] Labels = { "Takip et", "Burayı kaz", "Bekle", "Geri çağır", "Topla" };
         private readonly Dictionary<ExcavationToolKind, CreatureCompanion> companions = new();
         private PlayerInventory inventory;
         private PlayerInteractor interactor;
@@ -148,7 +148,7 @@ namespace Atlantis.Player
 
             companion.Issue(order, site, point, inRange);
             message = order == CompanionOrder.PickUp && !inRange
-                ? "Canlı geri çağrıldı · Eline almak için yaklaş" : companion.Summary;
+                ? "Canlı geri çağrıldı · Toplamak için yaklaş" : companion.Summary;
             return true;
         }
 
@@ -243,7 +243,7 @@ namespace Atlantis.Player
             DrawSpecies(snail, "Emici Salyangoz");
             GUILayout.EndHorizontal();
             var companion = Get(selected.kind);
-            GUILayout.Label(companion != null ? companion.Summary : "Elde");
+            GUILayout.Label(companion != null ? companion.Summary : "Yanında");
             bool held = companion == null || companion.IsHeld;
             for (int i = 0; i < Labels.Length; i++)
             {

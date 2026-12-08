@@ -166,6 +166,37 @@ namespace Atlantis.DevTools.Tests
         }
 
         [UnityTest]
+        public IEnumerator HandHoldCommandsFollowTheFieldOnlyMidSizeRule()
+        {
+            var crab = Inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
+            Run("Elde tut", group: crab.id);
+            yield return null;
+            Assert.That(Tool.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Shovel));
+            Run("Aşağı bak 85°");
+            Assert.That(input.GetComponent<FirstPersonLook>().Pitch, Is.EqualTo(85f).Within(0.01f));
+            Run("Aşağı bak 0°");
+            Assert.That(input.GetComponent<FirstPersonLook>().Pitch, Is.EqualTo(0f).Within(0.01f));
+
+            Run("Sv 4", group: crab.id);
+            yield return null;
+            Assert.That(Tool.ActiveTool?.kind, Is.Not.EqualTo(ExcavationToolKind.Shovel));
+            Assert.That(session.TryRun(Command("Elde tut", crab.id)), Is.False);
+            Run("Sahaya bırak", group: crab.id);
+            var actor = Tool.Companions.Get(crab.kind);
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Following));
+            // The diver floats above the seabed here; step down beside the creature to be in pickup range.
+            var capsule = input.GetComponent<CharacterController>();
+            capsule.enabled = false;
+            input.transform.position = actor.transform.position + Vector3.up * 0.4f + Vector3.right;
+            capsule.enabled = true;
+            Physics.SyncTransforms();
+            Run("Topla", group: crab.id);
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Held), actor.Reason);
+            Assert.That(session.CreatureSummary(crab.id), Does.Contain("Yanında"));
+            Assert.That(Tool.ActiveTool?.kind, Is.Not.EqualTo(ExcavationToolKind.Shovel));
+        }
+
+        [UnityTest]
         public IEnumerator CompanionPanelDeploysRecallsAndBalancesDebugSediment()
         {
             var crab = Inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
@@ -202,15 +233,16 @@ namespace Atlantis.DevTools.Tests
             Run("Ücretsiz aç", group: snail.id);
             Run("Sv 4", group: crab.id);
             Run("Sv 4", group: snail.id);
-            Assert.That(Tool.SelectEquipmentSlot(0), Is.True);
-            Assert.That(Tool.EquipmentSlotName(Tool.EquipmentSlot), Is.EqualTo(crab.displayName + " · Sv 4"));
+            // Mid-size creatures are field-only: the slots name the level but cannot be held.
+            Assert.That(Tool.SelectEquipmentSlot(0), Is.False);
+            Assert.That(Tool.EquipmentSlotName(0), Is.EqualTo(crab.displayName + " · Sv 4"));
 
             Run("Büyük kazı alanına ışınlan");
             yield return null;
             Run("Sahaya bırak", group: crab.id);
             var actor = Tool.Companions.Get(crab.kind);
-            Assert.That(Tool.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Vacuum));
-            Assert.That(Tool.EquipmentSlotName(Tool.EquipmentSlot), Is.EqualTo(snail.displayName + " · Sv 4"));
+            Assert.That(Tool.ActiveTool?.kind, Is.Not.EqualTo(ExcavationToolKind.Shovel));
+            Assert.That(Tool.EquipmentSlotName(1), Is.EqualTo(snail.displayName + " · Sv 4"));
             Assert.That(Tool.EquipmentSlotName(0), Is.EqualTo(crab.displayName + " · Sv 4 · Sahada"));
             Assert.That(Tool.IsEquipmentSlotDeployed(Tool.EquipmentSlot), Is.False);
 

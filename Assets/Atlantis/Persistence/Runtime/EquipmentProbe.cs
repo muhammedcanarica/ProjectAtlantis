@@ -89,7 +89,7 @@ namespace Atlantis.Persistence
             }
             if (!TryParsePitch(args, out float? pitch))
             {
-                Fail($"Use {PitchArgument} <10–89 degrees> once.");
+                Fail($"Use {PitchArgument} <0–90 degrees> once.");
                 return;
             }
             // -atlantisStartAt would replace the camera pose after the probe sets its pitch.
@@ -149,7 +149,7 @@ namespace Atlantis.Persistence
             if (args[index] != PitchArgument || index + 1 >= args.Length ||
                 Array.FindLastIndex(args, IsPitchArgument) != index ||
                 !float.TryParse(args[index + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out float degrees) ||
-                !(degrees is >= 10f and <= 89f))
+                !(degrees is >= 0f and <= 90f))
                 return false;
             pitch = degrees;
             return true;
@@ -359,7 +359,11 @@ namespace Atlantis.Persistence
                     focus.y = y;
                 eye = focus + new Vector3(0f, 1.73f, -0.85f);
                 if (pitch.HasValue)
+                {
                     eye = focus - Quaternion.Euler(pitch.Value, 0f, 0f) * Vector3.forward * Vector3.Distance(eye, focus);
+                    // Low pitches keep a standing eye height instead of skimming the sand.
+                    eye.y = Mathf.Max(eye.y, focus.y + 1.2f);
+                }
             }
             else if (selected == DiverTool.Cutter)
             {

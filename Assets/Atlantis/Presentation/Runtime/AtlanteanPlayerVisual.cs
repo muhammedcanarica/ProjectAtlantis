@@ -19,9 +19,15 @@ namespace Atlantis.Presentation
         [SerializeField] private Camera firstPersonCamera;
         [SerializeField] private DiverViewModel equipmentVisual;
 
+        // Looking straight down, the body slides back behind the eyes so the chest never covers the aim point.
+        // Looking level, it leans in so short arms can hold a creature inside the lower view.
+        private const float SteepLookBodyShift = 0.2f, LevelLookBodyLean = 0.08f;
+
         private PlayerVitals vitals;
         private PlayerSwimController swim;
         private CharacterController capsule;
+        private Vector3 bodyPosition;
+        private float bodyScale = 1f;
 
         public AtlanteanCharacter Character { get; private set; }
         public CharacterChoice Selected { get; private set; }
@@ -63,18 +69,28 @@ namespace Atlantis.Presentation
                 float scale = (eye.y - sole) / EyeHeight;
                 Character.transform.localScale *= scale;
                 Character.transform.localPosition = new Vector3(eye.x, sole, eye.z - Character.EyeOffset * scale);
+                bodyScale = scale;
                 firstPersonCamera.cullingMask &= ~LayerMask.GetMask(HeadLayer);
             }
             else if (capsule != null)
                 Character.transform.localPosition = capsule.center - Vector3.up * (0.5f * capsule.height);
             if (equipmentVisual != null)
                 equipmentVisual.AttachCharacter(Character);
+            bodyPosition = Character.transform.localPosition;
         }
 
         private void Update()
         {
             var settings = vitals != null ? vitals.Vitals?.Settings : null;
             bool submerged = settings != null && vitals.Depth > settings.surfaceRefillDepth;
+            if (firstPersonCamera != null)
+            {
+                float lookDown = Mathf.Clamp01(-firstPersonCamera.transform.forward.y);
+                float steep = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.6f, 0.97f, lookDown));
+                float level = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.2f, 0.6f, lookDown));
+                Character.transform.localPosition = bodyPosition +
+                    Vector3.forward * (bodyScale * (LevelLookBodyLean * level - SteepLookBodyShift * steep));
+            }
             Vector3 eyes = firstPersonCamera != null ? firstPersonCamera.transform.position :
                 Character.transform.TransformPoint(0f, EyeHeight, Character.EyeOffset);
             bool bubbleVisible = settings != null && eyes.y < settings.waterSurfaceY;

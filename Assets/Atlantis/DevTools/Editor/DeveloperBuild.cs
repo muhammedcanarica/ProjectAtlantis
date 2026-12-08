@@ -9,31 +9,31 @@ namespace Atlantis.DevTools
     public static class DeveloperBuild
     {
         private const string DefaultOutput = "Builds/ATL-DEV01/ProjectAtlantis.exe";
-        private const string CompanionOutput = "Builds/ATL-D06.2/ProjectAtlantis.exe";
+        private const string CompanionOutput = "Builds/ATL-D06.2.1/ProjectAtlantis.exe";
         private const string CompanionLauncher = @"@echo off
 setlocal
-rem Canli Komut Testi - ATL-D06.2
-rem G: canli komut menusu. Takip et, kaz, bekle, geri cagir ve eline al.
+rem Canli Tutus Testi - ATL-D06.2.1
+rem Sv 1-3 canlilar elde, ekranin sag altinda. Sv 4 yalniz sahada: G ile koy ve komut ver.
 rem E: yakindaki canlinin tortusunu aktar. F10: gelistirici paneli.
-rem Temiz baslangic icin oyun kapaliyken KomutKayit klasorunun adini degistir.
+rem Temiz baslangic icin oyun kapaliyken TutusKayit klasorunun adini degistir.
 pushd ""%~dp0"" || exit /b 1
 if not exist ""%~dp0ProjectAtlantis.exe"" (
-    echo ProjectAtlantis.exe bulunamadi. Once ATL-D06.2 gelistirici build'ini alin.
+    echo ProjectAtlantis.exe bulunamadi. Once ATL-D06.2.1 gelistirici build'ini alin.
     popd
     exit /b 1
 )
-start """" ""%~dp0ProjectAtlantis.exe"" -atlantisSaveRoot ""%~dp0KomutKayit""
+start """" ""%~dp0ProjectAtlantis.exe"" -atlantisSaveRoot ""%~dp0TutusKayit""
 popd
 ";
 
         [MenuItem("Atlantis/Build Developer Build")]
         public static void BuildWindows64() => BuildWindows64(DefaultOutput, "ATL-DEV01");
 
-        [MenuItem("Atlantis/Build Developer Build (D06.2)")]
-        public static void BuildWindows64D062()
+        [MenuItem("Atlantis/Build Developer Build (D06.2.1)")]
+        public static void BuildWindows64D0621()
         {
-            BuildWindows64(CompanionOutput, "ATL-D06.2");
-            string launcher = Path.Combine(Path.GetDirectoryName(CompanionOutput), "Canli_Komut_Testi.cmd");
+            BuildWindows64(CompanionOutput, "ATL-D06.2.1");
+            string launcher = Path.Combine(Path.GetDirectoryName(CompanionOutput), "Canli_Tutus_Testi.cmd");
             File.WriteAllText(launcher, CompanionLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
         }
 
