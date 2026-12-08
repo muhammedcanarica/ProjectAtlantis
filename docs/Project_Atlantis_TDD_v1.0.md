@@ -678,3 +678,42 @@ Açık riskler:
 - Sv 3→4 satın almanın süren bir vuruş sırasında tortu sonucu ayrıca test edilmedi (vuruş `Stop()` ile iptal edilir).
 - Ekipman probu 45°/67°/90°'de ara sıra "Kazı alanı dışında" ile aktif kare yakalayamıyor (prob konumlandırması; oyun davranışı değil). 20° prob eşiği sahnedeki erişimle değil sabit açıyla.
 - Sembolik bağlantı güvenlik testi bu makinede atlanıyor (Win32 1314); G menüsü gamepad bağlantısı ve HUD OnGUI metin üretimi D06.2'den açık.
+
+**Kapanış (ATL-D06.3 başında, 08.12.2026).** Kullanıcı D06.2.1'i kabul edip push etti ve devam onayı verdi; ayrıntılı manuel test sonuçları verilmedi, bu yüzden manuel kriterler PASS olarak kaydedilmedi. Git: main = origin/main = 68ecff6, çalışma ağacında yalnız kullanıcıya ait dosyalar. ATL-ART01 karakter çalışması ayrı worktree'de (`feature/atl-art01-characters`); D06.3 geçici karakterle sürer. Sv 3→4 vuruş iptali tortu testi D06.3'te kapatılacak.
+
+## 31 | ATL-D06.3: binilebilir Seviye 5 canlılar (08.12.2026)
+Durum: uygulandı, kullanıcı kabulü bekliyor; push yok. D07 başlamadı. Karakter geçici (ATL-ART01 ayrı worktree'de, dokunulmadı).
+
+**Seviye 5 verisi.** `CreatureGrowthDefinition.RideLevel = 5`, `CreatureGrowthLevel.rideable`; release MaxLevel = min(seviye sayısı, 5). Mevcut Sv 1–4 verisi ve fiyatları değişmedi; L5 mevcut asset'lere eklendi (`CreatureToolSetup.SetupGrowth`), prefab'lar `Setup Rideable Creature Tools` (yalnız Sv 5 üretir), ikonlar `Bake Rideable Creature Icons`.
+
+| Canlı | Sv | Ad | Fiyat | Güç | Genişlik | Hız | Yürüme m/sn | Kazı aralığı | Kapasite |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Yengeç | 4 | Orta Kazıcı | 5.000 | 1,75 | 1,4 | 1,4 | 3,6 | 0,7 sn | 300 L |
+| Yengeç | 5 | Dev Binek Kazıcı | 12.000 | 3,2 | 2,6 | 1,0 | 4,5 | 0,9 sn | 1.500 L |
+| Salyangoz | 4 | Orta Emici | 4.000 | 1,6 | 1,45 | 1,5 | 3,25 | 0,10 sn | 600 L |
+| Salyangoz | 5 | Dev Binek Emici | 10.000 | 2,6 | 2,3 | 1,8 | 3,8 | 0,10 sn | 3.000 L |
+
+**Model.** Blender `--level 5` (Art/Creatures/README): yengeç 29.448 üçgen / 42 kemik / 3,905 × 3,806 × 1,574 m, salyangoz 36.280 / 32 / 2,432 × 3,603 × 1,787 m; `Seat` soketi (yengeç Body (0, 0.01, 1.08), salyangoz Spine.02 (0, 0.775, 1.192)); 2K atlaslar; L1–L4 çıktılarının 155 dosyası SHA-256 ile değişmedi.
+
+**Binme.** `CompanionState.Ridden`. Sv 5 sahadaki canlıda E istemi "Bin"; binince oyuncunun yüzme ve CharacterController'ı kapanır, `PlayerInteractor.Override` canlı, oyuncu her karede `Seat`'e eşitlenir, el aletleri kullanılamaz, geçici karakter oturur. Kamera: FirstPersonLook bakışı korunur, kamera pivotun arkasına/üstüne yerel ofset (canlı boyuna göre), SphereCast (0,3 m) ile engel/zeminde kısalır, SmoothDamp; HeadLayer görünür; inince yerel konum/rotasyon, cullingMask ve pitch sınırı geri gelir. İniş E ile; yanlar/arka/üst aday noktaları zemin, engel ve sınırla denetlenir. Ölüm, yeniden doğma, kontrol noktasına dönüş, kayıt yükleme, F10 ışınlanma, Topla/Geri çağır, seviye değişimi ve bileşen kapanışı güvenli inişe zorlar (inceleme tüm çıkış yollarını izledi). Binme durumu kaydedilmez; yüklemede canlı "Yanında". Binilen canlıya G komutu verilince önce iner (kazı hedefi önce doğrulanır).
+
+**Sürüş.** Hareket kamera yaw'ına göre, dönüş 240°/sn, Shift ×1,3; zemin takibi (`TryRideGround` kazı derinliğinin üstünden yoklar), adım payı 0,42 m, Space ile 1,5 m'ye kadar kısa tırmanış; geniş kapsül (yengeç 1,25 m, salyangoz 1,05 m) duvar/kaya içinden geçmez; dünya sınırı aşılmaz. Kazı alanı yüzeyleri (kendi çukuru) iki yönde de yürünebilir (adım payı geçerli), doğal arazide eğim sınırı (normal.y ≥ 0,67) korunur; yerleşme adımı bir adım payından fazla yükselmez (çıkıntı üstüne fırlamaz).
+
+**Binek kazısı.** Mevcut deformasyon (`site.Dig`, L5 CompanionTool). Yengeç: sol tık vuruşu başlatır, temas karesinde kıskaç önündeki noktada tek kazı; basılı tutunca ardışık vuruşlar. Salyangoz: basılıyken 0,10 sn aralıkla ağız önünde emiş; hareket ettikçe şerit; emiş parçacıkları ağız soketine yönelir. Dolu depoda kazı durur ve "Dolu · X/Y L" bildirir. Tortu muhasebesi: kaldırılan = canlı stoku + dağılan (test). G menüsünde "Tortuyu al" (tüm türler; Sv 4'te E de çalışır) oyuncu stoku sınırı ve bölge kayıtlarıyla aktarır.
+
+**Kazı hızı ölçümü** (Equipment Playground, 60 fps sabit adım, aynı istasyon, `DigRatesAcrossHandFieldAndRideLevels`): yengeç elde Sv 3 132 L/sn, sahada Sv 4 63 L/sn, binilen Sv 5 386 L/sn (1.500 L ≈ 4 sn); salyangoz 1.608 / 494 / 1.652 L/sn (3.000 L ≈ 2 sn; istasyon yamasının kum arzı sınırlıyor olabilir). Oyun arcade profilde (1 kg/L) her seviyede hızlı. **Lojistik darboğaz:** oyuncu taşıma stoku 600 L, tekne deposu 4.800 L, eleme 600 L / 24 sn = 25 L/sn, yıkama oluğu 2.400 L / 12 sn = 200 L/sn. Sv 5'in doluluğu (1.500/3.000 L) 3–5 manuel aktarma + tekne turu gerektirir; kazı hızı işleme hızını 2–60 kat aşar. Darboğaz kazı değil, aktarma ve tekne işlemedir; hortum/gemi/otomasyon kapsam dışı (D07+).
+
+**Geliştirici Modu.** Canlılar: Sv 5 düğmeleri (MaxLevel ile), "Binilebilir canlı oluştur" (Sv 5'e çıkarır ve sahaya koyar), "Bin" (yanındaki canlıyı önce koyar), "İn", "12 sn sür ve kaz" (yalnız geliştirici build'i), konum sıfırlama, tortu doldur/boşalt; özet satırı hız, güç, genişlik, aralık ve kapasiteyi gösterir. Otomasyon `creatures.<sp>.ride.spawn|mount|dismount|autoDrive`. Build `DeveloperBuild.BuildWindows64D063` → `Builds/ATL-D06.3`, `Binilebilir_Canli_Testi.cmd` (`-atlantisSaveRoot "%~dp0BinekKayit"`).
+
+**Doğrulama (d526c7c).** EditMode 428/429 (symlink testi atlandı). PlayMode 393: batchmode 388 + 5 `Cursor.lockState` testi pencereli 5/5; inceleme düzeltmelerinden sonra binek/canlı/DevTools testleri 138/139 (kalan tek hata aynı cursor testi, pencereli geçti). Testler: iki türde binme/inme, kamera üçüncü şahıs ve geri dönüş, kamera duvar arkasına geçmez, yön takibi, duvarda durma, eğim, dört yönde çukurdan çıkış, kazı temas karesi, şerit emiş, tortu muhasebesi, dolu depo, G aktarımı, eş zamanlı kazı, ölüm/ışınlanma/Topla/Geri çağır/kayıt-yükleme sırasında iniş, Sv 3→4 vuruş iptali tortusu, Sv 4/5 kayıt kapasitesi. Geliştirici build'i `ATL-D06.3 · d526c7c` PASS; normal build PASS, `Atlantis.DevTools.dll` yok. Build smoke (izole kök, Coral Gardens büyük kazı alanı): iki türde bin → 12 sn sür ve kaz, video ve kareler `Builds/Reports/D06.3`; D06.2 test kaydı yüklendi; 0 istisna. Performans (1600×900, 64 m kazı alanı, 12 sn, `-atlantisDevPerf`): canlısız 359,6 FPS / 1 %-düşük 219,9 / p99 4,12 ms; yengeç sürüş+kazı 357,3 / 196,9 / 4,18 ms; salyangoz sürüş+emiş 303,5 / 177,7 / 5,00 ms; yengeç binilirken Sv 4 salyangoz kazıyor 337,6 / 180,6 / 4,71 ms.
+
+**Ajanlar ve inceleme.** Sanat Codex developer-427673; kod Codex developer-6c054c (2 tur); ardından Codex çalışma alanı kredisi bitti, kalan düzeltmeler (yengecin kendi çukurunda durması, HUD çakışması, inceleme P2'leri) Claude. Bağımsız inceleme Codex kredisi olmadığı için salt okunur Claude alt ajanı: PASS (P1 yok), 3 P2 (dik iniş her yerde, derin çukurda kalma, çıkıntı üstüne yerleşme) ve G kazı sırası P3'ü düzeltildi.
+
+Açık riskler:
+- Kazı hızları arcade profilde çok yüksek; Sv 5 deposu 2–4 sn'de doluyor, aktarma ve tekne işleme darboğaz. Fiyat/kapasite oynanışla ayarlanmalı; ekonomi bütçe testi Sv 5 fiyatları için örneklem genişletilerek geçirildi (52.000 → 100.000 L) — bilinçli denge kararı olarak kullanıcı onayı gerekir.
+- Salyangoz Sv 5 kabuğu yandan basık/silindir gibi okunuyor; görsel onay gerekiyor. Yengeç kepçesi gövdeden büyük (bilinçli abartı).
+- Binici kapsül açıklığı binerken denetlenmiyor (alçak çıkıntı altında baş geometriye girebilir; iniş "Burada inilemez" diyebilir, kilit değil). Zorunlu inişte çıkış kapalıysa oyuncu binmeden önceki noktaya veya kontrol noktasına alınır.
+- 1,5 m'den derin kendi çukurunda çıkış kazı yüzeyinin eğimine dayanır; 3–4 m'lik çukur testi yok.
+- Pencere/menü açıkken inme yolu yalnız dolaylı test edildi; sahne boşaltılırken binme testi yok.
+- Codex kredisi bitti; D06.3 bağımsız incelemesi Codex Reviewer değil Claude alt ajanı.
+- D06.2'den: symlink testi, G menüsü gamepad bağlantısı, HUD OnGUI metin üretimi.
