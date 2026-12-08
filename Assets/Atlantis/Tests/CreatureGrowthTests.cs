@@ -21,18 +21,18 @@ namespace Atlantis.Tests.EditMode
         private const BindingFlags InstanceMethod = BindingFlags.Instance | BindingFlags.NonPublic;
 
         [Test]
-        public void LevelFourIsAvailableInReleaseAndExtraAuthoredLevelsRequireDeveloperBuild()
+        public void LevelFiveIsAvailableInReleaseAndExtraAuthoredLevelsRequireDeveloperBuild()
         {
             var growth = ScriptableObject.CreateInstance<CreatureGrowthDefinition>();
             try
             {
-                growth.levels = Enumerable.Range(1, 5).Select(_ => new CreatureGrowthLevel()).ToArray();
-                Assert.That(growth.At(4), Is.SameAs(growth.levels[3]));
+                growth.levels = Enumerable.Range(1, 6).Select(_ => new CreatureGrowthLevel()).ToArray();
+                Assert.That(growth.At(5), Is.SameAs(growth.levels[4]));
 #if ATLANTIS_DEV
-                Assert.That(growth.MaxLevel, Is.EqualTo(5));
+                Assert.That(growth.MaxLevel, Is.EqualTo(6));
 #else
-                Assert.That(growth.MaxLevel, Is.EqualTo(4));
-                Assert.That(growth.At(5), Is.Null);
+                Assert.That(growth.MaxLevel, Is.EqualTo(5));
+                Assert.That(growth.At(6), Is.Null);
 #endif
             }
             finally
@@ -43,16 +43,28 @@ namespace Atlantis.Tests.EditMode
 
         [TestCase(ExcavationToolKind.Shovel, 5000, 300)]
         [TestCase(ExcavationToolKind.Vacuum, 4000, 600)]
-        public void OnlyMidSizeGrowthEnablesCompanionCommands(ExcavationToolKind kind, int price, int litres)
+        public void LevelFourEnablesCompanionCommandsWithoutRiding(ExcavationToolKind kind, int price, int litres)
         {
             var growth = LoadContent().FindGrowth(kind);
             Assert.That(growth.levels.Take(3).Select(level => level.commandable), Is.All.EqualTo(false));
             var midSize = growth.At(4);
             Assert.That(midSize.commandable, Is.True);
+            Assert.That(growth.levels.Take(4).Select(level => level.rideable), Is.All.False);
             Assert.That(midSize.price, Is.EqualTo(price));
             Assert.That(midSize.CompanionCapacityGrams, Is.EqualTo(litres * 1000L));
             Assert.That(midSize.walkSpeed, Is.Positive);
             Assert.That(midSize.digInterval, Is.Positive);
+        }
+
+        [TestCase(ExcavationToolKind.Shovel, 12000, 1500, 3.2f, 2.6f, 1f, 4.5f, 0.9f)]
+        [TestCase(ExcavationToolKind.Vacuum, 10000, 3000, 2.6f, 2.3f, 1.8f, 3.8f, 0.1f)]
+        public void LevelFiveHasRideAndCompanionStats(ExcavationToolKind kind, int price, int litres,
+            float power, float width, float speed, float walkSpeed, float interval)
+        {
+            var level = LoadContent().FindGrowth(kind).At(CreatureGrowthDefinition.RideLevel);
+            Assert.That(level.rideable && level.commandable, Is.True);
+            Assert.That((level.price, level.companionCapacityLitres, level.power, level.width, level.speed,
+                level.walkSpeed, level.digInterval), Is.EqualTo((price, litres, power, width, speed, walkSpeed, interval)));
         }
 
         [Test]
@@ -65,7 +77,8 @@ namespace Atlantis.Tests.EditMode
             foreach (CompanionOrder order in Enum.GetValues(typeof(CompanionOrder)))
             foreach (bool inRange in new[] { true, false })
             {
-                CompanionState? expected = (state == CompanionState.Held ? fromHeld : deployed)[(int)order];
+                CompanionState? expected = state == CompanionState.Ridden ? null :
+                    (state == CompanionState.Held ? fromHeld : deployed)[(int)order];
                 if (expected == CompanionState.Held && !inRange)
                     expected = CompanionState.Returning;
                 bool accepted = CompanionOrders.TryResolve(state, order, inRange, out CompanionState next);
@@ -110,7 +123,7 @@ namespace Atlantis.Tests.EditMode
             Assert.That(snail.TryPurchase(economy, 2), Is.EqualTo(EconomyResult.MissingRequirement));
             Assert.That(economy.Balance, Is.Zero);
 
-            const int funds = 25_000;
+            const int funds = 50_000;
             Sell(economy, "test.sale", funds);
             Assert.That(crab.TryPurchase(economy, 3), Is.EqualTo(EconomyResult.RequiresPreviousLevel));
             int unlockPrice = snail.ownership.At(2).price;
@@ -130,10 +143,11 @@ namespace Atlantis.Tests.EditMode
                     Assert.That(economy.Level(track.id), Is.EqualTo(level));
                     Assert.That(economy.Balance, Is.EqualTo(before - track.At(level).price));
                 }
-                Assert.That(track.TryPurchase(economy, 5), Is.EqualTo(EconomyResult.MaxLevel));
+                Assert.That(track.TryPurchase(economy, 6), Is.EqualTo(EconomyResult.MaxLevel));
             }
             Assert.That(economy.Balance, Is.EqualTo(funds - unlockPrice - crab.At(2).price - crab.At(3).price -
-                crab.At(4).price - snail.At(2).price - snail.At(3).price - snail.At(4).price));
+                crab.At(4).price - crab.At(5).price - snail.At(2).price - snail.At(3).price -
+                snail.At(4).price - snail.At(5).price));
         }
 
         [TestCase(ExcavationToolKind.Shovel, "Shovel")]
@@ -145,7 +159,7 @@ namespace Atlantis.Tests.EditMode
             var copyForGrowth = typeof(ExcavationToolDefinition).GetMethod("CopyForGrowth", InstanceMethod);
             bool snail = kind == ExcavationToolKind.Vacuum;
             var originalArcade = original.ArcadeBrush(0f, 0f);
-            Assert.That(growth.MaxLevel, Is.EqualTo(4));
+            Assert.That(growth.MaxLevel, Is.EqualTo(5));
             Assert.That(growth.At(1).price, Is.Zero);
             Assert.That(new[] { growth.At(1).power, growth.At(1).width, growth.At(1).speed, growth.At(1).size },
                 Is.All.EqualTo(1f));
@@ -184,8 +198,8 @@ namespace Atlantis.Tests.EditMode
         public void CreatureLevelsReferenceTheirSocketedPrefabsAndBakedIcons(ExcavationToolKind kind, EquipmentKind iconKind)
         {
             var growth = LoadContent().FindGrowth(kind);
-            Assert.That(growth.MaxLevel, Is.EqualTo(4));
-            for (int level = 1; level <= CreatureGrowthDefinition.CommandLevel; level++)
+            Assert.That(growth.MaxLevel, Is.EqualTo(5));
+            for (int level = 1; level <= CreatureGrowthDefinition.RideLevel; level++)
             {
                 var data = growth.At(level);
                 string prefabPath = CreatureToolSetup.GrowthPrefabPath(kind, level);
@@ -205,14 +219,14 @@ namespace Atlantis.Tests.EditMode
                 Assert.That(data.icon.height, Is.EqualTo(256));
                 Assert.That(AssetDatabase.LoadAssetAtPath<Sprite>(iconPath), Is.Not.Null);
 
-                if (level == CreatureGrowthDefinition.CommandLevel)
+                if (level >= CreatureGrowthDefinition.CommandLevel)
                 {
                     Assert.That(visual.SupportsCompanion, Is.True);
                     Assert.That(visual.Rig.applyRootMotion, Is.False);
                     Assert.That(visual.WalkClip.name, Is.EqualTo("Walk"));
                     Assert.That(visual.SwimClip.name, Is.EqualTo("Swim"));
                     string modelPath = AssetDatabase.GetAssetPath(visual.WalkClip);
-                    Assert.That(modelPath, Does.EndWith("_L4.fbx"));
+                    Assert.That(modelPath, Does.EndWith($"_L{level}.fbx"));
                     Assert.That(AssetDatabase.GetAssetPath(visual.SwimClip), Is.EqualTo(modelPath));
                     var clips = ((ModelImporter)AssetImporter.GetAtPath(modelPath)).clipAnimations;
                     string[] loops = { "Idle", "Walk", "Swim", visual.IsSnail ? "SuckLoop" : "DigHold" };
@@ -220,8 +234,10 @@ namespace Atlantis.Tests.EditMode
                     string[] actions = visual.IsSnail ? new[] { "SuckStart", "SuckStop", "Equip" } : new[] { "DigStrike", "Equip" };
                     Assert.That(actions.Except(clips.Where(clip => !clip.loopTime).Select(clip => clip.name)), Is.Empty);
                     var material = visual.GetComponentInChildren<SkinnedMeshRenderer>().sharedMaterial;
-                    Assert.That(material.GetTexture("_BaseMap").name, Does.EndWith("_L4_BaseColor"));
-                    Assert.That(material.GetTexture("_BumpMap").name, Does.EndWith("_L4_Normal"));
+                    Assert.That(material.GetTexture("_BaseMap").name, Does.EndWith($"_L{level}_BaseColor"));
+                    Assert.That(material.GetTexture("_BumpMap").name, Does.EndWith($"_L{level}_Normal"));
+                    if (level == CreatureGrowthDefinition.RideLevel)
+                        Assert.That(visual.Rig.GetComponentsInChildren<Transform>(true).Any(bone => bone.name == "Seat"), Is.True);
                 }
             }
         }
@@ -252,9 +268,9 @@ namespace Atlantis.Tests.EditMode
                     if (!site.IsLargeDig)
                         continue;
 
-                    // West outer quarter, first 10 cm only. This avoids the central buried loads and needs only the starter crab.
-                    long available = SedimentMass(grid, distribution, 100, grid.CellsX / 4);
-                    const long sampleLitres = 52_000;
+                    // West outer third, first 10 cm only. This avoids central buried loads and needs only the starter crab.
+                    long available = SedimentMass(grid, distribution, 100, grid.CellsX / 3);
+                    const long sampleLitres = 100_000;
                     long sampleMass = sampleLitres * distribution.profile.DensityKgPerM3;
                     Assert.That(available, Is.GreaterThanOrEqualTo(sampleMass));
                     shallowIncome = MineralValue(distribution, sampleMass);
@@ -276,6 +292,7 @@ namespace Atlantis.Tests.EditMode
                 }
 
                 TestContext.WriteLine($"Finite income: minerals {minerals}, fixed salvage {salvage}, resource surplus {resources}.");
+                Assert.That(content.creatureGrowth.Select(growth => growth.MaxLevel), Is.All.EqualTo(CreatureGrowthDefinition.RideLevel));
                 // The shallow budget is accessible before any purchase and excludes fixed loot and all respawns.
                 // Spending any subset of the budget cannot block a remaining prerequisite or growth payment.
                 TestContext.WriteLine($"Finite total margin: {SpendBudget(content, minerals + salvage + resources)}.");

@@ -26,6 +26,7 @@ MonoBehaviour:
     prefab: {fileID: 3893487281532329734, guid: 0c12a5f725aeb0a43bd9ebd4e886be5b, type: 3}
     icon: {fileID: 2800000, guid: 031bef84b121e664d9888e5e6beb8d09, type: 3}
     commandable: 0
+    rideable: 0
     walkSpeed: 0
     digInterval: 0
     companionCapacityLitres: 0
@@ -38,6 +39,7 @@ MonoBehaviour:
     prefab: {fileID: 855095839135472714, guid: f8496813fbc75904b9ff546d584d1729, type: 3}
     icon: {fileID: 2800000, guid: fdf51a1afba28b14091a17b1c5b77486, type: 3}
     commandable: 0
+    rideable: 0
     walkSpeed: 0
     digInterval: 0
     companionCapacityLitres: 0
@@ -50,6 +52,7 @@ MonoBehaviour:
     prefab: {fileID: 7769927926095843464, guid: b15047b0091580846abec8247fc2168a, type: 3}
     icon: {fileID: 2800000, guid: ed3454f0dd1518744b1fd410a930a2ef, type: 3}
     commandable: 0
+    rideable: 0
     walkSpeed: 0
     digInterval: 0
     companionCapacityLitres: 0
@@ -62,6 +65,20 @@ MonoBehaviour:
     prefab: {fileID: 564088411700097211, guid: 91c0bfb653282ab409e99e361db91636, type: 3}
     icon: {fileID: 2800000, guid: bf02d4b1e71115648a31fb33a059eca8, type: 3}
     commandable: 1
+    rideable: 0
     walkSpeed: 3.25
     digInterval: 0.1
     companionCapacityLitres: 600
+  - name: Dev Binek Emici
+    price: 10000
+    power: 2.6
+    width: 2.3
+    speed: 1.8
+    size: 1.625
+    prefab: {fileID: 4676066046697777188, guid: 5c44e2877ae66a049aff63598717f8ce, type: 3}
+    icon: {fileID: 2800000, guid: eb4f6d42539b6ee4d820f0caf55504ba, type: 3}
+    commandable: 1
+    rideable: 1
+    walkSpeed: 3.8
+    digInterval: 0.1
+    companionCapacityLitres: 3000

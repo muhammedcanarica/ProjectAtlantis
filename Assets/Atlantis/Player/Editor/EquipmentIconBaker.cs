@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Atlantis.Presentation;
 using UnityEditor;
 using UnityEngine;
@@ -24,7 +25,12 @@ namespace Atlantis.Player.Editor
             level == 1 ? IconPath(kind) : $"{IconFolder}/Tool_{kind}_L{level}.png";
 
         [MenuItem("Atlantis/Bake Equipment Icons")]
-        public static void Bake()
+        public static void Bake() => Bake(rideOnly: false);
+
+        [MenuItem("Atlantis/Bake Rideable Creature Icons")]
+        public static void BakeRideable() => Bake(rideOnly: true);
+
+        private static void Bake(bool rideOnly)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 throw new InvalidOperationException("Bake Equipment Icons in Edit Mode.");
@@ -33,9 +39,11 @@ namespace Atlantis.Player.Editor
             if (content == null)
                 throw new InvalidOperationException($"Missing {ContentPath}.");
 
+            int firstLevel = rideOnly ? CreatureGrowthDefinition.RideLevel : 1;
             var crab = RequireGrowth(ExcavationToolKind.Shovel);
             var snail = RequireGrowth(ExcavationToolKind.Vacuum);
-            var kinds = (EquipmentKind[])Enum.GetValues(typeof(EquipmentKind));
+            var kinds = rideOnly ? new[] { EquipmentKind.Shovel, EquipmentKind.Vacuum } :
+                (EquipmentKind[])Enum.GetValues(typeof(EquipmentKind));
             var pngs = new Dictionary<string, byte[]>();
             var preview = new PreviewRenderUtility();
             var target = new RenderTexture(RenderSize, RenderSize, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear)
@@ -89,24 +97,28 @@ namespace Atlantis.Player.Editor
 
                 void BakeGrowth(EquipmentKind kind, CreatureGrowthDefinition growth)
                 {
-                    var models = new GameObject[CreatureGrowthDefinition.CommandLevel];
+                    var models = new GameObject[CreatureGrowthDefinition.RideLevel - firstLevel + 1];
                     try
                     {
                         for (int i = 0; i < models.Length; i++)
                         {
-                            models[i] = preview.InstantiatePrefabInScene(growth.At(i + 1).prefab);
+                            models[i] = preview.InstantiatePrefabInScene(growth.At(i + firstLevel).prefab);
                             SampleIdle(models[i]);
                         }
                         // One camera transform, projection and set of lights for all four life stages.
-                        Frame(camera, models);
+                        if (!rideOnly)
+                            Frame(camera, models.Take(CreatureGrowthDefinition.CommandLevel).ToArray());
                         foreach (GameObject model in models)
                             model.SetActive(false);
                         for (int i = 0; i < models.Length; i++)
                         {
                             models[i].SetActive(true);
                             SampleIdle(models[i]);
-                            pngs.Add(GrowthIconPath(kind, i + 1),
-                                Encode($"{kind} L{i + 1}", Render(Color.black), Render(Color.white)));
+                            int level = i + firstLevel;
+                            if (level == CreatureGrowthDefinition.RideLevel)
+                                Frame(camera, models[i]);
+                            pngs.Add(GrowthIconPath(kind, level),
+                                Encode($"{kind} L{level}", Render(Color.black), Render(Color.white)));
                             models[i].SetActive(false);
                         }
                     }
@@ -146,16 +158,19 @@ namespace Atlantis.Player.Editor
             if (!AssetDatabase.IsValidFolder(IconFolder))
                 AssetDatabase.CreateFolder(ContentFolder + "/UI", "Icons");
 
-            using var serialized = new SerializedObject(content);
-            SerializedProperty icons = serialized.FindProperty("equipmentIcons");
-            icons.arraySize = kinds.Length;
             var imported = new Dictionary<string, Texture2D>();
             foreach (var png in pngs)
                 imported.Add(png.Key, ImportIcon(png.Key, png.Value));
-            foreach (EquipmentKind kind in kinds)
-                icons.GetArrayElementAtIndex((int)kind).objectReferenceValue = imported[IconPath(kind)];
-            serialized.ApplyModifiedPropertiesWithoutUndo();
-            AssetDatabase.SaveAssetIfDirty(content);
+            if (!rideOnly)
+            {
+                using var serialized = new SerializedObject(content);
+                SerializedProperty icons = serialized.FindProperty("equipmentIcons");
+                icons.arraySize = kinds.Length;
+                foreach (EquipmentKind kind in kinds)
+                    icons.GetArrayElementAtIndex((int)kind).objectReferenceValue = imported[IconPath(kind)];
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+                AssetDatabase.SaveAssetIfDirty(content);
+            }
             SaveGrowthIcons(crab, EquipmentKind.Shovel);
             SaveGrowthIcons(snail, EquipmentKind.Vacuum);
             Debug.Log($"Baked {pngs.Count} equipment and creature icons in {IconFolder}.", content);
@@ -163,7 +178,7 @@ namespace Atlantis.Player.Editor
             CreatureGrowthDefinition RequireGrowth(ExcavationToolKind kind)
             {
                 CreatureGrowthDefinition growth = content.FindGrowth(kind);
-                for (int level = 1; level <= CreatureGrowthDefinition.CommandLevel; level++)
+                for (int level = firstLevel; level <= CreatureGrowthDefinition.RideLevel; level++)
                     if (growth?.At(level)?.prefab == null)
                         throw new InvalidOperationException($"Missing {kind} level {level} prefab. Run Atlantis > Setup Creature Growth.");
                 return growth;
@@ -171,7 +186,7 @@ namespace Atlantis.Player.Editor
 
             void SaveGrowthIcons(CreatureGrowthDefinition growth, EquipmentKind kind)
             {
-                for (int level = 1; level <= CreatureGrowthDefinition.CommandLevel; level++)
+                for (int level = firstLevel; level <= CreatureGrowthDefinition.RideLevel; level++)
                     growth.At(level).icon = imported[GrowthIconPath(kind, level)];
                 EditorUtility.SetDirty(growth);
                 AssetDatabase.SaveAssetIfDirty(growth);

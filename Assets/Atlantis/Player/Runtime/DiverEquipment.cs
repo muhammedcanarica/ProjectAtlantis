@@ -128,6 +128,7 @@ namespace Atlantis.Player
         };
 
         private void Press() => pressed = Selected != DiverTool.Excavation;
+        internal void StopForMount() => Stop();
         public void SetProbeUse(bool held)
         {
             if (held && !probeUse)
@@ -137,7 +138,7 @@ namespace Atlantis.Player
 
         private void Update()
         {
-            if (Selected == DiverTool.Excavation || input.HasMenu || vitals.Vitals?.IsDead != false ||
+            if (excavation?.IsMounted == true || Selected == DiverTool.Excavation || input.HasMenu || vitals.Vitals?.IsDead != false ||
                 (!input.isActiveAndEnabled && !probeUse))
             {
                 if (wasActive)

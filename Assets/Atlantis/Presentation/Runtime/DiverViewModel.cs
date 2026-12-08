@@ -350,7 +350,7 @@ namespace Atlantis.Presentation
             SyncCreatureVisual(ExcavationToolKind.Shovel, ref crab, ref shovel);
             SyncCreatureVisual(ExcavationToolKind.Vacuum, ref snail, ref pump);
             scanAge = instruments != null ? now - instruments.LastScanTime : float.PositiveInfinity;
-            hidden = (reader != null && reader.HasMenu) || (vitals != null && vitals.Vitals?.IsDead == true) ||
+            hidden = excavation?.IsMounted == true || (reader != null && reader.HasMenu) || (vitals != null && vitals.Vitals?.IsDead == true) ||
                 Time.frameCount == hiddenFrame;
             wheelOpen = reader?.IsEquipmentWheelOpen == true;
             bool carrying = carrier?.Held != null;

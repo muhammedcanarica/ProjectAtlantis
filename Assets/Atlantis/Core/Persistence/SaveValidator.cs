@@ -40,7 +40,7 @@ namespace Atlantis.Core
         public string SluiceUpgradeId { get; set; }
         public Func<SedimentProcessingSaveData, bool, bool> IsSedimentProcessingValid { get; set; }
         public bool AllowDeveloperSedimentSupply { get; set; }
-        public IReadOnlyDictionary<string, long> CompanionCapacities { get; set; }
+        public IReadOnlyDictionary<(string id, int level), long> CompanionCapacities { get; set; }
 
         public IReadOnlyList<string> Validate(SaveData save)
         {
@@ -182,12 +182,10 @@ namespace Atlantis.Core
         // A missing block is an older save; a present one must only reference known content.
         private bool ValidCompanions(CompanionSedimentSaveData[] companions, EconomySaveData economy) =>
             companions == null || (Unique(companions.Select(companion => companion?.creatureId)) &&
-                companions.All(companion => CompanionCapacities != null &&
-                    CompanionCapacities.TryGetValue(companion.creatureId, out long capacity) &&
-                    companion.grams > 0 && companion.grams <= capacity &&
+                companions.All(companion => companion.grams > 0 &&
                     economy?.upgrades?.Any(level => level != null && level.upgradeId == companion.creatureId &&
-                        UpgradeMaxLevels?.TryGetValue(level.upgradeId, out int max) == true && level.level >= CompanionOrders.MinimumLevel &&
-                        level.level <= max) == true));
+                        CompanionCapacities?.TryGetValue((level.upgradeId, level.level), out long capacity) == true &&
+                        companion.grams <= capacity) == true));
 
         private bool ValidEconomy(EconomySaveData economy)
         {

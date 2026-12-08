@@ -412,6 +412,8 @@ namespace Atlantis.Player
             CreatureGrowthLevel stats = growth.At(level);
             string width = baseWidth > 0f ? string.Format(Turkish, "{0:0.##} m", baseWidth * stats.width) :
                 string.Format(Turkish, "×{0:0.##}", stats.width);
+            if (stats.rideable)
+                return $"Sv {level} · Binilebilir · {stats.name}\nSahada komut alır · Tortu {stats.companionCapacityLitres} L";
             if (stats.commandable)
                 return $"Seviye {level}/{growth.MaxLevel} · {stats.name} · Orta boy\nSahada komut alır · Tortu {stats.companionCapacityLitres} L";
             return $"Seviye {level}/{growth.MaxLevel} · {stats.name}\n" +

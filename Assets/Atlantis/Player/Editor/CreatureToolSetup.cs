@@ -77,20 +77,25 @@ namespace Atlantis.Player.Editor
                 // Prices ≈ two minutes of measured active income at the previous level (TDD §27).
                 Level("Kum Kazıcısı", 0), Level("Resif Kazıcısı", 2000, 1.35f, 1.2f, 1.2f, 1.15f),
                 Level("Derinlik Kazıcısı", 3000, 1.75f, 1.4f, 1.4f, 1.3f),
-                Companion("Orta Kazıcı", 5000, 1.75f, 1.4f, 1.4f, 3.6f, 0.7f, 300));
+                Companion("Orta Kazıcı", 5000, 1.75f, 1.4f, 1.4f, 3.6f, 0.7f, 300),
+                Ride("Dev Binek Kazıcı", 12000, 3.2f, 2.6f, 1f, 4.5f, 0.9f, 1500));
             var snail = Create("Snail", "creature.snail", "Emici Salyangoz", ExcavationToolKind.Vacuum, ownership,
                 Level("Kum Emicisi", 0), Level("Akıntı Emicisi", 1500, 1.3f, 1.2f, 1.25f, 1.15f),
                 Level("Derinlik Emicisi", 2500, 1.6f, 1.45f, 1.5f, 1.3f),
-                Companion("Orta Emici", 4000, 1.6f, 1.45f, 1.5f, 3.25f, 0.10f, 600));
+                Companion("Orta Emici", 4000, 1.6f, 1.45f, 1.5f, 3.25f, 0.10f, 600),
+                Ride("Dev Binek Emici", 10000, 2.6f, 2.3f, 1.8f, 3.8f, 0.10f, 3000));
             var tracks = new[] { crab, snail };
             foreach (var growth in tracks)
             {
                 bool changed = false;
-                for (int level = 1; level <= Mathf.Min(growth.MaxLevel, CreatureGrowthDefinition.CommandLevel); level++)
+                for (int level = 1; level <= Mathf.Min(growth.MaxLevel, CreatureGrowthDefinition.RideLevel); level++)
                 {
                     CreatureGrowthLevel dataAtLevel = growth.At(level);
                     string path = GrowthPrefabPath(growth.kind, level);
-                    GameObject prefab = LoadPrefab(path);
+                    GameObject prefab = level == CreatureGrowthDefinition.RideLevel
+                        ? AssetDatabase.LoadAssetAtPath<GameObject>(path) : LoadPrefab(path);
+                    if (prefab == null)
+                        continue;
                     if (dataAtLevel.prefab == prefab)
                         continue;
                     dataAtLevel.prefab = prefab;
@@ -142,7 +147,12 @@ namespace Atlantis.Player.Editor
                     {
                         CreatureGrowthLevel existing = growth.At(level);
                         var authored = levels[level - 1];
-                        if (authored.commandable)
+                        if (authored.rideable && existing != null)
+                        {
+                            changed |= !existing.rideable || !existing.commandable;
+                            existing.rideable = existing.commandable = true;
+                        }
+                        else if (authored.commandable)
                         {
                             authored.prefab = existing?.prefab;
                             authored.icon = existing?.icon;
@@ -171,10 +181,23 @@ namespace Atlantis.Player.Editor
                 AssetDatabase.CreateAsset(growth, path);
                 return growth;
             }
+
+            static CreatureGrowthLevel Ride(string name, int price, float power, float width,
+                float speed, float walkSpeed, float interval, int capacity)
+            {
+                var level = Companion(name, price, power, width, speed, walkSpeed, interval, capacity);
+                level.rideable = true;
+                return level;
+            }
         }
 
         [MenuItem("Atlantis/Setup Creature Tools")]
-        public static void Setup()
+        public static void Setup() => Setup(1);
+
+        [MenuItem("Atlantis/Setup Rideable Creature Tools")]
+        public static void SetupRideable() => Setup(CreatureGrowthDefinition.RideLevel);
+
+        private static void Setup(int firstLevel)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode || PrefabStageUtility.GetCurrentPrefabStage() != null)
                 throw new InvalidOperationException("Set up creature tools in Edit Mode with Prefab Mode closed.");
@@ -188,17 +211,17 @@ namespace Atlantis.Player.Editor
             {
                 const string crabModel = Content + "Crab/Creature_DiggerCrab";
                 const string snailModel = Content + "Snail/Creature_SuctionSnail";
-                Material crabMaterial = SetUpMaterial(crabModel, lit);
-                for (int level = 1; level <= CreatureGrowthDefinition.CommandLevel; level++)
+                Material crabMaterial = firstLevel == 1 ? SetUpMaterial(crabModel, lit) : null;
+                for (int level = firstLevel; level <= CreatureGrowthDefinition.RideLevel; level++)
                 {
                     string suffix = level == 1 ? "" : $"_L{level}";
-                    bool companion = level == CreatureGrowthDefinition.CommandLevel;
+                    bool companion = level >= CreatureGrowthDefinition.CommandLevel;
                     string crab = crabModel + suffix;
                     Build(GrowthPrefabPath(ExcavationToolKind.Shovel, level), crab,
-                        companion ? SetUpMaterial(crab, lit) : crabMaterial, "DigStrike", "DigHold", null, companion);
+                        companion ? SetUpMaterial(crab, lit) : crabMaterial, "DigStrike", "DigHold", null, level);
                     string snail = snailModel + suffix;
                     Build(GrowthPrefabPath(ExcavationToolKind.Vacuum, level), snail,
-                        SetUpMaterial(snail, lit), "SuckStart", "SuckLoop", "SuckStop", companion);
+                        SetUpMaterial(snail, lit), "SuckStart", "SuckLoop", "SuckStop", level);
                 }
                 Debug.Log("Creature tools are ready for icon baking and scene rebuilds.");
             }
@@ -208,7 +231,7 @@ namespace Atlantis.Player.Editor
             }
 
             void Build(string prefabPath, string modelPath, Material material, string start, string loop, string stop,
-                bool companion)
+                int level)
             {
                 ConfigureModel(modelPath + ".fbx", loop);
                 var modelAsset = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath + ".fbx");
@@ -234,6 +257,9 @@ namespace Atlantis.Player.Editor
 
                 var bones = model.GetComponentsInChildren<Transform>();
                 Transform Bone(string boneName) => bones.Single(bone => bone.name == boneName);
+                if (level == CreatureGrowthDefinition.RideLevel && bones.Count(bone => bone.name == "Seat") != 1)
+                    throw new InvalidOperationException($"Expected one Seat socket in {modelPath}.");
+                bool companion = level >= CreatureGrowthDefinition.CommandLevel;
                 bool snail = stop != null;
                 Transform tip = Bone(snail ? "MouthTip" : "ClawTip");
                 Transform parent = tip.parent;

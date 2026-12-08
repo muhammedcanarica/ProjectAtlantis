@@ -16,6 +16,7 @@ namespace Atlantis.Player
         public GameObject prefab;
         public Texture2D icon;
         public bool commandable;
+        public bool rideable;
         [Min(0f)] public float walkSpeed;
         [Min(0f)] public float digInterval;
         [Min(0)] public int companionCapacityLitres;
@@ -30,6 +31,7 @@ namespace Atlantis.Player
         public const int OwnershipLevel = 2;
         public const int LastHandLevel = 3;
         public const int CommandLevel = CompanionOrders.MinimumLevel;
+        public const int RideLevel = 5;
         public string id;
         public string displayName;
         public ExcavationToolKind kind;
@@ -39,7 +41,7 @@ namespace Atlantis.Player
 #if ATLANTIS_DEV
         public int MaxLevel => levels?.Length ?? 0;
 #else
-        public int MaxLevel => Math.Min(levels?.Length ?? 0, CommandLevel);
+        public int MaxLevel => Math.Min(levels?.Length ?? 0, RideLevel);
 #endif
         public CreatureGrowthLevel At(int level) => level >= 1 && level <= MaxLevel ? levels[level - 1] : null;
         public bool IsOwned(OperationEconomy economy) => ownership == null || economy?.Level(ownership.id) >= OwnershipLevel;

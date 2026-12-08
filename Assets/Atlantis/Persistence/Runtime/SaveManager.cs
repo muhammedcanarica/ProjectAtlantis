@@ -810,9 +810,11 @@ namespace Atlantis.Persistence
                     .Where(growth => growth != null && growth.ownership != null)
                     .ToDictionary(growth => growth.id, growth => (growth.ownership.id, CreatureGrowthDefinition.OwnershipLevel)),
                 CompanionCapacities = (content.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>())
-                    .Where(growth => growth != null && growth.At(CreatureGrowthDefinition.CommandLevel)?.commandable == true)
-                    .ToDictionary(growth => growth.id,
-                        growth => growth.At(CreatureGrowthDefinition.CommandLevel).CompanionCapacityGrams),
+                    .Where(growth => growth != null)
+                    .SelectMany(growth => Enumerable.Range(1, growth.MaxLevel)
+                        .Where(level => level >= CreatureGrowthDefinition.CommandLevel && growth.At(level)?.commandable == true)
+                        .Select(level => (key: (growth.id, level), capacity: growth.At(level).CompanionCapacityGrams)))
+                    .ToDictionary(entry => entry.key, entry => entry.capacity),
                 SedimentOutputs = Ids(items.OfType<SedimentMineralDefinition>().Select(item => item.id)),
                 SluiceUpgradeId = content.FindUpgrade(UpgradeStat.SedimentProcessing)?.id,
                 IsSedimentProcessingValid = sedimentProcessor != null ? sedimentProcessor.IsValidSave : null,

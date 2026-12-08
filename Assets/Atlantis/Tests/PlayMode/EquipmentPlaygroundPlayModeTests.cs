@@ -1367,6 +1367,304 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator RideUsesItsSeatAndCameraThenReturnsControlToTheDiver([ValueSource(nameof(RideSpecies))] int slot)
+        {
+            yield return Load(Playground);
+            var actor = DeployRide(slot);
+            var camera = player.GetComponentInChildren<Camera>();
+            var swim = player.GetComponent<PlayerSwimController>();
+            var controller = player.GetComponent<CharacterController>();
+            var interactor = player.GetComponent<PlayerInteractor>();
+            PositionForMount(actor);
+            yield return null;
+            Vector3 firstPersonPosition = camera.transform.localPosition;
+            Quaternion firstPersonRotation = camera.transform.localRotation;
+            int firstPersonMask = camera.cullingMask;
+            int headMask = LayerMask.GetMask(AtlanteanPlayerVisual.HeadLayer);
+
+            Assert.That(interactor.CurrentPrompt, Does.StartWith("Bin"));
+            yield return Tap(Key.E);
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Ridden), player.LastMessage);
+            Assert.That(interactor.Override, Is.SameAs(actor));
+            Assert.That(swim.enabled || controller.enabled, Is.False);
+            Assert.That(player.GetComponent<ExcavationTool>().ActiveTool, Is.Null);
+            Assert.That(camera.cullingMask & headMask, Is.EqualTo(headMask));
+            Assert.That(Vector3.Distance(camera.transform.position, player.transform.position), Is.GreaterThan(5f));
+            var seat = actor.GetComponentsInChildren<Transform>().Single(bone => bone.name == "Seat");
+            Assert.That(Vector3.Distance(seat.position, player.transform.position), Is.LessThan(0.02f));
+
+            Vector3 mountStart = actor.transform.position;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+            for (int frame = 0; frame < 6; frame++)
+            {
+                yield return null;
+                Assert.That(Vector3.Distance(seat.position, player.transform.position), Is.LessThan(0.02f));
+            }
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            Assert.That(Vector3.Distance(actor.transform.position, mountStart), Is.GreaterThan(0.25f));
+
+            Vector3 unblocked = camera.transform.position;
+            var wall = AddRideTestWall(Vector3.Lerp(player.transform.position, unblocked, 0.5f), new Vector3(7f, 5f, 0.3f),
+                Quaternion.Euler(0f, player.transform.eulerAngles.y, 0f));
+            Physics.SyncTransforms();
+            yield return null;
+            Assert.That(Vector3.Distance(camera.transform.position, player.transform.position), Is.LessThan(4f));
+            UnityEngine.Object.Destroy(wall);
+            yield return null;
+            yield return Tap(Key.E);
+
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Waiting), player.LastMessage);
+            Assert.That(interactor.Override, Is.Null);
+            Assert.That(swim.enabled && controller.enabled, Is.True);
+            Assert.That(camera.cullingMask, Is.EqualTo(firstPersonMask));
+            Assert.That(Vector3.Distance(camera.transform.localPosition, firstPersonPosition), Is.LessThan(0.001f));
+            Assert.That(Quaternion.Angle(camera.transform.localRotation, firstPersonRotation), Is.LessThan(0.05f));
+        }
+
+        private static readonly int[] RideSpecies = { 0, 1 };
+
+        [UnityTest]
+        public IEnumerator RideFollowsCameraYawStopsAtWallsAndReturnsToCheckpoint([ValueSource(nameof(RideSpecies))] int slot)
+        {
+            yield return Load(Playground);
+            var actor = DeployRide(slot);
+            PositionForMount(actor);
+            Assert.That(actor.TryMount(out string message), Is.True, message);
+            var look = player.GetComponent<FirstPersonLook>();
+            look.SetView(0f, 12f);
+            Vector3 start = actor.transform.position;
+            var wall = AddRideTestWall(start + new Vector3(0f, 1.2f, 3.1f), new Vector3(7f, 4f, 0.2f), Quaternion.identity);
+            Physics.SyncTransforms();
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+            for (int i = 0; i < 42; i++)
+                yield return null;
+            Assert.That(actor.transform.position.z - start.z, Is.InRange(1.1f, 2.2f));
+            Assert.That(actor.transform.position.y, Is.EqualTo(start.y).Within(0.08f));
+            UnityEngine.Object.Destroy(wall);
+
+            look.SetView(90f, 12f);
+            for (int i = 0; i < 25; i++)
+                yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            Assert.That(Vector3.Dot(actor.transform.forward, Vector3.right), Is.GreaterThan(0.95f));
+            Assert.That(actor.transform.position.x - start.x, Is.GreaterThan(0.65f));
+
+            var vitals = player.GetComponent<PlayerVitals>();
+            vitals.ReturnToCheckpoint();
+            Assert.That(actor.IsRidden, Is.False);
+            Assert.That(player.transform.position, Is.EqualTo(vitals.CheckpointPosition));
+            Assert.That(player.GetComponent<CharacterController>().enabled, Is.True);
+            Assert.That(player.GetComponent<PlayerInteractor>().Override, Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator RideDigsIntoItsOwnStockAndGTransfersRegionalMass([ValueSource(nameof(RideSpecies))] int slot)
+        {
+            yield return Load(Playground);
+            var actor = DeployRide(slot);
+            var dig = player.GetComponent<ExcavationTool>();
+            CreatureCompanion other = null;
+            if (slot == 0)
+            {
+                var snail = BuyMidSize(1);
+                AimAtStation(1);
+                Assert.That(dig.Companions.TryOrder(snail, CompanionOrder.Dig, out string order), Is.True, order);
+                other = dig.Companions.Get(snail.kind);
+                for (int i = 0; i < 120 && other.State == CompanionState.MovingToTarget; i++)
+                    yield return null;
+                Assert.That(other.State, Is.EqualTo(CompanionState.Digging), other.Reason);
+            }
+            var station = Station(slot);
+            var patch = station.Patch;
+            Vector3 stance = station.Position - Vector3.forward * 1.4f;
+            Assert.That(patch.TryGroundHeight(stance, out float floor), Is.True);
+            stance.y = floor + 0.025f;
+            actor.transform.SetPositionAndRotation(stance, Quaternion.identity);
+            PositionForMount(actor);
+            Assert.That(actor.TryMount(out string message), Is.True, message);
+            player.GetComponent<FirstPersonLook>().SetView(0f, 12f);
+            long otherBefore = other?.Stock.Grams ?? 0;
+            var bites = new List<Vector3>();
+            dig.RideDug += (rider, _, point, _) =>
+            {
+                Assert.That(rider, Is.SameAs(actor));
+                bites.Add(point);
+            };
+
+            Use(true);
+            yield return null;
+            Assert.That(bites, Is.Empty, "Digging waits for the animation contact.");
+            if (slot == 0)
+                Use(false);
+            else
+            {
+                for (int i = 0; i < 50 && bites.Count == 0; i++)
+                    yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+            }
+            for (int i = 0; i < 75 && bites.Count < (slot == 0 ? 1 : 2); i++)
+                yield return null;
+            Use(false);
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            for (int i = 0; i < 30; i++)
+                yield return null;
+            if (slot == 0)
+                Assert.That(bites.Count, Is.EqualTo(1));
+            else
+            {
+                Assert.That(bites.Count, Is.GreaterThanOrEqualTo(2));
+                Assert.That(Vector3.Distance(bites[0], bites[1]), Is.GreaterThan(0.05f));
+            }
+            Assert.That(actor.Stock.Grams, Is.Positive);
+            Assert.That(patch.State.RemovedGrams, Is.EqualTo(actor.Stock.Grams + patch.State.DispersedGrams));
+            if (other != null)
+            {
+                Assert.That(dig.Companions.ActiveCount, Is.EqualTo(2));
+                Assert.That(other.Stock.Grams, Is.GreaterThan(otherBefore));
+            }
+            long earned = actor.Stock.Grams;
+
+            yield return Tap(Key.G);
+            for (int i = 0; i < 5; i++)
+                yield return Tap(Key.DownArrow);
+            yield return Tap(Key.Enter);
+            Assert.That(actor.IsRidden, Is.True);
+            Assert.That(actor.Stock.Grams, Is.Zero);
+            Assert.That(dig.Stock.CaptureRegions().Single(entry => entry.regionId == patch.RegionId).grams, Is.EqualTo(earned));
+
+            actor.Stock.CapacityGrams = 0;
+            Use(true);
+            yield return null;
+            Assert.That(player.LastMessage, Does.Contain("Dolu").And.Contain(actor.FillText));
+            Assert.That(patch.State.RemovedGrams, Is.EqualTo(earned + patch.State.DispersedGrams));
+            Use(false);
+        }
+
+        [UnityTest]
+        public IEnumerator RideTracksWalkableSlopeWithoutLeavingTheGround()
+        {
+            yield return Load(Playground);
+            var actor = DeployRide(1);
+            var station = Station(1);
+            Vector3 start = station.Position + Vector3.back * 1.25f;
+            Assert.That(station.Patch.TryGroundHeight(start, out float ground), Is.True);
+            start.y = ground + 0.025f;
+            actor.transform.SetPositionAndRotation(start, Quaternion.identity);
+            PositionForMount(actor);
+            Assert.That(actor.TryMount(out string message), Is.True, message);
+            player.GetComponent<FirstPersonLook>().SetView(0f, 12f);
+
+            float highest = start.y;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+            for (int i = 0; i < 18; i++)
+            {
+                yield return null;
+                AssertOnPublishedPatch(actor, station.Patch);
+                highest = Mathf.Max(highest, actor.transform.position.y);
+            }
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            Assert.That(highest - start.y, Is.GreaterThan(0.25f));
+            Assert.That(actor.transform.position.z - start.z, Is.GreaterThan(1.3f));
+        }
+
+        [UnityTest]
+        public IEnumerator RideClimbsOutOfAnExcavatedPitInFourDirections()
+        {
+            yield return Load(Playground);
+            var actor = DeployRide(0);
+            const int chunks = 2;
+            const int side = chunks * ExcavationGrid.ChunkCells;
+            const int spacingMm = 250;
+            Vector3 center = new(0f, EquipmentPlayground.FloorY, 0f);
+            float half = side * spacingMm / 2000f;
+            var patchRoot = new GameObject("Ride pit test");
+            patchRoot.SetActive(false);
+            SceneManager.MoveGameObjectToScene(patchRoot, scene);
+            patchRoot.transform.position = center - new Vector3(half, 0f, half);
+            var patch = patchRoot.AddComponent<ExcavationSite>();
+            var surface = new int[(side + 1) * (side + 1)];
+            var floor = Enumerable.Repeat(-1100, surface.Length).ToArray();
+            var sand = AssetDatabase.LoadAssetAtPath<Material>("Assets/Atlantis/Content/Models/Materials/Visual_Sand.mat");
+            patch.Configure("excavation.test.ride_pit", 1, chunks, chunks, spacingMm, 1000,
+                EquipmentPlayground.SedimentCapacity, sand, surface, floor);
+            patchRoot.SetActive(true);
+            var dig = player.GetComponent<ExcavationTool>();
+            dig.RestrictDiggingToSavedSites(InScene<ExcavationSite>().Select(site => site.State));
+            for (int i = 0; i < 4; i++)
+                Assert.That(patch.DigWide(center).Result, Is.EqualTo(DigResult.Dug));
+            patch.RebuildAll();
+            Physics.SyncTransforms();
+            Assert.That(patch.TryGroundHeight(center, out float bottom), Is.True);
+            Assert.That(center.y - bottom, Is.GreaterThan(0.75f).And.LessThanOrEqualTo(1.5f));
+            Assert.That(patch.TryPublishedGroundHeight(new Ray(center + Vector3.up, Vector3.down), out float colliderBottom), Is.True);
+            Assert.That(colliderBottom, Is.EqualTo(bottom).Within(0.02f));
+            float rim = center.y;
+            center.y = bottom + 0.025f;
+            actor.transform.position = center;
+            PositionForMount(actor);
+            Assert.That(actor.TryMount(out string message), Is.True, message);
+
+            foreach (float yaw in new[] { 0f, 90f, 180f, 270f })
+            {
+                actor.transform.SetPositionAndRotation(center, Quaternion.Euler(0f, yaw, 0f));
+                Vector3 heading = actor.transform.forward;
+                player.GetComponent<FirstPersonLook>().SetView(yaw, 12f);
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+                for (int i = 0; i < 28; i++)
+                    yield return null;
+                Assert.That(actor.transform.position.y, Is.LessThan(bottom + 0.5f));
+                Assert.That(Vector3.Dot(actor.transform.position - center, heading), Is.LessThan(3.25f), $"yaw {yaw}");
+                float climbStart = actor.transform.position.y;
+                float highest = climbStart;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W, Key.Space));
+                for (int i = 0; i < 27; i++)
+                {
+                    yield return null;
+                    highest = Mathf.Max(highest, actor.transform.position.y);
+                }
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                for (int i = 0; i < 18; i++)
+                    yield return null;
+                Assert.That(actor.transform.position.y, Is.EqualTo(rim + 0.025f).Within(0.12f), $"yaw {yaw}");
+                Assert.That(Vector3.Dot(actor.transform.position - center, heading), Is.GreaterThan(3.25f), $"yaw {yaw}");
+                Assert.That(highest - climbStart, Is.GreaterThan(0.75f).And.LessThanOrEqualTo(1.53f), $"yaw {yaw}");
+                Assert.That(actor.IsShortSwimming, Is.False, $"yaw {yaw}");
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator LevelThreeStrokeIsCancelledWhenCrabBecomesFieldOnly(
+            [ValueSource(nameof(CrabLongFrameCases))] bool afterContact)
+        {
+            yield return Load(Playground);
+            var growth = player.Content.FindGrowth(ExcavationToolKind.Shovel);
+            var dig = player.GetComponent<ExcavationTool>();
+            var patch = Station(0).Patch;
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            AimAtStation(0);
+            var current = CreatureAtLevel(0, 3);
+            yield return WaitForClip(current, "Idle");
+            Use(true);
+            for (int i = 0; i < 10 && double.IsNegativeInfinity(dig.ShovelStarted); i++)
+                yield return null;
+            Assert.That(dig.ShovelProgress, Is.LessThan(ExcavationTool.ShovelBiteProgress));
+            if (afterContact)
+                for (int i = 0; i < 45 && patch.State.RemovedGrams == 0; i++)
+                    yield return null;
+            long removed = patch.State.RemovedGrams;
+            Assert.That(removed > 0, Is.EqualTo(afterContact));
+            var economy = SalvageWorld.Find(scene).Economy;
+            Assert.That(growth.TryPurchase(economy, 4), Is.EqualTo(EconomyResult.Success));
+            Assert.That(dig.ShovelStarted, Is.EqualTo(double.NegativeInfinity));
+            Assert.That(dig.ActiveTool?.kind, Is.Not.EqualTo(ExcavationToolKind.Shovel));
+            for (int i = 0; i < 30; i++)
+                yield return null;
+            Use(false);
+            Assert.That(patch.State.RemovedGrams, Is.EqualTo(removed));
+            Assert.That(patch.State.RemovedGrams, Is.EqualTo(dig.Stock.Grams + patch.State.DispersedGrams));
+        }
+
+        [UnityTest]
         public IEnumerator ThirdDeploymentRequestIsRefusedWhileBothSpeciesAreInTheWorld()
         {
             yield return Load(Playground);
@@ -2434,6 +2732,42 @@ namespace Atlantis.Tests.PlayMode
             var economy = SalvageWorld.Find(scene).Economy;
             Assert.That(growth.TryPurchase(economy, CreatureGrowthDefinition.CommandLevel), Is.EqualTo(EconomyResult.Success));
             return growth;
+        }
+
+        private CreatureCompanion DeployRide(int slot)
+        {
+            var growth = BuyMidSize(slot);
+            var economy = SalvageWorld.Find(scene).Economy;
+            var snapshot = economy.ToSaveData(null);
+            snapshot.balance = 20_000;
+            economy.Restore(snapshot);
+            Assert.That(growth.TryPurchase(economy, CreatureGrowthDefinition.RideLevel), Is.EqualTo(EconomyResult.Success));
+            var commands = player.GetComponent<ExcavationTool>().Companions;
+            Assert.That(commands.TryDeploy(growth, out string message), Is.True, message);
+            Assert.That(commands.TryOrder(growth, CompanionOrder.Wait, out message), Is.True, message);
+            return commands.Get(growth.kind);
+        }
+
+        private void PositionForMount(CreatureCompanion actor)
+        {
+            var capsule = player.GetComponent<CharacterController>();
+            var camera = player.GetComponentInChildren<Camera>();
+            Vector3 target = actor.transform.position + Vector3.up * 1.1f;
+            capsule.enabled = false;
+            player.transform.position = target + Vector3.back * 2.7f;
+            capsule.enabled = true;
+            Vector3 look = Quaternion.LookRotation(target - camera.transform.position).eulerAngles;
+            player.GetComponent<FirstPersonLook>().SetView(look.y, Mathf.DeltaAngle(0f, look.x));
+            Physics.SyncTransforms();
+        }
+
+        private static GameObject AddRideTestWall(Vector3 position, Vector3 scale, Quaternion rotation)
+        {
+            var wall = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            wall.name = "Ride test wall";
+            wall.transform.SetPositionAndRotation(position, rotation);
+            wall.transform.localScale = scale;
+            return wall;
         }
 
         private void AimAtCompanion(CreatureCompanion actor)

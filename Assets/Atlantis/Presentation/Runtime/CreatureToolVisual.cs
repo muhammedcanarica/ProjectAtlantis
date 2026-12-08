@@ -52,6 +52,7 @@ namespace Atlantis.Presentation
         public AnimationClip SwimClip => swim;
         public float CurrentClipTime => elapsed;
         public bool SupportsCompanion => walk != null && swim != null;
+        public Transform CompanionToolSocket => effectSocket;
         public bool FinishingCompanionSuction => IsSnail && FinishingSuction;
         public AnimationClip CurrentClip => poses != null ? poses[(int)pose].GetAnimationClip() : idle;
         internal bool FinishingSuction => pose is Pose.Start or Pose.Loop or Pose.Stop;
@@ -305,6 +306,7 @@ namespace Atlantis.Presentation
             }
 
             ResetGait();
+            SetModelFacing(transform.rotation);
             if (FinishingCompanionSuction)
                 PoseSnail(false, deltaTime);
             else

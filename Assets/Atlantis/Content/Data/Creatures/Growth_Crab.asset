@@ -26,6 +26,7 @@ MonoBehaviour:
     prefab: {fileID: 6718084133939814481, guid: ce8c54a31ea4fb04589b46ecebdcc9fb, type: 3}
     icon: {fileID: 2800000, guid: a9fb4ac12ebcd524aadf2ebd419d8800, type: 3}
     commandable: 0
+    rideable: 0
     walkSpeed: 0
     digInterval: 0
     companionCapacityLitres: 0
@@ -38,6 +39,7 @@ MonoBehaviour:
     prefab: {fileID: 5743271082865601126, guid: 74045a1a0c117c04888dea7183ada2f4, type: 3}
     icon: {fileID: 2800000, guid: 9f078a87eefa6be4ca0cc764d5bdbdfb, type: 3}
     commandable: 0
+    rideable: 0
     walkSpeed: 0
     digInterval: 0
     companionCapacityLitres: 0
@@ -50,6 +52,7 @@ MonoBehaviour:
     prefab: {fileID: 7574076744247003787, guid: b7911c9a458397447844e049f9da42b0, type: 3}
     icon: {fileID: 2800000, guid: 2fce202b6ce49f84bbe2ead1e60de424, type: 3}
     commandable: 0
+    rideable: 0
     walkSpeed: 0
     digInterval: 0
     companionCapacityLitres: 0
@@ -62,6 +65,20 @@ MonoBehaviour:
     prefab: {fileID: 2132794782948965461, guid: 1ae45e7c8c6f9ab45a44b06e58543843, type: 3}
     icon: {fileID: 2800000, guid: 74505bb8fe11ef344bae45544d6b76c2, type: 3}
     commandable: 1
+    rideable: 0
     walkSpeed: 3.6
     digInterval: 0.7
     companionCapacityLitres: 300
+  - name: "Dev Binek Kaz\u0131c\u0131"
+    price: 12000
+    power: 3.2
+    width: 2.6
+    speed: 1
+    size: 1.625
+    prefab: {fileID: 7054252699102834727, guid: 6716cc811f7695149a864c3b13529018, type: 3}
+    icon: {fileID: 2800000, guid: 36c90f6b12abb3a4c8ea41405334c4ca, type: 3}
+    commandable: 1
+    rideable: 1
+    walkSpeed: 4.5
+    digInterval: 0.9
+    companionCapacityLitres: 1500

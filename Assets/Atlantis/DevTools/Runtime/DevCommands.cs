@@ -235,6 +235,7 @@ namespace Atlantis.DevTools
                 () => OwnsCreature(growth) && excavation != null, saves: false,
                 automationId: $"creatures.{species}.hold").Group = id;
             RegisterCompanion(growth, species);
+            RegisterRide(growth, species);
         }
 
         private void RegisterCompanion(CreatureGrowthDefinition growth, string species)
@@ -261,7 +262,12 @@ namespace Atlantis.DevTools
             RegisterResult(DevTab.Creatures, "Topla", () => Order(CompanionOrder.PickUp),
                 () => Actor() is { IsHeld: false }, saves: false, automationId: prefix + ".pickUp").Group = growth.id;
             RegisterResult(DevTab.Creatures, "Konumu oyuncunun yanına al", () =>
-                Actor().TryPlace() ? Order(CompanionOrder.Wait) : DevResult.Failed("Yakında uygun zemin yok"),
+            {
+                var actor = Actor();
+                if (actor.IsRidden)
+                    actor.TryDismount(force: true);
+                return actor.TryPlace() ? Order(CompanionOrder.Wait) : DevResult.Failed("Yakında uygun zemin yok");
+            },
                 () => Actor() is { IsHeld: false }, saves: false, automationId: prefix + ".resetPosition").Group = growth.id;
             RegisterResult(DevTab.Creatures, "Tortuyu doldur", () =>
             {
@@ -278,10 +284,67 @@ namespace Atlantis.DevTools
             }, () => Stock != null && Actor()?.Stock.Grams > 0,
                 confirm: () => true, automationId: prefix + ".empty").Group = growth.id;
             RegisterResult(DevTab.Creatures, "Eş zamanlı kazı testi", () => Order(CompanionOrder.Dig),
-                () => CanCommand() && excavation.ActiveTool != null && excavation.ActiveTool.CollectsSediment &&
-                    excavation.ActiveTool.kind != growth.kind &&
-                    excavation.EquipmentSlotKind(excavation.EquipmentSlot) is EquipmentKind.Shovel or EquipmentKind.Vacuum,
+                () => CanCommand() && (excavation.ExistingCompanions?.Mounted is { } mount
+                    ? mount.Growth != growth
+                    : excavation.ActiveTool != null && excavation.ActiveTool.CollectsSediment &&
+                        excavation.ActiveTool.kind != growth.kind &&
+                        excavation.EquipmentSlotKind(excavation.EquipmentSlot) is EquipmentKind.Shovel or EquipmentKind.Vacuum),
                 saves: false, automationId: prefix + ".digTogether").Group = growth.id;
+        }
+
+        private void RegisterRide(CreatureGrowthDefinition growth, string species)
+        {
+            if (growth.At(CreatureGrowthDefinition.RideLevel)?.rideable != true)
+                return;
+            string prefix = $"creatures.{species}.ride";
+            CreatureCompanion Actor() => excavation?.ExistingCompanions?.Get(growth.kind);
+            RegisterResult(DevTab.Creatures, "Binilebilir canlı oluştur", () =>
+            {
+                if (excavation == null)
+                    return DevResult.Failed("Bu sahnede kazı aracı yok");
+                DevResult unlock = UnlockCreature(growth);
+                if (!unlock.Success)
+                    return unlock;
+                if (Economy.Level(growth.id) != CreatureGrowthDefinition.RideLevel)
+                {
+                    DevResult raised = SetCreatureLevel(growth, CreatureGrowthDefinition.RideLevel);
+                    if (!raised.Success)
+                        return raised;
+                }
+                if (Actor() is { IsHeld: false } actor)
+                    return DevResult.Ok(actor.Summary);
+                return excavation.Companions.TryDeploy(growth, out string message)
+                    ? DevResult.Ok(message) : DevResult.Failed(message);
+            }, () => HasEconomy && excavation != null, automationId: prefix + ".spawn").Group = growth.id;
+            RegisterResult(DevTab.Creatures, "Bin", () =>
+            {
+                var actor = Actor();
+                if (actor == null)
+                    return DevResult.Failed("Önce binilebilir canlıyı oluştur");
+                // A carried creature (after death, load or pick-up) is placed beside the diver first.
+                if (actor.IsHeld && !excavation.Companions.TryDeploy(growth, out string placed))
+                    return DevResult.Failed(placed);
+                return actor.DeveloperMount(out string message) ? DevResult.Ok(message) : DevResult.Failed(message);
+            },
+                () => Actor() is { IsRideable: true } && excavation.ExistingCompanions.Mounted == null,
+                saves: false, automationId: prefix + ".mount").Group = growth.id;
+            RegisterResult(DevTab.Creatures, "İn", () =>
+            {
+                var actor = Actor();
+                if (actor is not { IsRidden: true })
+                    return DevResult.Failed("Önce canlıya bin");
+                return actor.TryDismount() ? DevResult.Ok(actor.Summary) : DevResult.Failed("Burada inilemez");
+            },
+                () => Actor() is { IsRidden: true }, saves: false, automationId: prefix + ".dismount").Group = growth.id;
+            RegisterResult(DevTab.Creatures, "12 sn sür ve kaz", () =>
+            {
+                var actor = Actor();
+                if (actor is not { IsRidden: true })
+                    return DevResult.Failed("Önce canlıya bin");
+                actor.DeveloperAutoDrive(12f);
+                Input.CloseMenu(PlayerMenu.Developer);
+                return DevResult.Ok("12 saniye ileri sürüş ve kazı");
+            }, () => Actor() is { IsRidden: true }, saves: false, automationId: prefix + ".autoDrive").Group = growth.id;
         }
 
         internal string CreatureSummary(string group)
@@ -291,9 +354,19 @@ namespace Atlantis.DevTools
                 {
                     if (!OwnsCreature(growth))
                         return $"{growth.displayName} · Kilitli";
-                    string level = $"{growth.displayName} · Sv {Economy.Level(growth.id)}/{growth.MaxLevel}";
+                    int current = Economy.Level(growth.id);
+                    string level = $"{growth.displayName} · Sv {current}/{growth.MaxLevel}";
                     var companion = excavation?.ExistingCompanions?.Get(growth.kind);
-                    return companion == null ? level : $"{level} · {companion.Status} · {companion.FillText}";
+                    if (companion != null)
+                        level += $" · {companion.Status} · {companion.FillText}";
+                    if (growth.At(current) is { rideable: true } ride)
+                    {
+                        float width = (excavation?.CreatureBaseWidth(growth.kind) ?? 0f) * ride.width;
+                        string widthText = width > 0f ? $"{width:0.##} m" : $"×{ride.width:0.##}";
+                        level += $"\n{ride.walkSpeed:0.##} m/sn · Güç ×{ride.power:0.##} · Genişlik {widthText} · " +
+                            $"{ride.digInterval:0.##} sn · {ride.companionCapacityLitres} L";
+                    }
+                    return level;
                 }
             return group;
         }

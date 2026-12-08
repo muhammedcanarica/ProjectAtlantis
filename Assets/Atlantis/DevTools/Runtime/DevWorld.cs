@@ -125,6 +125,7 @@ namespace Atlantis.DevTools
 
         private DevResult Teleport(Vector3 point)
         {
+            excavation?.ExistingCompanions?.Mounted?.TryDismount(force: true);
             CharacterController controller = Input.GetComponent<CharacterController>();
             if (swim == null || controller == null || !controller.enabled)
                 return DevResult.Failed("Işınlanmak için önce binekten in");

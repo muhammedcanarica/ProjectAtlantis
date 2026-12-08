@@ -10,6 +10,20 @@ namespace Atlantis.DevTools
     {
         private const string DefaultOutput = "Builds/ATL-DEV01/ProjectAtlantis.exe";
         private const string CompanionOutput = "Builds/ATL-D06.2.1/ProjectAtlantis.exe";
+        private const string RideOutput = "Builds/ATL-D06.3/ProjectAtlantis.exe";
+        private const string RideLauncher = @"@echo off
+setlocal
+rem Binilebilir Canli Testi - ATL-D06.3
+rem E: bin/in. WASD: sur. Sol tik: kazi/emis. Space: tirman. G: komut. F10: gelistirici paneli.
+pushd ""%~dp0"" || exit /b 1
+if not exist ""%~dp0ProjectAtlantis.exe"" (
+    echo ProjectAtlantis.exe bulunamadi. Once ATL-D06.3 gelistirici build'ini alin.
+    popd
+    exit /b 1
+)
+start """" ""%~dp0ProjectAtlantis.exe"" -atlantisSaveRoot ""%~dp0BinekKayit""
+popd
+";
         private const string CompanionLauncher = @"@echo off
 setlocal
 rem Canli Tutus Testi - ATL-D06.2.1
@@ -35,6 +49,14 @@ popd
             BuildWindows64(CompanionOutput, "ATL-D06.2.1");
             string launcher = Path.Combine(Path.GetDirectoryName(CompanionOutput), "Canli_Tutus_Testi.cmd");
             File.WriteAllText(launcher, CompanionLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+        }
+
+        [MenuItem("Atlantis/Build Developer Build (D06.3)")]
+        public static void BuildWindows64D063()
+        {
+            BuildWindows64(RideOutput, "ATL-D06.3");
+            string launcher = Path.Combine(Path.GetDirectoryName(RideOutput), "Binilebilir_Canli_Testi.cmd");
+            File.WriteAllText(launcher, RideLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
         }
 
         private static void BuildWindows64(string output, string task)

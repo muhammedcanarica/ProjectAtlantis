@@ -243,6 +243,91 @@ namespace Atlantis.DevTools.Tests
         }
 
         [UnityTest]
+        public IEnumerator RideAutomationDismountsForTeleportOrdersDeathAndReload()
+        {
+            var crab = Inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
+            const string prefix = "creatures.crab.ride.";
+            bool RideCommand(string action) =>
+                session.TryRun(session.Commands.Single(command => command.AutomationId == prefix + action));
+            Assert.That(RideCommand("mount"), Is.False);
+            Assert.That(RideCommand("autoDrive"), Is.False);
+            Run("Büyük kazı alanına ışınlan");
+            Run("Sv 4", group: crab.id);
+            Run("Sahaya bırak", group: crab.id);
+            Run("Tortuyu doldur", group: crab.id);
+            var actor = Tool.Companions.Get(crab.kind);
+            Run("Sv 5", group: crab.id);
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Held));
+            Assert.That(actor.Stock.Grams, Is.EqualTo(300_000));
+            Assert.That(RideCommand("spawn"), Is.True, session.Message);
+            Assert.That(actor.Stock.CapacityGrams, Is.EqualTo(1_500_000));
+            Assert.That(input.TryOpenMenu(PlayerMenu.Developer), Is.True);
+            Assert.That(RideCommand("mount"), Is.True, session.Message);
+            Assert.That(actor.IsRidden, Is.True);
+            input.CloseMenu(PlayerMenu.Developer);
+            Assert.That(input.GetComponent<PlayerSwimController>().enabled, Is.False);
+            Assert.That(RideCommand("autoDrive"), Is.True, session.Message);
+            yield return null;
+            Assert.That(RideCommand("dismount"), Is.True, session.Message);
+            Assert.That(input.GetComponent<CharacterController>().enabled, Is.True);
+
+            Assert.That(RideCommand("mount"), Is.True, session.Message);
+            Run("Büyük kazı alanına ışınlan");
+            Assert.That(actor.IsRidden, Is.False);
+            Assert.That(input.GetComponent<PlayerInteractor>().Override, Is.Null);
+
+            Assert.That(RideCommand("mount"), Is.True, session.Message);
+            Run("Topla", group: crab.id);
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Held));
+            Assert.That(input.GetComponent<PlayerSwimController>().enabled, Is.True);
+            Run("Sahaya bırak", group: crab.id);
+            Assert.That(RideCommand("mount"), Is.True, session.Message);
+            Run("Geri çağır", group: crab.id);
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Returning));
+            Assert.That(input.GetComponent<CharacterController>().enabled, Is.True);
+
+            Assert.That(RideCommand("mount"), Is.True, session.Message);
+            var diver = input.GetComponent<PlayerVitals>();
+            diver.Vitals.Tick(new VitalsInput { DeltaTime = 600f, Depth = diver.Vitals.SafeDepth + 20f });
+            Assert.That(diver.Vitals.IsDead, Is.True);
+            yield return null;
+            Assert.That(actor.IsRidden, Is.False);
+            Assert.That(diver.transform.position, Is.EqualTo(diver.CheckpointPosition));
+            Assert.That(input.GetComponent<PlayerSwimController>().enabled, Is.True);
+
+            if (actor.Stock.Free > 0)
+                Run("Tortuyu doldur", group: crab.id);
+            Assert.That(actor.Stock.Grams, Is.EqualTo(actor.Stock.CapacityGrams));
+            Assert.That(RideCommand("mount"), Is.True, session.Message);
+            // Make a refill trigger around the rider while retaining the authored checkpoint.
+            var refill = new GameObject("Ride test refill");
+            refill.transform.position = diver.CheckpointPosition;
+            refill.AddComponent<RefillZone>();
+            var trigger = refill.AddComponent<SphereCollider>();
+            trigger.radius = 5f;
+            trigger.center = diver.transform.position - refill.transform.position;
+            trigger.isTrigger = true;
+            diver.Vitals.ApplyDepthTier(diver.Vitals.OxygenCapacity, Mathf.Max(diver.Vitals.SafeDepth, -diver.transform.position.y + 1f));
+            Physics.SyncTransforms();
+            yield return null;
+            Assert.That(diver.IsRefilling, Is.True);
+            long sequence = Save.SaveSequence;
+            Press(Key.F5);
+            yield return null;
+            Press();
+            for (int i = 0; i < 60 && Save.SaveSequence <= sequence; i++)
+                yield return null;
+            Assert.That(Save.SaveSequence, Is.GreaterThan(sequence));
+            yield return LoadOcean();
+            Assert.That(Save.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            var restored = Tool.Companions.Get(crab.kind);
+            Assert.That(restored.State, Is.EqualTo(CompanionState.Held));
+            Assert.That(restored.Stock.Grams, Is.EqualTo(1_500_000));
+            Assert.That(input.GetComponent<CharacterController>().enabled, Is.True);
+            Assert.That(input.GetComponent<PlayerInteractor>().Override, Is.Null);
+        }
+
+        [UnityTest]
         public IEnumerator CompanionCaptureCommandsUseLiveLevelsAndASeparateGroundProbe()
         {
             var crab = Inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
@@ -677,6 +762,14 @@ namespace Atlantis.DevTools.Tests
                 Assert.That(startup.RunAutomation("missing.command").Message, Is.EqualTo("unknown command"));
                 Assert.That(startup.Balance, Is.EqualTo(102_000));
                 Assert.That(SalvageWorld.Find().Economy.Level("creature.snail"), Is.EqualTo(3));
+                const string ride = "creatures.snail.ride.";
+                Assert.That(startup.RunAutomation(ride + "mount").Success, Is.False);
+                Assert.That(startup.RunAutomation(ride + "autoDrive").Success, Is.False);
+                Assert.That(startup.RunAutomation("world.teleport.largeDig").Success, Is.True);
+                Assert.That(startup.RunAutomation(ride + "spawn").Success, Is.True, startup.Message);
+                Assert.That(startup.RunAutomation(ride + "mount").Success, Is.True, startup.Message);
+                Assert.That(startup.RunAutomation(ride + "autoDrive").Success, Is.True, startup.Message);
+                Assert.That(startup.RunAutomation(ride + "dismount").Success, Is.True, startup.Message);
                 Assert.That(Save.SaveDeveloperWorld(), Is.False);
                 bool resetStarted = false;
                 Assert.That(Save.ResetDeveloperWorld(() =>

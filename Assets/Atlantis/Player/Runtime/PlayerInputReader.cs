@@ -105,6 +105,8 @@ namespace Atlantis.Player
         public bool AppliedLook => look != null && look.AppliedLook;
         public Vector2 MoveInput => swim.MoveInput;
         public float VerticalInput => swim.VerticalInput;
+        internal bool RideToolPressed { get; private set; }
+        internal bool SwimmingSuspendedByMenu => HasMenu && resumeSwimming;
         public bool IsUseToolHeld => isActiveAndEnabled && !HasMenu && !WheelCapturesInput && menuChangeFrame != Time.frameCount &&
             useTool?.IsPressed() == true;
         public bool CanUseResourceShortcut => isActiveAndEnabled && !HasMenu && !WheelCapturesInput && useTool != null &&
@@ -228,6 +230,14 @@ namespace Atlantis.Player
                 CloseAllMenus();
         }
 
+        internal void SetRideControls(bool riding)
+        {
+            if (HasMenu)
+                resumeSwimming = !riding;
+            swim.enabled = !riding && !HasMenu;
+            ClearInput();
+        }
+
         internal void CloseAllMenus()
         {
             IsEquipmentWheelOpen = false;
@@ -266,6 +276,7 @@ namespace Atlantis.Player
 
         private void Update()
         {
+            RideToolPressed = false;
             if (wheelProbeSlot >= 0)
             {
                 ClearInput();
@@ -294,7 +305,8 @@ namespace Atlantis.Player
             if (HasMenu)
                 return;
 
-            if (UpdateEquipmentWheel())
+            bool riding = excavation != null && excavation.ExistingCompanions?.Mounted != null;
+            if (!riding && UpdateEquipmentWheel())
                 return;
             if (Pressed(creatureCommands) && excavation != null && excavation.Companions.OpenMenu())
                 return;
@@ -304,6 +316,15 @@ namespace Atlantis.Player
             swim.SprintInput = sprint.IsPressed();
             look.LookInput = lookDelta.ReadValue<Vector2>();
             look.AnalogInput = analogLook?.ReadValue<Vector2>() ?? Vector2.zero;
+
+            if (riding)
+            {
+                if (Pressed(interact))
+                    interactor?.Interact();
+                else
+                    RideToolPressed = Pressed(useTool);
+                return;
+            }
 
             if (Pressed(interact))
                 interactor?.Interact();

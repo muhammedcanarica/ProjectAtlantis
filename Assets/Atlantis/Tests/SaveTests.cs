@@ -92,9 +92,11 @@ namespace Atlantis.Tests.EditMode
         [TestCase("creature.crab", 1, true)]
         [TestCase("creature.snail", 3, true)]
         [TestCase("creature.crab", 4, true)]
-        [TestCase("creature.crab", 5, false)]
+        [TestCase("creature.crab", 5, true)]
+        [TestCase("creature.crab", 6, false)]
         [TestCase("creature.snail", 4, true)]
-        [TestCase("creature.snail", 5, false)]
+        [TestCase("creature.snail", 5, true)]
+        [TestCase("creature.snail", 6, false)]
         [TestCase("creature.unknown", 2, false)]
         public void CreatureGrowthSaveValidatesIdsAndLevelRange(string id, int level, bool valid)
         {
@@ -115,12 +117,15 @@ namespace Atlantis.Tests.EditMode
         [TestCase(3, 300_000, 300_000, false)]
         [TestCase(4, 300_001, 300_001, false)]
         [TestCase(4, 300_000, 299_999, false)]
+        [TestCase(5, 1_500_000, 1_500_000, true)]
+        [TestCase(5, 1_500_001, 1_500_001, false)]
         public void CompanionSedimentRequiresCapacityLevelAndRegionalMass(int level, long grams, long regional, bool valid)
         {
             var validator = Validator();
             const string crab = "creature.crab", region = "region.test";
-            validator.UpgradeMaxLevels = new Dictionary<string, int> { [crab] = 4 };
-            validator.CompanionCapacities = new Dictionary<string, long> { [crab] = 300_000 };
+            validator.UpgradeMaxLevels = new Dictionary<string, int> { [crab] = 5 };
+            validator.CompanionCapacities = new Dictionary<(string, int), long>
+                { [(crab, 4)] = 300_000, [(crab, 5)] = 1_500_000 };
             var save = Snapshot();
             save.economy = new OperationEconomy().ToSaveData(null);
             save.economy.upgrades = new[] { new UpgradeLevelSaveData { upgradeId = crab, level = level } };

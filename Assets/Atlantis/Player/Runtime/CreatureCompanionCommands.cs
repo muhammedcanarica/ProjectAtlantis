@@ -9,7 +9,7 @@ namespace Atlantis.Player
     [RequireComponent(typeof(ExcavationTool))]
     public sealed class CreatureCompanionCommands : MonoBehaviour
     {
-        private static readonly string[] Labels = { "Takip et", "Burayı kaz", "Bekle", "Geri çağır", "Topla" };
+        private static readonly string[] Labels = { "Takip et", "Burayı kaz", "Bekle", "Geri çağır", "Topla", "Tortuyu al" };
         private readonly Dictionary<ExcavationToolKind, CreatureCompanion> companions = new();
         private PlayerInventory inventory;
         private PlayerInteractor interactor;
@@ -19,8 +19,11 @@ namespace Atlantis.Player
         private CreatureGrowthDefinition selected;
         private string feedback;
         private int previousSpeciesDirection;
+        private OperationEconomy economy;
 
         public ExcavationTool Tool { get; private set; }
+        public CreatureCompanion Mounted { get; internal set; }
+        internal WorldBoundary Boundary => boundary;
         public int ActiveCount
         {
             get
@@ -46,8 +49,21 @@ namespace Atlantis.Player
         public bool CanCommand(CreatureGrowthDefinition growth) =>
             growth != null && (growth.kind is ExcavationToolKind.Shovel or ExcavationToolKind.Vacuum) &&
             growth.IsOwned(Tool.Economy) && Tool.CreatureLevel(growth) >= CreatureGrowthDefinition.CommandLevel &&
-            growth.At(CreatureGrowthDefinition.CommandLevel) is { commandable: true, walkSpeed: > 0f, digInterval: > 0f,
+            growth.At(Tool.CreatureLevel(growth)) is { commandable: true, walkSpeed: > 0f, digInterval: > 0f,
                 companionCapacityLitres: > 0 };
+
+        private void OnEnable()
+        {
+            economy = Tool.Economy;
+            if (economy != null)
+                economy.Changed += RefreshLevels;
+        }
+
+        private void RefreshLevels()
+        {
+            foreach (var companion in companions.Values)
+                companion.RefreshLevel();
+        }
 
         public CreatureCompanion Get(ExcavationToolKind kind) => companions.TryGetValue(kind, out var actor) ? actor : null;
         internal bool IsDeployed(ExcavationToolKind kind) => Get(kind) is { IsHeld: false };
@@ -97,14 +113,16 @@ namespace Atlantis.Player
             }
 
             var companion = GetOrCreate(growth);
+            companion.RefreshLevel();
             if (companion.Tool == null)
             {
                 message = "Canlının kazı aracı hazır değil";
                 return false;
             }
             bool held = companion.IsHeld;
-            bool inRange = !held && InPickupRange(companion);
-            if (!CompanionOrders.TryResolve(companion.State, order, inRange, out _))
+            bool ridden = companion == Mounted;
+            bool inRange = !held && (ridden || InPickupRange(companion));
+            if (!CompanionOrders.TryResolve(ridden ? CompanionState.Waiting : companion.State, order, inRange, out _))
             {
                 message = "Canlı elinde";
                 return false;
@@ -118,6 +136,11 @@ namespace Atlantis.Player
             if (deployOnly && !held)
             {
                 message = "Canlı zaten sahada";
+                return false;
+            }
+            if (ridden && !companion.TryDismount(force: order is CompanionOrder.PickUp or CompanionOrder.Recall))
+            {
+                message = "Burada inilemez";
                 return false;
             }
 
@@ -137,7 +160,7 @@ namespace Atlantis.Player
 
             if (held && !companion.HasWorldVisual)
             {
-                message = "Sv 4 saha modeli hazır değil";
+                message = $"Sv {Tool.CreatureLevel(growth)} saha modeli hazır değil";
                 return false;
             }
             if (held && !companion.TryPlace())
@@ -153,11 +176,27 @@ namespace Atlantis.Player
         }
 
         internal bool InPickupRange(CreatureCompanion companion) =>
-            interactor != null && interactor.IsInRange(companion.Interaction);
+            interactor != null && (Mounted != null
+                ? interactor.IsInRange(companion.Interaction, transform.position)
+                : interactor.IsInRange(companion.Interaction));
 
-        internal bool CanTransfer(CreatureCompanion companion, PlayerInventory actor) =>
-            actor == inventory && input != null && !input.HasMenu && !input.WheelCapturesInput &&
-            vitals?.Vitals?.IsDead != true && InPickupRange(companion) && Tool.Stock != null;
+        internal bool CanTransfer(CreatureCompanion companion, PlayerInventory actor, bool fromMenu) =>
+            actor != null && actor == inventory && input != null &&
+            (!input.HasMenu || fromMenu && input.Menu == PlayerMenu.CreatureCommands) &&
+            !input.WheelCapturesInput && vitals?.Vitals?.IsDead != true &&
+            (companion == Mounted || InPickupRange(companion)) && Tool.Stock != null;
+
+        public bool TryTakeSediment(CreatureGrowthDefinition growth, out string message)
+        {
+            var companion = growth != null ? Get(growth.kind) : null;
+            if (companion == null || companion.IsHeld || !CanTransfer(companion, inventory, fromMenu: true))
+            {
+                message = "Tortuyu almak için canlıya yaklaş";
+                return false;
+            }
+            message = companion.TransferSediment(inventory);
+            return true;
+        }
 
         internal bool IsGround(Collider collider) => collider.gameObject.scene == gameObject.scene &&
             (EquipmentPlayground.IsGround(collider) || (boundary != null ? boundary.IsSeabed(collider) :
@@ -191,7 +230,7 @@ namespace Atlantis.Player
                 return false;
             }
             var active = Tool.ActiveTool;
-            selected = active != null && active.kind == ExcavationToolKind.Vacuum && CanCommand(snail)
+            selected = Mounted != null ? Mounted.Growth : active != null && active.kind == ExcavationToolKind.Vacuum && CanCommand(snail)
                 ? snail : CanCommand(crab) ? crab : snail;
             feedback = null;
             previousSpeciesDirection = input.CreatureMenuSpeciesDirection;
@@ -200,7 +239,9 @@ namespace Atlantis.Player
 
         private void SelectOrder(int row)
         {
-            bool accepted = TryOrder(selected, (CompanionOrder)row, out string message);
+            bool accepted = row == Labels.Length - 1
+                ? TryTakeSediment(selected, out string message)
+                : TryOrder(selected, (CompanionOrder)row, out message);
             Report(message);
             if (accepted)
                 input.CloseMenu(PlayerMenu.CreatureCommands);
@@ -230,14 +271,24 @@ namespace Atlantis.Player
 
         private void OnGUI()
         {
-            if (input == null || input.Menu != PlayerMenu.CreatureCommands)
+            if (input == null)
+                return;
+            if (Mounted != null && !input.HasMenu)
+            {
+                float hintWidth = Mathf.Min(650f, Screen.width - 16f);
+                GUILayout.BeginArea(new Rect((Screen.width - hintWidth) * 0.5f, Screen.height - 92f, hintWidth, 88f), GUI.skin.box);
+                GUILayout.Label(Mounted.Summary);
+                GUILayout.Label($"WASD sür · Sol tık {Mounted.WorkVerb} · Space tırman · E in · G komut");
+                GUILayout.EndArea();
+            }
+            if (input.Menu != PlayerMenu.CreatureCommands)
                 return;
             var content = inventory.Content;
             var crab = content.FindGrowth(ExcavationToolKind.Shovel);
             var snail = content.FindGrowth(ExcavationToolKind.Vacuum);
             float width = Mathf.Min(360f, Screen.width - 24f);
             GUILayout.BeginArea(new Rect((Screen.width - width) * 0.5f, Mathf.Max(8f, Screen.height * 0.26f),
-                width, Mathf.Min(320f, Screen.height * 0.73f)), GUI.skin.box);
+                width, Mathf.Min(350f, Screen.height * 0.73f)), GUI.skin.box);
             GUILayout.BeginHorizontal();
             DrawSpecies(crab, "Kazıcı Yengeç");
             DrawSpecies(snail, "Emici Salyangoz");
@@ -289,6 +340,7 @@ namespace Atlantis.Player
             {
                 companion.Hold();
                 companion.Stock.Restore(0, 0);
+                companion.RefreshLevel();
             }
             foreach (var entry in saved ?? Array.Empty<CompanionSedimentSaveData>())
             {
@@ -305,6 +357,8 @@ namespace Atlantis.Player
 
         private void OnDisable()
         {
+            if (economy != null)
+                economy.Changed -= RefreshLevels;
             input?.CloseMenu(PlayerMenu.CreatureCommands);
             foreach (var companion in companions.Values)
                 if (companion != null)

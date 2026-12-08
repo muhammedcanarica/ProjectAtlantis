@@ -1,6 +1,6 @@
 namespace Atlantis.Core
 {
-    public enum CompanionState { Held, Following, MovingToTarget, Digging, Waiting, Returning }
+    public enum CompanionState { Held, Following, MovingToTarget, Digging, Waiting, Returning, Ridden }
     public enum CompanionOrder { Follow, Dig, Wait, Recall, PickUp }
 
     public static class CompanionCapacity
@@ -17,6 +17,11 @@ namespace Atlantis.Core
         public static bool TryResolve(CompanionState state, CompanionOrder order, bool inPickupRange,
             out CompanionState next)
         {
+            if (state == CompanionState.Ridden)
+            {
+                next = state;
+                return false;
+            }
             next = order switch
             {
                 CompanionOrder.Follow => CompanionState.Following,

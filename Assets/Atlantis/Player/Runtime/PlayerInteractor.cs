@@ -49,13 +49,18 @@ namespace Atlantis.Player
         public bool IsInRange(Collider target)
         {
             Transform origin = View;
-            if (origin == null || target == null)
+            return origin != null && IsInRange(target, origin.position);
+        }
+
+        internal bool IsInRange(Collider target, Vector3 origin)
+        {
+            if (target == null)
                 return false;
 
             Vector3 closest = target is CharacterController
-                ? target.bounds.ClosestPoint(origin.position)
-                : target.ClosestPoint(origin.position);
-            return (closest - origin.position).sqrMagnitude <= range * range;
+                ? target.bounds.ClosestPoint(origin)
+                : target.ClosestPoint(origin);
+            return (closest - origin).sqrMagnitude <= range * range;
         }
 
         private IInteractable FindTarget()

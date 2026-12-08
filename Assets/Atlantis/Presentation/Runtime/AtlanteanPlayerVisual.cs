@@ -11,7 +11,7 @@ namespace Atlantis.Presentation
         public enum CharacterChoice { Male, Female }
 
         public const string CharacterArgument = "-atlantisCharacter";
-        public const string HeadLayer = "AtlanteanHead";
+        public const string HeadLayer = FirstPersonLook.CharacterHeadLayer;
         public const float EyeHeight = 1.055f;
 
         [SerializeField] private CharacterChoice defaultCharacter;
@@ -26,7 +26,10 @@ namespace Atlantis.Presentation
         private PlayerVitals vitals;
         private PlayerSwimController swim;
         private CharacterController capsule;
+        private ExcavationTool excavation;
         private Vector3 bodyPosition;
+        private Quaternion bodyRotation;
+        private Transform hips, leftThigh, leftShin, leftFoot, rightThigh, rightShin, rightFoot;
         private float bodyScale = 1f;
 
         public AtlanteanCharacter Character { get; private set; }
@@ -59,6 +62,7 @@ namespace Atlantis.Presentation
             vitals = GetComponent<PlayerVitals>();
             swim = GetComponent<PlayerSwimController>();
             capsule = GetComponent<CharacterController>();
+            excavation = GetComponent<ExcavationTool>();
             Selected = SelectCharacter(Environment.GetCommandLineArgs(), defaultCharacter);
             Character = Instantiate(Selected == CharacterChoice.Female ? female : male, transform);
             if (firstPersonCamera != null)
@@ -77,12 +81,28 @@ namespace Atlantis.Presentation
             if (equipmentVisual != null)
                 equipmentVisual.AttachCharacter(Character);
             bodyPosition = Character.transform.localPosition;
+            bodyRotation = Character.transform.localRotation;
+            var rig = Character.Rig;
+            if (rig != null && rig.isHuman)
+            {
+                hips = rig.GetBoneTransform(HumanBodyBones.Hips);
+                leftThigh = rig.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+                leftShin = rig.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
+                leftFoot = rig.GetBoneTransform(HumanBodyBones.LeftFoot);
+                rightThigh = rig.GetBoneTransform(HumanBodyBones.RightUpperLeg);
+                rightShin = rig.GetBoneTransform(HumanBodyBones.RightLowerLeg);
+                rightFoot = rig.GetBoneTransform(HumanBodyBones.RightFoot);
+            }
         }
 
         private void Update()
         {
+            var mount = excavation?.ExistingCompanions?.Mounted;
             var settings = vitals != null ? vitals.Vitals?.Settings : null;
-            bool submerged = settings != null && vitals.Depth > settings.surfaceRefillDepth;
+            bool submerged = mount == null && settings != null && vitals.Depth > settings.surfaceRefillDepth;
+            Character.transform.localRotation = mount != null
+                ? Quaternion.Euler(0f, Mathf.DeltaAngle(transform.eulerAngles.y, mount.transform.eulerAngles.y), 0f)
+                : bodyRotation;
             if (firstPersonCamera != null)
             {
                 float lookDown = Mathf.Clamp01(-firstPersonCamera.transform.forward.y);
@@ -91,6 +111,10 @@ namespace Atlantis.Presentation
                 Character.transform.localPosition = bodyPosition +
                     Vector3.forward * (bodyScale * (LevelLookBodyLean * level - SteepLookBodyShift * steep));
             }
+            if (mount != null)
+                Character.transform.localPosition = Vector3.down * (0.5f * bodyScale);
+            else if (firstPersonCamera == null)
+                Character.transform.localPosition = bodyPosition;
             Vector3 eyes = firstPersonCamera != null ? firstPersonCamera.transform.position :
                 Character.transform.TransformPoint(0f, EyeHeight, Character.EyeOffset);
             bool bubbleVisible = settings != null && eyes.y < settings.waterSurfaceY;
@@ -98,10 +122,32 @@ namespace Atlantis.Presentation
                 Character.Bubble.SetActive(bubbleVisible);
             Vector3 velocity = swim != null ? swim.Velocity : Vector3.zero;
             Character.SetLocomotion(submerged, velocity.sqrMagnitude > 0.04f);
-            if (equipmentVisual != null && equipmentVisual.isActiveAndEnabled)
+            if (mount != null)
+                Character.SetArms(AtlanteanCharacter.Arms.Free);
+            else if (equipmentVisual != null && equipmentVisual.isActiveAndEnabled)
                 equipmentVisual.PrepareCharacterPose();
             else
                 Character.SetArms(Character.IsWaving ? AtlanteanCharacter.Arms.Wave : AtlanteanCharacter.Arms.Free);
+        }
+
+        private void LateUpdate()
+        {
+            if (excavation?.IsMounted != true || hips == null)
+                return;
+            Transform body = Character.transform;
+            body.position += transform.position + Vector3.up * (0.09f * bodyScale) - hips.position;
+            PoseLeg(leftThigh, leftShin, leftFoot, -1f);
+            PoseLeg(rightThigh, rightShin, rightFoot, 1f);
+
+            void PoseLeg(Transform thigh, Transform shin, Transform foot, float side)
+            {
+                if (thigh == null || shin == null || foot == null)
+                    return;
+                Vector3 towardKnee = body.forward * 0.72f + body.right * (side * 0.7f) - Vector3.up * 0.18f;
+                thigh.rotation = Quaternion.FromToRotation(shin.position - thigh.position, towardKnee) * thigh.rotation;
+                Vector3 towardFoot = Vector3.down + body.right * (side * 0.25f);
+                shin.rotation = Quaternion.FromToRotation(foot.position - shin.position, towardFoot) * shin.rotation;
+            }
         }
 
         [ContextMenu("Play Wave")]

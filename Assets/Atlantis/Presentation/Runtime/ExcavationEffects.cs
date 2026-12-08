@@ -168,6 +168,7 @@ namespace Atlantis.Presentation
             if (excavatedEntrance != null)
                 excavatedEntrance.Revealed += OnRevealed;
             tool.Dug += OnDug;
+            tool.RideDug += OnRideDug;
             tool.WorkingChanged += OnWorkingChanged;
             if (growthParticles != null)
                 viewModel.GrowthFeedbackStarted += OnCreatureGrowth;
@@ -182,6 +183,7 @@ namespace Atlantis.Presentation
             if (excavatedEntrance != null)
                 excavatedEntrance.Revealed -= OnRevealed;
             tool.Dug -= OnDug;
+            tool.RideDug -= OnRideDug;
             tool.WorkingChanged -= OnWorkingChanged;
             if (growthParticles != null)
             {
@@ -244,6 +246,19 @@ namespace Atlantis.Presentation
             }
         }
 
+        private void OnRideDug(CreatureCompanion actor, DigOutcome outcome, Vector3 point, Vector3 normal)
+        {
+            if (actor.Growth.kind == ExcavationToolKind.Vacuum)
+                QueueSnailSand(point, normal);
+            else
+            {
+                speaker.PlayOneShot(crabClack, 0.65f);
+                if (outcome.ChangedSamples > 0)
+                    Burst(point, Mathf.Clamp(outcome.ChangedSamples, 4, 12), new Color(0.82f, 0.66f, 0.41f, 0.48f),
+                        0.04f, 0.36f, 0.28f, spread: 0.28f);
+            }
+        }
+
         private void OnRevealed(Vector3 point)
         {
             if (AwayFromEye(point))
@@ -287,9 +302,17 @@ namespace Atlantis.Presentation
         private void LateUpdate()
         {
             Vector3 intake = default, mouthForward = default;
-            bool hasIntake = viewModel != null && viewModel.TryGetExcavationIntake(out intake, out mouthForward);
-            bool hasSnail = viewModel != null && viewModel.HasSnail;
-            bool running = tool.IsVacuumRunning && (!hasSnail || hasIntake);
+            var mount = tool.ExistingCompanions?.Mounted;
+            Transform mouth = mount != null && mount.Growth.kind == ExcavationToolKind.Vacuum ? mount.WorkSocket : null;
+            if (mouth != null)
+            {
+                intake = mouth.position;
+                mouthForward = mouth.forward;
+            }
+            bool hasIntake = mouth != null || viewModel != null && viewModel.TryGetExcavationIntake(out intake, out mouthForward);
+            bool hasSnail = mouth != null || viewModel != null && viewModel.HasSnail;
+            bool activeSuction = mouth != null ? mount.RideSuctionActive : tool.IsSuctionActive;
+            bool running = mouth != null ? activeSuction : tool.IsVacuumRunning && (!hasSnail || hasIntake);
             if (running != snailRunning)
             {
                 snailRunning = running;
@@ -303,21 +326,24 @@ namespace Atlantis.Presentation
                     suction.Stop();
                 if (suctionCore.enabled)
                     suctionCore.enabled = false;
-                ClearSuctionSand();
+                if (mouth != null && snailSandCount > 0)
+                    DrawSnailSand(intake, mouthForward);
+                else
+                    ClearSuctionSand();
                 load = 0f;
                 if (tool.IsWorking && tool.ActiveTool?.kind == ExcavationToolKind.Jet)
                     SprayWater();
                 return;
             }
 
-            load = Mathf.MoveTowards(load, tool.IsSuctionActive ? 1f : 0f, Time.deltaTime * 4f);
+            load = Mathf.MoveTowards(load, activeSuction ? 1f : 0f, Time.deltaTime * 4f);
             gurgle.pitch = 1f;
             gurgle.volume = Mathf.Lerp(0.20f, 0.62f, load);
             if (!gurgle.isPlaying)
                 gurgle.Play();
             suction.pitch = Mathf.Lerp(0.88f, 1.16f, load);
             suction.volume = Mathf.Lerp(0.08f, 0.60f, load);
-            if (tool.IsSuctionActive && !suction.isPlaying)
+            if (activeSuction && !suction.isPlaying)
                 suction.Play();
             if (hasSnail)
             {
@@ -337,9 +363,10 @@ namespace Atlantis.Presentation
             }
         }
 
-        private void QueueSnailSand(Vector3 point)
+        private void QueueSnailSand(Vector3 point) => QueueSnailSand(point, tool.AimNormal);
+
+        private void QueueSnailSand(Vector3 point, Vector3 normal)
         {
-            Vector3 normal = tool.AimNormal;
             for (int i = 0; i < 8 && snailSandCount < snailSand.Length; i++)
             {
                 Vector2 scatter = Random.insideUnitCircle * 0.075f;

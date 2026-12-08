@@ -171,6 +171,23 @@ class Creature:
         self.bones[name] = (head, tail, parent, roll_up)
         return name
 
+    def rider_seat(self, chart, centre, radii, parent):
+        """Loft a shallow pad with a raised rim around its seating surface."""
+        x, y, z = centre
+        width, length = radii
+        profile = list(spline([
+            (.07, -.025), (.55, -.023), (.88, -.015), (1, -.003),
+            (.97, .010), (.83, .014), (.64, .008), (.39, .001), (.026, 0),
+        ], 3))
+
+        def shape(row, angle, _v):
+            radius, height = profile[row]
+            bolster = max(0, -sin(angle)) * .006 * float(band(.91, .28, radius))
+            return x + radius*width*cos(angle), y + radius*length*sin(angle), z + height + bolster
+
+        self.surface(chart, 36, len(profile), shape, parent)
+        self.socket("Seat", centre, parent)
+
     def socket(self, name, position, parent, forward=(0, 1, 0), up=(0, 0, 1)):
         tail = Vector(position) + .020 * Vector(forward)
         self.bone(name, position, tail, parent, up)
@@ -326,9 +343,10 @@ class Creature:
                 if weight > .00001:
                     groups[name].add([i], weight, "REPLACE")
         mesh_data.calc_loop_triangles()
-        budget = (15000, 22000, 22000, 30000)[self.level-1]
+        budget = (15000, 22000, 22000, 30000, 40000)[self.level-1]
         assert 5000 <= len(mesh_data.loop_triangles) <= budget, len(mesh_data.loop_triangles)
         assert len(mesh.data.materials) == 1 and len(mesh.data.uv_layers) == 1
+        assert self.level != 5 or len(rig.data.bones) <= 60
         return rig, mesh
 
 
@@ -471,6 +489,119 @@ def render_still(scene, path):
     bpy.ops.render.render(write_still=True)
 
 
+def scale_studio(camera, floor, origin, factor):
+    studio_origin = Vector((0, 0, .06))
+    for obj in camera.users_collection[0].objects:
+        if obj.type == "LIGHT":
+            obj.location = Vector(origin) + (obj.location-studio_origin)*factor
+            point_at(obj, origin)
+            obj.data.size *= factor
+            obj.data.energy *= factor**2
+    floor.data.materials[0].node_tree.nodes.get("Noise Texture").inputs["Scale"].default_value /= factor
+
+
+def review_ink(name, tint):
+    ink = bpy.data.materials.new(name)
+    ink.use_nodes = True
+    nodes = ink.node_tree.nodes
+    glow = nodes.new("ShaderNodeEmission")
+    glow.inputs["Color"].default_value = (*tint, 1)
+    ink.node_tree.links.new(glow.outputs[0], nodes.get("Material Output").inputs["Surface"])
+    return ink
+
+
+def review_label(camera, ink, caption, size):
+    data = bpy.data.curves.new(caption, "FONT")
+    data.body = caption
+    data.align_x = data.align_y = "CENTER"
+    data.size = size
+    data.materials.append(ink)
+    label = bpy.data.objects.new(caption, data)
+    camera.users_collection[0].objects.link(label)
+    label.parent = camera
+    return label
+
+
+def mount_stills(scene, camera, rig, actions, views, folder, creature):
+    for label, clip, frame, position, aim, framing in views:
+        set_pose(rig, actions[clip], frame)
+        aim_camera(camera, label, position, aim, framing)
+        camera.location += camera.rotation_euler.to_matrix().col[2] * 10
+        if label == "Seat":
+            bpy.context.view_layer.update()
+            seat = rig.matrix_world @ rig.pose.bones["Seat"].head
+            ink = review_ink("Seat marker", (1, .68, .24))
+            bpy.ops.mesh.primitive_torus_add(major_radius=.087, minor_radius=.012,
+                                             location=seat + Vector((0, 0, .045)))
+            ring = bpy.context.object
+            ring.data.materials.append(ink)
+            bpy.ops.mesh.primitive_cylinder_add(vertices=16, radius=.012, depth=.40,
+                                                 location=seat + Vector((0, 0, .24)))
+            pin = bpy.context.object
+            pin.data.materials.append(ink)
+            label_object = review_label(camera, ink, "SEAT", .16)
+            top = camera.matrix_world.inverted() @ (seat + Vector((0, 0, .58)))
+            label_object.location = (top.x, top.y, -.25)
+        render_still(scene, folder / f"{creature}_L5_{label}.png")
+        if label == "Seat":
+            for obj in (ring, pin, label_object):
+                bpy.data.objects.remove(obj, do_unlink=True)
+    set_pose(rig, actions["Idle"], 1)
+
+
+def mount_lineups(scene, camera, folder, creature, models):
+    scene.render.resolution_x, scene.render.resolution_y = 2400, 1000
+    ink = review_ink("Scale reference", (.66, .84, .81))
+    # A camera-facing 1.6 m silhouette on the same ground and world scale as the rigs.
+    outline = [(0, 1.6), (.056, 1.58), (.085, 1.53), (.078, 1.44), (.040, 1.398),
+               (.054, 1.37), (.158, 1.333), (.196, 1.22), (.220, 1.00), (.253, .851),
+               (.232, .792), (.194, .796), (.156, .956), (.139, 1.096), (.120, .943),
+               (.135, .801), (.094, .398), (.104, .073), (.137, .028), (.128, 0),
+               (.047, 0), (.024, .049), (.018, .385), (0, .680)]
+    outline += [(-x, z) for x, z in reversed(outline[1:-1])]
+    data = bpy.data.meshes.new("1.6 m scale reference")
+    data.from_pydata([(x, 0, z) for x, z in outline], [], [tuple(range(len(outline)))])
+    person = bpy.data.objects.new(data.name, data)
+    camera.users_collection[0].objects.link(person)
+    person.data.materials.append(ink)
+    labels = [review_label(camera, ink, f"L{level}", .18) for level in range(1, 6)]
+    labels.append(review_label(camera, ink, "1.6 m", .18))
+    aim = Vector((0, 0, .84))
+    quarter_x = -7.4 if creature == "Crab" else 7.4
+    for label, offset in (("Front", (0, 10, 1.1)), ("Side", (10, 0, 1.1)),
+                          ("ThreeQuarter", (quarter_x, 8.5, 3.4))):
+        aim_camera(camera, label, aim+Vector(offset), aim, 11.4)
+        basis = camera.rotation_euler.to_matrix()
+        right = basis.col[0]
+        person.rotation_euler.z = Vector((1, 0, 0)).rotation_difference(right).to_euler().z
+        camera.location += basis.col[2] * 14
+        for rig, mesh in models:
+            rig.location = (0, 0, 0)
+            rig.hide_render = mesh.hide_render = False
+        bpy.context.view_layer.update()
+        projected = []
+        for _, mesh in models:
+            evaluated = mesh.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            points = [evaluated.matrix_world @ v.co for v in evaluated.data.vertices]
+            xs = [right.dot(point) for point in points]
+            projected.append((min(xs), max(xs), min(point.z for point in points)))
+        projected.append((-.253, .253, 0))
+        gap = .32
+        occupied = sum(high-low for low, high, _ in projected) + gap*5
+        assert occupied < camera.data.ortho_scale - .6, (creature, label, occupied)
+        edge = -occupied/2
+        for i, (obj, caption, (low, high, ground)) in enumerate(
+                zip([rig for rig, _ in models] + [person], labels, projected)):
+            shift = edge - low
+            obj.location = right*shift + Vector((0, 0, -ground if i < 3 else 0))
+            caption.location = (edge + (high-low)/2, -1.48, -.25)
+            edge += high - low + gap
+        render_still(scene, folder / f"{creature}_Growth_Lineup_L1-L5_{label}.png")
+    bpy.data.objects.remove(person, do_unlink=True)
+    for caption in labels:
+        bpy.data.objects.remove(caption, do_unlink=True)
+
+
 def growth_stills(scene, camera, floor, rig, mesh, actions, views, folder, creature, level, review):
     prepare = review(rig, mesh, floor, actions, level) if review else None
     for label, clip, frame, position, aim, framing in views:
@@ -488,16 +619,20 @@ def growth_stills(scene, camera, floor, rig, mesh, actions, views, folder, creat
 
 
 def render_growth(name, creature, views, growth_views, scale, target, floor_z, review, preview,
-                  last_level=3, world_views=()):
+                  last_level=3, world_views=(), mount_views=()):
     scene = bpy.context.scene
     folder = ART / "Renders" / "Growth"
     folder.mkdir(parents=True, exist_ok=True)
-    camera, floor = studio(target, 0 if last_level == 4 else floor_z)
+    camera, floor = studio(target, 0 if last_level >= 4 else floor_z)
+    if last_level == 5:
+        scale_studio(camera, floor, target, 7)
+        scene.render.resolution_x = scene.render.resolution_y = 1280
     render_settings(scene, preview)
     models = []
     for level in range(1, last_level+1):
         suffix = "" if level == 1 else f"_L{level}"
-        stills = world_views if level == 4 else growth_views if last_level == 3 else ()
+        stills = (mount_views if level == 5 else world_views if level == last_level == 4
+                  else growth_views if last_level == 3 else ())
         clips = list(dict.fromkeys(("Idle", *(view[1] for view in stills))))
         source = SOURCE / (name + suffix + ".blend")
         with bpy.data.libraries.load(str(source)) as (_, loaded):
@@ -508,10 +643,17 @@ def render_growth(name, creature, views, growth_views, scale, target, floor_z, r
             scene.collection.objects.link(obj)
         rig.hide_render = mesh.hide_render = False
         actions = dict(zip(clips, loaded.actions))
-        growth_stills(scene, camera, floor, rig, mesh, actions, stills, folder, creature, level,
-                      review if last_level == 3 else None)
+        if level == 5:
+            mount_stills(scene, camera, rig, actions, stills, folder, creature)
+        else:
+            growth_stills(scene, camera, floor, rig, mesh, actions, stills, folder, creature, level,
+                          review if last_level == 3 else None)
         rig.hide_render = mesh.hide_render = True
         models.append((rig, mesh))
+
+    if last_level == 5:
+        mount_lineups(scene, camera, folder, creature, models)
+        return
 
     # All levels share one orthographic projection, ground plane and lighting rig.
     stage = camera.users_collection[0]
@@ -577,19 +719,21 @@ def render_growth(name, creature, views, growth_views, scale, target, floor_z, r
 
 
 def run(name, unity_folder, build, charts, animate, views, target, floor_z, *,
-        growth_views, lineup_scale, world_views, world_lineup_scale, review=None):
+        growth_views, lineup_scale, world_views, world_lineup_scale, mount_views, mount_target, review=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--level", type=int, choices=(1, 2, 3, 4), default=1)
+    parser.add_argument("--level", type=int, choices=(1, 2, 3, 4, 5), default=1)
     parser.add_argument("--preview", action="store_true", help="Render all views at 40 percent for review.")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--no-render", action="store_true", help="Regenerate Blender, FBX and textures only.")
-    output.add_argument("--growth-renders", action="store_true", help="Render growth review from saved sources through L3 or L4.")
+    output.add_argument("--growth-renders", action="store_true", help="Render growth review from saved sources through L3, L4 or L5.")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    world = args.level == 4
+    mount = args.level == 5
+    world = args.level >= 4
+    target = mount_target if mount else target
     if args.growth_renders:
         render_growth(name, unity_folder, views, growth_views, world_lineup_scale if world else lineup_scale,
-                      target, floor_z, review, args.preview, 4 if world else 3, world_views)
+                      target, floor_z, review, args.preview, args.level if world else 3, world_views, mount_views)
         return
     scene = bpy.context.scene
     bpy.context.preferences.filepaths.save_version = 0
@@ -606,6 +750,9 @@ def run(name, unity_folder, build, charts, animate, views, target, floor_z, *,
     rig, mesh = creature.assemble(make_atlas(asset_name if level_charts else name, folder, level_charts))
     actions = animate(rig, args.level)
     camera, floor = studio(target, 0 if world else floor_z)
+    if mount:
+        scale_studio(camera, floor, target, 7)
+        scene.render.resolution_x = scene.render.resolution_y = 1280
     scene.frame_start, scene.frame_end = 1, int(actions["Idle"].frame_end)
     set_pose(rig, actions["Idle"], 1)
 
@@ -627,6 +774,9 @@ def run(name, unity_folder, build, charts, animate, views, target, floor_z, *,
     quads = sum(len(p.vertices) == 4 for p in mesh.data.polygons)
     print(f"ASSET {asset_name} triangles={len(mesh.data.loop_triangles)} quads={quads} "
           f"vertices={len(mesh.data.vertices)} bones={len(rig.data.bones)} atlas={ATLAS_SIZE}")
+    if mount:
+        print("BIND_SIZE " + " ".join(f"{max(axis)-min(axis):.6f}" for axis in zip(*creature.vertices))
+              + f" FLOOR {min(v[2] for v in creature.vertices):.6f}")
     print("ACTIONS " + ", ".join(f"{key} {int(a.frame_start)}–{int(a.frame_end)}" for key, a in actions.items()))
     for socket in sorted(creature.sockets):
         print(f"SOCKET {socket} " + " ".join(f"{v:.6f}" for v in rig.data.bones[socket].head_local))
@@ -639,7 +789,9 @@ def run(name, unity_folder, build, charts, animate, views, target, floor_z, *,
         set_pose(rig, actions[clip], frame)
         if prepare_view:
             prepare_view(clip, frame)
-        if world:
+        if mount:
+            _, _, _, position, aim, framing = mount_views[0]
+        elif world:
             _, _, _, position, aim, framing = world_views[0]
         aim_camera(camera, label, position, aim, framing if args.level == 1 or world else framing*1.34)
         if world:
@@ -658,7 +810,7 @@ def run(name, unity_folder, build, charts, animate, views, target, floor_z, *,
                         viewport.overlay.show_overlays = False
                     elif editor.type == "FILE_BROWSER" and editor.spaces.active.params:
                         editor.spaces.active.params.directory = b"//textures/"
-            review_label = world_views[0][0] if world else "FirstPerson"
+            review_label = "Seat" if mount else world_views[0][0] if world else "FirstPerson"
             scene.render.filepath = (f"//../Renders/{filename}" if args.level == 1 else
                                      f"//../Renders/Growth/{unity_folder}_L{args.level}_{review_label}.png")
             # The paths are already relative to the destination of this first save.
@@ -669,5 +821,8 @@ def run(name, unity_folder, build, charts, animate, views, target, floor_z, *,
     if not args.no_render and args.level > 1:
         growth_renders = renders / "Growth"
         growth_renders.mkdir(exist_ok=True)
-        growth_stills(scene, camera, floor, rig, mesh, actions, world_views if world else growth_views,
-                      growth_renders, unity_folder, args.level, None if world else review)
+        if mount:
+            mount_stills(scene, camera, rig, actions, mount_views, growth_renders, unity_folder)
+        else:
+            growth_stills(scene, camera, floor, rig, mesh, actions, world_views if world else growth_views,
+                          growth_renders, unity_folder, args.level, None if world else review)

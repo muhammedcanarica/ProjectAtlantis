@@ -91,13 +91,19 @@ namespace Atlantis.Player
             Array.Find(tools, tool => tool.kind == ExcavationToolKind.Vacuum);
         public EquipmentUpgradeDefinition VacuumUpgrade => vacuumUpgrade;
         public bool HasVacuum => vacuumAvailable;
-        public ExcavationToolDefinition ActiveTool { get; private set; }
+        private ExcavationToolDefinition activeTool;
+        public bool IsMounted => companionCommands != null && companionCommands.Mounted != null;
+        public ExcavationToolDefinition ActiveTool
+        {
+            get => IsMounted ? null : activeTool;
+            private set => activeTool = value;
+        }
         public float ActiveCreatureSize => ActiveTool?.Growth?.size ?? 1f;
         public int EquipmentSlotCount => tools.Length + diverToolCount;
         public int EquipmentSlot => equipment != null && equipment.Selected != DiverTool.Excavation
             ? tools.Length + (int)equipment.Selected - 1 : selectedTool;
         public string SelectedToolId => equipment != null && equipment.Selected != DiverTool.Excavation
-            ? equipment.Selected.ToString() : ActiveTool?.kind.ToString();
+            ? equipment.Selected.ToString() : activeTool?.kind.ToString();
         public bool CanSelectEquipment => CanSelectEquipmentSlot(ignoreMenu: false);
         public ExcavationTarget Target { get; private set; }
         public Vector3 AimPoint { get; private set; }
@@ -119,11 +125,22 @@ namespace Atlantis.Player
         public bool IsSuctionActive => ActiveTool?.kind == ExcavationToolKind.Vacuum && IsWorking;
         public bool IsWorking { get; private set; }
         public event Action<ExcavationToolDefinition, DigOutcome, Vector3> Dug;
+        public event Action<CreatureCompanion, DigOutcome, Vector3, Vector3> RideDug;
         public event Action<bool> WorkingChanged;
         public event Action<CreatureGrowthDefinition, int, int> CreatureGrowthPurchased;
 
         internal void NotifyCreatureGrowth(CreatureGrowthDefinition growth, int previous, int level) =>
             CreatureGrowthPurchased?.Invoke(growth, previous, level);
+
+        internal void NotifyRideDig(CreatureCompanion actor, DigOutcome result, Vector3 point, Vector3 normal) =>
+            RideDug?.Invoke(actor, result, point, normal);
+
+        internal void ResetAfterMountChange()
+        {
+            Stop();
+            if (IsMounted)
+                equipment?.StopForMount();
+        }
 
         public void Configure(ExcavationSite region, Transform camera, ExcavationToolDefinition shovelTool,
             ExcavationToolDefinition vacuumTool, ExcavationToolDefinition jetTool = null, ExcavationToolDefinition drillTool = null)
@@ -532,6 +549,8 @@ namespace Atlantis.Player
 
         private void Update()
         {
+            if (IsMounted)
+                return;
             if (probe != null)
             {
                 probe.Tick(Time.unscaledDeltaTime);
@@ -709,12 +728,12 @@ namespace Atlantis.Player
         public const float CompanionCommandRange = 20f;
 
         internal ExcavationTarget DescribeCompanionGround(RaycastHit hit, ExcavationToolDefinition definition,
-            SedimentStock destination, out ExcavationSite owner, out Vector3 point) =>
-            DescribeAim(hit, definition, out _, out owner, out point, destination, groundProbe: true);
+            SedimentStock destination, out ExcavationSite owner, out Vector3 point, Vector3? heading = null) =>
+            DescribeAim(hit, definition, out _, out owner, out point, destination, groundProbe: true, heading: heading);
 
         private ExcavationTarget DescribeAim(RaycastHit hit, ExcavationToolDefinition definition,
             out ExcavationRock rock, out ExcavationSite owner, out Vector3 point, SedimentStock destination = null,
-            bool groundProbe = false)
+            bool groundProbe = false, Vector3? heading = null)
         {
             owner = null;
             point = hit.point;
@@ -750,10 +769,10 @@ namespace Atlantis.Player
                 if (!groundProbe && (point - view.position).sqrMagnitude > reach * reach)
                     return ExcavationTarget.TooFar;
             }
-            return Describe(owner.Preview(point, definition, groundProbe ? transform.forward : view.forward, destination));
+            return Describe(owner.Preview(point, definition, heading ?? (groundProbe ? transform.forward : view.forward), destination));
         }
 
-        private static ExcavationTarget Describe(DigResult result) => result switch
+        internal static ExcavationTarget Describe(DigResult result) => result switch
         {
             DigResult.Dug or DigResult.RockHit or DigResult.Drilling => ExcavationTarget.Diggable,
             DigResult.Full => ExcavationTarget.Full,
