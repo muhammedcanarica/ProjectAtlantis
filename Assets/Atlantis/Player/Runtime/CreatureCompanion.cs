@@ -249,9 +249,9 @@ namespace Atlantis.Player
                     // The follow goal moves with the player: no stall abort; a far-behind companion catches up near the player.
                     route.Reset(now);
                     deadline = now + RouteTimeLimit;
-                    if (Flat(owner.transform.position - transform.position).sqrMagnitude > CatchUpDistance * CatchUpDistance)
-                        TryPlace();
-                    else
+                    // If catch-up finds no free ground beside the player, keep walking instead of freezing.
+                    bool far = Flat(owner.transform.position - transform.position).sqrMagnitude > CatchUpDistance * CatchUpDistance;
+                    if (!(far && TryPlace()))
                         MoveTo(PlayerGroundGoal(FollowDistance), now);
                     break;
                 case CompanionState.Returning:
@@ -563,7 +563,7 @@ namespace Atlantis.Player
                 if (!site.Contains(point))
                     continue;
                 workPoint = point;
-                workTicks = 0;
+                workTicks = idleTicks = 0;
                 ChangeState(CompanionState.MovingToTarget);
                 return true;
             }

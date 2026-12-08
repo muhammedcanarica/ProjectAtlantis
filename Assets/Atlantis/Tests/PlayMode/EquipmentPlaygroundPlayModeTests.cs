@@ -818,6 +818,38 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator FarBehindCompanionCatchesUpBesideThePlayer()
+        {
+            yield return Load(Playground);
+            var growth = BuyMidSize(0);
+            var dig = player.GetComponent<ExcavationTool>();
+            var floor = InScene<BoxCollider>().Single(collider => collider.bounds.size.x > 28f &&
+                collider.bounds.size.z > 28f && Mathf.Abs(collider.bounds.max.y - (EquipmentPlayground.FloorY - 1.4f)) < 0.02f);
+            var capsule = player.GetComponent<CharacterController>();
+            capsule.enabled = false;
+            player.transform.position = new Vector3(floor.bounds.center.x, player.transform.position.y, floor.bounds.min.z + 2f);
+            capsule.enabled = true;
+            Physics.SyncTransforms();
+            player.GetComponent<FirstPersonLook>().SetView(0f, 0f);
+            Assert.That(dig.Companions.TryDeploy(growth, out string message), Is.True, message);
+            var actor = dig.Companions.Get(growth.kind);
+            yield return null;
+
+            // Jump the player past the 12 m catch-up distance in one step.
+            capsule.enabled = false;
+            player.transform.position += Vector3.forward * 18f;
+            capsule.enabled = true;
+            Physics.SyncTransforms();
+            for (int frame = 0; frame < 10; frame++)
+                yield return null;
+
+            Vector3 gap = player.transform.position - actor.transform.position;
+            gap.y = 0f;
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Following), actor.Reason);
+            Assert.That(gap.magnitude, Is.LessThan(3f), $"player {player.transform.position} companion {actor.transform.position}");
+        }
+
+        [UnityTest]
         public IEnumerator CompanionFollowsSwimmingPlayerOnThePublishedSeabed()
         {
             yield return Load(Playground);
