@@ -275,9 +275,9 @@ namespace Atlantis.Player
                 return;
             if (Mounted != null && !input.HasMenu)
             {
-                float hintWidth = Mathf.Min(650f, Screen.width - 16f);
-                GUILayout.BeginArea(new Rect((Screen.width - hintWidth) * 0.5f, Screen.height - 92f, hintWidth, 88f), GUI.skin.box);
-                GUILayout.Label(Mounted.Summary);
+                // Bottom right: the centre keeps the interaction prompt and messages; the creature panel shows the state.
+                float hintWidth = Mathf.Min(470f, Screen.width - 16f);
+                GUILayout.BeginArea(new Rect(Screen.width - hintWidth - 12f, Screen.height - 44f, hintWidth, 34f), GUI.skin.box);
                 GUILayout.Label($"WASD sür · Sol tık {Mounted.WorkVerb} · Space tırman · E in · G komut");
                 GUILayout.EndArea();
             }

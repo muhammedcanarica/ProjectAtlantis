@@ -697,9 +697,10 @@ namespace Atlantis.Player
             }
 
             float descent = dt * 5f;
+            // Walking down into the creature's own pit is allowed on any slope; climbing needs a walkable one.
             if (InsideBoundary(next, CollisionRadius) &&
                 TryRideGround(next, out var landing) &&
-                landing.normal.y >= MinWalkableNormalY)
+                (landing.normal.y >= MinWalkableNormalY || landing.point.y + FootClearance < start.y - 0.005f))
             {
                 float desiredY = landing.point.y + FootClearance;
                 next.y = Mathf.Max(desiredY, start.y - descent);
