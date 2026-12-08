@@ -653,3 +653,28 @@ Açık riskler:
 - Yengeç boş alanda 40 vuruş (~28 sn) bekleyip durur.
 - Sv 4 fiyatları (5000/4000) uzun oyunda ölçülmedi; dengeleme kullanıcı oyununa bağlı.
 - Codex kredisi bitti; sonraki görevlerde ajan devri bu düzelene kadar sınırlı.
+
+## 30 | ATL-D06.2.1: canlı tutuşu düzeltmesi (08.12.2026)
+Durum: uygulandı, kullanıcı kabulü bekliyor; push yok. D06.3 başlamadı. Kaynak: kullanıcı manuel testinde canlı tutuşu FAIL (kollar/eller iç içe, salyangoz kabuğu görüşü kapatıyor, kazı yüzeyine yönelim zayıf, Sv 4 elde doğal değil).
+
+**Elde tutuş (Sv 1–3).** `AtlanteanCharacter.Hold` yeniden yazıldı (eski açıya özel düzeltme yığını kaldırıldı). Kamera-göreli: canlının merkezi ekranın sağ alt bölgesine (görünüm 0,66 / 0,27; derinlik boy × 2, 0,32–0,5 m) konur, gövde kazı noktasına en çok 35° eğilir, çalışan eklem (yengeç kıskaç kolu, salyangoz huni) kalanını döner (dinlenmede %60, vuruş/emişte tam, en çok 90°); yengeç vuruşta hedefe 0,10 m hamle yapar. Tutuş noktaları canlıya ve seviyeye özgüdür: `CreatureToolVisual.MeasureHold` dinlenme mesh'inden göbeği, gövde genişliğini ve merkezi ölçer; avuçlar alt yanlara, gövde merkezinin biraz gerisine konur ve gövde kemiğine bağlıdır (canlının animasyonuyla oynar). `SetGripSpacing` iki avucun en az bir el genişliği aralıkla ve yanlardan %30 el dışarıda durmasını sağlar. Kollar iki kemikli IK ile çözülür: dirsekler aşağı ve dışa, el yazılı tutuş klibinin önkola göre bükümünü korur, avuç yalnız önkol dönüşüyle (en çok 80°) canlının yanına çevrilir; erişim tahmini düz bilekle yapılır (Equip gibi bükük klipler canlıyı ekrandan çekmez). Kısa kollar nedeniyle 0°'de eller alt kenardadır; 45°'de canlı avuçlar üzerinde durduğundan yukarıdan bilezikler görünür, 67°'den itibaren eller yanlarda açıkça görünür (yan görünüm `Builds/Reports/D06.2.1/08`).
+
+**Nişan noktası.** Dik bakışta (bakış aşağı > 0,6) gövde 0,2 × ölçek geri kayar, düz bakışta 0,08 × ölçek öne eğilir; yalnız görsel, çarpışma ve nişan ışını değişmez. Oyunun bakış sınırı 85°'dir; prob 90°'yi de doğrular. Test, kamera near-clip düzleminden (0,05 m) başlayan merkez ışının canlı, kollar ve gövde mesh'lerine çarpmadığını her tür, Sv 1–3 ve 0/45/67/85° için (24 durum) ve 85°'de aktif kazı/emişte doğrular.
+
+**Sv 4 yalnız sahada.** `ExcavationTool.IsFieldOnly`: Sv 4 canlının yuvası kilitli ("Orta boy · G ile sahaya koy"), satın alınca canlı elden çıkar ve sıradaki kullanılabilir alete (yoksa dedektöre) geçilir; kilitli yuvalı eski kayıtlar da aynı yedek seçime düşer. `Topla` (eski "Eline al") canlıyı yanına alır, durum metni "Yanında"; el aleti seçmez. G menüsü, tortu, kapasite 2 ve kayıt D06.2 ile aynı.
+
+**D06.2 açık riskleri.** Takip: hareket 2 sn'de 0,15 m'nin altındaysa sapma yönü değişir, ikinci tıkanmada canlı oyuncunun yanındaki beş aday noktadan ilk uygun olana yerleşir (duvar cebi ve iki yanı kapalı testleri). Boş kazı: değişiklik olmayan vuruşlar deneme sayısı yerine 4 sn ile sınırlı (yengeçte ~28 sn → 4 sn). Kaya kontrolü canlı gövdesi altında değil çalışma noktasında; kayada sonraki noktaya geçer, yoksa "Sert zemin" ile durur.
+
+**Geliştirici Modu.** Canlılar: "Elde tut" (Sv 4'te nedeniyle reddeder, panel açıkken çalışır), "Topla"; sahadaki Sv 4 canlı toplanmadan seviye düşürülemez. Oyuncu: "Aşağı bak 0°/45°/67°/85°". Otomasyon `creatures.<sp>.hold`, `creatures.<sp>.companion.pickUp`, `player.look.<0|45|67|85>`. `-atlantisProbePitch` 0–90; 20° altında prob kazı beklemez, yalnız tutuş görüntüsü alır. Build `DeveloperBuild.BuildWindows64D0621` → `Builds/ATL-D06.2.1`, başlatıcı `Canli_Tutus_Testi.cmd` (`-atlantisSaveRoot "%~dp0TutusKayit"`).
+
+**Doğrulama (c7c4913).** EditMode 422/423 (sembolik bağlantı testi atlandı, Win32 1314). PlayMode 380/380: batchmode 374, 5 `Cursor.lockState` testi pencereli Editor'de 5/5, near-clip düzeltmesinden sonra nişan testleri 28/28. Geliştirici build'i `ATL-D06.2.1 · c7c4913` PASS, normal build PASS ve `Atlantis.DevTools.dll` içermiyor. Gerçek oyun kamerasından iki tür × Sv 1–3 × 0/45/67/85/90° = 30 görüntü, saha + elde görüntüsü, yan görünüm ve D06.2 öncesi karşılaştırması `Builds/Reports/D06.2.1`. Build smoke: Sv 4 yengeç "Elde tut"u reddetti, sahada Takip → Hedefe → Kazıyor → Bekliyor (Dolu), Sv 1 salyangoz elde; D06.2 test kaydı yüklendi; 0 istisna. Performans (prob, 1600×900, 30 koşu): ort. 433 FPS (en düşük koşu 343), p99 ort. 3,86 ms; D06.2 tabanı aynı problarda 347 FPS / 4,9 ms (gerileme yok, makine yükü değişken).
+
+**Ajanlar ve inceleme.** Uygulama Claude (Codex kredisi o sırada yoktu), inceleme düzeltmeleri Codex developer-f9d406. Bağımsız inceleme Codex reviewer-abf053: tur 1 FAIL (4 P2: sahadaki Sv 4'ü Sv 3'e düşürme, panel açıkken "Elde tut", eski kayıtta kilitli yuva, tek yerleşim noktası; P3'ler) → düzeltildi; tur 2 PASS (P1/P2 yok), P3 olan geliştirici seçim yolu yalnız geliştirici build'ine alındı.
+
+Açık riskler:
+- Kollar kısa (erişim 0,405 m): 0°'de eller ekran alt kenarında; 45°'de eller canlının altında kalır, yalnız bilezikler görünür. Karakter modellemesi geldiğinde tutuş yeniden ayarlanmalı.
+- Dik bakışta oyuncunun ayakları ve kemeri ekranın alt-orta kısmında görünür (nişan noktasını kapatmaz).
+- El bükümü önkol yeniden yönlenmeden önce hesaplanıyor; üç geçiş yakınsatıyor ama yazılı bilek açısı birkaç derece kayabilir (P3).
+- Sv 3→4 satın almanın süren bir vuruş sırasında tortu sonucu ayrıca test edilmedi (vuruş `Stop()` ile iptal edilir).
+- Ekipman probu 45°/67°/90°'de ara sıra "Kazı alanı dışında" ile aktif kare yakalayamıyor (prob konumlandırması; oyun davranışı değil). 20° prob eşiği sahnedeki erişimle değil sabit açıyla.
+- Sembolik bağlantı güvenlik testi bu makinede atlanıyor (Win32 1314); G menüsü gamepad bağlantısı ve HUD OnGUI metin üretimi D06.2'den açık.

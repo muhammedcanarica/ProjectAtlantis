@@ -35,7 +35,7 @@ Başı çevreleyen şeffaf, hafif sedefli/iridesan hava küresi. Yüz, saç ve k
 
 ## 5. Kazı canlıları
 
-GDD §00.1 ve TDD §25. Aynı sanat ailesi: yuvarlak gövdeler, büyük parlak gözler, göz kapakları, pastel-doygun renkler, 1 malzeme + 2K doku. Elde tutuşta oyuncunun elleri canlıyı destekler; canlının çalışan organı (kıskaç, emiş ağzı) gerçek kazı noktasına yönelir.
+GDD §00.1 ve TDD §25. Aynı sanat ailesi: yuvarlak gövdeler, büyük parlak gözler, göz kapakları, pastel-doygun renkler, 1 malzeme + 2K doku. Elde tutuşta (Sv 1–3) canlı ekranın sağ alt tarafında durur; iki el canlının alt yanlarını avuçlar yukarı ve içe dönük destekler, eller ve bilekler birbirine ve canlıya girmez; canlının çalışan organı (kıskaç, emiş ağzı) gerçek kazı noktasına yönelir (ATL-D06.2.1).
 
 **Büyüme seviyeleri (ATL-D06.1, TDD §27).** Seviye 1, kullanıcının 5/5 verdiği modeldir ve değişmez. Büyüme yalnız ölçekle gösterilmez; her seviye okunur bir anatomik fark ekler, yüz, gözler, palet ve sevimlilik aynı kalır, sert/saldırgan dikenler kullanılmaz. Toplam boy yaklaşık ×1 / ×1,15 / ×1,3.
 
@@ -44,7 +44,7 @@ GDD §00.1 ve TDD §25. Aynı sanat ailesi: yuvarlak gövdeler, büyük parlak g
 | Kazıcı Yengeç | "Güçlü Yengeç": büyük kıskaç ×1,25 (kalın avuç, geniş kesici kenar, iri yuvarlak dişler), kabukta kenar sırtı ve iki yuvarlak çıkıntı, daha kalın bacaklar | "Dev Kazıcı": kepçe gibi derin büyük kıskaç ×1,5, üç üst üste zırh bandı, alçak sırt tepesi, dört yuvarlak çıkıntı |
 | Emici Salyangoz | "Geniş Ağızlı": ağız ×1,25, kalın dudak kenarı ve bir fırfır sırası, kabukta +½ tur ve büyüme çizgileri | "Büyük Emici": trompet biçimli ağız ×1,5, ikinci fırfır sırası, +1 tur, yüksek sivri kabuk ve sarmal sırt boyunca yuvarlak kabartılar |
 
-**Orta boy (Sv 4, ATL-D06.2).** Sahada çalışan dünya modeli, toplam boy ≈ ×1,9. Yengeç: kepçe gibi geniş kazı kıskacı ve güçlendirilmiş menteşe, sağlam kazma kıskacı, tam zırhlı kenar ve sırt tepesi, kum için geniş ayak tabanları. Salyangoz: çift fırfırlı geniş emiş ağzı ve görünür iç halka, +1,5 kabuk turu ve kabartılı sarmal sırt, dalgalı etekli geniş ayak. Yüz, gözler, palet ve sevimlilik aynı. Yeni yerinde klipler `Walk` (yengeç 1–31, salyangoz 1–49) ve `Swim` (yengeç 1–37, salyangoz 1–43); dönüş `Walk` kullanır. Elde Sv 3 modeli kullanılır.
+**Orta boy (Sv 4, ATL-D06.2).** Sahada çalışan dünya modeli, toplam boy ≈ ×1,9. Yengeç: kepçe gibi geniş kazı kıskacı ve güçlendirilmiş menteşe, sağlam kazma kıskacı, tam zırhlı kenar ve sırt tepesi, kum için geniş ayak tabanları. Salyangoz: çift fırfırlı geniş emiş ağzı ve görünür iç halka, +1,5 kabuk turu ve kabartılı sarmal sırt, dalgalı etekli geniş ayak. Yüz, gözler, palet ve sevimlilik aynı. Yeni yerinde klipler `Walk` (yengeç 1–31, salyangoz 1–49) ve `Swim` (yengeç 1–37, salyangoz 1–43); dönüş `Walk` kullanır. Orta boy canlı elde tutulmaz; yalnız sahada çalışır (ATL-D06.2.1).
 
 Satın almada kısa (~0,7 sn) büyüme geçişi, canlının renklerinde parıltı halkası ve yumuşak bir çan sesi oynar. Mağaza ikonları her seviyede aynı kamera ve ışıkla pişirilir ki boy farkı görünsün.
 
