@@ -104,6 +104,42 @@ namespace Atlantis.DevTools
                 Debug.Log($"[DevMode] panel={tab.ToString().ToLowerInvariant()} ok", this);
             }
 
+            // -atlantisDevPerf <seconds>: frame-time sample after the commands (the FPS probe disables saves, so it cannot run with them).
+            int perfIndex = Array.IndexOf(options.Args, "-atlantisDevPerf");
+            if (perfIndex >= 0)
+            {
+                if (perfIndex + 1 >= options.Args.Length || !float.TryParse(options.Args[perfIndex + 1],
+                        System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float seconds) ||
+                    seconds < 1f || seconds > 300f)
+                {
+                    FailStartup("-atlantisDevPerf requires 1-300 seconds");
+                    yield break;
+                }
+                for (int warm = 0; warm < 30; warm++)
+                    yield return null;
+                var frames = new System.Collections.Generic.List<float>(4096);
+                long gcStart = GC.CollectionCount(0);
+                float end = Time.realtimeSinceStartup + seconds;
+                while (Time.realtimeSinceStartup < end)
+                {
+                    yield return null;
+                    frames.Add(Time.unscaledDeltaTime);
+                }
+                frames.Sort();
+                float total = 0f;
+                foreach (float frame in frames)
+                    total += frame;
+                int count = frames.Count;
+                float worst1 = 0f;
+                int slow = Math.Max(1, count / 100);
+                for (int i = count - slow; i < count; i++)
+                    worst1 += frames[i];
+                Debug.Log(System.FormattableString.Invariant(
+                    $"[DevMode] perf seconds={seconds:0} frames={count} avgFps={count / total:0.0} onePercentLowFps={slow / worst1:0.0} p99FrameMs={frames[Math.Min(count - 1, (int)(count * 0.99f))] * 1000f:0.00} gcCollections={GC.CollectionCount(0) - gcStart}"), this);
+                Application.Quit(0);
+                yield break;
+            }
+
             if (options.Capture)
             {
                 if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null ||
