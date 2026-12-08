@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Atlantis.Player;
+using Atlantis.Core;
 
 namespace Atlantis.DevTools
 {
@@ -204,14 +205,60 @@ namespace Atlantis.DevTools
                 () => true).Group = id;
             RegisterResult(DevTab.Creatures, "+", () => SetCreatureLevel(growth, Economy.Level(id) + 1),
                 () => OwnsCreature(growth) && growth.At(Economy.Level(id) + 1) != null).Group = id;
+            RegisterCompanion(growth, species);
+        }
+
+        private void RegisterCompanion(CreatureGrowthDefinition growth, string species)
+        {
+            if (growth.At(CreatureGrowthDefinition.CommandLevel)?.commandable != true)
+                return;
+            string prefix = $"creatures.{species}.companion";
+            bool CanCommand() => excavation != null && excavation.Companions.CanCommand(growth);
+            CreatureCompanion Actor() => excavation?.ExistingCompanions?.Get(growth.kind);
+            DevResult Order(CompanionOrder order) => excavation.Companions.TryOrder(growth, order, out string message)
+                ? DevResult.Ok(message) : DevResult.Failed(message);
+
+            RegisterResult(DevTab.Creatures, "Sahaya bırak", () =>
+                excavation.Companions.TryDeploy(growth, out string message) ? DevResult.Ok(message) : DevResult.Failed(message),
+                CanCommand,
+                saves: false, automationId: prefix + ".deploy").Group = growth.id;
+            RegisterResult(DevTab.Creatures, "Geri çağır", () => Order(CompanionOrder.Recall),
+                () => Actor() is { IsHeld: false }, saves: false, automationId: prefix + ".recall").Group = growth.id;
+            RegisterResult(DevTab.Creatures, "Konumu oyuncunun yanına al", () =>
+                Actor().TryPlace() ? Order(CompanionOrder.Wait) : DevResult.Failed("Yakında uygun zemin yok"),
+                () => Actor() is { IsHeld: false }, saves: false, automationId: prefix + ".resetPosition").Group = growth.id;
+            RegisterResult(DevTab.Creatures, "Tortuyu doldur", () =>
+            {
+                var companion = excavation.Companions.DeveloperCompanion(growth);
+                return SedimentSource.State.AddDeveloperSediment(companion.Stock, companion.Stock.Free) > 0
+                    ? DevResult.Ok(companion.Summary) : DevResult.Failed("Canlı tortusu zaten dolu");
+            }, () => CanCommand() && SedimentSource is { IsLocked: false },
+                automationId: prefix + ".fill").Group = growth.id;
+            RegisterResult(DevTab.Creatures, "Tortuyu boşalt", () =>
+            {
+                var companion = Actor();
+                Stock.DrainDeveloperCompanion(companion.Stock);
+                return DevResult.Ok(companion.Summary);
+            }, () => Stock != null && Actor()?.Stock.Grams > 0,
+                confirm: () => true, automationId: prefix + ".empty").Group = growth.id;
+            RegisterResult(DevTab.Creatures, "Eş zamanlı kazı testi", () => Order(CompanionOrder.Dig),
+                () => CanCommand() && excavation.ActiveTool != null && excavation.ActiveTool.CollectsSediment &&
+                    excavation.ActiveTool.kind != growth.kind &&
+                    excavation.EquipmentSlotKind(excavation.EquipmentSlot) is EquipmentKind.Shovel or EquipmentKind.Vacuum,
+                saves: false, automationId: prefix + ".digTogether").Group = growth.id;
         }
 
         internal string CreatureSummary(string group)
         {
             foreach (var growth in Content.creatureGrowth)
                 if (growth != null && growth.id == group)
-                    return OwnsCreature(growth) ? $"{growth.displayName} · Sv {Economy.Level(growth.id)}/{growth.MaxLevel}"
-                        : $"{growth.displayName} · Kilitli";
+                {
+                    if (!OwnsCreature(growth))
+                        return $"{growth.displayName} · Kilitli";
+                    string level = $"{growth.displayName} · Sv {Economy.Level(growth.id)}/{growth.MaxLevel}";
+                    var companion = excavation?.ExistingCompanions?.Get(growth.kind);
+                    return companion == null ? level : $"{level} · {companion.Status} · {companion.FillText}";
+                }
             return group;
         }
 

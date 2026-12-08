@@ -166,6 +166,35 @@ namespace Atlantis.DevTools.Tests
         }
 
         [UnityTest]
+        public IEnumerator CompanionPanelDeploysRecallsAndBalancesDebugSediment()
+        {
+            var crab = Inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
+            Run("Sv 4", group: crab.id);
+            Run("Büyük kazı alanına ışınlan");
+            yield return null;
+            Run("Sahaya bırak", group: crab.id);
+            var actor = Tool.Companions.Get(crab.kind);
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Following));
+            Run("Konumu oyuncunun yanına al", group: crab.id);
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Waiting));
+            Run("Geri çağır", group: crab.id);
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Returning));
+            Run("Tortuyu doldur", group: crab.id);
+            long capacity = crab.At(4).CompanionCapacityGrams;
+            Assert.That(actor.Stock.Grams, Is.EqualTo(capacity));
+            Assert.That(session.CreatureSummary(crab.id), Does.Contain("300/300 L"));
+            Assert.That(session.TryRun(Command("Tortuyu boşalt", crab.id)), Is.False);
+            long before = Tool.Stock.DepositedGrams;
+            Run("Tortuyu boşalt", true, crab.id);
+            Assert.That(actor.Stock.Grams, Is.Zero);
+            Assert.That(Tool.Stock.DepositedGrams, Is.EqualTo(before + capacity));
+            SaveNow();
+            yield return LoadOcean();
+            Assert.That(Save.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(Tool.Stock.DepositedGrams, Is.EqualTo(before + capacity));
+        }
+
+        [UnityTest]
         public IEnumerator VitalsAndCapacityResumeNormallyAfterToggles()
         {
             var player = Find<PlayerVitals>();

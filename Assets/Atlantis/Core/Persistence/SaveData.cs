@@ -198,6 +198,8 @@ namespace Atlantis.Core
         public string selectedTool;
         [DataMember]
         public SedimentSaveData sediment;
+        [DataMember(EmitDefaultValue = false)]
+        public CompanionSedimentSaveData[] companionSediment;
         [DataMember(IsRequired = true)]
         public string stablePlayerId;
         [DataMember(IsRequired = true)]

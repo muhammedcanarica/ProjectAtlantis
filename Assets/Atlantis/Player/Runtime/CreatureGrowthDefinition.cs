@@ -15,12 +15,21 @@ namespace Atlantis.Player
         [Min(0.01f)] public float size = 1f;
         public GameObject prefab;
         public Texture2D icon;
+        public bool commandable;
+        [Min(0f)] public float walkSpeed;
+        [Min(0f)] public float digInterval;
+        [Min(0)] public int companionCapacityLitres;
+
+        // Project Atlantis uses profile C (1,000 grams per litre) for companion storage.
+        public long CompanionCapacityGrams => companionCapacityLitres * 1000L;
     }
 
     [CreateAssetMenu(menuName = "Atlantis/Creature Growth", fileName = "Growth")]
     public sealed class CreatureGrowthDefinition : ScriptableObject
     {
         public const int OwnershipLevel = 2;
+        public const int LastHandLevel = 3;
+        public const int CommandLevel = CompanionOrders.MinimumLevel;
         public string id;
         public string displayName;
         public ExcavationToolKind kind;
@@ -30,7 +39,7 @@ namespace Atlantis.Player
 #if ATLANTIS_DEV
         public int MaxLevel => levels?.Length ?? 0;
 #else
-        public int MaxLevel => Math.Min(levels?.Length ?? 0, 3);
+        public int MaxLevel => Math.Min(levels?.Length ?? 0, CommandLevel);
 #endif
         public CreatureGrowthLevel At(int level) => level >= 1 && level <= MaxLevel ? levels[level - 1] : null;
         public bool IsOwned(OperationEconomy economy) => ownership == null || economy?.Level(ownership.id) >= OwnershipLevel;

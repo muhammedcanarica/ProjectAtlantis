@@ -69,6 +69,15 @@
                     "initialStateCheck": false
                 },
                 {
+                    "name": "CreatureCommands",
+                    "type": "Button",
+                    "id": "efc2f40b-b697-45b6-808a-c45bad4e66fc",
+                    "expectedControlType": "Button",
+                    "processors": "",
+                    "interactions": "",
+                    "initialStateCheck": false
+                },
+                {
                     "name": "Sonar",
                     "type": "Button",
                     "id": "09769c97-84b6-4c78-a7aa-2b5859c8fc29",
@@ -429,6 +438,17 @@
                     "processors": "",
                     "groups": "",
                     "action": "Command",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                },
+                {
+                    "name": "",
+                    "id": "10bf6609-56f9-45fd-a74e-299f39c5ac44",
+                    "path": "<Keyboard>/g",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "",
+                    "action": "CreatureCommands",
                     "isComposite": false,
                     "isPartOfComposite": false
                 },

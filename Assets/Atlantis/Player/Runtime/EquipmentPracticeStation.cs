@@ -46,8 +46,9 @@ namespace Atlantis.Player
             }
 
             inventory.GetComponent<DiverEquipment>().ResetPracticeSelection(slot, targets, barrier);
-            inventory.GetComponent<ExcavationTool>().ResetPracticeAim(patch);
-            patch?.ResetPracticePatch();
+            var excavation = inventory.GetComponent<ExcavationTool>();
+            excavation.ResetPracticeAim(patch);
+            patch?.ResetPracticePatch(excavation.ExistingCompanions);
             barrier?.Restore(null);
             foreach (SalvageObject target in targets)
             {

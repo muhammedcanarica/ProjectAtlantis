@@ -89,12 +89,46 @@ namespace Atlantis.Core
 #if UNITY_EDITOR || ATLANTIS_DEV
         internal bool DeveloperUnlimitedCapacity { get; set; }
         internal long NormalCapacityGrams => capacityGrams;
+
+        internal long DrainDeveloperCompanion(SedimentStock companion)
+        {
+            long grams = companion.Grams;
+            foreach (var region in companion.CaptureRegions())
+                companion.Take(region.regionId, region.grams);
+            DepositedGrams += grams;
+            return grams;
+        }
 #endif
         public long DepositedGrams { get; private set; }
         public long DispersedGrams { get; private set; }
         public long Free => Math.Max(0, CapacityGrams - Grams);
 
-        public SedimentStock(long capacityGrams) => CapacityGrams = Math.Max(0, capacityGrams);
+        internal bool AllowsOverflow { get; }
+
+        public SedimentStock(long capacityGrams, bool allowsOverflow = true)
+        {
+            CapacityGrams = Math.Max(0, capacityGrams);
+            AllowsOverflow = allowsOverflow;
+        }
+
+        public long TransferTo(SedimentStock destination)
+        {
+            if (destination == null || destination == this)
+                return 0;
+
+            long remaining = Math.Min(Grams, destination.Free);
+            long moved = 0;
+            foreach (var source in CaptureRegions())
+            {
+                long amount = Math.Min(remaining, source.grams);
+                if (amount == 0)
+                    break;
+                destination.Add(source.regionId, Take(source.regionId, amount));
+                moved += amount;
+                remaining -= amount;
+            }
+            return moved;
+        }
 
         public void RestrictDiggingTo(IEnumerable<ExcavationState> registeredRegions) =>
             savedRegions = new HashSet<ExcavationState>(registeredRegions);
@@ -119,12 +153,14 @@ namespace Atlantis.Core
         {
             if (previous.RegionId != replacement.RegionId)
                 throw new ArgumentException("A reset must keep the region ID.", nameof(replacement));
-            if (regions.TryGetValue(previous.RegionId, out long carried))
-                Take(previous.RegionId, carried);
+            RemoveCarriedRegion(previous.RegionId);
             DispersedGrams -= previous.DispersedGrams;
             if (savedRegions?.Remove(previous) == true)
                 savedRegions.Add(replacement);
         }
+
+        public long RemoveCarriedRegion(string regionId) =>
+            regions.TryGetValue(regionId, out long carried) ? Take(regionId, carried) : 0;
 
         public SedimentRegionMass[] CaptureRegions()
         {
@@ -211,11 +247,11 @@ namespace Atlantis.Core
             return added;
         }
 
-        public void PreserveDeveloperSedimentOnReset(ExcavationState previous, SedimentStock stock)
+        public void PreserveDeveloperSedimentOnReset(ExcavationState previous, SedimentStock stock, long companionDiscarded = 0)
         {
             long carried = Array.Find(stock.CaptureRegions(), entry => entry.regionId == RegionId).grams;
             developerSupplyGrams = checked(previous.RemovedGrams - previous.DispersedGrams +
-                previous.developerSupplyGrams - carried);
+                previous.developerSupplyGrams - carried - companionDiscarded);
         }
 #endif
         public bool DiscardOverflow { get; }
@@ -257,7 +293,7 @@ namespace Atlantis.Core
         public long NextCommandId => LastCommandId + 1;
 
         // The perimeter is pinned. Every movable sample contributes to six triangle corners.
-        public bool HasDigCapacity(SedimentStock stock) => DiscardOverflow || (stock.Free > 0 &&
+        public bool HasDigCapacity(SedimentStock stock) => (DiscardOverflow && stock.AllowsOverflow) || (stock.Free > 0 &&
             (6 * GramFactor + Remainder) / GramDenominator <= stock.Free);
 
         public bool CanDig(DigBrush brush, SedimentStock stock) => Preview(brush, stock) == DigResult.Dug;
@@ -378,6 +414,7 @@ namespace Atlantis.Core
             if (stock == null || brush.Radius <= 0f || (brush.Mask != DigMask.HardTile && brush.Depth <= 0f))
                 return DigResult.NothingToDig;
 
+            bool discardOverflow = DiscardOverflow && stock.AllowsOverflow;
             bool byMass = brush.TargetGrams > 0;
             if (!brush.Disperses && byMass && !HasDigCapacity(stock))
                 return DigResult.Full;
@@ -395,7 +432,7 @@ namespace Atlantis.Core
             {
                 GetBounds(brush, radius, out int x0, out int z0, out int x1, out int z1);
                 if (byMass)
-                    PlanMass(brush, radius, commandId, brush.Disperses || DiscardOverflow ? long.MaxValue : stock.Free,
+                    PlanMass(brush, radius, commandId, brush.Disperses || discardOverflow ? long.MaxValue : stock.Free,
                         x0, z0, x1, z1);
                 else
                     PlanDepth(brush, radius, x0, z0, x1, z1);
@@ -409,7 +446,7 @@ namespace Atlantis.Core
                     return brush.Disperses || HasDigCapacity(stock) ? DigResult.Dug : DigResult.Full;
                 return blockedByHardLayer ? DigResult.HardLayer : DigResult.NothingToDig;
             }
-            if (brush.Disperses || DiscardOverflow)
+            if (brush.Disperses || discardOverflow)
                 return DigResult.Dug;
             if (stock.Free <= 0)
                 return DigResult.Full;

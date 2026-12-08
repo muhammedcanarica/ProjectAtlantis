@@ -53,6 +53,15 @@ namespace Atlantis.Core
     }
 
     [Serializable, DataContract]
+    public sealed class CompanionSedimentSaveData
+    {
+        [DataMember(IsRequired = true)] public string creatureId;
+        [DataMember(IsRequired = true)] public long grams;
+        // The same regional gram amounts the player's stock needs for mineral processing.
+        [DataMember(IsRequired = true)] public SedimentRegionMass[] regions;
+    }
+
+    [Serializable, DataContract]
     public sealed class SedimentSaveData
     {
         [DataMember] public long carriedGrams;
@@ -61,7 +70,8 @@ namespace Atlantis.Core
         [DataMember(EmitDefaultValue = false)] public SedimentRegionMass[] carriedRegions;
 
         public static bool Balances(ExcavationSaveData[] regions, SedimentSaveData stock,
-            SedimentProcessingSaveData processing = null, bool allowDeveloperSupply = false)
+            SedimentProcessingSaveData processing = null, bool allowDeveloperSupply = false,
+            CompanionSedimentSaveData[] companions = null)
         {
             long removed = 0, dispersed = 0;
             var availableByRegion = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -95,6 +105,13 @@ namespace Atlantis.Core
                     return false;
 
                 long total = checked(stock.carriedGrams + stock.depositedGrams);
+                foreach (var companion in companions ?? Array.Empty<CompanionSedimentSaveData>())
+                {
+                    if (companion?.regions == null || companion.grams <= 0 ||
+                        !ValidMasses(companion.regions, availableByRegion, out long grams) || grams != companion.grams)
+                        return false;
+                    total = checked(total + grams);
+                }
                 if (!SedimentProcessingSaveData.IsEmpty(processing))
                 {
                     if (processing.regions == null ||

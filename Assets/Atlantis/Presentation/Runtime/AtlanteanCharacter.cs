@@ -52,7 +52,8 @@ namespace Atlantis.Presentation
         private Quaternion unsteeredRotation;
         private Vector3 unsteeredPosition;
         private bool shiftedFunnel;
-        private Transform tiltedShell;
+        private Transform tiltedShell, scaledSnail;
+        private Vector3 originalSnailScale;
         private Quaternion untiltedShellRotation;
         private float waveEnds = float.NegativeInfinity;
 
@@ -139,6 +140,9 @@ namespace Atlantis.Presentation
             if (tiltedShell != null)
                 tiltedShell.localRotation = untiltedShellRotation;
             tiltedShell = null;
+            if (scaledSnail != null)
+                scaledSnail.localScale = originalSnailScale;
+            scaledSnail = null;
         }
 
         internal void Hold(CreatureToolVisual tool, Camera camera, bool hasTarget, Vector3 target,
@@ -151,6 +155,13 @@ namespace Atlantis.Presentation
             Quaternion pitch = Quaternion.FromToRotation(transform.forward, view.forward);
             gripMid = shoulderMid + Quaternion.Slerp(Quaternion.identity, pitch, 0.62f) * (gripMid - shoulderMid);
             float lookDown = Mathf.Clamp01(-view.forward.y);
+            float topDown = snail ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.985f, 0.996f, lookDown)) : 0f;
+            if (topDown > 0f)
+            {
+                scaledSnail = tool.Rig.transform.parent;
+                originalSnailScale = scaledSnail.localScale;
+                scaledSnail.localScale *= Mathf.Lerp(1f, 0.67f, topDown);
+            }
             float steepSnailHold = snail ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.35f, 0.85f, lookDown)) : 0f;
             float steepSuction = snail && sucking ? Mathf.InverseLerp(0.75f, 0.85f, lookDown) : 0f;
             float shallowBiteRaise = 0.08f * (1f - lookDown) * strikeReach;
@@ -189,6 +200,11 @@ namespace Atlantis.Presentation
             float clawRestX = Mathf.Lerp(-0.02f, -0.063f, lookDown);
             aim.x = Mathf.Clamp(aim.x + (snail ? 0.015f : Mathf.Lerp(clawRestX, 0f, strikeReach)), 0.04f, 0.96f);
             aim.y = Mathf.Clamp(aim.y - (snail ? 0.07f * Mathf.InverseLerp(0.75f, 0.9f, lookDown) : Mathf.Lerp(0.068f, 0.004f, strikeReach)), 0.08f, 0.9f);
+            if (topDown > 0f)
+            {
+                aim.x = Mathf.Lerp(aim.x, 0.73f, topDown);
+                aim.y = Mathf.Lerp(aim.y, 0.29f, topDown);
+            }
             Ray tipRay = camera.ViewportPointToRay(aim);
             AimWorkingEnd();
             root.position += Vector3.ClampMagnitude(ProjectTip() - tip.position, snail ? 0.40f : 0.28f);
@@ -250,7 +266,8 @@ namespace Atlantis.Presentation
             }
             if (snail && sucking && hasTarget)
             {
-                FitSnailApproach();
+                if (topDown == 0f)
+                    FitSnailApproach();
                 // Turn and roll the funnel around its opening to clear the lip at shallow pitch.
                 // Holding the opening in place preserves the fitted reach and screen gap.
                 Vector3 rim = tip.position;
@@ -277,6 +294,16 @@ namespace Atlantis.Presentation
                     }
                 }
                 shiftedFunnel |= KeepSnailOpenToSand(tip, view.position, target);
+            }
+            if (topDown > 0f)
+            {
+                Vector3 mouth = camera.WorldToViewportPoint(tip.position);
+                Vector3 desired = camera.ViewportToWorldPoint(new Vector3(0.73f, 0.29f,
+                    Mathf.Max(0.38f, mouth.z)));
+                Vector3 correction = (desired - tip.position) * topDown;
+                if (correction.sqrMagnitude > 0.000001f &&
+                    TryReach(new Ray(tip.position, correction.normalized), correction.magnitude, out Vector3 goal))
+                    root.position += goal - tip.position;
             }
             // On steep dives, bend both elbows down in the view so the cuffs stay behind the foot.
             Vector3 elbowDown = Vector3.Lerp(-transform.up, -1.5f * view.up, steepSnailHold);

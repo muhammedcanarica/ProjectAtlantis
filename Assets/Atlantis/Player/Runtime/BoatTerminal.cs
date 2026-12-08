@@ -394,21 +394,26 @@ namespace Atlantis.Player
             string detail = $"Sahip · {GrowthSummary(growth, current, baseWidth)}";
             if (growth.At(next) is not CreatureGrowthLevel level)
             {
-                rows.Add(new Row(growth.displayName, detail + "\nEn yüksek seviye", null, null, growth.At(current).icon));
+                rows.Add(new Row(growth.displayName, detail + "\nEn yüksek seviye", null, null, GrowthIcon(growth, current)));
                 return;
             }
 
             detail += $"\nSonraki gelişim · {GrowthSummary(growth, next, baseWidth)} · {level.price}";
             bool canGrow = economy.Balance >= level.price;
             rows.Add(new Row(growth.displayName, detail, canGrow ? "Geliştir" : "Yetersiz para",
-                canGrow ? () => { BuyGrowth(actor, growth, next); return null; } : null, growth.At(current).icon, level.icon));
+                canGrow ? () => { BuyGrowth(actor, growth, next); return null; } : null, GrowthIcon(growth, current), GrowthIcon(growth, next)));
         }
+
+        private static Texture2D GrowthIcon(CreatureGrowthDefinition growth, int level) =>
+            growth.At(level)?.icon ?? growth.At(Mathf.Min(level, CreatureGrowthDefinition.LastHandLevel))?.icon;
 
         private static string GrowthSummary(CreatureGrowthDefinition growth, int level, float baseWidth)
         {
             CreatureGrowthLevel stats = growth.At(level);
             string width = baseWidth > 0f ? string.Format(Turkish, "{0:0.##} m", baseWidth * stats.width) :
                 string.Format(Turkish, "×{0:0.##}", stats.width);
+            if (stats.commandable)
+                return $"Seviye {level}/{growth.MaxLevel} · {stats.name} · Orta boy\nSahada komut alır · Tortu {stats.companionCapacityLitres} L";
             return $"Seviye {level}/{growth.MaxLevel} · {stats.name}\n" +
                 string.Format(Turkish, "Kazı gücü ×{0:0.##} · Genişlik {1} · Hız ×{2:0.##} · Boy ×{3:0.##}",
                     stats.power, width, stats.speed, stats.size);

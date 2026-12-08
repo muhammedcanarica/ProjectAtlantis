@@ -76,10 +76,12 @@ namespace Atlantis.Player.Editor
             var crab = Create("Crab", "creature.crab", "Kazıcı Yengeç", ExcavationToolKind.Shovel, null,
                 // Prices ≈ two minutes of measured active income at the previous level (TDD §27).
                 Level("Kum Kazıcısı", 0), Level("Resif Kazıcısı", 2000, 1.35f, 1.2f, 1.2f, 1.15f),
-                Level("Derinlik Kazıcısı", 3000, 1.75f, 1.4f, 1.4f, 1.3f));
+                Level("Derinlik Kazıcısı", 3000, 1.75f, 1.4f, 1.4f, 1.3f),
+                Companion("Orta Kazıcı", 5000, 1.75f, 1.4f, 1.4f, 3.6f, 0.7f, 300));
             var snail = Create("Snail", "creature.snail", "Emici Salyangoz", ExcavationToolKind.Vacuum, ownership,
                 Level("Kum Emicisi", 0), Level("Akıntı Emicisi", 1500, 1.3f, 1.2f, 1.25f, 1.15f),
-                Level("Derinlik Emicisi", 2500, 1.6f, 1.45f, 1.5f, 1.3f));
+                Level("Derinlik Emicisi", 2500, 1.6f, 1.45f, 1.5f, 1.3f),
+                Companion("Orta Emici", 4000, 1.6f, 1.45f, 1.5f, 3.25f, 0.10f, 600));
             var tracks = new[] { crab, snail };
             foreach (var growth in tracks)
             {
@@ -87,7 +89,9 @@ namespace Atlantis.Player.Editor
                 for (int level = 1; level <= growth.MaxLevel; level++)
                 {
                     CreatureGrowthLevel dataAtLevel = growth.At(level);
-                    GameObject prefab = LoadPrefab(GrowthPrefabPath(growth.kind, level));
+                    string path = GrowthPrefabPath(growth.kind, level);
+                    GameObject prefab = dataAtLevel.commandable
+                        ? AssetDatabase.LoadAssetAtPath<GameObject>(path) : LoadPrefab(path);
                     if (dataAtLevel.prefab == prefab)
                         continue;
                     dataAtLevel.prefab = prefab;
@@ -110,6 +114,17 @@ namespace Atlantis.Player.Editor
                 float speed = 1f, float size = 1f) => new()
                 { name = name, price = price, power = power, width = width, speed = speed, size = size };
 
+            static CreatureGrowthLevel Companion(string name, int price, float power, float width,
+                float speed, float walkSpeed, float interval, int capacity)
+            {
+                var level = Level(name, price, power, width, speed, 1.625f);
+                level.commandable = true;
+                level.walkSpeed = walkSpeed;
+                level.digInterval = interval;
+                level.companionCapacityLitres = capacity;
+                return level;
+            }
+
             static CreatureGrowthDefinition Create(string file, string id, string displayName, ExcavationToolKind kind,
                 EquipmentUpgradeDefinition ownership, params CreatureGrowthLevel[] levels)
             {
@@ -117,15 +132,29 @@ namespace Atlantis.Player.Editor
                 var growth = AssetDatabase.LoadAssetAtPath<CreatureGrowthDefinition>(path);
                 if (growth != null)
                 {
-                    bool changed = false;
+                    bool changed = growth.levels.Length < levels.Length;
+                    if (changed)
+                    {
+                        int previousCount = growth.levels.Length;
+                        Array.Resize(ref growth.levels, levels.Length);
+                        Array.Copy(levels, previousCount, growth.levels, previousCount, levels.Length - previousCount);
+                    }
                     for (int level = 1; level <= Mathf.Min(growth.MaxLevel, levels.Length); level++)
                     {
                         CreatureGrowthLevel existing = growth.At(level);
-                        int price = levels[level - 1].price;
-                        if (existing.price == price)
-                            continue;
-                        existing.price = price;
-                        changed = true;
+                        var authored = levels[level - 1];
+                        if (authored.commandable)
+                        {
+                            authored.prefab = existing?.prefab;
+                            authored.icon = existing?.icon;
+                            growth.levels[level - 1] = authored;
+                            changed = true;
+                        }
+                        else if (existing.price != authored.price)
+                        {
+                            existing.price = authored.price;
+                            changed = true;
+                        }
                     }
                     if (changed)
                     {

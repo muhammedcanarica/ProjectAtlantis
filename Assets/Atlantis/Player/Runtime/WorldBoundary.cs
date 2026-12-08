@@ -40,6 +40,9 @@ namespace Atlantis.Player
 
         public void ConfigureSeabed(Seabed ground) => seabed = ground;
 
+        internal bool IsSeabed(Collider collider) =>
+            seabed != null ? seabed.IsGround(collider) : collider is TerrainCollider || ExcavationSite.OwnerOf(collider) != null;
+
         internal ExcavationSite ExcavationAt(Vector3 point) => seabed?.ExcavationAt(point);
 
         public bool HasTerrainClearance(Vector3 point, float clearance)

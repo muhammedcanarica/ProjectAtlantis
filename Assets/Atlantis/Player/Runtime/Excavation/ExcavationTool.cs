@@ -68,6 +68,14 @@ namespace Atlantis.Player
         private SedimentStock sharedStock;
         private DiverEquipment equipment;
         private bool probeUse;
+        private CreatureCompanionCommands companionCommands;
+
+        public CreatureCompanionCommands Companions => companionCommands != null ? companionCommands :
+            companionCommands = gameObject.AddComponent<CreatureCompanionCommands>();
+        public CreatureCompanionCommands ExistingCompanions => companionCommands;
+        internal OperationEconomy Economy => economy;
+        internal ExcavationToolDefinition CompanionTool(CreatureGrowthDefinition growth, CreatureGrowthLevel level) =>
+            (growth.kind == ExcavationToolKind.Shovel ? shovel : vacuum)?.CopyForGrowth(level);
 
         public ExcavationSite HomeSite => site;
         public ExcavationSite Site => targetSite != null ? targetSite : site;
@@ -180,7 +188,8 @@ namespace Atlantis.Player
                 CreatureGrowthDefinition growth = content.FindGrowth(kind);
                 if (growth == null)
                     continue;
-                int level = economy?.Level(growth.id) ?? 1;
+                // A mid-size creature still uses the level-three hand model and tool while held.
+                int level = Mathf.Min(CreatureLevel(growth), CreatureGrowthDefinition.LastHandLevel);
                 if (growth.At(level) is not CreatureGrowthLevel stats)
                     continue;
                 if (!growthTools.TryGetValue((kind, level), out ExcavationToolDefinition copy))
@@ -194,7 +203,7 @@ namespace Atlantis.Player
 
             // Finish a started crab stroke with its current timing. Snail stats can change between fixed ticks.
             if (tools.Length > 0 && double.IsNegativeInfinity(shovelStroke.Started))
-                ActiveTool = tools[selectedTool];
+                ActiveTool = IsDeployed(tools[selectedTool].kind) ? null : tools[selectedTool];
         }
 
         private void OnEnable()
@@ -292,7 +301,10 @@ namespace Atlantis.Player
             ExcavationToolDefinition tool = tools[slot];
             CreatureGrowthDefinition growth = inventory != null && inventory.Content != null
                 ? inventory.Content.FindGrowth(tool.kind) : null;
-            return growth == null ? tool.displayName : $"{tool.displayName} · Sv {CreatureLevel(growth)}";
+            if (growth == null)
+                return tool.displayName;
+            string deployed = IsDeployed(tool.kind) ? " · Sahada" : "";
+            return $"{tool.displayName} · Sv {CreatureLevel(growth)}{deployed}";
         }
 
         public int CreatureLevel(CreatureGrowthDefinition growth) => economy?.Level(growth.id) ?? 1;
@@ -304,7 +316,7 @@ namespace Atlantis.Player
             // A held tool or a queued bite can still use the definition from before a purchase.
             if (tool?.kind == growth.kind && tool.Growth is CreatureGrowthLevel stats)
                 return Array.IndexOf(growth.levels, stats) + 1;
-            return CreatureLevel(growth);
+            return Mathf.Min(CreatureLevel(growth), CreatureGrowthDefinition.LastHandLevel);
         }
 
         public Texture2D EquipmentSlotIcon(int slot)
@@ -313,7 +325,14 @@ namespace Atlantis.Player
             if (content == null)
                 return null;
             CreatureGrowthDefinition growth = slot < tools.Length ? content.FindGrowth(tools[slot].kind) : null;
-            Texture2D icon = growth != null ? growth.At(CreatureLevel(growth))?.icon : null;
+            Texture2D icon = null;
+            if (growth != null)
+            {
+                int level = CreatureLevel(growth);
+                icon = growth.At(level)?.icon;
+                if (icon == null)
+                    icon = growth.At(Mathf.Min(level, CreatureGrowthDefinition.LastHandLevel))?.icon;
+            }
             return icon != null ? icon : content.EquipmentIcon(EquipmentSlotKind(slot));
         }
 
@@ -346,10 +365,35 @@ namespace Atlantis.Player
             };
         }
 
-        public string EquipmentSlotLockReason(int slot) => IsLockedSlot(slot) ? vacuumLockReason : null;
+        public string EquipmentSlotLockReason(int slot) =>
+            slot >= 0 && slot < tools.Length && IsDeployed(tools[slot].kind) ? "Sahada" :
+                IsLockedSlot(slot) ? vacuumLockReason : null;
 
-        private bool IsLockedSlot(int slot) => !vacuumAvailable && slot >= 0 && slot < tools.Length &&
-            tools[slot].kind == ExcavationToolKind.Vacuum;
+        private bool IsDeployed(ExcavationToolKind kind) => companionCommands != null && companionCommands.IsDeployed(kind);
+
+        private bool IsLockedSlot(int slot) => slot >= 0 && slot < tools.Length &&
+            (IsDeployed(tools[slot].kind) || (!vacuumAvailable && tools[slot].kind == ExcavationToolKind.Vacuum));
+
+        internal void CompanionAvailabilityChanged(ExcavationToolKind kind, bool held)
+        {
+            int slot = Array.FindIndex(tools, tool => tool.kind == kind);
+            if (slot < 0 || equipment != null && equipment.Selected != DiverTool.Excavation || slot != selectedTool)
+                return;
+            if (!held)
+            {
+                // Deploy can be issued from a menu, where the normal wheel is suspended.
+                int replacement = Array.FindIndex(tools, candidate => candidate.kind != kind &&
+                    !IsDeployed(candidate.kind) && (candidate.kind != ExcavationToolKind.Vacuum || vacuumAvailable));
+                if (replacement >= 0)
+                {
+                    SelectExcavationTool(replacement);
+                    return;
+                }
+                if (equipment != null && diverToolCount > 0)
+                    equipment.Select(DiverTool.Detector);
+            }
+            Stop();
+        }
 
         public bool SelectEquipmentSlot(int slot)
         {
@@ -362,10 +406,11 @@ namespace Atlantis.Player
             }
             if (IsLockedSlot(slot))
             {
-                inventory?.Report($"{vacuum.displayName} kilitli · {EquipmentSlotLockReason(slot)}");
+                string reason = IsDeployed(tools[slot].kind) ? "Sahada" : $"kilitli · {vacuumLockReason}";
+                inventory?.Report($"{tools[slot].displayName} · {reason}");
                 return false;
             }
-            if (slot == EquipmentSlot)
+            if (slot == EquipmentSlot && (slot >= tools.Length || ActiveTool != null))
                 return true;
             if (slot < tools.Length)
                 SelectExcavationTool(slot);
@@ -410,7 +455,7 @@ namespace Atlantis.Player
         {
             Stop();
             selectedTool = Mathf.Max(0, index);
-            ActiveTool = tools.Length == 0 ? null : tools[selectedTool];
+            ActiveTool = tools.Length == 0 || IsDeployed(tools[selectedTool].kind) ? null : tools[selectedTool];
         }
 
         public void SetEquipmentProbeUse(bool held)
@@ -438,7 +483,7 @@ namespace Atlantis.Player
             targetSite = null;
             SetWorking(false);
             if (tools is { Length: > 0 })
-                ActiveTool = tools[selectedTool];
+                ActiveTool = IsDeployed(tools[selectedTool].kind) ? null : tools[selectedTool];
         }
 
         private void Update()
@@ -604,8 +649,19 @@ namespace Atlantis.Player
             return definition != null && view != null ? DescribeAim(hit, definition, out _, out _, out _) : ExcavationTarget.Outside;
         }
 
+        internal ExcavationTarget DescribeCompanionAim(ExcavationToolDefinition definition, SedimentStock destination,
+            out ExcavationSite owner, out Vector3 point)
+        {
+            owner = null;
+            point = default;
+            if (view == null || !Physics.Raycast(view.position, view.forward, out RaycastHit hit, Mathf.Infinity,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                return ExcavationTarget.Outside;
+            return DescribeAim(hit, definition, out _, out owner, out point, destination);
+        }
+
         private ExcavationTarget DescribeAim(RaycastHit hit, ExcavationToolDefinition definition,
-            out ExcavationRock rock, out ExcavationSite owner, out Vector3 point)
+            out ExcavationRock rock, out ExcavationSite owner, out Vector3 point, SedimentStock destination = null)
         {
             owner = null;
             point = hit.point;
@@ -641,7 +697,7 @@ namespace Atlantis.Player
                 if ((point - view.position).sqrMagnitude > reach * reach)
                     return ExcavationTarget.TooFar;
             }
-            return Describe(owner.Preview(point, definition, view.forward));
+            return Describe(owner.Preview(point, definition, view.forward, destination));
         }
 
         private static ExcavationTarget Describe(DigResult result) => result switch

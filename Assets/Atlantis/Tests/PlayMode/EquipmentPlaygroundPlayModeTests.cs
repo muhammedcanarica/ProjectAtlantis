@@ -640,6 +640,448 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator SnailMouthIsInFrameAndTopDownCoverageStaysBelowThirtyPercent()
+        {
+            yield return Load(Playground);
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            var dig = player.GetComponent<ExcavationTool>();
+            Assert.That(dig.SelectEquipmentSlot(1), Is.True);
+            var snail = CreatureAtLevel(1, 3);
+            var camera = player.GetComponentInChildren<Camera>();
+            AimAtStation(1);
+            player.GetComponent<FirstPersonLook>().SetViewForEquipmentProbe(player.transform.eulerAngles.y, 88f);
+            yield return WaitForClip(snail, "Equip");
+            Use(true);
+            yield return WaitForClip(snail, "SuckLoop");
+            Assert.That(dig.IsSuctionActive, Is.True);
+
+            Vector3 mouth = camera.WorldToViewportPoint(snail.EffectSocket.position);
+            Assert.That(mouth.z, Is.GreaterThan(camera.nearClipPlane));
+            Assert.That(mouth.x, Is.InRange(0.5f, 0.98f));
+            Assert.That(mouth.y, Is.InRange(0.02f, 0.55f));
+
+            var skin = snail.GetComponentInChildren<SkinnedMeshRenderer>();
+            var baked = new Mesh();
+            try
+            {
+                skin.BakeMesh(baked);
+                var projected = baked.vertices.Select(vertex =>
+                    camera.WorldToViewportPoint(skin.transform.TransformPoint(vertex))).ToArray();
+                float left = Mathf.Clamp01(projected.Min(vertex => vertex.x));
+                float right = Mathf.Clamp01(projected.Max(vertex => vertex.x));
+                float bottom = Mathf.Clamp01(projected.Min(vertex => vertex.y));
+                float top = Mathf.Clamp01(projected.Max(vertex => vertex.y));
+                Assert.That((right - left) * (top - bottom), Is.LessThanOrEqualTo(0.30f),
+                    "The projected mesh's bounding rectangle is an upper bound on viewport coverage.");
+                Assert.That((left + right) * 0.5f, Is.GreaterThan(0.5f));
+                Assert.That((bottom + top) * 0.5f, Is.LessThan(0.5f));
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(baked);
+                Use(false);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator LevelFourCompanionDigsWhileCrabIsHeldAndReloadsHeldWithSediment()
+        {
+            yield return Load(Playground);
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            var dig = player.GetComponent<ExcavationTool>();
+            var station = Station(1);
+            CreatureAtLevel(1, 3);
+            var growth = player.Content.FindGrowth(ExcavationToolKind.Vacuum);
+            var economy = SalvageWorld.Find(scene).Economy;
+            Assert.That(growth.TryPurchase(economy, 4), Is.EqualTo(EconomyResult.Success));
+            Assert.That(dig.SelectEquipmentSlot(1), Is.True);
+            Assert.That(dig.HeldCreatureLevel(growth), Is.EqualTo(3));
+            Assert.That(dig.EquipmentSlotName(1), Does.Contain("Sv 4"));
+            Assert.That(dig.SelectEquipmentSlot(0), Is.True);
+
+            AimAtStation(1);
+            Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Follow, out string message), Is.True, message);
+            var actor = dig.Companions.Get(growth.kind);
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Following));
+            Assert.That(dig.SelectEquipmentSlot(1), Is.False);
+            Assert.That(dig.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Shovel));
+            Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Dig, out message), Is.True, message);
+
+            for (int frame = 0; frame < 240 && actor.State != CompanionState.Digging; frame++)
+                yield return null;
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Digging), actor.Reason);
+            Use(true);
+            for (int frame = 0; frame < 300 && (actor.State != CompanionState.Waiting || dig.Stock.Grams == 0); frame++)
+                yield return null;
+            Use(false);
+            yield return null;
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Waiting));
+            Assert.That(actor.Reason, Is.EqualTo("Dolu"));
+            Assert.That(player.LastMessage, Does.Contain("dolu"));
+            Assert.That(dig.Stock.Grams, Is.Positive);
+            long carried = actor.Stock.Grams;
+            long removed = station.Patch.State.RemovedGrams;
+            Assert.That(carried, Is.GreaterThan(0));
+            Assert.That(carried + dig.Stock.Grams + station.Patch.State.DispersedGrams, Is.EqualTo(removed));
+            Assert.That(station.Patch.TryPublishedGroundHeight(new Ray(actor.transform.position + Vector3.up, Vector3.down),
+                out float ground), Is.True);
+            Assert.That(actor.transform.position.y - ground, Is.InRange(0f, 0.06f));
+
+            var vitals = player.GetComponent<PlayerVitals>();
+            vitals.ReturnToCheckpoint();
+            Physics.SyncTransforms();
+            yield return null;
+            Assert.That(vitals.IsRefilling, Is.True);
+            long sequence = saves.SaveSequence;
+            yield return Tap(Key.F5);
+            yield return WaitForSave(sequence);
+            yield return Load(Playground);
+            dig = player.GetComponent<ExcavationTool>();
+            actor = dig.Companions.Get(growth.kind);
+            Assert.That(saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Held));
+            Assert.That(actor.Stock.Grams, Is.EqualTo(carried));
+
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            AimAtStation(1);
+            Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Follow, out message), Is.True, message);
+            Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Recall, out message), Is.True, message);
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Returning));
+            Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Wait, out message), Is.True, message);
+            Physics.SyncTransforms();
+
+            AimAtCompanion(actor);
+            long playerBefore = dig.Stock.Grams;
+            dig.Stock.CapacityGrams = playerBefore + carried / 2;
+            yield return Tap(Key.E);
+            Assert.That(dig.Stock.Grams, Is.EqualTo(playerBefore + carried / 2));
+            Assert.That(actor.Stock.Grams, Is.EqualTo(carried - carried / 2));
+            Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.PickUp, out message), Is.True, message);
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Held));
+            Assert.That(dig.SelectEquipmentSlot(1), Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator CompanionFollowsSwimmingPlayerOnThePublishedSeabed()
+        {
+            yield return Load(Playground);
+            var growth = BuyMidSize(0);
+            var dig = player.GetComponent<ExcavationTool>();
+            var floor = InScene<BoxCollider>().Single(collider => collider.bounds.size.x > 28f &&
+                collider.bounds.size.z > 28f && Mathf.Abs(collider.bounds.max.y - (EquipmentPlayground.FloorY - 1.4f)) < 0.02f);
+            player.GetComponent<FirstPersonLook>().SetView(0f, 0f);
+            Assert.That(dig.Companions.TryDeploy(growth, out string message), Is.True, message);
+            var actor = dig.Companions.Get(growth.kind);
+            float startZ = actor.transform.position.z;
+
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W, Key.Space));
+            for (int frame = 0; frame < 72; frame++)
+            {
+                yield return null;
+                AssertOnFloor();
+            }
+
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            for (int frame = 0; frame < 35; frame++)
+            {
+                yield return null;
+                AssertOnFloor();
+            }
+
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Following), actor.Reason);
+            Assert.That(actor.transform.position.z, Is.GreaterThan(startZ + 2f));
+            Assert.That(player.transform.position.z - actor.transform.position.z, Is.InRange(2f, 3f));
+            Assert.That(player.transform.position.y - actor.transform.position.y, Is.GreaterThan(2f));
+
+            void AssertOnFloor()
+            {
+                Vector3 feet = actor.transform.position;
+                Assert.That(floor.Raycast(new Ray(feet + Vector3.up, Vector3.down), out var ground, 2f), Is.True);
+                Assert.That(feet.y - ground.point.y, Is.InRange(0f, 0.06f));
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CompanionEntersAHoleDugByHandAndRecallsWithoutCrossingTheGround()
+        {
+            yield return Load(Playground);
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            var crab = BuyMidSize(0);
+            CreatureAtLevel(1, 1);
+            var dig = player.GetComponent<ExcavationTool>();
+            var station = Station(0);
+            var site = station.Patch;
+            var pit = station.Position + new Vector3(0.3f, 0f, 0.45f);
+            Assert.That(dig.SelectEquipmentSlot(1), Is.True);
+            AimAtPatch(pit, site, eyeDistance: 1.05f);
+            Assert.That(site.TryGroundHeight(pit, out float original), Is.True);
+            yield return null;
+            Use(true);
+            float lowered = original;
+            for (int frame = 0; frame < 180 && original - lowered < 0.23f; frame++)
+            {
+                yield return null;
+                Assert.That(site.TryGroundHeight(pit, out lowered), Is.True);
+            }
+            Use(false);
+            yield return null;
+            site.RefreshPublishedWorld();
+            Physics.SyncTransforms();
+            Assert.That(original - lowered, Is.GreaterThanOrEqualTo(0.23f));
+            Assert.That(dig.Stock.Grams, Is.Positive);
+            AimAtPatch(pit, site, eyeDistance: 1.05f);
+
+            Assert.That(dig.Companions.TryOrder(crab, CompanionOrder.Dig, out string message), Is.True, message);
+            var actor = dig.Companions.Get(crab.kind);
+            for (int frame = 0; frame < 435 && actor.State == CompanionState.MovingToTarget; frame++)
+            {
+                yield return null;
+                AssertOnPublishedPatch(actor, site);
+            }
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Digging), actor.Reason);
+            Assert.That(actor.transform.position.y, Is.LessThan(original - 0.12f));
+
+            AimAtPatch(pit, site, eyeDistance: 0.55f);
+            Assert.That(dig.Companions.TryOrder(crab, CompanionOrder.Recall, out message), Is.True, message);
+            for (int frame = 0; frame < 435 && actor.State == CompanionState.Returning; frame++)
+            {
+                yield return null;
+                AssertOnPublishedPatch(actor, site);
+            }
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Waiting));
+            if (actor.Reason == null)
+                Assert.That(actor.transform.position.y, Is.GreaterThan(original - 0.12f), "A completed recall should reach the rim.");
+            else
+                Assert.That(actor.Reason, Is.EqualTo("Hedefe ulaşılamıyor"));
+        }
+
+        [UnityTest]
+        public IEnumerator NearFullCompanionStopsAndETransfersOnlyThePlayersFreeGrams()
+        {
+            yield return Load(Playground);
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            var snail = BuyMidSize(1);
+            var dig = player.GetComponent<ExcavationTool>();
+            AimAtStation(1);
+            Assert.That(dig.Companions.TryDeploy(snail, out string message), Is.True, message);
+            var actor = dig.Companions.Get(snail.kind);
+
+            // Prime with real sand in a different patch, keeping the original ledger and full-size capacity.
+            var source = Station(0).Patch.State;
+            long capacity = actor.Stock.CapacityGrams;
+            actor.Stock.CapacityGrams = capacity - 12_000;
+            var fill = new DigBrush(2f, 2f, 1.6f, 0.4f, mask: DigMask.Disc, falloffWidth: 0.1f);
+            Assert.That(source.Dig(source.NextCommandId, fill, actor.Stock).Result, Is.EqualTo(DigResult.Dug));
+            actor.Stock.CapacityGrams = capacity;
+            Assert.That(actor.Stock.Free, Is.InRange(12_000L, 12_016L));
+
+            var work = Station(1).Patch.State;
+            Assert.That(dig.Companions.TryOrder(snail, CompanionOrder.Dig, out message), Is.True, message);
+            for (int frame = 0; frame < 435 && actor.State != CompanionState.Waiting; frame++)
+                yield return null;
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Waiting));
+            Assert.That(actor.Reason, Is.EqualTo("Dolu"));
+            Assert.That(actor.Stock.Free, Is.LessThan(16L));
+            Assert.That(actor.Summary, Is.EqualTo($"Salyangoz · Dolu · {actor.FillText}"));
+            Assert.That(actor.FillText, Does.EndWith("/600 L"));
+            Assert.That(player.LastMessage, Is.EqualTo($"Salyangoz dolu · {actor.FillText}"));
+            Assert.That(work.RemovedGrams, Is.Positive);
+            long workMass = actor.Stock.CaptureRegions().Single(region => region.regionId == work.RegionId).grams;
+            Assert.That(workMass + work.DispersedGrams, Is.EqualTo(work.RemovedGrams));
+
+            long carried = actor.Stock.Grams;
+            long total = source.RemovedGrams + work.RemovedGrams;
+            long dispersed = source.DispersedGrams + work.DispersedGrams;
+            Assert.That(carried + dispersed, Is.EqualTo(total));
+            long lastDig = work.LastCommandId;
+            for (int frame = 0; frame < 30; frame++)
+                yield return null;
+            Assert.That(work.LastCommandId, Is.EqualTo(lastDig));
+            Assert.That(actor.Stock.Grams, Is.EqualTo(carried));
+
+            const long transfer = 173_421;
+            dig.Stock.CapacityGrams = transfer;
+            AimAtCompanion(actor);
+            yield return Tap(Key.E);
+            Assert.That(dig.Stock.Grams, Is.EqualTo(Math.Min(carried, transfer)));
+            Assert.That(actor.Stock.Grams, Is.EqualTo(carried - transfer));
+            Assert.That(dig.Stock.Grams + actor.Stock.Grams + dispersed, Is.EqualTo(total));
+        }
+
+        [UnityTest]
+        public IEnumerator GMenuConsumesGameplayKeysAndSubmitsTheSelectedSpeciesOrder()
+        {
+            yield return Load(Playground);
+            var crab = BuyMidSize(0);
+            var snail = BuyMidSize(1);
+            var dig = player.GetComponent<ExcavationTool>();
+            var reader = player.GetComponent<PlayerInputReader>();
+            var interactor = player.GetComponent<PlayerInteractor>();
+            var reset = Station(0);
+            interactor.Override = reset;
+            int q = 0, handUse = 0;
+            reader.CommandPressed += () => q++;
+            reader.UseToolPressed += () => handUse++;
+            Assert.That(dig.SelectEquipmentSlot(0), Is.True);
+
+            yield return Tap(Key.G);
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.CreatureCommands));
+            Assert.That(player.GetComponent<PlayerSwimController>().enabled, Is.False);
+            yield return Tap(Key.Q);
+            yield return Tap(Key.E);
+            yield return Tap(Key.R);
+            yield return Tap(Key.Z);
+            Use(true);
+            yield return null;
+            Use(false);
+            yield return null;
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.CreatureCommands));
+            Assert.That(reader.IsEquipmentWheelOpen, Is.False);
+            Assert.That(q, Is.Zero);
+            Assert.That(handUse, Is.Zero);
+            Assert.That(reset.ResetCount, Is.Zero);
+            Assert.That(dig.EquipmentSlot, Is.Zero);
+
+            yield return Tap(Key.Escape);
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.None));
+            Assert.That(player.GetComponent<PlayerSwimController>().enabled, Is.True);
+            yield return Tap(Key.Q);
+            yield return Tap(Key.E);
+            Assert.That(q, Is.EqualTo(1));
+            Assert.That(reset.ResetCount, Is.EqualTo(1));
+            yield return Tap(Key.R);
+            Assert.That(dig.EquipmentSlot, Is.EqualTo(1));
+            yield return Tap(Key.Z);
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.None));
+
+            Assert.That(dig.SelectEquipmentSlot(0), Is.True);
+            yield return Tap(Key.G);
+            yield return Tap(Key.RightArrow);
+            yield return Tap(Key.Enter);
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.None));
+            Assert.That(dig.Companions.Get(crab.kind), Is.Null);
+            Assert.That(dig.Companions.Get(snail.kind)?.State, Is.EqualTo(CompanionState.Following));
+
+            yield return Tap(Key.G);
+            yield return Tap(Key.RightArrow);
+            yield return Tap(Key.DownArrow);
+            yield return Tap(Key.DownArrow);
+            Assert.That(reader.SelectedRow, Is.EqualTo(2));
+            yield return Tap(Key.Enter);
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.None));
+            Assert.That(dig.Companions.Get(snail.kind).State, Is.EqualTo(CompanionState.Waiting));
+        }
+
+        [UnityTest]
+        public IEnumerator ThirdDeploymentRequestIsRefusedWhileBothSpeciesAreInTheWorld()
+        {
+            yield return Load(Playground);
+            var crab = BuyMidSize(0);
+            var snail = BuyMidSize(1);
+            var dig = player.GetComponent<ExcavationTool>();
+            var commands = dig.Companions;
+            Assert.That(commands.TryDeploy(crab, out string message), Is.True, message);
+            Assert.That(commands.TryDeploy(snail, out message), Is.True, message);
+            Assert.That(commands.ActiveCount, Is.EqualTo(CompanionCapacity.Current));
+            Assert.That(dig.SelectEquipmentSlot(0), Is.False);
+            Assert.That(dig.SelectEquipmentSlot(1), Is.False);
+            Assert.That(commands.TryOrder(crab, CompanionOrder.Wait, out message), Is.True, message);
+
+            // The two tracks each have one actor. A third deployment request uses the same DEV01 deploy API.
+            Assert.That(commands.TryDeploy(crab, out message), Is.False);
+            Assert.That(message, Is.EqualTo($"Aktif canlı kapasitesi dolu · {CompanionCapacity.Current}/{CompanionCapacity.Current}"));
+            Assert.That(commands.ActiveCount, Is.EqualTo(CompanionCapacity.Current));
+            Assert.That(InScene<CreatureCompanion>().Length, Is.EqualTo(CompanionCapacity.Current));
+            Assert.That(commands.Get(crab.kind).State, Is.EqualTo(CompanionState.Waiting));
+            Assert.That(commands.TryOrder(crab, CompanionOrder.Follow, out message), Is.True, message);
+        }
+
+        [UnityTest]
+        public IEnumerator LegacyGrowthSaveWithoutCompanionBlockLoadsWithEmptyHeldCreatures()
+        {
+            yield return Load(Playground);
+            CreatureAtLevel(0, 3);
+            CreatureAtLevel(1, 3);
+            long sequence = saves.SaveSequence;
+            yield return Tap(Key.F5);
+            yield return WaitForSave(sequence);
+            string path = MainFile(saves);
+            string json = File.ReadAllText(path).Replace("\"companionSediment\":[],", string.Empty)
+                .Replace("\"companionSediment\":null,", string.Empty);
+            Assert.That(json, Does.Not.Contain("\"companionSediment\""));
+            var old = SaveData.ParseJson(json);
+            Assert.That(old.schemaVersion, Is.EqualTo(7));
+            Assert.That(old.playerStates[0].companionSediment, Is.Null);
+            File.WriteAllText(path, json);
+
+            yield return Load(Playground);
+            Assert.That(saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            var dig = player.GetComponent<ExcavationTool>();
+            Assert.That(dig.Companions.ActiveCount, Is.Zero);
+            Assert.That(InScene<CreatureCompanion>(), Is.Empty);
+            Assert.That(dig.Companions.CaptureSediment(), Is.Null);
+            foreach (var kind in new[] { ExcavationToolKind.Shovel, ExcavationToolKind.Vacuum })
+            {
+                var growth = player.Content.FindGrowth(kind);
+                Assert.That(dig.CreatureLevel(growth), Is.EqualTo(3));
+                Assert.That(dig.EquipmentSlotLockReason((int)kind), Is.Null);
+                Assert.That(dig.Companions.TryDeploy(growth, out _), Is.False);
+            }
+
+            var crab = BuyMidSize(0);
+            AimAtStation(0);
+            Assert.That(dig.Companions.TryDeploy(crab, out string message), Is.True, message);
+            Physics.SyncTransforms();
+            Assert.That(dig.Companions.Get(crab.kind).Stock.Grams, Is.Zero);
+            Assert.That(dig.Companions.TryOrder(crab, CompanionOrder.PickUp, out message), Is.True, message);
+            Assert.That(dig.Companions.Get(crab.kind).State, Is.EqualTo(CompanionState.Held));
+        }
+
+        [UnityTest]
+        public IEnumerator CompanionRejectsInvalidAimAndStopsAtObstacleWithinRouteTimeout()
+        {
+            yield return Load(Playground);
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            CreatureAtLevel(0, 3);
+            var growth = player.Content.FindGrowth(ExcavationToolKind.Shovel);
+            Assert.That(growth.TryPurchase(SalvageWorld.Find(scene).Economy, 4), Is.EqualTo(EconomyResult.Success));
+            var dig = player.GetComponent<ExcavationTool>();
+            var look = player.GetComponent<FirstPersonLook>();
+            look.SetView(0f, -60f);
+            Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Dig, out string message), Is.False);
+            Assert.That(message, Is.EqualTo(dig.TargetHint(ExcavationTarget.Outside)));
+            var station = Station(0);
+            AimAtPatch(station.Position, station.Patch, eyeHeight: 12f);
+            Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Dig, out message), Is.False);
+            Assert.That(message, Is.EqualTo(dig.TargetHint(ExcavationTarget.TooFar)));
+            AimAtStation(0);
+            dig.RestrictDiggingToSavedSites(Array.Empty<ExcavationState>());
+            Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Dig, out message), Is.False);
+            Assert.That(message, Is.EqualTo(dig.TargetHint(ExcavationTarget.Locked)));
+            dig.RestrictDiggingToSavedSites(InScene<ExcavationSite>().Select(site => site.State));
+            Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Dig, out message), Is.True, message);
+            var actor = dig.Companions.Get(growth.kind);
+            var wall = new GameObject("D06.2 route obstacle");
+            SceneManager.MoveGameObjectToScene(wall, scene);
+            Vector3 path = station.Position - actor.transform.position;
+            path.y = 0f;
+            var towardTarget = path.normalized;
+            Vector3 midpoint = actor.transform.position + path * 0.5f;
+            wall.transform.SetPositionAndRotation(midpoint + Vector3.up, Quaternion.LookRotation(path));
+            wall.AddComponent<BoxCollider>().size = new Vector3(5f, 2.2f, 0.16f);
+            Physics.SyncTransforms();
+
+            for (int frame = 0; frame < 435 && actor.State == CompanionState.MovingToTarget; frame++)
+            {
+                Assert.That(Vector3.Dot(actor.transform.position - midpoint, towardTarget), Is.LessThan(0f));
+                yield return null;
+            }
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Waiting));
+            Assert.That(actor.Reason, Is.EqualTo("Hedefe ulaşılamıyor"));
+            Assert.That(actor.Stock.Grams, Is.Zero);
+        }
+
+        [UnityTest]
         public IEnumerator CreatureDigEventsUseTheGrownFootprintPowerAndCadence([ValueSource(nameof(CreatureSlots))] int slot)
         {
             yield return Load(Playground);
@@ -1554,6 +1996,30 @@ namespace Atlantis.Tests.PlayMode
             for (int next = economy.Level(growth.id) + 1; next <= level; next++)
                 Assert.That(growth.TryPurchase(economy, next), Is.EqualTo(EconomyResult.Success));
             return Creature(growth.At(level).prefab.name);
+        }
+
+        private CreatureGrowthDefinition BuyMidSize(int slot)
+        {
+            CreatureAtLevel(slot, CreatureGrowthDefinition.LastHandLevel);
+            var growth = player.Content.FindGrowth(slot == 0 ? ExcavationToolKind.Shovel : ExcavationToolKind.Vacuum);
+            var economy = SalvageWorld.Find(scene).Economy;
+            Assert.That(growth.TryPurchase(economy, CreatureGrowthDefinition.CommandLevel), Is.EqualTo(EconomyResult.Success));
+            return growth;
+        }
+
+        private void AimAtCompanion(CreatureCompanion actor)
+        {
+            Vector3 eye = player.GetComponentInChildren<Camera>().transform.position;
+            Vector3 angles = Quaternion.LookRotation(actor.transform.position + Vector3.up * 0.36f - eye).eulerAngles;
+            player.GetComponent<FirstPersonLook>().SetView(angles.y, Mathf.DeltaAngle(0f, angles.x));
+            Physics.SyncTransforms();
+        }
+
+        private static void AssertOnPublishedPatch(CreatureCompanion actor, ExcavationSite site)
+        {
+            Vector3 feet = actor.transform.position;
+            Assert.That(site.TryPublishedGroundHeight(new Ray(feet + Vector3.up, Vector3.down), out float ground), Is.True);
+            Assert.That(feet.y - ground, Is.InRange(0f, 0.06f));
         }
 
         private ParticleSystem SuctionParticles() =>

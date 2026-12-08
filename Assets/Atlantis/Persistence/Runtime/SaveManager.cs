@@ -53,6 +53,7 @@ namespace Atlantis.Persistence
         private SedimentProcessingSaveData loadedProcessing;
         private ExcavationSaveData[] absentRegions = Array.Empty<ExcavationSaveData>();
         private SedimentSaveData loadedSediment;
+        private CompanionSedimentSaveData[] loadedCompanionSediment;
         private bool pending;
         private bool reportSuccess;
         private int attemptedFrame = -1;
@@ -808,6 +809,10 @@ namespace Atlantis.Persistence
                 GrowthOwnershipRequirements = (content.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>())
                     .Where(growth => growth != null && growth.ownership != null)
                     .ToDictionary(growth => growth.id, growth => (growth.ownership.id, CreatureGrowthDefinition.OwnershipLevel)),
+                CompanionCapacities = (content.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>())
+                    .Where(growth => growth != null && growth.At(CreatureGrowthDefinition.CommandLevel)?.commandable == true)
+                    .ToDictionary(growth => growth.id,
+                        growth => growth.At(CreatureGrowthDefinition.CommandLevel).CompanionCapacityGrams),
                 SedimentOutputs = Ids(items.OfType<SedimentMineralDefinition>().Select(item => item.id)),
                 SluiceUpgradeId = content.FindUpgrade(UpgradeStat.SedimentProcessing)?.id,
                 IsSedimentProcessingValid = sedimentProcessor != null ? sedimentProcessor.IsValidSave : null,
@@ -906,6 +911,8 @@ namespace Atlantis.Persistence
                     {
                         stablePlayerId = LocalPlayerId,
                         selectedTool = excavationTool?.SelectedToolId,
+                        companionSediment = excavationTool != null
+                            ? excavationTool.ExistingCompanions?.CaptureSediment() : loadedCompanionSediment,
                         sediment = new SedimentSaveData
                         {
                             carriedGrams = sedimentStock?.Grams ?? loadedSediment?.carriedGrams ?? 0,
@@ -971,6 +978,9 @@ namespace Atlantis.Persistence
                 var upgrade = excavationTool.VacuumUpgrade;
                 salvageWorld?.Economy.TryPurchase(upgrade.id, 2, upgrade.MaxLevel, 0);
             }
+            loadedCompanionSediment = player.companionSediment;
+            if (excavationTool != null && (loadedCompanionSediment?.Length > 0 || excavationTool.ExistingCompanions != null))
+                excavationTool.Companions.RestoreSediment(loadedCompanionSediment);
             excavationTool?.RestoreSelectedTool(player.selectedTool);
             Vector3 checkpoint = ResolveCheckpoint(player.checkpoint);
             vitals.RestoreCheckpoint(checkpoint, player.oxygenCapacity, player.safeDepth);

@@ -16,6 +16,10 @@ namespace Atlantis.Player
         public bool UnlimitedResources => IsPlayground(gameObject.scene);
         public static bool IsPlayground(Scene scene) => scene.name == SceneName;
 
+        internal static bool IsGround(Collider collider) => IsPlayground(collider.gameObject.scene) &&
+            collider is BoxCollider && collider.bounds.size.x >= 29f && collider.bounds.size.z >= 29f &&
+            Mathf.Abs(collider.bounds.max.y - (FloorY - 1.4f)) < 0.02f;
+
         public static Vector3 StationPosition(int slot)
         {
             Vector2 direction = PlayerInputReader.EquipmentSlotDirection(slot, StationCount);

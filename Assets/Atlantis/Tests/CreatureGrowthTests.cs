@@ -21,24 +21,61 @@ namespace Atlantis.Tests.EditMode
         private const BindingFlags InstanceMethod = BindingFlags.Instance | BindingFlags.NonPublic;
 
         [Test]
-        public void ExtraAuthoredGrowthLevelsRequireDeveloperBuild()
+        public void LevelFourIsAvailableInReleaseAndExtraAuthoredLevelsRequireDeveloperBuild()
         {
             var growth = ScriptableObject.CreateInstance<CreatureGrowthDefinition>();
             try
             {
-                growth.levels = Enumerable.Range(1, 4).Select(_ => new CreatureGrowthLevel()).ToArray();
-#if ATLANTIS_DEV
-                Assert.That(growth.MaxLevel, Is.EqualTo(4));
+                growth.levels = Enumerable.Range(1, 5).Select(_ => new CreatureGrowthLevel()).ToArray();
                 Assert.That(growth.At(4), Is.SameAs(growth.levels[3]));
+#if ATLANTIS_DEV
+                Assert.That(growth.MaxLevel, Is.EqualTo(5));
 #else
-                Assert.That(growth.MaxLevel, Is.EqualTo(3));
-                Assert.That(growth.At(4), Is.Null);
+                Assert.That(growth.MaxLevel, Is.EqualTo(4));
+                Assert.That(growth.At(5), Is.Null);
 #endif
             }
             finally
             {
                 Object.DestroyImmediate(growth);
             }
+        }
+
+        [TestCase(ExcavationToolKind.Shovel, 5000, 300)]
+        [TestCase(ExcavationToolKind.Vacuum, 4000, 600)]
+        public void OnlyMidSizeGrowthEnablesCompanionCommands(ExcavationToolKind kind, int price, int litres)
+        {
+            var growth = LoadContent().FindGrowth(kind);
+            Assert.That(growth.levels.Take(3).Select(level => level.commandable), Is.All.EqualTo(false));
+            var midSize = growth.At(4);
+            Assert.That(midSize.commandable, Is.True);
+            Assert.That(midSize.price, Is.EqualTo(price));
+            Assert.That(midSize.CompanionCapacityGrams, Is.EqualTo(litres * 1000L));
+            Assert.That(midSize.walkSpeed, Is.Positive);
+            Assert.That(midSize.digInterval, Is.Positive);
+        }
+
+        [Test]
+        public void CompanionCommandsCoverEveryStateAndBothPickupRanges()
+        {
+            var fromHeld = new CompanionState?[] { CompanionState.Following, CompanionState.MovingToTarget, null, null, null };
+            var deployed = new CompanionState?[] { CompanionState.Following, CompanionState.MovingToTarget,
+                CompanionState.Waiting, CompanionState.Returning, CompanionState.Held };
+            foreach (CompanionState state in Enum.GetValues(typeof(CompanionState)))
+            foreach (CompanionOrder order in Enum.GetValues(typeof(CompanionOrder)))
+            foreach (bool inRange in new[] { true, false })
+            {
+                CompanionState? expected = (state == CompanionState.Held ? fromHeld : deployed)[(int)order];
+                if (expected == CompanionState.Held && !inRange)
+                    expected = CompanionState.Returning;
+                bool accepted = CompanionOrders.TryResolve(state, order, inRange, out CompanionState next);
+                Assert.That(accepted, Is.EqualTo(expected.HasValue), $"{state} / {order} / {inRange}");
+                Assert.That(next, Is.EqualTo(expected ?? state));
+            }
+
+            Assert.That(CompanionCapacity.Current, Is.EqualTo(2));
+            Assert.That(CompanionCapacity.CanDeploy(0) && CompanionCapacity.CanDeploy(1), Is.True);
+            Assert.That(CompanionCapacity.CanDeploy(2), Is.False);
         }
 
         [Test]
@@ -104,7 +141,7 @@ namespace Atlantis.Tests.EditMode
             Assert.That(snail.TryPurchase(economy, 2), Is.EqualTo(EconomyResult.MissingRequirement));
             Assert.That(economy.Balance, Is.Zero);
 
-            const int funds = 20_000;
+            const int funds = 25_000;
             Sell(economy, "test.sale", funds);
             Assert.That(crab.TryPurchase(economy, 3), Is.EqualTo(EconomyResult.RequiresPreviousLevel));
             int unlockPrice = snail.ownership.At(2).price;
@@ -116,7 +153,7 @@ namespace Atlantis.Tests.EditMode
             Assert.That(economy.Level(snail.id), Is.EqualTo(1));
             foreach (var track in new[] { crab, snail })
             {
-                for (int level = 2; level <= 3; level++)
+                for (int level = 2; level <= track.MaxLevel; level++)
                 {
                     long before = economy.Balance;
                     Assert.That(track.TryPurchase(economy, level), Is.EqualTo(EconomyResult.Success));
@@ -124,10 +161,10 @@ namespace Atlantis.Tests.EditMode
                     Assert.That(economy.Level(track.id), Is.EqualTo(level));
                     Assert.That(economy.Balance, Is.EqualTo(before - track.At(level).price));
                 }
-                Assert.That(track.TryPurchase(economy, 4), Is.EqualTo(EconomyResult.MaxLevel));
+                Assert.That(track.TryPurchase(economy, 5), Is.EqualTo(EconomyResult.MaxLevel));
             }
             Assert.That(economy.Balance, Is.EqualTo(funds - unlockPrice - crab.At(2).price - crab.At(3).price -
-                snail.At(2).price - snail.At(3).price));
+                crab.At(4).price - snail.At(2).price - snail.At(3).price - snail.At(4).price));
         }
 
         [TestCase(ExcavationToolKind.Shovel, "Shovel")]
@@ -139,7 +176,7 @@ namespace Atlantis.Tests.EditMode
             var copyForGrowth = typeof(ExcavationToolDefinition).GetMethod("CopyForGrowth", InstanceMethod);
             bool snail = kind == ExcavationToolKind.Vacuum;
             var originalArcade = original.ArcadeBrush(0f, 0f);
-            Assert.That(growth.MaxLevel, Is.EqualTo(3));
+            Assert.That(growth.MaxLevel, Is.EqualTo(4));
             Assert.That(growth.At(1).price, Is.Zero);
             Assert.That(new[] { growth.At(1).power, growth.At(1).width, growth.At(1).speed, growth.At(1).size },
                 Is.All.EqualTo(1f));
@@ -178,7 +215,7 @@ namespace Atlantis.Tests.EditMode
         public void CreatureLevelsReferenceTheirSocketedPrefabsAndBakedIcons(ExcavationToolKind kind, EquipmentKind iconKind)
         {
             var growth = LoadContent().FindGrowth(kind);
-            Assert.That(growth.MaxLevel, Is.EqualTo(3));
+            Assert.That(growth.MaxLevel, Is.EqualTo(4));
             for (int level = 1; level <= 3; level++)
             {
                 var data = growth.At(level);
@@ -229,7 +266,8 @@ namespace Atlantis.Tests.EditMode
 
                     // West outer quarter, first 10 cm only. This avoids the central buried loads and needs only the starter crab.
                     long available = SedimentMass(grid, distribution, 100, grid.CellsX / 4);
-                    long sampleMass = 48_000L * distribution.profile.DensityKgPerM3;
+                    const long sampleLitres = 52_000;
+                    long sampleMass = sampleLitres * distribution.profile.DensityKgPerM3;
                     Assert.That(available, Is.GreaterThanOrEqualTo(sampleMass));
                     shallowIncome = MineralValue(distribution, sampleMass);
                 }

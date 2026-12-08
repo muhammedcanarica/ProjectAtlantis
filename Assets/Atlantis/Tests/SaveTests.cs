@@ -61,7 +61,9 @@ namespace Atlantis.Tests.EditMode
 
             var snapshot = Snapshot();
             snapshot.economy = economy.ToSaveData(null);
-            string json = JsonUtility.ToJson(snapshot);
+            string json = JsonUtility.ToJson(snapshot).Replace("\"companionSediment\":[],", string.Empty)
+                .Replace("\"companionSediment\":null,", string.Empty);
+            Assert.That(json, Does.Not.Contain("\"companionSediment\""));
             if (!hasGrowth)
             {
                 Assert.That(json, Does.Not.Contain(crab.id));
@@ -75,6 +77,7 @@ namespace Atlantis.Tests.EditMode
                 value => validator.Validate(value).Count == 0);
             Assert.That(store.Load(out SaveData loaded), Is.EqualTo(SaveLoadResult.LoadedMain));
 
+            Assert.That(loaded.playerStates[0].companionSediment, Is.Null);
             var restored = new OperationEconomy();
             restored.Restore(loaded.economy);
             Assert.That(restored.Balance, Is.EqualTo(economy.Balance));
@@ -88,8 +91,10 @@ namespace Atlantis.Tests.EditMode
 
         [TestCase("creature.crab", 1, true)]
         [TestCase("creature.snail", 3, true)]
-        [TestCase("creature.crab", 4, false)]
-        [TestCase("creature.snail", 4, false)]
+        [TestCase("creature.crab", 4, true)]
+        [TestCase("creature.crab", 5, false)]
+        [TestCase("creature.snail", 4, true)]
+        [TestCase("creature.snail", 5, false)]
         [TestCase("creature.unknown", 2, false)]
         public void CreatureGrowthSaveValidatesIdsAndLevelRange(string id, int level, bool valid)
         {
@@ -104,6 +109,28 @@ namespace Atlantis.Tests.EditMode
             };
             bool accepted = validator.Validate(SaveData.ParseJson(JsonUtility.ToJson(save))).Count == 0;
             Assert.That(accepted, Is.EqualTo(valid));
+        }
+
+        [TestCase(4, 300_000, 300_000, true)]
+        [TestCase(3, 300_000, 300_000, false)]
+        [TestCase(4, 300_001, 300_001, false)]
+        [TestCase(4, 300_000, 299_999, false)]
+        public void CompanionSedimentRequiresCapacityLevelAndRegionalMass(int level, long grams, long regional, bool valid)
+        {
+            var validator = Validator();
+            const string crab = "creature.crab", region = "region.test";
+            validator.UpgradeMaxLevels = new Dictionary<string, int> { [crab] = 4 };
+            validator.CompanionCapacities = new Dictionary<string, long> { [crab] = 300_000 };
+            var save = Snapshot();
+            save.economy = new OperationEconomy().ToSaveData(null);
+            save.economy.upgrades = new[] { new UpgradeLevelSaveData { upgradeId = crab, level = level } };
+            save.excavationRegions = new[] { new ExcavationSaveData { regionId = region, gridVersion = 1,
+                removedGrams = grams, chunks = Array.Empty<ExcavationChunkSaveData>(), exposed = Array.Empty<string>() } };
+            save.playerStates[0].companionSediment = new[] { new CompanionSedimentSaveData { creatureId = crab,
+                grams = grams, regions = new[] { new SedimentRegionMass { regionId = region, grams = regional } } } };
+            var reloaded = SaveData.ParseJson(JsonUtility.ToJson(save));
+
+            Assert.That(validator.Validate(reloaded).Count == 0, Is.EqualTo(valid));
         }
 
         [TestCase(0, 1, true)]

@@ -1,11 +1,12 @@
 using Atlantis.Core;
+using Atlantis.Player;
 using UnityEngine;
 using UnityEngine.Animations;
 using UnityEngine.Playables;
 
 namespace Atlantis.Presentation
 {
-    public sealed class CreatureToolVisual : MonoBehaviour
+    public sealed class CreatureToolVisual : MonoBehaviour, ICreatureCompanionVisual
     {
         private enum Pose { Idle, Equip, Start, Loop, Stop }
 
@@ -155,6 +156,21 @@ namespace Atlantis.Presentation
             float sample = contact ? hit : progress < bite ? hit * (progress / bite)
                 : Mathf.Lerp(hit, length, (progress - bite) / (1f - bite));
             Sample(dig, sample);
+        }
+
+        public void PoseCompanion(CompanionState state, float strikeProgress, float deltaTime)
+        {
+            if (state != CompanionState.Digging)
+                Sample(Pose.Idle, pose == Pose.Idle ? Mathf.Repeat(elapsed + deltaTime, idle.length) : 0f);
+            else if (IsSnail)
+                Sample(Pose.Loop, pose == Pose.Loop ? Mathf.Repeat(elapsed + deltaTime, loop.length) : 0f);
+            else
+            {
+                float bite = ShovelStroke.BiteProgress;
+                float seconds = strikeProgress < bite ? StrikeContact * strikeProgress / bite :
+                    Mathf.Lerp(StrikeContact, start.length, (strikeProgress - bite) / (1f - bite));
+                Sample(Pose.Start, seconds);
+            }
         }
 
         internal void PoseSnail(bool sucking, float deltaTime)

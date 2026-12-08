@@ -149,7 +149,7 @@ namespace Atlantis.Tests.PlayMode
             yield return AimAt(shop.GetComponent<Collider>(), shop);
             AssertVacuumRow("500", "Satın al");
             Assert.That(shop.Buy(inventory, dig.VacuumUpgrade), Is.EqualTo(EconomyResult.Success));
-            AssertVacuumRow("Sahip · Seviye 1/3", "Yetersiz para");
+            AssertVacuumRow("Sahip · Seviye 1/4", "Yetersiz para");
             Assert.That(dig.EquipmentSlotLockReason(1), Is.Null);
             Assert.That(dig.EquipmentSlotKind(2), Is.EqualTo(EquipmentKind.Detector));
             Assert.That(world.Economy.Balance, Is.Zero);

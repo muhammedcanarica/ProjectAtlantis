@@ -89,7 +89,7 @@ namespace Atlantis.Player.Editor
 
                 void BakeGrowth(EquipmentKind kind, CreatureGrowthDefinition growth)
                 {
-                    var models = new GameObject[growth.MaxLevel];
+                    var models = new GameObject[CreatureGrowthDefinition.LastHandLevel];
                     try
                     {
                         for (int i = 0; i < models.Length; i++)
@@ -163,7 +163,7 @@ namespace Atlantis.Player.Editor
             CreatureGrowthDefinition RequireGrowth(ExcavationToolKind kind)
             {
                 CreatureGrowthDefinition growth = content.FindGrowth(kind);
-                if (growth != null && growth.MaxLevel == 3 && growth.At(1)?.prefab != null &&
+                if (growth != null && growth.MaxLevel >= CreatureGrowthDefinition.LastHandLevel && growth.At(1)?.prefab != null &&
                     growth.At(2)?.prefab != null && growth.At(3)?.prefab != null)
                     return growth;
                 throw new InvalidOperationException($"Missing {kind} growth prefabs. Run Atlantis > Setup Creature Growth.");
@@ -171,7 +171,7 @@ namespace Atlantis.Player.Editor
 
             void SaveGrowthIcons(CreatureGrowthDefinition growth, EquipmentKind kind)
             {
-                for (int level = 1; level <= growth.MaxLevel; level++)
+                for (int level = 1; level <= CreatureGrowthDefinition.LastHandLevel; level++)
                     growth.At(level).icon = imported[GrowthIconPath(kind, level)];
                 EditorUtility.SetDirty(growth);
                 AssetDatabase.SaveAssetIfDirty(growth);

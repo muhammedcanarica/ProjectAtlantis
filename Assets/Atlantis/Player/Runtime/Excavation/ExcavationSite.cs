@@ -461,7 +461,11 @@ namespace Atlantis.Player
             return Dig(world, brush, 0);
         }
 
-        public DigOutcome Dig(Vector3 world, ExcavationToolDefinition definition, Vector3 direction = default)
+        public DigOutcome Dig(Vector3 world, ExcavationToolDefinition definition, Vector3 direction = default) =>
+            Dig(world, definition, direction, destination: null);
+
+        internal DigOutcome Dig(Vector3 world, ExcavationToolDefinition definition, Vector3 direction,
+            SedimentStock destination)
         {
             if (State == null || !enabled)
                 return new DigOutcome(DigResult.NothingToDig);
@@ -482,15 +486,16 @@ namespace Atlantis.Player
                     Dug?.Invoke(hit, world);
                 return hit;
             }
-            return Dig(world, brush, 0);
+            return Dig(world, brush, 0, destination);
         }
 
-        internal DigResult Preview(Vector3 world, ExcavationToolDefinition definition, Vector3 direction)
+        internal DigResult Preview(Vector3 world, ExcavationToolDefinition definition, Vector3 direction,
+            SedimentStock destination = null)
         {
             if (IsLocked)
                 return DigResult.Locked;
             DigBrush brush = BrushAt(world, definition, direction);
-            return brush.Disperses && ProtectsSalvage(brush) ? DigResult.Protected : State.Preview(brush, Stock);
+            return brush.Disperses && ProtectsSalvage(brush) ? DigResult.Protected : State.Preview(brush, destination ?? Stock);
         }
 
         private DigBrush BrushAt(Vector3 world, ExcavationToolDefinition definition, Vector3 direction)
@@ -636,14 +641,14 @@ namespace Atlantis.Player
             drillCrack.enabled = true;
         }
 
-        private DigOutcome Dig(Vector3 world, DigBrush brush, long commandId)
+        private DigOutcome Dig(Vector3 world, DigBrush brush, long commandId, SedimentStock destination = null)
         {
             if (State == null || !enabled)
                 return new DigOutcome(DigResult.NothingToDig);
             if (IsLocked)
                 return new DigOutcome(DigResult.Locked);
             long id = commandId > 0 ? commandId : State.NextCommandId;
-            DigOutcome outcome = State.Dig(id, brush, Stock);
+            DigOutcome outcome = State.Dig(id, brush, destination ?? Stock);
             if (outcome.Result == DigResult.Dug && outcome.ChangedSamples > 0)
                 Dug?.Invoke(outcome, world);
             return outcome;
@@ -924,11 +929,11 @@ namespace Atlantis.Player
         public bool IsExposed(string id) => exposed.Contains(id);
         public void MarkExposed(string id) => exposed.Add(id);
 
-        internal void ResetPracticePatch()
+        internal void ResetPracticePatch(CreatureCompanionCommands companions = null)
         {
             if (!UsePlaygroundProfile || State == null || IsLocked)
                 return;
-            ResetPatch();
+            ResetPatch(companions);
         }
 
 #if UNITY_EDITOR || ATLANTIS_DEV
@@ -940,11 +945,12 @@ namespace Atlantis.Player
         }
 #endif
 
-        private void ResetPatch()
+        private void ResetPatch(CreatureCompanionCommands companions = null)
         {
             ExcavationState replacement = CreateState();
+            long companionDiscarded = companions?.ResetPracticeSediment(this) ?? 0;
 #if UNITY_EDITOR || ATLANTIS_DEV
-            replacement.PreserveDeveloperSedimentOnReset(State, Stock);
+            replacement.PreserveDeveloperSedimentOnReset(State, Stock, companionDiscarded);
 #endif
             Stock.ReplaceResetRegion(State, replacement);
             ResetDrill();

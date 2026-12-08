@@ -207,7 +207,7 @@ namespace Atlantis.Presentation
                 CreatureGrowthDefinition growth = content != null ? content.FindGrowth(kind) : null;
                 if (growth != null && growth.MaxLevel > 0)
                 {
-                    var levels = new CreatureToolVisual[growth.MaxLevel];
+                    var levels = new CreatureToolVisual[Mathf.Min(growth.MaxLevel, CreatureGrowthDefinition.LastHandLevel)];
                     levels[0] = starter;
                     for (int level = 2; level <= levels.Length; level++)
                     {
@@ -473,6 +473,8 @@ namespace Atlantis.Presentation
 
         private void QueueGrowth(CreatureGrowthDefinition growth, int previous, int level)
         {
+            if (level > CreatureGrowthDefinition.LastHandLevel)
+                return;
             int kind = (int)growth.kind;
             if (kind < 0 || kind >= creatureModels.Length || creatureModels[kind] is not CreatureModels models)
                 return;

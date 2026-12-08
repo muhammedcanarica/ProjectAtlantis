@@ -7,7 +7,7 @@ namespace Atlantis.Player
 {
     public enum PlayerMenu
     {
-        None, Map, Inventory, Pause, Workbench, MantaBond, Shark, ExpeditionResult, Terminal,
+        None, Map, Inventory, Pause, Workbench, MantaBond, Shark, ExpeditionResult, Terminal, CreatureCommands,
 #if UNITY_EDITOR || ATLANTIS_DEV
         Developer
 #endif
@@ -26,7 +26,7 @@ namespace Atlantis.Player
         private InputActionMap gameplay;
         private InputAction move, lookDelta, analogLook, ascend, descend, sprint, interact, command, sonar;
         private InputAction mapAction, mark, shallower, deeper, inventory, pause, back, cancel, submit, navigate;
-        private InputAction save, startPause, useTool, cycleExcavationTool, equipmentWheel;
+        private InputAction save, startPause, useTool, cycleExcavationTool, equipmentWheel, creatureCommands;
         private PlayerVitals vitals;
         private PlayerExploration exploration;
         private ExcavationTool excavation;
@@ -71,6 +71,14 @@ namespace Atlantis.Player
         public bool IsMapOpen => Menu == PlayerMenu.Map;
         public bool HasMenu => Menu != PlayerMenu.None;
         public int SelectedRow => miniGamePaused ? pauseRow : selectedRow;
+        internal int CreatureMenuSpeciesDirection
+        {
+            get
+            {
+                Vector2 direction = navigate?.ReadValue<Vector2>() ?? Vector2.zero;
+                return Mathf.Abs(direction.x) > Mathf.Max(0.5f, Mathf.Abs(direction.y)) ? Math.Sign(direction.x) : 0;
+            }
+        }
         public ExcavationSite ProfileSite => gameObject.scene.name == DigProfileArgument.SceneName &&
             excavation != null && excavation.HomeSite != null && excavation.HomeSite.Profile != null
                 ? excavation.HomeSite : null;
@@ -288,6 +296,8 @@ namespace Atlantis.Player
 
             if (UpdateEquipmentWheel())
                 return;
+            if (Pressed(creatureCommands) && excavation != null && excavation.Companions.OpenMenu())
+                return;
 
             swim.MoveInput = move.ReadValue<Vector2>();
             swim.VerticalInput = (ascend.IsPressed() ? 1f : 0f) - (descend.IsPressed() ? 1f : 0f);
@@ -401,6 +411,7 @@ namespace Atlantis.Player
                 return;
             }
             if (Pressed(back) || Pressed(cancel) || (Menu == PlayerMenu.Pause && Pressed(startPause)) ||
+                (Menu == PlayerMenu.CreatureCommands && Pressed(creatureCommands)) ||
                 (IsMapOpen && Pressed(mapAction)) || (Menu == PlayerMenu.Inventory && Pressed(inventory)) ||
                 (Menu is PlayerMenu.Workbench or PlayerMenu.Terminal && Pressed(interact) && interact.activeControl?.device is Keyboard))
             {
@@ -449,6 +460,8 @@ namespace Atlantis.Player
         {
             Vector2 direction = navigate?.ReadValue<Vector2>() ?? Vector2.zero;
             if (direction.sqrMagnitude < 0.25f)
+                return 0;
+            if (Menu == PlayerMenu.CreatureCommands && Mathf.Abs(direction.x) > Mathf.Abs(direction.y))
                 return 0;
             float axis = Mathf.Abs(direction.y) >= Mathf.Abs(direction.x) ? -direction.y : direction.x;
             return axis > 0f ? 1 : -1;
@@ -522,6 +535,7 @@ namespace Atlantis.Player
             analogLook = map.FindAction("AnalogLook");
             interact = map.FindAction("Interact");
             command = map.FindAction("Command");
+            creatureCommands = map.FindAction("CreatureCommands");
             sonar = map.FindAction("Sonar");
             mapAction = map.FindAction("Map");
             mark = map.FindAction("Mark");

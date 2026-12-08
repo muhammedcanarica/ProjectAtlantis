@@ -64,7 +64,7 @@ namespace Atlantis.Presentation
             wheel.Close();
             ExcavationSite site = tool.DisplaySite;
             ExcavationToolDefinition active = tool.ActiveTool;
-            if (input.HasMenu || !tool.isActiveAndEnabled || active == null || vitals.Vitals?.IsDead == true)
+            if (input.HasMenu || !tool.isActiveAndEnabled || vitals.Vitals?.IsDead == true || tool.EquipmentSlotCount == 0)
                 return;
 
             float scale = HudStyle.Scale;
@@ -84,10 +84,11 @@ namespace Atlantis.Presentation
                 GUI.Box(bounds, GUIContent.none, panel);
                 wheel.DrawChip(new Rect(bounds.x + panel.padding.left, bounds.y + panel.padding.top, textWidth, usageHeight),
                     scale, input, icon, current, name);
+                DrawCompanions(bounds, scale);
                 return;
             }
             SedimentStock stock = site.Stock;
-            bool collects = tool.HomeSite != null && tool.HomeSite.IsOceanPatch || active.CollectsSediment;
+            bool collects = tool.HomeSite != null && tool.HomeSite.IsOceanPatch || active?.CollectsSediment == true;
             long grams = collects ? stock.Grams : site.State.DispersedGrams;
             long capacity = collects ? stock.CapacityGrams : 0L;
             if (displayedGrams != grams || displayedCapacity != capacity)
@@ -178,6 +179,7 @@ namespace Atlantis.Presentation
                 DrawBar(new Rect(panel.padding.left, y, textWidth, barHeight),
                     capacity == EquipmentPlayground.SedimentCapacity ? 0f : (float)grams / Mathf.Max(1f, capacity));
             GUI.EndGroup();
+            DrawCompanions(new Rect(margin, Screen.height - height - margin, width, height), scale);
 
             float MeasureRow(string text)
             {
@@ -190,6 +192,33 @@ namespace Atlantis.Presentation
                 row.text = text;
                 GUI.Label(new Rect(panel.padding.left, y, textWidth, rowHeight), row, label);
                 y += rowHeight + gap;
+            }
+        }
+
+        private void DrawCompanions(Rect equipmentPanel, float scale)
+        {
+            var commands = tool.ExistingCompanions;
+            if (commands == null || commands.ActiveCount == 0)
+                return;
+
+            float line = 22f * scale;
+            var panel = new Rect(equipmentPanel.x, equipmentPanel.y - (commands.ActiveCount * line + 12f * scale),
+                equipmentPanel.width, commands.ActiveCount * line + 8f * scale);
+            GUI.Box(panel, GUIContent.none, HudStyle.Panel);
+            float y = panel.y + 4f * scale;
+            Draw(commands.Get(ExcavationToolKind.Shovel));
+            Draw(commands.Get(ExcavationToolKind.Vacuum));
+
+            void Draw(CreatureCompanion companion)
+            {
+                if (companion == null || companion.State == CompanionState.Held)
+                    return;
+                float bar = 42f * scale;
+                var bounds = new Rect(panel.x + 7f * scale, y, panel.width - bar - 17f * scale, line);
+                GUI.Label(bounds, companion.Summary, HudStyle.Label);
+                DrawBar(new Rect(panel.xMax - bar - 6f * scale, y + 8f * scale, bar, 6f * scale),
+                    (float)companion.Stock.Grams / Mathf.Max(1f, companion.Stock.CapacityGrams));
+                y += line;
             }
         }
 
