@@ -20,6 +20,11 @@ namespace Atlantis.Player
         private const float MaxStep = 0.30f;
         private const float MinWalkableNormalY = 0.67f;
         private const float FollowDistance = 2.5f;
+        private const float CatchUpDistance = 12f;
+        private const int MaxIdleTicks = 40;
+        private int idleTicks;
+        // Real brush radius of the companion's tool (the growth width multiplier is already applied to the copy).
+        private float WorkRadius => site != null && site.UsesArcadeMasks ? Tool.ArcadeRadius : Tool.radius;
         private const float RecallDistance = 1.1f;
         private const float RecallRimReach = 1.65f;
         private const float RecallHeightTolerance = 0.05f;
@@ -135,7 +140,7 @@ namespace Atlantis.Player
             if (order == CompanionOrder.Dig)
             {
                 orderPoint = workPoint = target;
-                sample = workTicks = 0;
+                sample = workTicks = idleTicks = 0;
                 ShowRing();
             }
             if (next == CompanionState.Held)
@@ -241,11 +246,13 @@ namespace Atlantis.Player
             switch (State)
             {
                 case CompanionState.Following:
-                    if (MoveTo(PlayerGroundGoal(FollowDistance), now))
-                    {
-                        route.Reset(now);
-                        deadline = now + RouteTimeLimit;
-                    }
+                    // The follow goal moves with the player: no stall abort; a far-behind companion catches up near the player.
+                    route.Reset(now);
+                    deadline = now + RouteTimeLimit;
+                    if (Flat(owner.transform.position - transform.position).sqrMagnitude > CatchUpDistance * CatchUpDistance)
+                        TryPlace();
+                    else
+                        MoveTo(PlayerGroundGoal(FollowDistance), now);
                     break;
                 case CompanionState.Returning:
                     UpdateRecall(now);
@@ -467,7 +474,12 @@ namespace Atlantis.Player
 
         private void TickDig(double now)
         {
-            if (site == null || !site.isActiveAndEnabled || site.IsLocked)
+            if (site == null || !site.isActiveAndEnabled)
+            {
+                ChangeState(CompanionState.Waiting, "Çalışma alanı yok");
+                return;
+            }
+            if (site.IsLocked)
             {
                 ChangeState(CompanionState.Waiting, owner.Tool.TargetHint(ExcavationTarget.Locked));
                 return;
@@ -510,7 +522,18 @@ namespace Atlantis.Player
             if (result.Result == DigResult.Dug)
             {
                 if (result.ChangedSamples > 0)
+                {
                     workTicks++;
+                    idleTicks = 0;
+                }
+                // Fractional vacuum ticks can report Dug without changing the grid; never stay here forever.
+                else if (++idleTicks >= MaxIdleTicks)
+                {
+                    idleTicks = 0;
+                    if (!AdvanceWorkPoint())
+                        ChangeState(CompanionState.Waiting, "Çalışma alanı tamamlandı");
+                    return;
+                }
                 if (!site.State.HasDigCapacity(Stock))
                     ChangeState(CompanionState.Waiting, "Dolu");
                 else if (!crab && workTicks >= 3)
@@ -536,7 +559,7 @@ namespace Atlantis.Player
             while (sample < WorkPoints - 1)
             {
                 Vector3 offset = Quaternion.AngleAxis(sample++ * 90f, Vector3.up) * Vector3.forward;
-                Vector3 point = orderPoint + offset * (stats.width * 0.65f);
+                Vector3 point = orderPoint + offset * (WorkRadius * 0.65f);
                 if (!site.Contains(point))
                     continue;
                 workPoint = point;
@@ -595,7 +618,7 @@ namespace Atlantis.Player
             for (int i = 0; i < 32; i++)
             {
                 float angle = i * (2f * Mathf.PI / 32f);
-                Vector3 point = orderPoint + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * stats.width;
+                Vector3 point = orderPoint + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * (WorkRadius * 1.65f);
                 ring.SetPosition(i, MarkerPoint(point));
             }
             Vector3 center = MarkerPoint(orderPoint);

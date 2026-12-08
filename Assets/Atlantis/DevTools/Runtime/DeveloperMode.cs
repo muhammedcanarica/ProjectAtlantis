@@ -117,7 +117,7 @@ namespace Atlantis.DevTools
                 }
                 for (int warm = 0; warm < 30; warm++)
                     yield return null;
-                var frames = new System.Collections.Generic.List<float>(4096);
+                var frames = new System.Collections.Generic.List<float>((int)(seconds * 1200f));
                 long gcStart = GC.CollectionCount(0);
                 float end = Time.realtimeSinceStartup + seconds;
                 while (Time.realtimeSinceStartup < end)

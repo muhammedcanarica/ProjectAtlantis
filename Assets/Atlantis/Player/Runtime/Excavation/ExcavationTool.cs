@@ -666,8 +666,12 @@ namespace Atlantis.Player
             if (view == null || !Physics.Raycast(view.position, view.forward, out RaycastHit hit, Mathf.Infinity,
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
                 return ExcavationTarget.Outside;
-            return DescribeAim(hit, definition, out _, out owner, out point, destination);
+            // Companions walk to the target, so their orders use a command range instead of the hand tool's reach.
+            ExcavationTarget target = DescribeAim(hit, definition, out _, out owner, out point, destination, groundProbe: true);
+            return target != ExcavationTarget.Outside && hit.distance > CompanionCommandRange ? ExcavationTarget.TooFar : target;
         }
+
+        public const float CompanionCommandRange = 20f;
 
         internal ExcavationTarget DescribeCompanionGround(RaycastHit hit, ExcavationToolDefinition definition,
             SedimentStock destination, out ExcavationSite owner, out Vector3 point) =>

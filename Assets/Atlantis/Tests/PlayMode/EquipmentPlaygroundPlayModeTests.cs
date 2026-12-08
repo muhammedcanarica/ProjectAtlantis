@@ -762,6 +762,62 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator CompanionDigOrderReachesBeyondTheHandToolRange()
+        {
+            yield return Load(Playground);
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            var growth = BuyMidSize(0);
+            var dig = player.GetComponent<ExcavationTool>();
+            var station = Station(0);
+            AimAtPatch(station.Position, station.Patch, eyeHeight: 8f);
+            Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Dig, out string message), Is.True, message);
+            Assert.That(dig.Companions.Get(growth.kind).State, Is.EqualTo(CompanionState.MovingToTarget));
+        }
+
+        [UnityTest]
+        public IEnumerator CompanionKeepsFollowingASprintingPlayer()
+        {
+            yield return Load(Playground);
+            var growth = BuyMidSize(0);
+            var dig = player.GetComponent<ExcavationTool>();
+            var floor = InScene<BoxCollider>().Single(collider => collider.bounds.size.x > 28f &&
+                collider.bounds.size.z > 28f && Mathf.Abs(collider.bounds.max.y - (EquipmentPlayground.FloorY - 1.4f)) < 0.02f);
+            // Start at the near edge so 5 s of sprinting stays above the playground floor.
+            var capsule = player.GetComponent<CharacterController>();
+            capsule.enabled = false;
+            player.transform.position = new Vector3(floor.bounds.center.x, player.transform.position.y, floor.bounds.min.z + 2f);
+            capsule.enabled = true;
+            Physics.SyncTransforms();
+            player.GetComponent<FirstPersonLook>().SetView(0f, 0f);
+            Assert.That(dig.Companions.TryDeploy(growth, out string message), Is.True, message);
+            var actor = dig.Companions.Get(growth.kind);
+
+            float previousCapture = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60f;
+            try
+            {
+                // Sprint (4.5 m/s) outpaces the L4 crab (3.6 m/s) for longer than the old 3.75 s stall abort.
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W, Key.LeftShift));
+                for (int frame = 0; frame < 300; frame++)
+                {
+                    yield return null;
+                    Assert.That(actor.State, Is.EqualTo(CompanionState.Following), actor.Reason);
+                }
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                for (int frame = 0; frame < 30; frame++)
+                    yield return null;
+            }
+            finally
+            {
+                Time.captureDeltaTime = previousCapture;
+            }
+            Vector3 gap = player.transform.position - actor.transform.position;
+            gap.y = 0f;
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Following), actor.Reason);
+            Assert.That(gap.magnitude, Is.LessThan(15f), $"player {player.transform.position} companion {actor.transform.position}");
+        }
+
+        [UnityTest]
         public IEnumerator CompanionFollowsSwimmingPlayerOnThePublishedSeabed()
         {
             yield return Load(Playground);
@@ -1159,7 +1215,8 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Dig, out string message), Is.False);
             Assert.That(message, Is.EqualTo(dig.TargetHint(ExcavationTarget.Outside)));
             var station = Station(0);
-            AimAtPatch(station.Position, station.Patch, eyeHeight: 12f);
+            // Companion orders use the 20 m command range, not the 3 m hand reach.
+            AimAtPatch(station.Position, station.Patch, eyeHeight: ExcavationTool.CompanionCommandRange + 2f);
             Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Dig, out message), Is.False);
             Assert.That(message, Is.EqualTo(dig.TargetHint(ExcavationTarget.TooFar)));
             AimAtStation(0);
