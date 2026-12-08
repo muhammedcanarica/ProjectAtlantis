@@ -86,12 +86,11 @@ namespace Atlantis.Player.Editor
             foreach (var growth in tracks)
             {
                 bool changed = false;
-                for (int level = 1; level <= growth.MaxLevel; level++)
+                for (int level = 1; level <= Mathf.Min(growth.MaxLevel, CreatureGrowthDefinition.CommandLevel); level++)
                 {
                     CreatureGrowthLevel dataAtLevel = growth.At(level);
                     string path = GrowthPrefabPath(growth.kind, level);
-                    GameObject prefab = dataAtLevel.commandable
-                        ? AssetDatabase.LoadAssetAtPath<GameObject>(path) : LoadPrefab(path);
+                    GameObject prefab = LoadPrefab(path);
                     if (dataAtLevel.prefab == prefab)
                         continue;
                     dataAtLevel.prefab = prefab;
@@ -190,14 +189,16 @@ namespace Atlantis.Player.Editor
                 const string crabModel = Content + "Crab/Creature_DiggerCrab";
                 const string snailModel = Content + "Snail/Creature_SuctionSnail";
                 Material crabMaterial = SetUpMaterial(crabModel, lit);
-                for (int level = 1; level <= 3; level++)
+                for (int level = 1; level <= CreatureGrowthDefinition.CommandLevel; level++)
                 {
                     string suffix = level == 1 ? "" : $"_L{level}";
-                    Build(GrowthPrefabPath(ExcavationToolKind.Shovel, level), crabModel + suffix,
-                        crabMaterial, "DigStrike", "DigHold", null);
-                    string model = snailModel + suffix;
-                    Build(GrowthPrefabPath(ExcavationToolKind.Vacuum, level), model,
-                        SetUpMaterial(model, lit), "SuckStart", "SuckLoop", "SuckStop");
+                    bool companion = level == CreatureGrowthDefinition.CommandLevel;
+                    string crab = crabModel + suffix;
+                    Build(GrowthPrefabPath(ExcavationToolKind.Shovel, level), crab,
+                        companion ? SetUpMaterial(crab, lit) : crabMaterial, "DigStrike", "DigHold", null, companion);
+                    string snail = snailModel + suffix;
+                    Build(GrowthPrefabPath(ExcavationToolKind.Vacuum, level), snail,
+                        SetUpMaterial(snail, lit), "SuckStart", "SuckLoop", "SuckStop", companion);
                 }
                 Debug.Log("Creature tools are ready for icon baking and scene rebuilds.");
             }
@@ -206,7 +207,8 @@ namespace Atlantis.Player.Editor
                 EditorSceneManager.ClosePreviewScene(preview);
             }
 
-            void Build(string prefabPath, string modelPath, Material material, string start, string loop, string stop)
+            void Build(string prefabPath, string modelPath, Material material, string start, string loop, string stop,
+                bool companion)
             {
                 ConfigureModel(modelPath + ".fbx", loop);
                 var modelAsset = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath + ".fbx");
@@ -245,7 +247,8 @@ namespace Atlantis.Player.Editor
                 else
                     FaceForward((Bone("Scoop.R").position + Bone("Scoop.L").position) * 0.5f - Bone("Grip").position);
                 root.AddComponent<CreatureToolVisual>().Configure(animator, socket, Clip("Idle"), Clip("Equip"),
-                    Clip(start), Clip(loop), snail ? Clip(stop) : null, Bone("Grip_L"), Bone("Grip_R"));
+                    Clip(start), Clip(loop), snail ? Clip(stop) : null, Bone("Grip_L"), Bone("Grip_R"),
+                    companion ? Clip("Walk") : null, companion ? Clip("Swim") : null);
                 if (PrefabUtility.SaveAsPrefabAsset(root, prefabPath) == null)
                     throw new InvalidOperationException($"Could not save {prefabPath}.");
                 Object.DestroyImmediate(root);
@@ -283,7 +286,7 @@ namespace Atlantis.Player.Editor
             {
                 // The FBX takes already carry the inclusive ranges from the art README.
                 clip.name = clip.takeName.Split('|')[^1];
-                clip.loopTime = clip.name == "Idle" || clip.name == loop;
+                clip.loopTime = clip.name is "Idle" or "Walk" or "Swim" || clip.name == loop;
             }
             if (!configured.Select(ClipSettings).SequenceEqual(clips.Select(ClipSettings)))
             {

@@ -222,6 +222,11 @@ namespace Atlantis.DevTools
                 excavation.Companions.TryDeploy(growth, out string message) ? DevResult.Ok(message) : DevResult.Failed(message),
                 CanCommand,
                 saves: false, automationId: prefix + ".deploy").Group = growth.id;
+            RegisterResult(DevTab.Creatures, "Canlıya bak", () => LookAtCompanion(Actor()),
+                () => Actor() is { IsHeld: false }, saves: false, automationId: prefix + ".lookAt").Group = growth.id;
+            RegisterResult(DevTab.Creatures, "3 m ileriyi kaz", () =>
+                excavation.Companions.TryDigAhead(growth, out string message) ? DevResult.Ok(message) : DevResult.Failed(message),
+                CanCommand, saves: false, automationId: prefix + ".digAhead").Group = growth.id;
             RegisterResult(DevTab.Creatures, "Geri çağır", () => Order(CompanionOrder.Recall),
                 () => Actor() is { IsHeld: false }, saves: false, automationId: prefix + ".recall").Group = growth.id;
             RegisterResult(DevTab.Creatures, "Konumu oyuncunun yanına al", () =>

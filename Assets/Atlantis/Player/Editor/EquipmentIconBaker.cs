@@ -89,7 +89,7 @@ namespace Atlantis.Player.Editor
 
                 void BakeGrowth(EquipmentKind kind, CreatureGrowthDefinition growth)
                 {
-                    var models = new GameObject[CreatureGrowthDefinition.LastHandLevel];
+                    var models = new GameObject[CreatureGrowthDefinition.CommandLevel];
                     try
                     {
                         for (int i = 0; i < models.Length; i++)
@@ -97,7 +97,7 @@ namespace Atlantis.Player.Editor
                             models[i] = preview.InstantiatePrefabInScene(growth.At(i + 1).prefab);
                             SampleIdle(models[i]);
                         }
-                        // One camera transform, projection and set of lights for all three life stages.
+                        // One camera transform, projection and set of lights for all four life stages.
                         Frame(camera, models);
                         foreach (GameObject model in models)
                             model.SetActive(false);
@@ -163,15 +163,15 @@ namespace Atlantis.Player.Editor
             CreatureGrowthDefinition RequireGrowth(ExcavationToolKind kind)
             {
                 CreatureGrowthDefinition growth = content.FindGrowth(kind);
-                if (growth != null && growth.MaxLevel >= CreatureGrowthDefinition.LastHandLevel && growth.At(1)?.prefab != null &&
-                    growth.At(2)?.prefab != null && growth.At(3)?.prefab != null)
-                    return growth;
-                throw new InvalidOperationException($"Missing {kind} growth prefabs. Run Atlantis > Setup Creature Growth.");
+                for (int level = 1; level <= CreatureGrowthDefinition.CommandLevel; level++)
+                    if (growth?.At(level)?.prefab == null)
+                        throw new InvalidOperationException($"Missing {kind} level {level} prefab. Run Atlantis > Setup Creature Growth.");
+                return growth;
             }
 
             void SaveGrowthIcons(CreatureGrowthDefinition growth, EquipmentKind kind)
             {
-                for (int level = 1; level <= CreatureGrowthDefinition.LastHandLevel; level++)
+                for (int level = 1; level <= CreatureGrowthDefinition.CommandLevel; level++)
                     growth.At(level).icon = imported[GrowthIconPath(kind, level)];
                 EditorUtility.SetDirty(growth);
                 AssetDatabase.SaveAssetIfDirty(growth);

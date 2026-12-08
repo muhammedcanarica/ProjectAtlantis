@@ -79,14 +79,16 @@ namespace Atlantis.Presentation
                 "Kaldırma balonu · Tekne rafı");
         }
 
-        public void DrawChip(Rect bounds, float s, PlayerInputReader input, Texture2D icon, EquipmentKind kind, string name)
+        public void DrawChip(Rect bounds, float s, PlayerInputReader input, Texture2D icon, EquipmentKind kind, string name,
+            bool deployed)
         {
             Vector2 origin = bounds.position;
-            Icon(Area(origin, 0f, 0f, 48f, 48f, s), icon, Color.white);
+            Icon(Area(origin, 0f, 0f, 48f, 48f, s), icon, deployed ? DimIcon : Color.white);
             Text(new Rect(origin.x + 53f * s, origin.y, bounds.width - 53f * s, 23f * s), name,
                 20f * s, TextColor, bold: true, left: true);
             Text(new Rect(origin.x + 53f * s, origin.y + 23f * s, bounds.width - 53f * s, 23f * s),
-                $"{Use(input, kind)} · {WheelBinding(input)} Aletler", 16f * s, Teal, left: true);
+                deployed ? $"{WheelBinding(input)} Aletler" : $"{Use(input, kind)} · {WheelBinding(input)} Aletler",
+                16f * s, Teal, left: true);
         }
 
         public static string WheelBinding(PlayerInputReader input) => input.Hint("Z", "D-pad ↓");

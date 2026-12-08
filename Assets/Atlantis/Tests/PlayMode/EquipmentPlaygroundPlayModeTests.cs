@@ -802,6 +802,94 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator MidSizeCrabWalksWithPlantedFeetThenIdlesAndEquipsL3OnPickup()
+        {
+            yield return Load(Playground);
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            var growth = BuyMidSize(0);
+            var dig = player.GetComponent<ExcavationTool>();
+            Assert.That(dig.Companions.TryDeploy(growth, out string message), Is.True, message);
+            var actor = dig.Companions.Get(growth.kind);
+            var visual = AssertWorldModel(actor);
+            Assert.That(visual.transform.localScale.x, Is.LessThan(growth.At(4).prefab.transform.localScale.x));
+            Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Wait, out message), Is.True, message);
+            for (int frame = 0; frame < 9; frame++)
+                yield return null;
+            Assert.That(visual.transform.localScale, Is.EqualTo(growth.At(4).prefab.transform.localScale));
+
+            // Use a straight route on the authored flat seabed so body turn and slope are outside the pad measurement.
+            Vector3 playerSpot = actor.transform.position + Vector3.forward * 5.8f;
+            playerSpot.y = player.transform.position.y;
+            var capsule = player.GetComponent<CharacterController>();
+            capsule.enabled = false;
+            player.transform.position = playerSpot;
+            capsule.enabled = true;
+            player.GetComponent<FirstPersonLook>().SetView(0f, 0f);
+            Physics.SyncTransforms();
+            Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Follow, out message), Is.True, message);
+            Transform pad = visual.Rig.GetComponentsInChildren<Transform>().Single(bone => bone.name == "Leg1.Foot.R");
+            float previousPhase = -1f;
+            Vector3 previousPad = default;
+            int supportPairs = 0;
+            for (int frame = 0; frame < 30; frame++)
+            {
+                yield return null;
+                if (visual.CurrentClip != visual.WalkClip)
+                    continue;
+                float phase = visual.CurrentClipTime / visual.WalkClip.length;
+                if (phase < 17f / 30f && previousPhase >= 0f && previousPhase < phase)
+                {
+                    Assert.That(Vector3.Distance(pad.position, previousPad), Is.LessThanOrEqualTo(0.045f));
+                    supportPairs++;
+                }
+                previousPhase = phase;
+                previousPad = pad.position;
+            }
+            Assert.That(supportPairs, Is.GreaterThan(1));
+            Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Wait, out message), Is.True, message);
+            yield return null;
+            Assert.That(visual.CurrentClip, Is.SameAs(visual.IdleClip));
+
+            // Bring the diver into interaction range while retaining the actor's world pose.
+            capsule.enabled = false;
+            player.transform.position = actor.transform.position + Vector3.up * 0.4f + Vector3.right;
+            capsule.enabled = true;
+            Physics.SyncTransforms();
+            Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.PickUp, out message), Is.True, message);
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Held));
+            Assert.That(visual.gameObject.activeSelf, Is.False);
+            Assert.That(dig.ActiveTool.kind, Is.EqualTo(growth.kind));
+            Assert.That(dig.HeldCreatureLevel(growth), Is.EqualTo(CreatureGrowthDefinition.LastHandLevel));
+        }
+
+        [UnityTest]
+        public IEnumerator CrabTerrainEditsSampleStrikeAndHoldAtTheirAuthoredContactFrames()
+        {
+            yield return Load(Playground);
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            var growth = BuyMidSize(0);
+            var dig = player.GetComponent<ExcavationTool>();
+            var station = Station(0);
+            var patch = station.Patch;
+            AimAtPatch(station.Position + new Vector3(0.58f, 0f, 0.12f), patch);
+            Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Dig, out string message), Is.True, message);
+            var actor = dig.Companions.Get(growth.kind);
+            var visual = AssertWorldModel(actor);
+            var contacts = new List<(string clip, float time)>();
+            patch.Dug += RecordBite;
+            for (int frame = 0; frame < 240 && contacts.Count < 2; frame++)
+                yield return null;
+            patch.Dug -= RecordBite;
+            Assert.That(contacts.Count, Is.GreaterThanOrEqualTo(2), actor.Reason);
+            Assert.That(contacts[0].clip, Is.EqualTo("DigStrike"));
+            Assert.That(contacts[0].time, Is.EqualTo(11f / 30f).Within(0.001f));
+            Assert.That(contacts[1].clip, Is.EqualTo("DigHold"));
+            Assert.That(contacts[1].time, Is.EqualTo(8f / 30f).Within(0.001f));
+
+            void RecordBite(DigOutcome outcome, Vector3 point) => contacts.Add((visual.CurrentClip.name, visual.CurrentClipTime));
+        }
+
+        [UnityTest]
         public IEnumerator CompanionEntersAHoleDugByHandAndRecallsWithoutCrossingTheGround()
         {
             yield return Load(Playground);
@@ -875,10 +963,22 @@ namespace Atlantis.Tests.PlayMode
             actor.Stock.CapacityGrams = capacity;
             Assert.That(actor.Stock.Free, Is.InRange(12_000L, 12_016L));
 
-            var work = Station(1).Patch.State;
+            var workPatch = Station(1).Patch;
+            var work = workPatch.State;
+            var visual = AssertWorldModel(actor);
+            bool sawStart = false;
+            var suctionClips = new List<string>();
+            workPatch.Dug += RecordSuction;
             Assert.That(dig.Companions.TryOrder(snail, CompanionOrder.Dig, out message), Is.True, message);
             for (int frame = 0; frame < 435 && actor.State != CompanionState.Waiting; frame++)
+            {
                 yield return null;
+                sawStart |= visual.CurrentClip.name == "SuckStart";
+            }
+            workPatch.Dug -= RecordSuction;
+            Assert.That(sawStart, Is.True);
+            Assert.That(suctionClips, Is.Not.Empty);
+            Assert.That(suctionClips, Is.All.EqualTo("SuckLoop"));
             Assert.That(actor.State, Is.EqualTo(CompanionState.Waiting));
             Assert.That(actor.Reason, Is.EqualTo("Dolu"));
             Assert.That(actor.Stock.Free, Is.LessThan(16L));
@@ -894,8 +994,14 @@ namespace Atlantis.Tests.PlayMode
             long dispersed = source.DispersedGrams + work.DispersedGrams;
             Assert.That(carried + dispersed, Is.EqualTo(total));
             long lastDig = work.LastCommandId;
+            bool sawStop = false;
             for (int frame = 0; frame < 30; frame++)
+            {
                 yield return null;
+                sawStop |= visual.CurrentClip.name == "SuckStop";
+            }
+            Assert.That(sawStop, Is.True);
+            Assert.That(visual.CurrentClip.name, Is.EqualTo("Idle"));
             Assert.That(work.LastCommandId, Is.EqualTo(lastDig));
             Assert.That(actor.Stock.Grams, Is.EqualTo(carried));
 
@@ -906,6 +1012,8 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(dig.Stock.Grams, Is.EqualTo(Math.Min(carried, transfer)));
             Assert.That(actor.Stock.Grams, Is.EqualTo(carried - transfer));
             Assert.That(dig.Stock.Grams + actor.Stock.Grams + dispersed, Is.EqualTo(total));
+
+            void RecordSuction(DigOutcome outcome, Vector3 point) => suctionClips.Add(visual.CurrentClip.name);
         }
 
         [UnityTest]
@@ -2015,11 +2123,23 @@ namespace Atlantis.Tests.PlayMode
             Physics.SyncTransforms();
         }
 
+        private static CreatureToolVisual AssertWorldModel(CreatureCompanion actor)
+        {
+            var prefab = actor.Growth.At(CreatureGrowthDefinition.CommandLevel).prefab.GetComponent<CreatureToolVisual>();
+            var visual = actor.GetComponentInChildren<CreatureToolVisual>(true);
+            Assert.That(visual.name, Does.StartWith(prefab.name));
+            Assert.That(visual.WalkClip, Is.SameAs(prefab.WalkClip));
+            Assert.That(visual.SwimClip, Is.SameAs(prefab.SwimClip));
+            Assert.That(visual.GetComponentInChildren<SkinnedMeshRenderer>().sharedMesh,
+                Is.SameAs(prefab.GetComponentInChildren<SkinnedMeshRenderer>().sharedMesh));
+            return visual;
+        }
+
         private static void AssertOnPublishedPatch(CreatureCompanion actor, ExcavationSite site)
         {
             Vector3 feet = actor.transform.position;
             Assert.That(site.TryPublishedGroundHeight(new Ray(feet + Vector3.up, Vector3.down), out float ground), Is.True);
-            Assert.That(feet.y - ground, Is.InRange(0f, 0.06f));
+            Assert.That(feet.y - ground, Is.InRange(0f, actor.IsShortSwimming ? 0.24f : 0.06f));
         }
 
         private ParticleSystem SuctionParticles() =>

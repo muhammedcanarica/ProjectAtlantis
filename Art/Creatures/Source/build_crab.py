@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
 import bmesh
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Euler, Matrix, Vector
 
 from creature_pipeline import (TAU, band, chain_weights, color, curve, eye_paint, flecks,
                                make_action, run, set_pose, smooth, spline)
@@ -85,13 +85,45 @@ def mouth_paint(u, v):
     return color((.13, .041, .052), (.41, .16, .14), lift), np.zeros_like(u), .51
 
 
+def worn_blade(u, v, inside, teeth):
+    base, relief, roughness = blade_paint(u, v, inside, teeth)
+    scuffs = flecks(u, v, 39, 26, .66)
+    wear = smooth(.72, .98, v + .019*np.sin(7*TAU*u))
+    base = color(base, (.47, .28, .23), wear*(.55 + .15*scuffs))
+    return base, relief + .17*wear*scuffs, roughness + .24*wear
+
+
+def foot_paint(u, v):
+    stipple = flecks(u, v, 28, 12, .76)
+    pads = smooth(.08, .95, .5 + .5*np.sin(TAU*u))
+    base = color((.32, .15, .19), (.88, .45, .26), pads)
+    return color(base, (.96, .64, .39), .28*stipple), .18*stipple, .66
+
+
+def charts(level):
+    if level in (2, 3):
+        return None
+    paint = worn_blade if level == 4 else blade_paint
+    tiles = {0: carapace, 1: underside, 2: eye_paint, 3: legs, 4: sockets,
+             5: lambda u, v: paint(u, v, 1, LOWER_TEETH), 6: eyelid, 7: mouth_paint,
+             8: lambda u, v: paint(u, v, -1, UPPER_TEETH)}
+    if level == 4:
+        tiles[9] = foot_paint
+    return tiles
+
+
 DIG_WRIST = (.131, .183, .017)
 DIG_SCALE = 1.60
 SMALL_SCALE = .57 * 1.30
 FIXED_TIP = (.003, .157, -.004)
-BODY_SIZE = (1, 1.10, 1.18)
-WRIST_SPREAD = (0, .018, .037)
-SHELL_SPINES = ((), (.45, pi-.45), (.38, .79, pi-.79, pi-.38))
+SHOVEL_TIP = (.003, .157, -.045)
+BODY_SIZE = (1, 1.10, 1.18, 1.74)
+WRIST_SPREAD = (0, .018, .037, .045)
+SHELL_SPINES = ((), (.45, pi-.45), (.38, .79, pi-.79, pi-.38),
+                (.35, .72, pi-.72, pi-.35, 3.68, 5.75))
+WALK_TRIPODS = (('Leg1.R', 'Leg2.L', 'Leg3.R'), ('Leg1.L', 'Leg2.R', 'Leg3.L'))
+PAD_HEIGHT = .009
+SOLE_Z = -.056
 
 
 def claw_dimensions(level, side):
@@ -99,17 +131,19 @@ def claw_dimensions(level, side):
     wide = side == 1
     wrist = DIG_WRIST if wide else (-.131, .149, .035)
     spread = WRIST_SPREAD[level-1]
-    advance = (0, .009, .018)[level-1]
+    advance = (0, .009, .018, .022)[level-1]
     if level > 1:
         wrist = (wrist[0] + side*spread, wrist[1] + advance, wrist[2])
-    scale = (DIG_SCALE * (1, 1.25, 1.50)[level-1] if wide
-             else SMALL_SCALE * (1, 1.15, 1.30)[level-1])
+    if level == 4:
+        wrist = (wrist[0], wrist[1], wrist[2]+.057)
+    scale = (DIG_SCALE * (1, 1.25, 1.50, 1.85)[level-1] if wide
+             else SMALL_SCALE * (1, 1.15, 1.30, 1.86)[level-1])
     return wrist, scale / BODY_SIZE[level-1]
 
 
-def claw_frame(wrist, side):
-    forward = Vector((0, .987, -.16)).normalized()
-    jaw_up = Vector((side*.70, .115, .706)).normalized()
+def claw_frame(wrist, side, world=False):
+    forward = Vector((0, .999, .045) if world else (0, .987, -.16)).normalized()
+    jaw_up = Vector((side*.10, 0, .995) if world else (side*.70, .115, .706)).normalized()
     across = forward.cross(jaw_up).normalized()
     jaw_up = across.cross(forward)
     return Vector(wrist), across, forward, jaw_up
@@ -137,6 +171,23 @@ def build_chela(creature, frame, scale, scoop, hinge, wide):
         (.113, .001, .020, .019, .014), (.133, .003, .011, .013, .010),
         (.149, .004, .004, .006, .006), (.155, .004, -.001, .0019, .0022),
     ]
+    world = creature.level == 4
+    if world and wide:
+        lower = [
+            (-.008, 0, 0, .021, .021), (.009, 0, .003, .037, .028),
+            (.030, 0, .006, .049, .039), (.052, -.004, -.003, .055, .040),
+            (.076, -.006, -.020, .058, .032), (.099, -.007, -.034, .058, .026),
+            (.123, -.006, -.036, .054, .022), (.141, -.004, -.037, .046, .016),
+            (.153, .001, -.042, .033, .009),
+            (SHOVEL_TIP[1], SHOVEL_TIP[0], -.041, .022, .004),
+        ]
+        upper[1:4] = [(.051, .001, .030, .033, .025), (.070, .001, .039, .034, .023),
+                      (.092, .001, .031, .030, .019)]
+        upper[5:] = [(.133, .003, .001, .018, .012), (.149, .004, -.014, .014, .009),
+                     (.155, .004, -.023, .009, .004)]
+    elif world:
+        lower[5:9] = [(.094, -.012, -.030, .025, .022), (.116, -.009, -.036, .018, .018),
+                      (.138, -.003, -.026, .012, .013), (.152, .002, -.011, .006, .007)]
     growth = creature.level - 1
     for sections, bone, inside in ((lower, scoop, 1), (upper, hinge, -1)):
         steps = (3 if wide else 2) + growth
@@ -161,11 +212,19 @@ def build_chela(creature, frame, scale, scoop, hinge, wide):
                 strength = growth * (1 if wide else .52)
                 width *= 1 + strength*(.10*palm + .13*edge)
                 if inside == 1:
-                    depth = .012*strength*palm
+                    depth = (.005 if world else .012)*strength*palm
                     z -= depth/2
                     thickness += depth/2
                     cup += .006*strength*edge*face**3
                 bump *= 1 + .27*strength
+            if world and wide and inside == 1:
+                scoop_edge = float(smooth(.38, .62, v))
+                cup += .021*scoop_edge*(1-cross*cross)*face**2
+                y -= .013*scoop_edge*cross**4
+            if world:
+                # Preserve wall thickness even at the thin cutting lip.
+                cup = min(cup, 1.25*thickness*face)
+                bump *= .62
             return chela_point(frame, scale, x+(width+.26*bump)*cross, y,
                                z+thickness*sin(a)+inside*(bump-cup))
 
@@ -173,10 +232,42 @@ def build_chela(creature, frame, scale, scoop, hinge, wide):
         creature.surface(5 if inside == 1 else 8, sides, len(rings), shape, bone)
 
 
+def walking_leg(creature, side, suffix, index, breadth):
+    front = index / 3
+    hip = Vector((side*(.114-.018*front**3)*breadth, .062-.114*front, .032))
+    knee = Vector((side*(.196-.022*front**2), .083-.146*front, .029+.014*sin(index)))
+    pad = Vector((side*(.235-.020*front), .077-.178*front, SOLE_Z+PAD_HEIGHT))
+    if index == 3:
+        # The rear pair tuck behind the six walking legs and paddle during Swim.
+        knee = Vector((side*.143, -.086, .023))
+        pad = Vector((side*.152, -.117, -.017))
+    key = f"Leg{index+1}"
+    upper = creature.bone(f"{key}.Upper.{suffix}", hip, knee, "Body", (0, 0, 1))
+    lower = creature.bone(f"{key}.Lower.{suffix}", knee, pad, upper, (0, 0, 1))
+    foot = creature.bone(f"{key}.Foot.{suffix}", pad, pad + Vector((0, .028, 0)), lower, (0, 0, 1))
+    mid = hip.lerp(knee, .45)
+    shin = knee.lerp(pad, .58)
+    creature.tube(3, 14, [(*hip, .017, .016), (*mid, .022, .021), (*knee, .018, .017),
+                           (*shin, .015, .012), (*pad, .010, .009)],
+                  chain_weights((upper, lower), (.50,), .16), steps=3, across=(0, 1, 0))
+    pad_width = .019 if index < 3 else .013
+    sections = list(spline([(-.022, .003, .003), (-.016, pad_width*.80, .007),
+                           (-.005, pad_width, PAD_HEIGHT), (.010, pad_width*.97, PAD_HEIGHT),
+                           (.020, pad_width*.71, .006), (.025, .002, .002)], 2))
+
+    def shape(row, angle, _v):
+        y, width, height = sections[row]
+        return (pad.x + width*cos(angle), pad.y + y,
+                pad.z + max(-PAD_HEIGHT, height*sin(angle)))
+
+    creature.surface(9, 16, len(sections), shape, foot)
+
+
 def build(creature):
     level = creature.level
     growth = level - 1
-    breadth = (1, 1.015, 1.045)[growth]
+    world = level == 4
+    breadth = (1, 1.015, 1.045, 1.04)[growth]
     b = creature.bone
     tube = creature.tube
     b("Grip", (0, 0, 0), (0, .075, 0), roll_up=(0, 0, 1))
@@ -202,7 +293,7 @@ def build(creature):
             edge = float(band(.32 + .014*cos(6*a), .043, v))
             flare += (.052 + .010*growth)*edge
             dome += .0045*edge
-            if level == 3:
+            if level >= 3:
                 for seam in (.51, .65, .78):
                     s = seam + .027*cos(2*a) + .013*cos(7*a)
                     plate = float(smooth(s-.088, s-.014, v)*(1-smooth(s, s+.036, v)))
@@ -210,6 +301,10 @@ def build(creature):
                     flare += .047*plate
                 crest = max(0, -sin(a))**5 * float(band(.73, .16, v))
                 dome += .011*crest
+            if world:
+                armour = float(band(.29+.018*cos(4*a), .064, v))
+                flare += .034*armour
+                dome += .008*armour + .012*max(0, -sin(a))**4*float(band(.77, .13, v))
             x *= breadth
             y *= 1 + .018*growth
         return (x*cos(a)*flare, .024 + y*sin(a)*flare - .014*v + .014*rim*lobes,
@@ -226,8 +321,8 @@ def build(creature):
     for angle in SHELL_SPINES[growth]:
         row = round(.49*(len(shell_sections)-1))
         x, y, z = shell(row, angle, row/(len(shell_sections)-1))
-        length = .021 if level == 2 else .034
-        width = .012 if level == 2 else .014
+        length = .021 if level == 2 else .019 if world else .034
+        width = .012 if level == 2 else .017 if world else .014
         direction = Vector((.50*cos(angle), .37*sin(angle), .78))
         root = Vector((x, y, z-.007))
         tube(0, 12, [(*root, width, width*.84),
@@ -250,6 +345,9 @@ def build(creature):
         creature.eye(eye, (.025, .027), stalk, blink)
 
         for i in range(4):
+            if world:
+                walking_leg(creature, side, suffix, i, breadth)
+                continue
             front = i / 3
             hip = (side*(.113 - .018*front**3)*breadth, .056 - .103*front, .033)
             knee = (side*(.179 - .020*front**2 + .006*growth), .068 - .135*front, .005 + .014*sin(i))
@@ -270,7 +368,7 @@ def build(creature):
         elbow = (side * ((.155 if wide else .131) + .012*growth), .122, .024)
         wrist, size = claw_dimensions(level, side)
         wrist_scale = (1 if wide else .57) * (1+.085*growth)
-        frame = claw_frame(wrist, side)
+        frame = claw_frame(wrist, side, world)
         end = chela_point(frame, wrist_scale, 0, .085, 0)
         pivot = chela_point(frame, size, 0, .047, .030)
         arm = b("Arm." + suffix, shoulder, elbow, "Body", (0, 0, 1))
@@ -298,17 +396,72 @@ def build(creature):
     creature.socket("Grip_L", (-.062*breadth, -.025-.003*growth, .010), "Body")
     creature.socket("Grip_R", (.062*breadth, -.025-.003*growth, .010), "Body")
     wrist, size = claw_dimensions(level, 1)
-    frame = claw_frame(wrist, 1)
-    creature.socket("ClawTip", chela_point(frame, size, *FIXED_TIP), "Scoop.R", frame[2], frame[3])
+    frame = claw_frame(wrist, 1, world)
+    tip = SHOVEL_TIP if world else FIXED_TIP
+    creature.socket("ClawTip", chela_point(frame, size, *tip), "Scoop.R", frame[2], frame[3])
     if growth:
-        creature.rescale(BODY_SIZE[growth])
+        size = BODY_SIZE[growth]
+        creature.rescale(size, -SOLE_Z*size if world else 0)
 
 
 def pose(rotation=(0, 0, 0), translation=(0, 0, 0), scale=(1, 1, 1)):
     return rotation, translation, scale
 
 
-def animate(rig, _level):
+def plant_legs(rig):
+    """Solve the six walking chains against world-space pad targets."""
+    body = rig.data.bones["Body"].matrix_local
+    legs = {}
+    for tripod in WALK_TRIPODS:
+        for leg in tripod:
+            joint, side = leg.split(".")
+            names = [f"{joint}.{part}.{side}" for part in ("Upper", "Lower", "Foot")]
+            upper, lower, foot = (rig.data.bones[name] for name in names)
+            legs[leg] = (names, upper.length, lower.length, foot.head_local,
+                         foot.matrix_local.to_quaternion(),
+                         body.inverted() @ upper.matrix_local,
+                         upper.matrix_local.inverted() @ lower.matrix_local,
+                         lower.matrix_local.inverted() @ foot.matrix_local)
+
+    def solve(poses, steps):
+        rotation, position, _ = poses["Body"]
+        tilt = Euler(tuple(angle*pi/180 for angle in rotation)).to_quaternion()
+        torso = body @ Matrix.LocRotScale(Vector(position), tilt, None)
+        poses["Body"] = pose(rotation, position)
+        for leg, (stride, lift) in steps.items():
+            names, thigh, shin, pad, flat, hip_matrix, knee_matrix, ankle_matrix = legs[leg]
+            upper = torso @ hip_matrix
+            hip = upper.translation
+            goal = pad + Vector((stride, 0, lift))
+            axis = (goal-hip).normalized()
+            reach = min((goal-hip).length, thigh+shin-.00001)
+            along = (thigh*thigh - shin*shin + reach*reach) / (2*reach)
+            bent = upper.to_3x3().col[1]
+            pole = (bent-axis*bent.dot(axis)).normalized()
+            knee = hip + along*axis + (max(0, thigh*thigh-along*along)**.5)*pole
+
+            def align(name, matrix, target):
+                rest = matrix.to_quaternion()
+                swing = matrix.to_3x3().col[1].rotation_difference(target-matrix.translation)
+                local = rest.inverted() @ swing @ rest
+                poses[name] = pose(tuple(angle*180/pi for angle in local.to_euler()))
+                return matrix @ local.to_matrix().to_4x4()
+
+            upper = align(names[0], upper, knee)
+            lower = align(names[1], upper @ knee_matrix, goal)
+            ankle = (lower @ ankle_matrix).to_quaternion()
+            poses[names[2]] = pose(tuple(angle*180/pi for angle in (ankle.inverted() @ flat).to_euler()))
+        return poses
+
+    return solve
+
+
+def animate(rig, level):
+    world = level == 4
+    if world:
+        plant = plant_legs(rig)
+        standing = dict.fromkeys(WALK_TRIPODS[0] + WALK_TRIPODS[1], (0, 0))
+
     def idle(frame):
         t = TAU * (frame-1) / 120
         gaze = 7*sin(t) - 3*sin(2*t)
@@ -321,7 +474,7 @@ def animate(rig, _level):
             for i in range(4):
                 twitch = 1.65*sin(2*t+i*.8)*sin(t)**4
                 poses[f"Leg{i+1}.Lower.{suffix}"] = pose((twitch, 0, sign*twitch))
-        return poses
+        return plant(poses, standing) if world else poses
 
     def dig(frame, hold):
         end = 21 if hold else 29
@@ -330,7 +483,7 @@ def animate(rig, _level):
         pitch = e((0, 10, -31, -34, 17, 0))
         pinch = e((19, 61, 52, -3, 9, 19))
         weight_shift = e((0, 0, -.004, -.009, -.006, 0))
-        return {
+        poses = {
             "Body": pose((e((0, 4, -8, -9, -4, 0)), e((0, 0, -2, -3, -5, 0)), 0),
                          (weight_shift, e((0, 0, .004, .003, -.008, 0)), weight_shift)),
             "Arm.R": pose((pitch*.42, 0, e((0, -4, 3, 3, -4, 0)))),
@@ -344,6 +497,13 @@ def animate(rig, _level):
             **{f"Leg{i}.Upper.{suffix}": pose((pitch * (.21 + i*.035), 0, 0))
                for i in range(1, 5) for suffix in ("L", "R")},
         }
+        if world:
+            poses["Arm.R"] = pose((e((0, 16, 14, 14, 22, 0)), 0, e((0, -4, 3, 3, -4, 0))))
+            poses["Wrist.R"] = pose((e((0, 9, 3, 3, 7, 0)), 0, 0))
+            poses["Scoop.R"] = pose((e((0, 10, -9, -6, 8, 0)), 0, 0))
+            poses["Hinge.R"] = pose((e((19, 46, 37, -5, 9, 19)), 0, 0))
+            return plant(poses, standing)
+        return poses
 
     def equip(frame):
         spread = curve(frame, [(1, 1), (9, -.18), (17, 0)])
@@ -358,12 +518,52 @@ def animate(rig, _level):
                for i in range(1, 5) for suffix in ("L", "R")},
         }
 
-    return {
+    actions = {
         "Idle": make_action(rig, "Idle", 121, idle),
         "DigStrike": make_action(rig, "DigStrike", 29, lambda f: dig(f, False), (("SandContact", 12),)),
         "DigHold": make_action(rig, "DigHold", 21, lambda f: dig(f, True), (("SandContact", 9),)),
         "Equip": make_action(rig, "Equip", 17, equip),
     }
+    if world:
+        def walk(frame):
+            progress = (frame-1) % 30 / 30
+            cycle = TAU*progress
+            poses = {"Body": pose((.9*cos(cycle), 1.6*sin(cycle), 2.1*sin(cycle)),
+                                  (.009*sin(cycle), 0, .006*(1-cos(2*cycle))))}
+            for side, sign in (("R", 1), ("L", -1)):
+                poses["Arm."+side] = pose((5+3*cos(cycle*2+sign*.9), 0, -sign*4))
+                poses["Hinge."+side] = pose((15+3*sin(cycle+sign), 0, 0))
+                poses["Stalk."+side] = pose((-1.6*sin(cycle), 0, -6+2*cos(cycle+sign)))
+            steps = {}
+            for index, tripod in enumerate(WALK_TRIPODS):
+                phase = ((frame-1 + index*15) % 30)
+                if phase <= 17:
+                    stride, lift = .031*cos(pi*phase/17), 0
+                else:
+                    swing = pi*(phase-17)/13
+                    stride, lift = -.031*cos(swing), .055*sin(swing)**2
+                steps.update(dict.fromkeys(tripod, (stride, lift)))
+            return plant(poses, steps)
+
+        def swim(frame):
+            t = TAU*((frame-1) % 36)/36
+            poses = {"Body": pose((7+3*sin(t), 2.7*sin(t), 0), (0, 0, .024+.012*sin(t)))}
+            for side, sign in (("R", 1), ("L", -1)):
+                poses["Arm."+side] = pose((15, 0, sign*9))
+                poses["Hinge."+side] = pose((6, 0, 0))
+                poses["Stalk."+side] = pose((-8+2*sin(t+sign), 0, 0))
+                for i in range(1, 5):
+                    paddle = sin(t+i*.73+sign*.65)
+                    poses[f"Leg{i}.Upper.{side}"] = pose((14+7*paddle, 0, -sign*(8+7*paddle)))
+                    poses[f"Leg{i}.Lower.{side}"] = pose((38+10*paddle, 0, -sign*9))
+                    poses[f"Leg{i}.Foot.{side}"] = pose((11*paddle, 0, 0))
+            return poses
+
+        actions["Walk"] = make_action(rig, "Walk", 31, walk, (
+            ("TripodAPlant", 1), ("TripodBRelease", 3), ("TripodBPlant", 16),
+            ("TripodARelease", 18), ("TripodAPlant", 31)))
+        actions["Swim"] = make_action(rig, "Swim", 37, swim)
+    return actions
 
 
 def dig_review(rig, mesh, floor, actions, level):
@@ -432,12 +632,14 @@ GROWTH_VIEWS = (
     ("Dig_Contact", "DigStrike", 12, (-.458, .838, .335), (.056, .208, -.060), .93),
 )
 
+WORLD_VIEWS = (
+    ("Walk_a", "Walk", 9, (.94, .78, .47), (.037, .245, .17), 1.15),
+    ("Walk_b", "Walk", 24, (.94, .78, .47), (.037, .245, .17), 1.15),
+    ("Dig_Contact", "DigStrike", 12, (-.53, .98, .42), (.082, .239, .13), 1.33),
+)
 
 if __name__ == "__main__":
-    run("Creature_DiggerCrab", "Crab", build,
-        lambda level: None if level > 1 else
-        {0: carapace, 1: underside, 2: eye_paint, 3: legs, 4: sockets,
-         5: lambda u, v: blade_paint(u, v, 1, LOWER_TEETH), 6: eyelid, 7: mouth_paint,
-         8: lambda u, v: blade_paint(u, v, -1, UPPER_TEETH)},
+    run("Creature_DiggerCrab", "Crab", build, charts,
         animate, VIEWS, (0, .067, .035), -.065,
-        growth_views=GROWTH_VIEWS, lineup_scale=2.30, review=dig_review)
+        growth_views=GROWTH_VIEWS, lineup_scale=2.30, world_views=WORLD_VIEWS,
+        world_lineup_scale=3.65, review=dig_review)

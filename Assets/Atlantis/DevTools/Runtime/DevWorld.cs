@@ -13,6 +13,7 @@ namespace Atlantis.DevTools
         private const string LargeDigPoi = "poi.large_dig";
         private const string DeepHoard = "salvage.large_dig.hoard.01";
         private const float TreasureAimRange = 30f;
+        private static readonly float[] CompanionViewBearings = { 35f, -35f, 90f, -90f, 180f };
 
         private ExcavationSite LargeDig => Array.Find(sites, site => site.IsLargeDig);
         private ExcavationSite CurrentDig => Array.Find(sites, site => site.Contains(Input.transform.position));
@@ -58,6 +59,60 @@ namespace Atlantis.DevTools
             site != null && site.TryGroundHeight(point, out float height)
                 ? Teleport(new Vector3(point.x, height + clearance, point.z))
                 : DevResult.Failed("Güvenli varış noktası bulunamadı");
+
+        private DevResult LookAtCompanion(CreatureCompanion actor)
+        {
+            if (actor == null || actor.IsHeld)
+                return DevResult.Failed("Önce canlıyı sahaya bırak");
+            if (camera == null || !Input.TryGetComponent(out FirstPersonLook look) ||
+                !Input.TryGetComponent(out CharacterController controller) || !controller.enabled)
+                return DevResult.Failed("Canlı kamerası için önce binekten in");
+
+            const float distance = 3.6f;
+            const float pitch = 25f;
+            float horizontal = distance * Mathf.Cos(pitch * Mathf.Deg2Rad);
+            Vector3 target = actor.transform.position + Vector3.up * 0.32f;
+            Vector3 forward = Vector3.ProjectOnPlane(actor.transform.forward, Vector3.up).normalized;
+            float oldYaw = Input.transform.eulerAngles.y;
+            float oldPitch = look.Pitch;
+            foreach (float angle in CompanionViewBearings)
+            {
+                Vector3 away = Quaternion.AngleAxis(angle, Vector3.up) * forward;
+                Vector3 eye = target + away * horizontal + Vector3.up * (distance * Mathf.Sin(pitch * Mathf.Deg2Rad));
+                Vector3 direction = (target - eye).normalized;
+                if (Physics.RaycastAll(eye, direction, distance - 0.15f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
+                    .Any(hit => !hit.transform.IsChildOf(Input.transform)))
+                    continue;
+
+                look.SetView(Quaternion.LookRotation(-away).eulerAngles.y, pitch);
+                Vector3 shift = eye - camera.transform.position;
+                Vector3 point = Input.transform.position + shift;
+                if (Input.TryGetComponent(out WorldBoundary boundary) && !boundary.Contains(point, controller.radius))
+                    continue;
+                Vector3 center = Input.transform.TransformPoint(controller.center) + shift;
+                Vector3 extent = Vector3.up * Mathf.Max(0f, controller.height * 0.5f - controller.radius);
+                if (Physics.OverlapCapsule(center - extent, center + extent, controller.radius,
+                        Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
+                    .Any(hit => !hit.transform.IsChildOf(Input.transform)))
+                    continue;
+
+                DevResult moved = Teleport(point);
+                if (!moved.Success)
+                {
+                    look.SetView(oldYaw, oldPitch);
+                    return moved;
+                }
+
+                // A follower would walk out of the shot when the player turns to face it.
+                if (actor.State is CompanionState.Following or CompanionState.Returning)
+                    excavation.Companions.TryOrder(actor.Growth, CompanionOrder.Wait, out _);
+                companionCapturePose = true;
+                return DevResult.Ok($"{actor.Summary} · Kamera 3,6 m / 25°");
+            }
+
+            look.SetView(oldYaw, oldPitch);
+            return DevResult.Failed("Canlının çevresinde görüşü açık kamera konumu bulunamadı");
+        }
 
         private DevResult Teleport(Vector3 point)
         {

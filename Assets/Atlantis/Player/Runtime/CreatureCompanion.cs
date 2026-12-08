@@ -6,7 +6,10 @@ namespace Atlantis.Player
 {
     public interface ICreatureCompanionVisual
     {
-        void PoseCompanion(CompanionState state, float strikeProgress, float deltaTime);
+        bool SupportsCompanion { get; }
+        bool FinishingCompanionSuction { get; }
+        bool PoseCompanionWork(float progress, double started, bool contact, Vector3 target, float deltaTime);
+        void PoseCompanionMotion(float distance, bool swimming, float deltaTime);
     }
 
     public sealed class CreatureCompanion : MonoBehaviour, IInteractable
@@ -17,11 +20,19 @@ namespace Atlantis.Player
         private const float MaxStep = 0.30f;
         private const float MinWalkableNormalY = 0.67f;
         private const float FollowDistance = 2.5f;
+        private const float RecallDistance = 1.1f;
+        private const float RecallRimReach = 1.65f;
+        private const float RecallHeightTolerance = 0.05f;
         private const double RouteTimeLimit = 14d;
         private const string Unreachable = "Hedefe ulaşılamıyor";
         private const int WorkPoints = 5;
+        private const float PlacementSeconds = 0.24f;
+        private const float HopReach = 0.64f;
+        private const float HopLift = 0.16f;
+        private const float HopSeconds = 0.18f;
 
         private static readonly float[] Detours = { 0f, 35f, -35f, 65f, -65f };
+        private static readonly float[] RecallBearings = { 0f, 55f, -55f, 100f, -100f };
         private readonly RouteProgress route = new(1.25d, 3);
         private RaycastHit[] hits = new RaycastHit[16];
 
@@ -29,18 +40,23 @@ namespace Atlantis.Player
         private CapsuleCollider interaction;
         private CreatureGrowthLevel stats;
         private GameObject model;
-        private ICreatureCompanionVisual fallbackVisual;
-        private Animator worldAnimator;
-        private LineRenderer ring;
+        private ICreatureCompanionVisual visual;
+        private LineRenderer ring, beacon;
+        private Vector3 modelScale, hopStart, hopHeading;
+        private RaycastHit hopGround;
+        private double placedAt, hopStarted, swimUntil;
+        private bool hopping;
         private Material markerMaterial;
         private ExcavationSite site;
         private Vector3 orderPoint, workPoint;
+        private Vector3 recallPosition, recallHeading;
+        private RaycastHit recallGround;
+        private bool hasRecallGround;
         private int sample, workTicks, detourSign;
         private double deadline, nextTick, strikeStart;
-        private bool contact, contactThisFrame, pickupOnArrival, moving;
+        private bool contact, pickupOnArrival, posedWork;
         private double nextMarkerUpdate;
         private Collider[] overlaps = new Collider[8];
-        private string playedClip;
 
         public CreatureGrowthDefinition Growth { get; private set; }
         public SedimentStock Stock { get; private set; }
@@ -49,6 +65,9 @@ namespace Atlantis.Player
         internal ExcavationToolDefinition Tool { get; private set; }
         internal Collider Interaction => interaction;
         internal bool IsHeld => State == CompanionState.Held;
+        internal bool HasWorldVisual => stats.prefab != null &&
+            stats.prefab.GetComponentInChildren<ICreatureCompanionVisual>() is { SupportsCompanion: true };
+        public bool IsShortSwimming => !IsHeld && (hopping || Time.timeAsDouble < swimUntil);
         private string Species => Growth.kind == ExcavationToolKind.Shovel ? "Yengeç" : "Salyangoz";
         public string FillText => $"{Stock.Grams / 1000f:0.#}/{stats.companionCapacityLitres} L";
         public string Status => State switch
@@ -90,41 +109,20 @@ namespace Atlantis.Player
 
             if (model == null)
             {
-                GameObject prefab = stats.prefab;
-                bool fallback = prefab == null;
-                if (fallback)
-                    prefab = Growth.At(CreatureGrowthDefinition.LastHandLevel)?.prefab;
-                if (prefab == null)
+                if (!HasWorldVisual)
                     return false;
-                model = Instantiate(prefab, transform);
-                if (fallback)
-                {
-                    model.transform.localScale *= 1.25f; // T1 placeholder; T2/T3 supply the mid-size model.
-                    fallbackVisual = model.GetComponentInChildren<ICreatureCompanionVisual>();
-                }
-                else
-                    worldAnimator = model.GetComponentInChildren<Animator>();
+                // Both L4 rigs are authored with their sole at Y=0.
+                model = Instantiate(stats.prefab, transform);
+                visual = model.GetComponentInChildren<ICreatureCompanionVisual>();
+                modelScale = model.transform.localScale;
                 foreach (Collider collider in model.GetComponentsInChildren<Collider>(true))
                     collider.enabled = false;
-                // Use the rest mesh once at deployment; skinned culling bounds also include raised poses.
-                float bottom = float.PositiveInfinity;
-                var restMesh = new Mesh();
-                foreach (Renderer renderer in model.GetComponentsInChildren<Renderer>())
-                {
-                    if (renderer is SkinnedMeshRenderer skin)
-                    {
-                        skin.BakeMesh(restMesh);
-                        foreach (Vector3 vertex in restMesh.vertices)
-                            bottom = Mathf.Min(bottom, skin.transform.TransformPoint(vertex).y);
-                    }
-                    else
-                        bottom = Mathf.Min(bottom, renderer.bounds.min.y);
-                }
-                Destroy(restMesh);
-                if (float.IsFinite(bottom))
-                    model.transform.localPosition += Vector3.up * (transform.position.y - bottom);
             }
+            hopping = false;
+            swimUntil = 0d;
             PlaceOn(ground, player.forward);
+            placedAt = Time.timeAsDouble;
+            model.transform.localScale = modelScale * 0.72f;
             return true;
         }
 
@@ -140,7 +138,10 @@ namespace Atlantis.Player
                 sample = workTicks = 0;
                 ShowRing();
             }
-            ChangeState(next);
+            if (next == CompanionState.Held)
+                PickUp();
+            else
+                ChangeState(next);
             return true;
         }
 
@@ -160,6 +161,12 @@ namespace Atlantis.Player
             ChangeState(CompanionState.Held);
         }
 
+        private void PickUp()
+        {
+            Hold();
+            owner.Tool.EquipRecoveredCompanion(Growth.kind);
+        }
+
         private void ChangeState(CompanionState next, string reason = null)
         {
             CompanionState previous = State;
@@ -170,9 +177,14 @@ namespace Atlantis.Player
             deadline = now + RouteTimeLimit;
             detourSign = 1;
             strikeStart = nextTick = now;
+            swimUntil = 0d;
             contact = false;
             if (ring != null)
-                ring.enabled = next is CompanionState.MovingToTarget or CompanionState.Digging;
+                beacon.enabled = ring.enabled = next is CompanionState.MovingToTarget or CompanionState.Digging;
+            if (next == CompanionState.Returning)
+                hasRecallGround = false;
+            if (IsHeld)
+                hopping = false;
             if (model != null)
                 model.SetActive(!IsHeld);
             interaction.enabled = !IsHeld;
@@ -191,13 +203,41 @@ namespace Atlantis.Player
             if (IsHeld || Time.deltaTime <= 0f)
                 return;
 
+            double now = Time.timeAsDouble;
+            posedWork = false;
+            Vector3 previous = transform.position;
+            bool swimming = hopping;
+            AnimatePlacement(now);
+            if (hopping)
+                AdvanceHop(now);
+            else
+                UpdateGroundOrder(now);
+
+            if (!IsHeld && !posedWork)
+            {
+                Vector3 travelled = transform.position - previous;
+                float distance = Flat(travelled).sqrMagnitude > 0.000001f ? travelled.magnitude : 0f;
+                visual.PoseCompanionMotion(distance, swimming || IsShortSwimming, Time.deltaTime);
+            }
+            if (ring != null && ring.enabled && site != null && now >= nextMarkerUpdate)
+            {
+                ProjectRing();
+                nextMarkerUpdate = now + 0.2d;
+            }
+        }
+
+        private void UpdateGroundOrder(double now)
+        {
             // Published excavation colliders can change between any two steps, including while waiting.
+            Vector3 facing = State == CompanionState.Digging && Flat(workPoint - transform.position).sqrMagnitude > 0.01f
+                ? workPoint - transform.position : transform.forward;
             if (TryGround(transform.position + Vector3.up * MaxStep, 120f, out var ground))
-                PlaceOn(ground, transform.forward);
+                PlaceOn(ground, facing);
             else if (State != CompanionState.Waiting)
                 ChangeState(CompanionState.Waiting, Unreachable);
-            double now = Time.timeAsDouble;
-            contactThisFrame = moving = false;
+
+            if (State != CompanionState.Digging && visual.FinishingCompanionSuction)
+                return;
             switch (State)
             {
                 case CompanionState.Following:
@@ -208,18 +248,10 @@ namespace Atlantis.Player
                     }
                     break;
                 case CompanionState.Returning:
-                    if (pickupOnArrival && owner.InPickupRange(this))
-                        Hold();
-                    else if (MoveTo(PlayerGroundGoal(1.1f), now))
-                    {
-                        if (pickupOnArrival && owner.InPickupRange(this))
-                            Hold();
-                        else
-                            ChangeState(CompanionState.Waiting, pickupOnArrival ? "Eline almak için yaklaş" : null);
-                    }
+                    UpdateRecall(now);
                     break;
                 case CompanionState.MovingToTarget:
-                    if (MoveTo(workPoint, now))
+                    if (MoveTo(workPoint, now, Growth.kind == ExcavationToolKind.Shovel ? 0.48f : 0.34f))
                         ChangeState(CompanionState.Digging);
                     break;
                 case CompanionState.Digging:
@@ -228,13 +260,57 @@ namespace Atlantis.Player
                 case CompanionState.Waiting:
                     break;
             }
-            if (!IsHeld)
-                Animate(now);
-            if (ring != null && ring.enabled && site != null && now >= nextMarkerUpdate)
+        }
+
+        private void UpdateRecall(double now)
+        {
+            Transform player = owner.transform;
+            Vector3 heading = Flat(player.forward).normalized;
+            if (!hasRecallGround || Flat(player.position - recallPosition).sqrMagnitude > 0.25f ||
+                Vector3.Dot(heading, recallHeading) < 0.9f)
             {
-                ProjectRing();
-                nextMarkerUpdate = now + 0.2d;
+                recallPosition = player.position;
+                recallHeading = heading;
+                hasRecallGround = FindRecallGround();
             }
+            if (!hasRecallGround || !TryGround(recallGround.point + Vector3.up * MaxStep, MaxStep * 2f, out var ground) ||
+                ground.normal.y < MinWalkableNormalY)
+            {
+                ChangeState(CompanionState.Waiting, Unreachable);
+                return;
+            }
+
+            float heightError = Mathf.Abs(transform.position.y - (ground.point.y + FootClearance));
+            if (!MoveTo(ground.point, now, heightError <= RecallHeightTolerance ? 0.08f : 0f))
+                return;
+
+            if (heightError > RecallHeightTolerance)
+                ChangeState(CompanionState.Waiting, Unreachable);
+            else if (pickupOnArrival && owner.InPickupRange(this))
+                PickUp();
+            else
+                ChangeState(CompanionState.Waiting, pickupOnArrival ? "Eline almak için yaklaş" : null);
+        }
+
+        private bool FindRecallGround()
+        {
+            // Prefer the ordinary position behind the player. If it is in a cut, try the nearby rim.
+            bool found = Sample(-recallHeading * RecallDistance, out recallGround);
+            foreach (float angle in RecallBearings)
+            {
+                Vector3 offset = Quaternion.AngleAxis(angle, Vector3.up) * -recallHeading * RecallRimReach;
+                if (Sample(offset, out var candidate) && (!found || candidate.point.y > recallGround.point.y + FootClearance))
+                {
+                    recallGround = candidate;
+                    found = true;
+                }
+            }
+            return found;
+
+            bool Sample(Vector3 offset, out RaycastHit ground) =>
+                TryGround(recallPosition + offset + Vector3.up * MaxStep, 120f, out ground) &&
+                ground.normal.y >= MinWalkableNormalY &&
+                !Blocked(ground.point + Vector3.up * 0.10f, ground.point + Vector3.up * FootClearance);
         }
 
         private Vector3 PlayerGroundGoal(float distance)
@@ -244,11 +320,11 @@ namespace Atlantis.Player
             return player.position - Flat(player.forward).normalized * distance;
         }
 
-        private bool MoveTo(Vector3 target, double now)
+        private bool MoveTo(Vector3 target, double now, float arrival = 0.24f)
         {
             Vector3 motion = Flat(target - transform.position);
             float distance = motion.magnitude;
-            if (distance <= 0.24f)
+            if (distance <= arrival + 0.002f)
                 return true;
             RouteStatus progress = route.Update(distance, now);
             if (progress == RouteStatus.Abort || now >= deadline)
@@ -259,21 +335,73 @@ namespace Atlantis.Player
             if (progress == RouteStatus.Reorient)
                 detourSign *= -1;
 
-            float step = Mathf.Min(distance, stats.walkSpeed * Mathf.Min(Time.deltaTime, 0.06f));
+            float remaining = distance - arrival;
+            float step = Mathf.Min(remaining, stats.walkSpeed * Mathf.Min(Time.deltaTime, 0.06f));
             foreach (float angle in Detours)
             {
                 Vector3 heading = Quaternion.AngleAxis(angle * detourSign, Vector3.up) * (motion / distance);
                 Vector3 next = transform.position + heading * step;
-                if (!TryGround(next + Vector3.up * MaxStep, MaxStep * 2f, out var ground) ||
-                    ground.normal.y < MinWalkableNormalY ||
-                    Mathf.Abs(ground.point.y - transform.position.y) > Mathf.Max(0.035f, step * 1.18f) ||
-                    Blocked(transform.position, ground.point))
-                    continue;
-                PlaceOn(ground, heading);
-                moving = true;
-                break;
+                if (TryGround(next + Vector3.up * MaxStep, MaxStep * 2f, out var ground) &&
+                    ground.normal.y >= MinWalkableNormalY)
+                {
+                    float rise = ground.point.y + FootClearance - transform.position.y;
+                    if (Mathf.Abs(rise) <= Mathf.Max(0.035f, step * 1.18f) && !Blocked(transform.position, ground.point))
+                    {
+                        if (Mathf.Abs(rise) > 0.085f)
+                            swimUntil = now + 0.15d;
+                        PlaceOn(ground, heading);
+                        break;
+                    }
+                }
+                if (angle == 0f && TryStartHop(heading, Mathf.Min(remaining, HopReach), now))
+                    break;
             }
             return false;
+        }
+
+        private bool TryStartHop(Vector3 heading, float reach, double now)
+        {
+            Vector3 start = transform.position;
+            Vector3 point = start + heading * reach;
+            if (reach < 0.25f || !TryGround(point + Vector3.up * MaxStep, MaxStep * 2f, out var ground) ||
+                ground.normal.y < MinWalkableNormalY || Mathf.Abs(ground.point.y + FootClearance - start.y) > HopLift)
+                return false;
+
+            Vector3 end = ground.point + Vector3.up * FootClearance;
+            Vector3 apex = (start + end) * 0.5f + Vector3.up * HopLift;
+            // Check both legs of the arc before leaving the seabed.
+            if (Blocked(start, apex) || Blocked(apex, end))
+                return false;
+            hopping = true;
+            hopStart = start;
+            hopHeading = heading;
+            hopGround = ground;
+            hopStarted = now;
+            return true;
+        }
+
+        private void AdvanceHop(double now)
+        {
+            float progress = (float)Math.Clamp((now - hopStarted) / HopSeconds, 0d, 1d);
+            Vector3 end = hopGround.point + Vector3.up * FootClearance;
+            Vector3 next = Vector3.Lerp(hopStart, end, progress) +
+                Vector3.up * (HopLift * (1f - Mathf.Abs(2f * progress - 1f)));
+            bool hasSurface = TryGround(next + Vector3.up * MaxStep, MaxStep * 2f, out var surface);
+            if (Blocked(transform.position, next) ||
+                (hasSurface && surface.point.y > next.y - FootClearance + 0.005f) ||
+                (progress >= 1f && !hasSurface))
+            {
+                hopping = false;
+                transform.position = hopStart;
+                ChangeState(CompanionState.Waiting, Unreachable);
+            }
+            else if (progress >= 1f)
+            {
+                hopping = false;
+                PlaceOn(surface, hopHeading);
+            }
+            else
+                transform.SetPositionAndRotation(next, Quaternion.LookRotation(hopHeading, transform.up));
         }
 
         private bool TryGround(Vector3 origin, float length, out RaycastHit ground)
@@ -358,7 +486,14 @@ namespace Atlantis.Player
                 strikeStart = now;
                 contact = false;
             }
-            if (crab ? contact || now < strikeStart + stats.digInterval * ShovelStroke.BiteProgress : now < nextTick)
+            float stroke = (float)Math.Clamp((now - strikeStart) / stats.digInterval, 0d, 1d);
+            bool bite = crab && !contact && stroke >= ShovelStroke.BiteProgress;
+            Vector3 workSurface = workPoint;
+            if (site.TryGroundHeight(workPoint, out float height))
+                workSurface.y = height;
+            posedWork = true;
+            bool ready = visual.PoseCompanionWork(stroke, strikeStart, bite, workSurface, Time.deltaTime);
+            if (!ready || (!crab && now < nextTick))
                 return;
 
             if (Physics.Raycast(transform.position + Vector3.up * BodyHeight, Vector3.down, out var hit, BodyHeight + MaxStep,
@@ -369,7 +504,7 @@ namespace Atlantis.Player
                 return;
             }
 
-            contact = contactThisFrame = true;
+            contact = true;
             nextTick = now + stats.digInterval;
             DigOutcome result = site.Dig(workPoint, Tool, transform.forward, Stock);
             if (result.Result == DigResult.Dug)
@@ -412,30 +547,13 @@ namespace Atlantis.Player
             return false;
         }
 
-        private void Animate(double now)
+        private void AnimatePlacement(double now)
         {
-            float stroke = (float)Math.Clamp((now - strikeStart) / stats.digInterval, 0d, 1d);
-            if (contactThisFrame)
-                stroke = ShovelStroke.BiteProgress;
-            CompanionState visualState = contactThisFrame && Tool.mode == ExcavationToolMode.Press
-                ? CompanionState.Digging : State;
-            fallbackVisual?.PoseCompanion(visualState, stroke, Time.deltaTime);
-            if (worldAnimator == null || worldAnimator.runtimeAnimatorController == null)
-                return;
-
-            string clip = visualState switch
-            {
-                CompanionState.Digging => Tool.mode == ExcavationToolMode.Press ? "DigStrike" : "SuckLoop",
-                CompanionState.Following or CompanionState.MovingToTarget when moving => "Walk",
-                CompanionState.Returning when moving => "Return",
-                _ => "Idle"
-            };
-            int hash = Animator.StringToHash("Base Layer." + clip);
-            if (clip == "DigStrike" && worldAnimator.HasState(0, hash))
-                worldAnimator.Play(hash, 0, stroke);
-            else if (playedClip != clip && worldAnimator.HasState(0, hash))
-                worldAnimator.CrossFade(hash, 0.12f);
-            playedClip = clip;
+            float progress = (float)Math.Clamp((now - placedAt) / PlacementSeconds, 0d, 1d);
+            const float peak = 0.72f;
+            float scale = progress <= peak ? Mathf.SmoothStep(0.72f, 1.04f, progress / peak) :
+                Mathf.SmoothStep(1.04f, 1f, (progress - peak) / (1f - peak));
+            model.transform.localScale = modelScale * scale;
         }
 
         private void ShowRing()
@@ -448,33 +566,45 @@ namespace Atlantis.Player
                 if (shader == null)
                     return;
                 markerMaterial = new Material(shader);
-                var marker = new GameObject("Çalışma alanı");
-                marker.transform.SetParent(transform, false);
-                ring = marker.AddComponent<LineRenderer>();
-                ring.sharedMaterial = markerMaterial;
-                ring.startColor = ring.endColor = Growth.kind == ExcavationToolKind.Shovel
-                    ? new Color(1f, 0.52f, 0.24f) : new Color(0.29f, 1f, 0.79f);
-                markerMaterial.color = ring.startColor;
-                ring.useWorldSpace = true;
-                ring.widthMultiplier = 0.045f;
-                ring.positionCount = 37;
+                markerMaterial.color = Growth.kind == ExcavationToolKind.Shovel
+                    ? new Color(1f, 0.47f, 0.14f) : new Color(0.23f, 1f, 0.83f);
+                ring = MarkerLine("Çalışma alanı", 0.075f, 32);
+                ring.loop = true;
+                beacon = MarkerLine("Kazı hedefi", 0.10f, 5);
             }
             ProjectRing();
         }
 
+        private LineRenderer MarkerLine(string label, float width, int points)
+        {
+            var marker = new GameObject(label);
+            marker.transform.SetParent(transform, false);
+            var line = marker.AddComponent<LineRenderer>();
+            line.sharedMaterial = markerMaterial;
+            line.useWorldSpace = true;
+            line.widthMultiplier = width;
+            line.positionCount = points;
+            line.numCapVertices = 4;
+            line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            line.receiveShadows = false;
+            return line;
+        }
+
         private void ProjectRing()
         {
-            for (int i = 0; i <= 32; i++)
+            for (int i = 0; i < 32; i++)
             {
                 float angle = i * (2f * Mathf.PI / 32f);
                 Vector3 point = orderPoint + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * stats.width;
                 ring.SetPosition(i, MarkerPoint(point));
             }
             Vector3 center = MarkerPoint(orderPoint);
-            ring.SetPosition(33, center);
-            ring.SetPosition(34, center + Vector3.up * 0.55f);
-            ring.SetPosition(35, center + Vector3.up * 0.35f + Vector3.right * 0.16f);
-            ring.SetPosition(36, center + Vector3.up * 0.35f - Vector3.right * 0.16f);
+            Vector3 side = Vector3.Cross(Vector3.up, Flat(center - owner.transform.position).normalized) * 0.25f;
+            beacon.SetPosition(0, center + Vector3.up * 0.36f - side);
+            beacon.SetPosition(1, center);
+            beacon.SetPosition(2, center + Vector3.up * 0.36f + side);
+            beacon.SetPosition(3, center);
+            beacon.SetPosition(4, center + Vector3.up * 0.92f);
         }
 
         private Vector3 MarkerPoint(Vector3 point)

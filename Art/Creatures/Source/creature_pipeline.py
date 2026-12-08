@@ -176,11 +176,17 @@ class Creature:
         self.bone(name, position, tail, parent, up)
         self.sockets.add(name)
 
-    def rescale(self, size):
+    def rescale(self, size, floor_offset=0):
         self.vertices = [tuple(size * value for value in point) for point in self.vertices]
         for name, (head, tail, parent, roll_up) in self.bones.items():
             if name != "Grip":
                 self.bones[name] = (size * Vector(head), size * Vector(tail), parent, roll_up)
+        if floor_offset:
+            lift = Vector((0, 0, floor_offset))
+            self.vertices = [(x, y, z + floor_offset) for x, y, z in self.vertices]
+            for name, (head, tail, parent, roll_up) in self.bones.items():
+                if name != "Grip":
+                    self.bones[name] = (head + lift, tail + lift, parent, roll_up)
 
     def surface(self, chart, sides, rows, shape, weights, uv_map=None):
         """Build a ring loft with a sewn UV seam and pole fans at the ends."""
@@ -320,7 +326,7 @@ class Creature:
                 if weight > .00001:
                     groups[name].add([i], weight, "REPLACE")
         mesh_data.calc_loop_triangles()
-        budget = 15000 if self.level == 1 else 22000
+        budget = (15000, 22000, 22000, 30000)[self.level-1]
         assert 5000 <= len(mesh_data.loop_triangles) <= budget, len(mesh_data.loop_triangles)
         assert len(mesh.data.materials) == 1 and len(mesh.data.uv_layers) == 1
         return rig, mesh
@@ -472,21 +478,27 @@ def growth_stills(scene, camera, floor, rig, mesh, actions, views, folder, creat
         if prepare:
             prepare(clip, frame)
         aim_camera(camera, label, position, aim, framing)
+        if level == 4:
+            # Keep low-angle orthographic rays above the seabed at the camera plane.
+            camera.location += camera.rotation_euler.to_matrix().col[2] * 3
         render_still(scene, folder / f"{creature}_L{level}_{label}.png")
     set_pose(rig, actions["Idle"], 1)
     if prepare:
         prepare("Idle", 1)
 
 
-def render_growth(name, creature, views, growth_views, scale, target, floor_z, review, preview):
+def render_growth(name, creature, views, growth_views, scale, target, floor_z, review, preview,
+                  last_level=3, world_views=()):
     scene = bpy.context.scene
     folder = ART / "Renders" / "Growth"
     folder.mkdir(parents=True, exist_ok=True)
-    camera, floor = studio(target, floor_z)
+    camera, floor = studio(target, 0 if last_level == 4 else floor_z)
     render_settings(scene, preview)
     models = []
-    clips = list(dict.fromkeys(view[1] for view in growth_views))
-    for level, suffix in enumerate(("", "_L2", "_L3"), 1):
+    for level in range(1, last_level+1):
+        suffix = "" if level == 1 else f"_L{level}"
+        stills = world_views if level == 4 else growth_views if last_level == 3 else ()
+        clips = list(dict.fromkeys(("Idle", *(view[1] for view in stills))))
         source = SOURCE / (name + suffix + ".blend")
         with bpy.data.libraries.load(str(source)) as (_, loaded):
             loaded.objects = [name, name + "_Mesh"]
@@ -496,18 +508,19 @@ def render_growth(name, creature, views, growth_views, scale, target, floor_z, r
             scene.collection.objects.link(obj)
         rig.hide_render = mesh.hide_render = False
         actions = dict(zip(clips, loaded.actions))
-        growth_stills(scene, camera, floor, rig, mesh, actions, growth_views, folder, creature, level, review)
+        growth_stills(scene, camera, floor, rig, mesh, actions, stills, folder, creature, level,
+                      review if last_level == 3 else None)
         rig.hide_render = mesh.hide_render = True
         models.append((rig, mesh))
 
-    # Put the model centres in equal columns measured in camera space. All three
-    # share one orthographic projection, world, ground plane and lighting rig.
+    # All levels share one orthographic projection, ground plane and lighting rig.
     stage = camera.users_collection[0]
+    light_spread = 3.2 if last_level == 4 else 2.2
     for obj in stage.objects:
         if obj.type == "LIGHT":
-            obj.location = Vector(target) + (obj.location-Vector(target))*2.2
-            obj.data.size *= 2.2
-            obj.data.energy *= 2.2**2
+            obj.location = Vector(target) + (obj.location-Vector(target))*light_spread
+            obj.data.size *= light_spread
+            obj.data.energy *= light_spread**2
     ink = bpy.data.materials.new("Lineup labels")
     ink.use_nodes = True
     nodes = ink.node_tree.nodes
@@ -515,7 +528,7 @@ def render_growth(name, creature, views, growth_views, scale, target, floor_z, r
     glow.inputs["Color"].default_value = (.82, .93, .87, 1)
     ink.node_tree.links.new(glow.outputs[0], nodes.get("Material Output").inputs["Surface"])
     labels = []
-    for level in range(1, 4):
+    for level in range(1, last_level+1):
         data = bpy.data.curves.new(f"Level {level}", "FONT")
         data.body = f"L{level}"
         data.align_x = data.align_y = "CENTER"
@@ -527,38 +540,56 @@ def render_growth(name, creature, views, growth_views, scale, target, floor_z, r
     for label, _, _, position, aim, _ in views:
         if label not in {"Front", "ThreeQuarter", "Side"}:
             continue
+        if last_level == 4:
+            aim = (*aim[:2], .21)
+            position = (*position[:2], position[2]+.18)
         aim_camera(camera, label, position, aim, scale)
         basis = camera.rotation_euler.to_matrix()
         # Keep the near plane above the ground for wide, shallow ortho shots.
         camera.location += basis.col[2] * 8.0
         right = basis.col[0]
-        for column, ((rig, mesh), text) in enumerate(zip(models, labels), -1):
+        projected = []
+        for rig, mesh in models:
             rig.hide_render = mesh.hide_render = False
             rig.location = (0, 0, 0)
             bpy.context.view_layer.update()
             evaluated = mesh.evaluated_get(bpy.context.evaluated_depsgraph_get())
             points = [evaluated.matrix_world @ vertex.co for vertex in evaluated.data.vertices]
             bounds = [right.dot(point-Vector(aim)) for point in points]
-            x = column*scale*.318
-            rig.location = right*(x - (min(bounds)+max(bounds))/2)
+            projected.append((min(bounds), max(bounds), min(point.z for point in points)))
+        if last_level == 4:
+            # Preserve scale while centring the row and keeping space between silhouettes.
+            occupied = sum(high-low for low, high, _ in projected)
+            gap = max(.084, min(.13*scale, (scale*.91-occupied)/3))
+            edge = -(occupied+3*gap)/2
+        for column, ((rig, _), text, (low, high, ground)) in enumerate(zip(models, labels, projected)):
+            if last_level == 4:
+                x = edge + (high-low)/2
+                edge += high-low+gap
+                lift = -ground if column < 3 else 0
+            else:
+                x, lift = (column-1)*scale*.318, 0
+            rig.location = right*(x - (low+high)/2) + Vector((0, 0, lift))
             text.location = (x, -.158*scale, -.25)
             text.data.size = .042*scale
-        render_still(scene, folder / f"{creature}_Growth_Lineup_{label}.png")
+        series = "_L1-L4" if last_level == 4 else ""
+        render_still(scene, folder / f"{creature}_Growth_Lineup{series}_{label}.png")
 
 
 def run(name, unity_folder, build, charts, animate, views, target, floor_z, *,
-        growth_views, lineup_scale, review=None):
+        growth_views, lineup_scale, world_views, world_lineup_scale, review=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--level", type=int, choices=(1, 2, 3), default=1)
+    parser.add_argument("--level", type=int, choices=(1, 2, 3, 4), default=1)
     parser.add_argument("--preview", action="store_true", help="Render all views at 40 percent for review.")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--no-render", action="store_true", help="Regenerate Blender, FBX and textures only.")
-    output.add_argument("--growth-renders", action="store_true", help="Render growth review from all three saved sources.")
+    output.add_argument("--growth-renders", action="store_true", help="Render growth review from saved sources through L3 or L4.")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    world = args.level == 4
     if args.growth_renders:
-        render_growth(name, unity_folder, views, growth_views, lineup_scale,
-                      target, floor_z, review, args.preview)
+        render_growth(name, unity_folder, views, growth_views, world_lineup_scale if world else lineup_scale,
+                      target, floor_z, review, args.preview, 4 if world else 3, world_views)
         return
     scene = bpy.context.scene
     bpy.context.preferences.filepaths.save_version = 0
@@ -574,7 +605,7 @@ def run(name, unity_folder, build, charts, animate, views, target, floor_z, *,
     level_charts = charts(args.level)
     rig, mesh = creature.assemble(make_atlas(asset_name if level_charts else name, folder, level_charts))
     actions = animate(rig, args.level)
-    camera, floor = studio(target, floor_z)
+    camera, floor = studio(target, 0 if world else floor_z)
     scene.frame_start, scene.frame_end = 1, int(actions["Idle"].frame_end)
     set_pose(rig, actions["Idle"], 1)
 
@@ -608,7 +639,11 @@ def run(name, unity_folder, build, charts, animate, views, target, floor_z, *,
         set_pose(rig, actions[clip], frame)
         if prepare_view:
             prepare_view(clip, frame)
-        aim_camera(camera, label, position, aim, framing if args.level == 1 else framing*1.34)
+        if world:
+            _, _, _, position, aim, framing = world_views[0]
+        aim_camera(camera, label, position, aim, framing if args.level == 1 or world else framing*1.34)
+        if world:
+            camera.location += camera.rotation_euler.to_matrix().col[2] * 3
         filename = f"{unity_folder}_{label}.png"
         if label == "ThreeQuarter":
             # Save a readable rigged source with a studio camera and the neutral pose.
@@ -623,8 +658,9 @@ def run(name, unity_folder, build, charts, animate, views, target, floor_z, *,
                         viewport.overlay.show_overlays = False
                     elif editor.type == "FILE_BROWSER" and editor.spaces.active.params:
                         editor.spaces.active.params.directory = b"//textures/"
+            review_label = world_views[0][0] if world else "FirstPerson"
             scene.render.filepath = (f"//../Renders/{filename}" if args.level == 1 else
-                                     f"//../Renders/Growth/{unity_folder}_L{args.level}_FirstPerson.png")
+                                     f"//../Renders/Growth/{unity_folder}_L{args.level}_{review_label}.png")
             # The paths are already relative to the destination of this first save.
             bpy.ops.wm.save_as_mainfile(filepath=str(SOURCE / (asset_name + ".blend")),
                                         relative_remap=False, compress=True)
@@ -633,5 +669,5 @@ def run(name, unity_folder, build, charts, animate, views, target, floor_z, *,
     if not args.no_render and args.level > 1:
         growth_renders = renders / "Growth"
         growth_renders.mkdir(exist_ok=True)
-        growth_stills(scene, camera, floor, rig, mesh, actions, growth_views, growth_renders,
-                      unity_folder, args.level, review)
+        growth_stills(scene, camera, floor, rig, mesh, actions, world_views if world else growth_views,
+                      growth_renders, unity_folder, args.level, None if world else review)

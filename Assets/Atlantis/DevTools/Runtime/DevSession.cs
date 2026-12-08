@@ -34,6 +34,7 @@ namespace Atlantis.DevTools
         private readonly bool automation;
         private readonly Func<AsyncOperation> reloadScene;
         private bool switchingScene;
+        private bool companionCapturePose;
 
         internal DevSession(PlayerInputReader input, bool automation = false, Func<AsyncOperation> reloadScene = null)
         {
@@ -177,8 +178,13 @@ namespace Atlantis.DevTools
             return DevResult.Ok($"{growth.displayName} · Sv {level}");
         }
 
-        internal void StartCapture(string[] args) =>
+        internal void StartCapture(string[] args)
+        {
+            // A successful lookAt already sets the camera for this capture.
+            if (companionCapturePose)
+                args = Array.FindAll(args, arg => arg != "-atlantisCaptureFixed");
             save.StartDeveloperPanelCapture(args, excavation != null ? excavation.HomeSite : null);
+        }
 
         private DevResult ReloadWorld()
         {

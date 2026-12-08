@@ -117,6 +117,8 @@ MonoBehaviour:
   start: {fileID: 800412602316488987, guid: 0cfb63552adcc53419f6bae50ae949ef, type: 3}
   loop: {fileID: -8195518385219188246, guid: 0cfb63552adcc53419f6bae50ae949ef, type: 3}
   stop: {fileID: -7466631558572742490, guid: 0cfb63552adcc53419f6bae50ae949ef, type: 3}
+  walk: {fileID: 0}
+  swim: {fileID: 0}
 --- !u!1001 &3101690545352994682
 PrefabInstance:
   m_ObjectHideFlags: 0

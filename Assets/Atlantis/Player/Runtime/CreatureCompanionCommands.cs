@@ -70,7 +70,20 @@ namespace Atlantis.Player
         public bool TryOrder(CreatureGrowthDefinition growth, CompanionOrder order, out string message) =>
             TryOrder(growth, order, out message, deployOnly: false);
 
-        private bool TryOrder(CreatureGrowthDefinition growth, CompanionOrder order, out string message, bool deployOnly)
+#if UNITY_EDITOR || ATLANTIS_DEV
+        internal bool TryDigAhead(CreatureGrowthDefinition growth, out string message)
+        {
+            Vector3 ahead = transform.position + transform.forward * 3f + Vector3.up * 2f;
+            if (Physics.Raycast(ahead, Vector3.down, out var hit, 120f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                return TryOrder(growth, CompanionOrder.Dig, out message, deployOnly: false, groundProbe: hit);
+
+            message = "3 m ileride kazılabilir zemin bulunamadı";
+            return false;
+        }
+#endif
+
+        private bool TryOrder(CreatureGrowthDefinition growth, CompanionOrder order, out string message,
+            bool deployOnly, RaycastHit? groundProbe = null)
         {
             if (!CanCommand(growth))
             {
@@ -112,14 +125,21 @@ namespace Atlantis.Player
             Vector3 point = default;
             if (order == CompanionOrder.Dig)
             {
-                ExcavationTarget target = Tool.DescribeCompanionAim(companion.Tool, companion.Stock, out site, out point);
+                ExcavationTarget target = groundProbe.HasValue
+                    ? Tool.DescribeCompanionGround(groundProbe.Value, companion.Tool, companion.Stock, out site, out point)
+                    : Tool.DescribeCompanionAim(companion.Tool, companion.Stock, out site, out point);
                 if (target != ExcavationTarget.Diggable)
                 {
-                    message = Tool.TargetHint(target);
+                    message = groundProbe.HasValue ? $"3 m ileride · {Tool.TargetHint(target)}" : Tool.TargetHint(target);
                     return false;
                 }
             }
 
+            if (held && !companion.HasWorldVisual)
+            {
+                message = "Sv 4 saha modeli hazır değil";
+                return false;
+            }
             if (held && !companion.TryPlace())
             {
                 message = "Canlıyı bırakmak için uygun zemin yok";

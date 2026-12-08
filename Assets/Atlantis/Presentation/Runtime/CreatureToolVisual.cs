@@ -1,3 +1,4 @@
+using System;
 using Atlantis.Core;
 using Atlantis.Player;
 using UnityEngine;
@@ -8,15 +9,18 @@ namespace Atlantis.Presentation
 {
     public sealed class CreatureToolVisual : MonoBehaviour, ICreatureCompanionVisual
     {
-        private enum Pose { Idle, Equip, Start, Loop, Stop }
+        private enum Pose { Idle, Equip, Start, Loop, Stop, Walk, Swim }
 
         private const float StrikeContact = 11f / 30f;
         private const float HoldContact = 8f / 30f;
         private const float SuctionReleaseBlend = 0.14f;
+        private const float CrabStride = 0.36f;
+        private const float SnailStride = 0.58f;
+        private const float Stance = 17f / 30f;
 
         [SerializeField] private Animator rig;
         [SerializeField] private Transform effectSocket, leftGrip, rightGrip;
-        [SerializeField] private AnimationClip idle, equip, start, loop, stop;
+        [SerializeField] private AnimationClip idle, equip, start, loop, stop, walk, swim;
 
         private PlayableGraph graph;
         private AnimationPlayableOutput output;
@@ -28,6 +32,8 @@ namespace Atlantis.Presentation
         private float elapsed, releaseSourceTime;
         private bool equipped, repeating;
         private double strokeStart = double.NegativeInfinity;
+        private CrabLeg[] legs;
+        private float gaitPhase;
 
         public Animator Rig => rig;
         public Transform EffectSocket => effectSocket;
@@ -35,18 +41,26 @@ namespace Atlantis.Presentation
         public Transform RightGrip => rightGrip;
         public bool IsSnail => stop != null;
         public AnimationClip IdleClip => idle;
+        public AnimationClip WalkClip => walk;
+        public AnimationClip SwimClip => swim;
+        public float CurrentClipTime => elapsed;
+        public bool SupportsCompanion => walk != null && swim != null;
+        public bool FinishingCompanionSuction => IsSnail && FinishingSuction;
         public AnimationClip CurrentClip => poses != null ? poses[(int)pose].GetAnimationClip() : idle;
         internal bool FinishingSuction => pose is Pose.Start or Pose.Loop or Pose.Stop;
         internal bool Equipping => !equipped || pose == Pose.Equip;
 
         public void Configure(Animator animator, Transform socket, AnimationClip idleClip, AnimationClip equipClip,
             AnimationClip startClip, AnimationClip loopClip, AnimationClip stopClip = null,
-            Transform leftHand = null, Transform rightHand = null)
+            Transform leftHand = null, Transform rightHand = null, AnimationClip walkClip = null,
+            AnimationClip swimClip = null)
         {
             rig = animator;
             effectSocket = socket;
             leftGrip = leftHand;
             rightGrip = rightHand;
+            walk = walkClip;
+            swim = swimClip;
             idle = idleClip;
             equip = equipClip;
             start = startClip;
@@ -61,7 +75,7 @@ namespace Atlantis.Presentation
             graph = PlayableGraph.Create(name);
             graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
             output = AnimationPlayableOutput.Create(graph, "Creature Tool", rig);
-            poses = new AnimationClipPlayable[5];
+            poses = new AnimationClipPlayable[7];
             Add(Pose.Idle, idle);
             Add(Pose.Equip, equip);
             Add(Pose.Start, start);
@@ -71,6 +85,13 @@ namespace Atlantis.Presentation
                 Add(Pose.Stop, stop);
                 releaseMixer = AnimationMixerPlayable.Create(graph, 2);
                 graph.Connect(poses[(int)Pose.Stop], 0, releaseMixer, 1);
+            }
+            if (SupportsCompanion)
+            {
+                Add(Pose.Walk, walk);
+                Add(Pose.Swim, swim);
+                if (!IsSnail)
+                    ConfigureLegs();
             }
             graph.Play();
 
@@ -95,6 +116,7 @@ namespace Atlantis.Presentation
             elapsed = 0f;
             repeating = false;
             strokeStart = double.NegativeInfinity;
+            ResetGait();
         }
 
         private void OnDestroy()
@@ -158,18 +180,155 @@ namespace Atlantis.Presentation
             Sample(dig, sample);
         }
 
-        public void PoseCompanion(CompanionState state, float strikeProgress, float deltaTime)
+        public bool PoseCompanionWork(float progress, double started, bool contact, Vector3 target, float deltaTime)
         {
-            if (state != CompanionState.Digging)
-                Sample(Pose.Idle, pose == Pose.Idle ? Mathf.Repeat(elapsed + deltaTime, idle.length) : 0f);
-            else if (IsSnail)
-                Sample(Pose.Loop, pose == Pose.Loop ? Mathf.Repeat(elapsed + deltaTime, loop.length) : 0f);
+            ResetGait();
+            SetModelFacing(transform.rotation);
+            if (IsSnail)
+                PoseSnail(true, deltaTime);
             else
+                PoseCrab(progress, started, contact, deltaTime);
+
+            // The actor sets the bearing. Steer the working joint modestly so the pose still reads as authored.
+            Transform pivot = IsSnail ? effectSocket.parent : effectSocket.parent.parent;
+            Vector3 axis = IsSnail ? effectSocket.forward : effectSocket.position - pivot.position;
+            Vector3 desired = target - (IsSnail ? effectSocket.position : pivot.position);
+            if (axis.sqrMagnitude > 0.0001f && desired.sqrMagnitude > 0.0001f)
             {
-                float bite = ShovelStroke.BiteProgress;
-                float seconds = strikeProgress < bite ? StrikeContact * strikeProgress / bite :
-                    Mathf.Lerp(StrikeContact, start.length, (strikeProgress - bite) / (1f - bite));
-                Sample(Pose.Start, seconds);
+                Quaternion turn = Quaternion.FromToRotation(axis, desired);
+                pivot.rotation = Quaternion.RotateTowards(Quaternion.identity, turn, 25f) * pivot.rotation;
+            }
+            return IsSnail ? pose == Pose.Loop : contact;
+        }
+
+        public void PoseCompanionMotion(float distance, bool swimming, float deltaTime)
+        {
+            strokeStart = double.NegativeInfinity;
+            repeating = false;
+            if (swimming)
+            {
+                ResetGait();
+                SetModelFacing(transform.rotation);
+                Sample(Pose.Swim, pose == Pose.Swim ? Mathf.Repeat(elapsed + 3f * deltaTime, swim.length) : 0f);
+                return;
+            }
+            if (distance > 0.0001f)
+            {
+                // The crab's Walk take is a sideways scuttle. Keep the actor's heading for navigation.
+                SetModelFacing(IsSnail ? transform.rotation : transform.rotation * Quaternion.Euler(0f, -90f, 0f));
+                gaitPhase = Mathf.Repeat(gaitPhase + distance / (IsSnail ? SnailStride : CrabStride), 1f);
+                Sample(Pose.Walk, gaitPhase * walk.length);
+                if (legs != null)
+                    foreach (var leg in legs)
+                        leg.Place(modelOrientation, transform.forward, transform.up, gaitPhase);
+                return;
+            }
+
+            ResetGait();
+            if (FinishingCompanionSuction)
+                PoseSnail(false, deltaTime);
+            else
+                Sample(Pose.Idle, pose == Pose.Idle ? Mathf.Repeat(elapsed + deltaTime, idle.length) : 0f);
+        }
+
+        private void ConfigureLegs()
+        {
+            Transform[] bones = rig.GetComponentsInChildren<Transform>(true);
+            legs = new CrabLeg[6];
+            for (int i = 0; i < legs.Length; i++)
+            {
+                int number = i / 2 + 1;
+                bool right = i % 2 == 0;
+                string suffix = right ? "R" : "L";
+                Transform Find(string part)
+                {
+                    string boneName = $"Leg{number}.{part}.{suffix}";
+                    return Array.Find(bones, bone => bone.name == boneName);
+                }
+                legs[i] = new CrabLeg(Find("Upper"), Find("Lower"), Find("Foot"), modelOrientation,
+                    right == (number % 2 == 1) ? 0f : 0.5f);
+            }
+        }
+
+        private void ResetGait()
+        {
+            gaitPhase = 0f;
+            if (legs != null)
+                foreach (var leg in legs)
+                    leg.Reset();
+        }
+
+        private sealed class CrabLeg
+        {
+            private readonly Transform upper, lower, foot;
+            private readonly Vector3 rest;
+            private readonly float phaseOffset;
+            private Vector3 planted;
+            private float previousPhase = 1f;
+
+            public CrabLeg(Transform upper, Transform lower, Transform foot, Transform model, float phaseOffset)
+            {
+                this.upper = upper;
+                this.lower = lower;
+                this.foot = foot;
+                rest = model.InverseTransformPoint(foot.position);
+                this.phaseOffset = phaseOffset;
+            }
+
+            public void Reset() => previousPhase = 1f;
+
+            public void Place(Transform model, Vector3 heading, Vector3 up, float gait)
+            {
+                float phase = Mathf.Repeat(gait + phaseOffset, 1f);
+                Vector3 pad = model.TransformPoint(rest);
+                Vector3 hip = upper.position;
+                float thigh = Vector3.Distance(hip, lower.position);
+                float shin = Vector3.Distance(lower.position, foot.position);
+                if (thigh <= 0f || shin <= 0f)
+                    return;
+
+                // The outside leg starts close to its extension limit. Bias its support interval
+                // toward the body so the whole travelled stance stays within the two-bone reach.
+                float stride = CrabStride * Stance;
+                Vector3 offset = pad - hip;
+                float alongStride = Vector3.Dot(offset, heading);
+                float reachBudget = thigh + shin - 0.008f;
+                float chord = Mathf.Sqrt(Mathf.Max(0f, reachBudget * reachBudget -
+                    (offset - heading * alongStride).sqrMagnitude));
+                float front = chord - alongStride;
+                float back = chord + alongStride;
+                float lead = Mathf.Clamp(stride * 0.5f, Mathf.Min(front, stride - back), front);
+                Vector3 target;
+                if (phase <= Stance)
+                {
+                    // Freeze the planted pad in world space across the whole support phase.
+                    if (previousPhase > Stance || phase < previousPhase)
+                        planted = pad + heading * (lead - phase * CrabStride);
+                    target = planted;
+                }
+                else
+                {
+                    float swing = (phase - Stance) / (1f - Stance);
+                    float lift = Mathf.Max(0f, Vector3.Dot(foot.position - pad, up));
+                    target = pad + heading * Mathf.SmoothStep(lead - stride, lead, swing) + up * lift;
+                }
+                previousPhase = phase;
+
+                Vector3 axis = target - hip;
+                if (axis.sqrMagnitude < 0.000001f)
+                    return;
+                float reach = Mathf.Clamp(axis.magnitude, Mathf.Abs(thigh - shin) + 0.001f, thigh + shin - 0.001f);
+                axis.Normalize();
+                Vector3 bend = Vector3.ProjectOnPlane(lower.position - hip, axis).normalized;
+                if (bend.sqrMagnitude < 0.001f)
+                    bend = Vector3.ProjectOnPlane(up, axis).normalized;
+                float along = (thigh * thigh - shin * shin + reach * reach) / (2f * reach);
+                Vector3 knee = hip + axis * along + bend * Mathf.Sqrt(Mathf.Max(0f, thigh * thigh - along * along));
+                Quaternion padRotation = foot.rotation;
+                upper.rotation = Quaternion.FromToRotation(lower.position - hip, knee - hip) * upper.rotation;
+                lower.rotation = Quaternion.FromToRotation(foot.position - lower.position,
+                    hip + axis * reach - lower.position) * lower.rotation;
+                foot.rotation = padRotation;
             }
         }
 

@@ -59,8 +59,8 @@ MonoBehaviour:
     width: 1.4
     speed: 1.4
     size: 1.625
-    prefab: {fileID: 0}
-    icon: {fileID: 0}
+    prefab: {fileID: 2132794782948965461, guid: 1ae45e7c8c6f9ab45a44b06e58543843, type: 3}
+    icon: {fileID: 2800000, guid: 74505bb8fe11ef344bae45544d6b76c2, type: 3}
     commandable: 1
     walkSpeed: 3.6
     digInterval: 0.7

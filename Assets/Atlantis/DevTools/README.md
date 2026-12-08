@@ -18,6 +18,8 @@ Kayıt yazıcısı her yazmada yeni bir geçici dosya açar. Kayıt yollarında 
 
 Unity Test Runner'da `DeveloperConfigurationTests` ve `DeveloperPanelTests` sınıflarını çalıştır. Windows release çıktısının `ProjectAtlantis_Data/Managed` klasöründe `Atlantis.DevTools.dll` bulunmadığını doğrula.
 
+**Atlantis → Build Developer Build (D06.2)** menüsü `Builds/ATL-D06.2/ProjectAtlantis.exe` ve `Canli_Komut_Testi.cmd` üretir. Batchmode giriş noktası `-executeMethod Atlantis.DevTools.DeveloperBuild.BuildWindows64D062`. Başlatıcı, aynı klasördeki `KomutKayit` izole kaydını kullanır.
+
 ## Açılışta panel, komut ve ekran görüntüsü
 
 `-atlantisDevPanel economy|creatures|player|world|save`, dünya yüklendikten sonra ilgili sekmeyi açar. `-atlantisDevCommand <id>` tekrarlanabilir ve komutları verilen sırada çalıştırır. İki seçenek de mutlak ve izole bir `-atlantisSaveRoot` ister. Oyun, kayıt dosyalarını salt okunur açar ve komutların değişiklikleri oturum belleğinde kalır.
@@ -26,6 +28,8 @@ Unity Test Runner'da `DeveloperConfigurationTests` ve `DeveloperPanelTests` sın
 - `creatures.crab.unlock` ve `creatures.snail.unlock`
 - `creatures.crab.level.1`–`creatures.crab.level.4` ve `creatures.snail.level.1`–`creatures.snail.level.4`. Salyangoz önce açılmalı. Seviye düşürmek için normal panel onayı gerekir.
 - `creatures.crab.companion.*` ve `creatures.snail.companion.*` için komut kimlikleri `deploy`, `recall`, `resetPosition`, `fill`, `empty`, `digTogether`. `empty` için panelden ikinci tıklamayla onay verilir.
+- `creatures.crab.companion.digAhead` ve `creatures.snail.companion.digAhead` bakış eğiminden bağımsız olarak oyuncunun 3 m ilerisinde kazı emri verir.
+- `creatures.crab.companion.lookAt` ve `creatures.snail.companion.lookAt` sahadaki canlıya yaklaşık 3,6 m mesafeden 25° aşağı bakar. Takip veya geri dönüşteki canlı çekim için beklemeye geçer. Başarılı `lookAt` komutundan sonra çekim bu kamera konumunu kullanır.
 - `world.teleport.largeDig` ve `world.teleport.deepHoard`
 
 Komut sonucu `[DevMode] command=<id> ok|failed: <sonuç>` biçiminde günlüğe yazılır. Yalnız komut çalıştırıldığında uygulama kendiliğinden çıkar. Başarı kodu `0`, herhangi bir komut başarısız olursa `1`.

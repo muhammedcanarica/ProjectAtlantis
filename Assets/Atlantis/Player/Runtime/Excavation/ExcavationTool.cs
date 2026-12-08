@@ -303,7 +303,7 @@ namespace Atlantis.Player
                 ? inventory.Content.FindGrowth(tool.kind) : null;
             if (growth == null)
                 return tool.displayName;
-            string deployed = IsDeployed(tool.kind) ? " · Sahada" : "";
+            string deployed = IsEquipmentSlotDeployed(slot) ? " · Sahada" : "";
             return $"{tool.displayName} · Sv {CreatureLevel(growth)}{deployed}";
         }
 
@@ -365,8 +365,10 @@ namespace Atlantis.Player
             };
         }
 
+        public bool IsEquipmentSlotDeployed(int slot) => slot >= 0 && slot < tools.Length && IsDeployed(tools[slot].kind);
+
         public string EquipmentSlotLockReason(int slot) =>
-            slot >= 0 && slot < tools.Length && IsDeployed(tools[slot].kind) ? "Sahada" :
+            IsEquipmentSlotDeployed(slot) ? "Sahada" :
                 IsLockedSlot(slot) ? vacuumLockReason : null;
 
         private bool IsDeployed(ExcavationToolKind kind) => companionCommands != null && companionCommands.IsDeployed(kind);
@@ -393,6 +395,13 @@ namespace Atlantis.Player
                     equipment.Select(DiverTool.Detector);
             }
             Stop();
+        }
+
+        internal void EquipRecoveredCompanion(ExcavationToolKind kind)
+        {
+            int slot = Array.FindIndex(tools, tool => tool.kind == kind);
+            if (slot >= 0 && !IsLockedSlot(slot))
+                SelectExcavationTool(slot);
         }
 
         public bool SelectEquipmentSlot(int slot)
@@ -660,8 +669,13 @@ namespace Atlantis.Player
             return DescribeAim(hit, definition, out _, out owner, out point, destination);
         }
 
+        internal ExcavationTarget DescribeCompanionGround(RaycastHit hit, ExcavationToolDefinition definition,
+            SedimentStock destination, out ExcavationSite owner, out Vector3 point) =>
+            DescribeAim(hit, definition, out _, out owner, out point, destination, groundProbe: true);
+
         private ExcavationTarget DescribeAim(RaycastHit hit, ExcavationToolDefinition definition,
-            out ExcavationRock rock, out ExcavationSite owner, out Vector3 point, SedimentStock destination = null)
+            out ExcavationRock rock, out ExcavationSite owner, out Vector3 point, SedimentStock destination = null,
+            bool groundProbe = false)
         {
             owner = null;
             point = hit.point;
@@ -685,7 +699,7 @@ namespace Atlantis.Player
 
             owner = hitSite;
             float reach = definition.Reach(owner.UsesArcadeMasks);
-            if (hit.distance > reach)
+            if (!groundProbe && hit.distance > reach)
                 return ExcavationTarget.TooFar;
             if (rock != null)
                 return owner.IsLocked ? ExcavationTarget.Locked :
@@ -694,10 +708,10 @@ namespace Atlantis.Player
             {
                 if (!entrance.TryResolveShovelPoint(hit.point, out point))
                     return ExcavationTarget.Floor;
-                if ((point - view.position).sqrMagnitude > reach * reach)
+                if (!groundProbe && (point - view.position).sqrMagnitude > reach * reach)
                     return ExcavationTarget.TooFar;
             }
-            return Describe(owner.Preview(point, definition, view.forward, destination));
+            return Describe(owner.Preview(point, definition, groundProbe ? transform.forward : view.forward, destination));
         }
 
         private static ExcavationTarget Describe(DigResult result) => result switch

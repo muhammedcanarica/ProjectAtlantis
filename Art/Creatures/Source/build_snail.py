@@ -15,11 +15,20 @@ from creature_pipeline import (TAU, band, chain_weights, color, curve, eye_paint
 
 
 SHELL_CHART = (0, 0, 2, 1, "V")
-SHELL_RINGS = (76, 92, 112)
-SHELL_SIDES = (28, 32, 36)
-BODY_SIZE = (1, 1.13, 1.24)
-MOUTH_WIDTH = (1, 1.25, 1.50)
+SHELL_RINGS = (76, 92, 112, 138)
+SHELL_SIDES = (28, 32, 36, 40)
+BODY_SIZE = (1, 1.13, 1.24, 1.80)
+MOUTH_WIDTH = (1, 1.25, 1.50, 2.20)
 NECK = .40
+SOLE_Z = -.024
+INTAKE_RING = .748
+FOOT_SECTIONS = (
+    ("Foot.01", .063, -.175, "Spine.04"),
+    ("Foot.02", .114, -.116, "Spine.03"),
+    ("Foot.03", .175, -.066, "Spine.03"),
+    ("Foot.04", .238, -.015, "Spine.01"),
+    ("Foot.05", .300, .036, "Spine.01"),
+)
 
 
 def shell_position(row, angle, level):
@@ -48,10 +57,11 @@ def shell_position(row, angle, level):
         # Low growth ribs circle each whorl. The L3 bead ridge follows the coil.
         ribs = (.5 + .5*cos(TAU*(14*t + .10*cos(a))))**3
         ridges += (.055 + .012*growth)*ribs*float(smooth(.018, .06, t))
-        if level == 3:
+        if level >= 3:
             ridge = exp(-((1-cos(a-.40))/.056))
             knobs = (.5+.5*cos(TAU*17*t))**4
-            ridges += (.12+.22*knobs)*ridge*float(smooth(.014, .06, t))
+            raised = .19+.32*knobs if level == 4 else .12+.22*knobs
+            ridges += raised*ridge*float(smooth(.014, .06, t))
     radial = radius + cross*sin(a)*ridges*lip
     lift = .009*exp(-((t/.15)**2))
     x = .009 + .088*(1-exp(-3.6*age)) + breadth*cos(a)*ridges*lip
@@ -60,10 +70,12 @@ def shell_position(row, angle, level):
     if growth:
         x += (.012*growth)*float(smooth(.13, .84, t))
         z += .010*growth*float(smooth(.009, .20, z)) + .018*growth*float(smooth(.22, .96, t))
+        if level == 4:
+            z -= .023*float(smooth(.066, .254, z))
     return x, y, z
 
 
-@lru_cache(maxsize=3)
+@lru_cache(maxsize=4)
 def shell_metrics(level):
     rows, sides = SHELL_RINGS[level-1], SHELL_SIDES[level-1]
     points = np.array([[shell_position(row, i*TAU/sides, level) for i in range(sides+1)]
@@ -132,6 +144,10 @@ def body_paint(u, v, level):
     base, bumps, _ = skin(u, v)
     fold = sum(band(center, .019, v)*(.70 + .30*np.cos(9*TAU*u+phase))
                for center, phase in lip_folds(level))
+    if level == 4:
+        skirt = band(.20, .18, v)*band(-.40, .24, np.sin(TAU*u))
+        base = color(base, (.70, .83, .58), .52*skirt)
+    inner_ring = band(INTAKE_RING, .014, v)
     v = np.clip((v-NECK)/(1-NECK), 0, 1)
     lobes = .5 + .5*np.cos(TAU*7*u)
     pleats = (.5 + .5*np.cos(TAU*17*u + .32*np.sin(v*17)))**6
@@ -144,6 +160,9 @@ def body_paint(u, v, level):
     gradient = color(gradient, (.53, .27, .39), .30*pleats*throat)
     if level > 1:
         gradient = color(gradient, (.94, .70, .61), .43*fold)
+    if level == 4:
+        gradient = color(gradient, (.90, .64, .55), .87*inner_ring)
+        bumps = bumps + .15*inner_ring
     rings = (.5+.5*np.cos(v*TAU*10+.6*lobes))**8
     return gradient, bumps*(1-smooth(.12,.33,v))+.07*throat*(pleats+rings), .51-.14*lip
 
@@ -179,6 +198,7 @@ def shell(creature):
 def body(creature):
     """Loft the foot, head, lips and inward throat as one continuous skin."""
     growth = creature.level - 1
+    world = creature.level == 4
     mouth_widen = MOUTH_WIDTH[growth]/BODY_SIZE[growth] - 1
     sections = list(spline([
         (-.207, .014, .003, .003), (-.188, .019, .026, .014),
@@ -192,7 +212,7 @@ def body(creature):
         (.137, .057, .039, .027), (.119, .059, .028, .019),
         (.105, .061, .019, .013), (.098, .061, .009, .006),
         (.095, .061, .0015, .0013),
-    ], (3, 4, 4)[growth]))
+    ], (3, 4, 4, 5)[growth]))
     lip_names = [f"Lip.{i+1:02}" for i in range(8)]
     spine = chain_weights(("Spine.04", "Spine.03", "Spine.01", "Spine.02", "Head"),
                           (.116, .199, .282, .346), .039)
@@ -211,22 +231,44 @@ def body(creature):
             aperture = float(band(.637, .15, v)*smooth(.43, .56, v))
             full_neck = float(band(.52, .13, v))
             width *= 1 + .055*growth*foot + mouth_widen*aperture + .026*growth*full_neck
-            height *= 1 + ((.08 if growth == 1 else .19)*aperture +
+            height *= 1 + ((.08, .19, .18)[growth-1]*aperture +
                            .033*growth*full_neck)
             # Two staggered, rounded folds behind the flared lip.
             for center, phase in lip_folds(creature.level):
                 frill = float(band(center, .020, v)) * (.70 + .30*cos(9*a+phase))
-                width += .016*frill
-                height += .011*frill
+                width += (.020 if world else .016)*frill
+                height += (.013 if world else .011)*frill
             scallop += .021*growth*aperture*cos(7*a+.29)
             y += .010*growth*aperture
+        if world:
+            wave = cos(TAU*y/.056 + .65*cos(a))
+            skirt += (.019+.005*wave)*foot*float(band(-.50, .31, sin(a)))
+            width += .009*foot
+            ring = .007*float(band(INTAKE_RING, .018, v))
+            width -= ring
+            height -= ring*.65
+            y += .006*float(band(.65, .081, v))
+        vertical = z + height*sin(a)*(1+scallop+pleat)-.26*skirt
+        if world:
+            sole = float(smooth(.036, .105, v)*(1-smooth(.267, .354, v)))
+            underside = float(smooth(.48, .92, -sin(a)))
+            vertical = max(SOLE_Z, vertical-.040*sole*underside) if v < NECK else vertical+.011*lip
         return (tail + cos(a)*(width*(1+scallop+pleat)+skirt),
-                y + lip*(.0033*cos(7*a+.29) + .008*sin(a)),
-                z + height*sin(a)*(1+scallop+pleat)-.26*skirt)
+                y + lip*(.0033*cos(7*a+.29) + .008*sin(a)), vertical)
 
     def weights(v, u):
         if v < NECK:
-            return spine(v, u)
+            weights = spine(v, u)
+            if world:
+                underside = -sin(TAU*u)
+                share = .92*float(smooth(.15, .70, underside)*(1-smooth(.30, .39, v)))
+                for before, after in zip(FOOT_SECTIONS, FOOT_SECTIONS[1:]):
+                    if v <= after[1] or after == FOOT_SECTIONS[-1]:
+                        blend = float(smooth(before[1], after[1], v))
+                        weights = {bone: weight*(1-share) for bone, weight in weights.items()}
+                        weights.update({before[0]: share*(1-blend), after[0]: share*blend})
+                        break
+            return weights
         contact = float(band(.64, .128, v)*smooth(.42,.58,v))*.88
         throat = (1-contact)*float(smooth(.75, .98, v))
         head = (1-contact-throat)*(1-float(smooth(NECK, .57, v)))
@@ -237,7 +279,7 @@ def body(creature):
                 lip_names[nearest]: contact*(1-blend),
                 lip_names[(nearest+1)%len(lip_names)]: contact*blend}
 
-    creature.surface(5, (42, 44, 48)[growth], len(sections), shape, weights)
+    creature.surface(5, (42, 44, 48, 56)[growth], len(sections), shape, weights)
 
 
 def build(creature):
@@ -255,6 +297,9 @@ def build(creature):
     b("Mouth", (0, .097, .050), (0, .177+.010*growth, .050), "Head", (0, 0, 1))
     b("Throat", (0, .125, .058), (0, .151, .058), "Mouth", (0, 0, 1))
     b("Shell", (0, -.066, .073), (0, -.028, .141), "Spine.01", (0, 0, 1))
+    if creature.level == 4:
+        for name, _, y, parent in FOOT_SECTIONS:
+            b(name, (0, y, -.012), (0, y+.026, -.012), parent, (0, 0, 1))
     for i in range(8):
         a = TAU * i / 8
         lip = (.073*flare*cos(a), .179+.010*growth, .052+.052*(1+.081*growth)*sin(a))
@@ -289,9 +334,10 @@ def build(creature):
     grip_width = .050*(1+.071*growth)
     creature.socket("Grip_L", (-grip_width, -.034, .013), "Spine.01")
     creature.socket("Grip_R", (grip_width, -.034, .013), "Spine.01")
-    creature.socket("MouthTip", (0, .195+.010*growth, .053), "Mouth")
+    intake = (0, .223, .064) if creature.level == 4 else (0, .195+.010*growth, .053)
+    creature.socket("MouthTip", intake, "Mouth")
     if growth:
-        creature.rescale(size)
+        creature.rescale(size, -SOLE_Z*size if creature.level == 4 else 0)
 
 
 def pose(rotation=(0, 0, 0), translation=(0, 0, 0), scale=(1, 1, 1)):
@@ -320,14 +366,22 @@ def animate(rig, level):
         for sign, limb in ((1, "R"), (-1, "L")):
             poses["Tentacle.Base."+limb] = pose((9*openness, 2*pulse, sign*(5*openness + 2*pulse)))
             poses["Tentacle.Tip."+limb] = pose((-6*openness + 3*pulse, 0, 1.6*pulse))
+        if level == 4:
+            for bone in ("Spine.01", "Spine.03", "Spine.04"):
+                poses[bone] = pose()
+            rotation, (x, y, _), scale = poses["Mouth"]
+            poses["Mouth"] = pose(rotation, (x, y, .027*openness), scale)
         return poses
 
     def idle(frame):
         t = TAU*(frame-1)/132
         blink = curve(frame, [(1, 0), (58, 0), (62, -120), (67, 0), (133, 0)])
         poses = muscles(.10, .22*sin(2*t), 0)
-        poses["Spine.01"] = pose((1.15*sin(t), 0, 0), scale=(1+.013*sin(t), 1, 1+.025*sin(t)))
-        poses["Spine.04"] = pose((2.7*sin(t), 0, 4*sin(t)))
+        if level == 4:
+            poses["Shell"] = pose((1.2*sin(t), 1.3*cos(t), 0))
+        else:
+            poses["Spine.01"] = pose((1.15*sin(t), 0, 0), scale=(1+.013*sin(t), 1, 1+.025*sin(t)))
+            poses["Spine.04"] = pose((2.7*sin(t), 0, 4*sin(t)))
         for sign, limb in ((1, "R"), (-1, "L")):
             poses["Tentacle.Base."+limb] = pose((4*sin(t+sign*.45), 3*cos(t), sign*3*sin(t)))
             poses["Tentacle.Tip."+limb] = pose((2.5*cos(t), 0, 6*sin(t+sign*.36)))
@@ -349,7 +403,7 @@ def animate(rig, level):
         poses = muscles(openness, pulse, 0)
         rotation, translation, scale = poses["Mouth"]
         closure = curve(frame, [(1, 0), (7, 0), (12, 1), (21, 0)])
-        compression = (.82, .86, .89)[level-1]
+        compression = (.82, .86, .89, .91)[level-1]
         poses["Mouth"] = pose(rotation, translation, (scale[0], scale[1], scale[2]*(1-compression*closure)))
         return poses
 
@@ -361,13 +415,44 @@ def animate(rig, level):
         poses["Shell"] = pose((-tilt*.4, tilt*.2, 0))
         return poses
 
-    return {
+    actions = {
         "Idle": make_action(rig, "Idle", 133, idle),
         "SuckStart": make_action(rig, "SuckStart", 19, start, (("MouthFullyOpen", 14),)),
         "SuckLoop": make_action(rig, "SuckLoop", 37, loop, (("PulsePeak", 6), ("PulsePeak", 24))),
         "SuckStop": make_action(rig, "SuckStop", 21, stop),
         "Equip": make_action(rig, "Equip", 20, equip),
     }
+    if level == 4:
+        def glide(frame):
+            t = TAU*((frame-1) % 48)/48
+            sway = sin(t)
+            poses = muscles(.10, .16*sin(2*t), t)
+            # The foot wave travels tail to front. Only the upper body sways;
+            # the sole bones stay level and shift the skirt in the ground plane.
+            poses["Spine.02"] = pose((.9*sin(2*t), 0, 1.7*sway), (.005*sway, 0, 0))
+            poses["Head"] = pose((1.3*cos(t), 0, 2.3*sway))
+            poses["Shell"] = pose((.8*cos(2*t), 3.2*sway, 1.7*sway))
+            for i, (name, _, _, _) in enumerate(FOOT_SECTIONS):
+                wave = t-i*TAU/len(FOOT_SECTIONS)
+                poses[name] = pose(translation=(.010*sin(wave), .005*cos(wave), 0),
+                                   scale=(1+.12*cos(wave), 1+.04*sin(wave), 1))
+            return poses
+
+        def swim(frame):
+            t = TAU*((frame-1) % 42)/42
+            poses = muscles(.03, .15*sin(t), t)
+            poses["Spine.01"] = pose((4*sin(t), 0, 0), (0, 0, .031+.012*sin(t)))
+            poses["Spine.02"] = pose((6*sin(t-.7), 0, 1.9*cos(t)))
+            poses["Spine.03"] = pose((8+6*sin(t-1.4), 0, -4*cos(t)))
+            poses["Spine.04"] = pose((12+8*sin(t-2.1), 0, -6*cos(t-.7)))
+            for i, (name, _, _, _) in enumerate(FOOT_SECTIONS):
+                wave = sin(t-i*.7)
+                poses[name] = pose((0, 11*wave, 0), (0, 0, .025+.010*wave), (.76, 1, .85))
+            return poses
+
+        actions["Walk"] = make_action(rig, "Walk", 49, glide, (("FootContact", 1),))
+        actions["Swim"] = make_action(rig, "Swim", 43, swim)
+    return actions
 
 
 VIEWS = (
@@ -388,6 +473,10 @@ GROWTH_VIEWS = (
     ("Suck_Open", "SuckStart", 14, (.42, .75, .26), (.010, .042, .093), .568),
 )
 
+WORLD_VIEWS = (
+    ("Glide", "Walk", 13, (.76, .79, .38), (.054, .015, .211), 1.02),
+    ("Suck_Open", "SuckStart", 14, (.44, .83, .36), (.036, .062, .224), 1.00),
+)
 
 if __name__ == "__main__":
     run("Creature_SuctionSnail", "Snail", build,
@@ -395,4 +484,5 @@ if __name__ == "__main__":
                        2: eye_paint, 3: gills, 4: feelers,
                        5: lambda u, v: body_paint(u, v, level), 6: eyelid},
         animate, VIEWS, (0, .004, .073), -.023,
-        growth_views=GROWTH_VIEWS, lineup_scale=1.70)
+        growth_views=GROWTH_VIEWS, lineup_scale=1.70, world_views=WORLD_VIEWS,
+        world_lineup_scale=2.71)

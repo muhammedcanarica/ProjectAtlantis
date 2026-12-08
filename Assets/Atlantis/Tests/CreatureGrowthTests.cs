@@ -216,7 +216,7 @@ namespace Atlantis.Tests.EditMode
         {
             var growth = LoadContent().FindGrowth(kind);
             Assert.That(growth.MaxLevel, Is.EqualTo(4));
-            for (int level = 1; level <= 3; level++)
+            for (int level = 1; level <= CreatureGrowthDefinition.CommandLevel; level++)
             {
                 var data = growth.At(level);
                 string prefabPath = CreatureToolSetup.GrowthPrefabPath(kind, level);
@@ -235,6 +235,25 @@ namespace Atlantis.Tests.EditMode
                 Assert.That(data.icon.width, Is.EqualTo(256));
                 Assert.That(data.icon.height, Is.EqualTo(256));
                 Assert.That(AssetDatabase.LoadAssetAtPath<Sprite>(iconPath), Is.Not.Null);
+
+                if (level == CreatureGrowthDefinition.CommandLevel)
+                {
+                    Assert.That(visual.SupportsCompanion, Is.True);
+                    Assert.That(visual.Rig.applyRootMotion, Is.False);
+                    Assert.That(visual.WalkClip.name, Is.EqualTo("Walk"));
+                    Assert.That(visual.SwimClip.name, Is.EqualTo("Swim"));
+                    string modelPath = AssetDatabase.GetAssetPath(visual.WalkClip);
+                    Assert.That(modelPath, Does.EndWith("_L4.fbx"));
+                    Assert.That(AssetDatabase.GetAssetPath(visual.SwimClip), Is.EqualTo(modelPath));
+                    var clips = ((ModelImporter)AssetImporter.GetAtPath(modelPath)).clipAnimations;
+                    string[] loops = { "Idle", "Walk", "Swim", visual.IsSnail ? "SuckLoop" : "DigHold" };
+                    Assert.That(clips.Where(clip => clip.loopTime).Select(clip => clip.name), Is.EquivalentTo(loops));
+                    string[] actions = visual.IsSnail ? new[] { "SuckStart", "SuckStop", "Equip" } : new[] { "DigStrike", "Equip" };
+                    Assert.That(actions.Except(clips.Where(clip => !clip.loopTime).Select(clip => clip.name)), Is.Empty);
+                    var material = visual.GetComponentInChildren<SkinnedMeshRenderer>().sharedMaterial;
+                    Assert.That(material.GetTexture("_BaseMap").name, Does.EndWith("_L4_BaseColor"));
+                    Assert.That(material.GetTexture("_BumpMap").name, Does.EndWith("_L4_Normal"));
+                }
             }
         }
 

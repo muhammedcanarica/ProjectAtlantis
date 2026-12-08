@@ -54,6 +54,8 @@ MonoBehaviour:
   start: {fileID: 800412602316488987, guid: 8d82f85ebfc6d654d91ca0db9ba9dc13, type: 3}
   loop: {fileID: -8195518385219188246, guid: 8d82f85ebfc6d654d91ca0db9ba9dc13, type: 3}
   stop: {fileID: -7466631558572742490, guid: 8d82f85ebfc6d654d91ca0db9ba9dc13, type: 3}
+  walk: {fileID: 0}
+  swim: {fileID: 0}
 --- !u!1 &5213479830744258786
 GameObject:
   m_ObjectHideFlags: 0

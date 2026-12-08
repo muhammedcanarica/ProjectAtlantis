@@ -77,13 +77,14 @@ namespace Atlantis.Presentation
             EquipmentKind current = tool.EquipmentSlotKind(slot);
             Texture2D icon = tool.EquipmentSlotIcon(slot);
             string name = tool.EquipmentSlotName(slot);
+            bool deployed = tool.IsEquipmentSlotDeployed(slot);
             if (site == null || site.Stock == null)
             {
                 float chipHeight = usageHeight + panel.padding.vertical;
                 Rect bounds = new(margin, Screen.height - chipHeight - margin, width, chipHeight);
                 GUI.Box(bounds, GUIContent.none, panel);
                 wheel.DrawChip(new Rect(bounds.x + panel.padding.left, bounds.y + panel.padding.top, textWidth, usageHeight),
-                    scale, input, icon, current, name);
+                    scale, input, icon, current, name, deployed);
                 DrawCompanions(bounds, scale);
                 return;
             }
@@ -125,7 +126,7 @@ namespace Atlantis.Presentation
             bool largeDig = site.IsLargeDig;
             if (largeDig && target == tool.TargetHint(ExcavationTarget.Outside))
                 target = string.Empty;
-            if (ShowDigHint)
+            if (ShowDigHint && !deployed)
                 DrawContextHint(current);
             float regionHeight = largeDig ? MeasureRow(largeDigName) : 0f;
             float targetHeight = string.IsNullOrEmpty(target) ? 0f : MeasureRow(target);
@@ -162,7 +163,7 @@ namespace Atlantis.Presentation
             GUI.BeginGroup(new Rect(margin, Screen.height - height - margin, width, height));
             GUI.Box(new Rect(0f, 0f, width, height), GUIContent.none, panel);
             float y = panel.padding.top;
-            wheel.DrawChip(new Rect(panel.padding.left, y, textWidth, usageHeight), scale, input, icon, current, name);
+            wheel.DrawChip(new Rect(panel.padding.left, y, textWidth, usageHeight), scale, input, icon, current, name, deployed);
             y += usageHeight + gap;
             if (largeDig) DrawRow(largeDigName, regionHeight);
             if (targetHeight > 0f) DrawRow(target, targetHeight);
@@ -201,24 +202,48 @@ namespace Atlantis.Presentation
             if (commands == null || commands.ActiveCount == 0)
                 return;
 
-            float line = 22f * scale;
-            var panel = new Rect(equipmentPanel.x, equipmentPanel.y - (commands.ActiveCount * line + 12f * scale),
-                equipmentPanel.width, commands.ActiveCount * line + 8f * scale);
-            GUI.Box(panel, GUIContent.none, HudStyle.Panel);
-            float y = panel.y + 4f * scale;
-            Draw(commands.Get(ExcavationToolKind.Shovel));
-            Draw(commands.Get(ExcavationToolKind.Vacuum));
+            var crab = commands.Get(ExcavationToolKind.Shovel);
+            var snail = commands.Get(ExcavationToolKind.Vacuum);
+            string crabText = Caption(crab);
+            string snailText = Caption(snail);
+            GUIStyle box = HudStyle.Panel;
+            GUIStyle label = HudStyle.Label;
+            float barWidth = 42f * scale;
+            float gap = 8f * scale;
+            float width = Mathf.Max(equipmentPanel.width, Mathf.Min(400f * scale, Screen.width - 2f * equipmentPanel.x));
+            float labelWidth = width - box.padding.horizontal - barWidth - gap;
+            float crabHeight = Measure(crabText);
+            float snailHeight = Measure(snailText);
+            float rowGap = crabHeight > 0f && snailHeight > 0f ? 4f * scale : 0f;
+            float height = box.padding.vertical + crabHeight + rowGap + snailHeight;
+            var panel = new Rect(equipmentPanel.x, equipmentPanel.y - height - 10f * scale, width, height);
+            GUI.Box(panel, GUIContent.none, box);
+            float y = panel.y + box.padding.top;
+            Draw(crab, crabText, crabHeight);
+            y += crabHeight + rowGap;
+            Draw(snail, snailText, snailHeight);
 
-            void Draw(CreatureCompanion companion)
+            string Caption(CreatureCompanion companion) =>
+                companion == null || companion.State == CompanionState.Held ? null :
+                    $"Sv {tool.CreatureLevel(companion.Growth)} · {companion.Summary}";
+
+            float Measure(string text)
             {
-                if (companion == null || companion.State == CompanionState.Held)
+                if (text == null)
+                    return 0f;
+                row.text = text;
+                return Mathf.Ceil(label.CalcHeight(row, labelWidth));
+            }
+
+            void Draw(CreatureCompanion companion, string text, float rowHeight)
+            {
+                if (rowHeight <= 0f)
                     return;
-                float bar = 42f * scale;
-                var bounds = new Rect(panel.x + 7f * scale, y, panel.width - bar - 17f * scale, line);
-                GUI.Label(bounds, companion.Summary, HudStyle.Label);
-                DrawBar(new Rect(panel.xMax - bar - 6f * scale, y + 8f * scale, bar, 6f * scale),
-                    (float)companion.Stock.Grams / Mathf.Max(1f, companion.Stock.CapacityGrams));
-                y += line;
+                row.text = text;
+                GUI.Label(new Rect(panel.x + box.padding.left, y, labelWidth, rowHeight), row, label);
+                float barHeight = 6f * scale;
+                DrawBar(new Rect(panel.xMax - box.padding.right - barWidth, y + (rowHeight - barHeight) * 0.5f,
+                    barWidth, barHeight), (float)companion.Stock.Grams / Mathf.Max(1f, companion.Stock.CapacityGrams));
             }
         }
 

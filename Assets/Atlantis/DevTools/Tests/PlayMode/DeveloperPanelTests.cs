@@ -195,6 +195,44 @@ namespace Atlantis.DevTools.Tests
         }
 
         [UnityTest]
+        public IEnumerator CompanionCaptureCommandsUseLiveLevelsAndASeparateGroundProbe()
+        {
+            var crab = Inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
+            var snail = Inventory.Content.FindGrowth(ExcavationToolKind.Vacuum);
+            Run("Ücretsiz aç", group: snail.id);
+            Run("Sv 4", group: crab.id);
+            Run("Sv 4", group: snail.id);
+            Assert.That(Tool.SelectEquipmentSlot(0), Is.True);
+            Assert.That(Tool.EquipmentSlotName(Tool.EquipmentSlot), Is.EqualTo(crab.displayName + " · Sv 4"));
+
+            Run("Büyük kazı alanına ışınlan");
+            yield return null;
+            Run("Sahaya bırak", group: crab.id);
+            var actor = Tool.Companions.Get(crab.kind);
+            Assert.That(Tool.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Vacuum));
+            Assert.That(Tool.EquipmentSlotName(Tool.EquipmentSlot), Is.EqualTo(snail.displayName + " · Sv 4"));
+            Assert.That(Tool.EquipmentSlotName(0), Is.EqualTo(crab.displayName + " · Sv 4 · Sahada"));
+            Assert.That(Tool.IsEquipmentSlotDeployed(Tool.EquipmentSlot), Is.False);
+
+            Run("Canlıya bak", group: crab.id);
+            var look = input.GetComponent<FirstPersonLook>();
+            var view = input.GetComponentInChildren<Camera>().transform;
+            var target = actor.transform.position + Vector3.up * 0.32f;
+            Assert.That(look.Pitch, Is.EqualTo(25f).Within(0.01f));
+            Assert.That(Vector3.Distance(view.position, target), Is.EqualTo(3.6f).Within(0.02f));
+            Assert.That(Vector3.Angle(view.forward, target - view.position), Is.LessThan(0.5f));
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Waiting));
+
+            look.SetView(input.transform.eulerAngles.y, -75f);
+            Run("3 m ileriyi kaz", group: crab.id);
+            Assert.That(actor.State, Is.EqualTo(CompanionState.MovingToTarget));
+            Assert.That(look.Pitch, Is.EqualTo(-75f));
+            Run("Canlıya bak", group: crab.id);
+            Assert.That(actor.State, Is.EqualTo(CompanionState.MovingToTarget));
+            Assert.That(look.Pitch, Is.EqualTo(25f).Within(0.01f));
+        }
+
+        [UnityTest]
         public IEnumerator VitalsAndCapacityResumeNormallyAfterToggles()
         {
             var player = Find<PlayerVitals>();
