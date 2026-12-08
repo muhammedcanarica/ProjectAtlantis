@@ -414,8 +414,11 @@ namespace Atlantis.Player
 
         public bool SelectEquipmentSlot(int slot) => CanSelectEquipment && ApplyEquipmentSlot(slot);
 
+#if UNITY_EDITOR || ATLANTIS_DEV
+        // The developer panel selects tools while its own menu is open; release builds never compile this bypass.
         internal bool SelectEquipmentSlotForDeveloper(int slot) =>
             CanSelectEquipmentSlot(ignoreMenu: true) && ApplyEquipmentSlot(slot);
+#endif
 
         private bool CanSelectEquipmentSlot(bool ignoreMenu) => isActiveAndEnabled && (ignoreMenu || !input.HasMenu) &&
             vitals.Vitals?.IsDead == false && probe == null && tools.Length > 0;
