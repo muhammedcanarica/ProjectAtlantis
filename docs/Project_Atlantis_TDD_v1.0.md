@@ -622,7 +622,7 @@ Kullanım kılavuzu `docs/ATL-DEV01_Gelistirici_Modu.md`, komut ekleme düzeni `
 Açık risk (korunuyor): sembolik bağlantı güvenlik testi (`LinkedSaveFileCannotModifyADummyLiveSave`, symlink varyantı) bu makinede yetki olmadığı için atlanıyor (Win32 1314); yetkili ortamda koşulmalı; sprint anahtarı şu an davranış değiştirmez (sprint sınırsız). Silinen `InitTestScene2b953c98…unity`: gölge kopya sorgusu reddedildi, Dosya Geçmişi kapalı, proje OneDrive dışında, Temp/Library kopyası yok; Unity Test Framework'ün otomatik ürettiği geçici sahneydi, kurtarılamadı; yerinde boş sahne ve özgün `.meta` duruyor, kullanıcı dosyalarına dokunulmadı.
 
 ## 29 | ATL-D06.2: komutla çalışan canlılar (08.12.2026)
-Durum: uygulandı, kullanıcı kabulü bekliyor; push yok. D06.3 başlamadı.
+Durum: uygulandı; kullanıcı kabul etti ve push edildi (08.12.2026). D06.3 başlamadı.
 
 **Aşama.** Kazıcı Yengeç ve Emici Salyangoz için Seviye 4 "Orta" (Orta Kazıcı 5000, Orta Emici 4000; `CreatureGrowthDefinition.CommandLevel = 4`). Elde kullanım Sv 3 modeli ve değerleriyle sürer (`LastHandLevel = 3`); Sv 1–3 davranışı ve D06.1 testleri değişmedi. Sv 4 sahaya konulabilen dünya canlısını açar.
 
