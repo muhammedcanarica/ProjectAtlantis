@@ -682,7 +682,7 @@ Açık riskler:
 **Kapanış (ATL-D06.3 başında, 08.12.2026).** Kullanıcı D06.2.1'i kabul edip push etti ve devam onayı verdi; ayrıntılı manuel test sonuçları verilmedi, bu yüzden manuel kriterler PASS olarak kaydedilmedi. Git: main = origin/main = 68ecff6, çalışma ağacında yalnız kullanıcıya ait dosyalar. ATL-ART01 karakter çalışması ayrı worktree'de (`feature/atl-art01-characters`); D06.3 geçici karakterle sürer. Sv 3→4 vuruş iptali tortu testi D06.3'te kapatılacak.
 
 ## 31 | ATL-D06.3: binilebilir Seviye 5 canlılar (08.12.2026)
-Durum: uygulandı, kullanıcı kabulü bekliyor; push yok. D07 başlamadı. Karakter geçici (ATL-ART01 ayrı worktree'de, dokunulmadı).
+Durum: uygulandı; kullanıcı kabul etti ve push edildi (08.12.2026). D07 başlamadı. Karakter geçici (ATL-ART01 ayrı worktree'de, dokunulmadı).
 
 **Seviye 5 verisi.** `CreatureGrowthDefinition.RideLevel = 5`, `CreatureGrowthLevel.rideable`; release MaxLevel = min(seviye sayısı, 5). Mevcut Sv 1–4 verisi ve fiyatları değişmedi; L5 mevcut asset'lere eklendi (`CreatureToolSetup.SetupGrowth`), prefab'lar `Setup Rideable Creature Tools` (yalnız Sv 5 üretir), ikonlar `Bake Rideable Creature Icons`.
 
