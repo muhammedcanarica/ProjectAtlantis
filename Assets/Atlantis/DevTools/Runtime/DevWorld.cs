@@ -68,6 +68,15 @@ namespace Atlantis.DevTools
                 !Input.TryGetComponent(out CharacterController controller) || !controller.enabled)
                 return DevResult.Failed("Canlı kamerası için önce binekten in");
 
+            // Capture shot: hold the small detector so the hand creature does not cover the companion.
+            if (excavation != null)
+                for (int slot = 0; slot < excavation.EquipmentSlotCount; slot++)
+                    if (excavation.EquipmentSlotKind(slot) == EquipmentKind.Detector)
+                    {
+                        excavation.SelectEquipmentSlot(slot);
+                        break;
+                    }
+
             const float distance = 3.6f;
             const float pitch = 25f;
             float horizontal = distance * Mathf.Cos(pitch * Mathf.Deg2Rad);

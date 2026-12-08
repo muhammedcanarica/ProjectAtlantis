@@ -210,7 +210,10 @@ namespace Atlantis.Presentation
             GUIStyle label = HudStyle.Label;
             float barWidth = 42f * scale;
             float gap = 8f * scale;
-            float width = Mathf.Max(equipmentPanel.width, Mathf.Min(400f * scale, Screen.width - 2f * equipmentPanel.x));
+            // Size to the longest caption so "209/300 L" never wraps onto a second line.
+            float textWidth = Mathf.Max(Width(crabText), Width(snailText));
+            float width = Mathf.Min(Mathf.Max(equipmentPanel.width, textWidth + box.padding.horizontal + barWidth + gap + 2f),
+                Screen.width - 2f * equipmentPanel.x);
             float labelWidth = width - box.padding.horizontal - barWidth - gap;
             float crabHeight = Measure(crabText);
             float snailHeight = Measure(snailText);
@@ -226,6 +229,14 @@ namespace Atlantis.Presentation
             string Caption(CreatureCompanion companion) =>
                 companion == null || companion.State == CompanionState.Held ? null :
                     $"Sv {tool.CreatureLevel(companion.Growth)} · {companion.Summary}";
+
+            float Width(string text)
+            {
+                if (text == null)
+                    return 0f;
+                row.text = text;
+                return Mathf.Ceil(label.CalcSize(row).x);
+            }
 
             float Measure(string text)
             {
