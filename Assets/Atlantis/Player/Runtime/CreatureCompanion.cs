@@ -697,10 +697,11 @@ namespace Atlantis.Player
             }
 
             float descent = dt * 5f;
-            // Walking down into the creature's own pit is allowed on any slope; climbing needs a walkable one.
+            // Dug excavation walls are walkable both ways (step height still applies), so the creature can
+            // enter and leave its own pit; natural terrain keeps the slope rule, so cliffs stay closed.
             if (InsideBoundary(next, CollisionRadius) &&
                 TryRideGround(next, out var landing) &&
-                (landing.normal.y >= MinWalkableNormalY || landing.point.y + FootClearance < start.y - 0.005f))
+                (landing.normal.y >= MinWalkableNormalY || ExcavationSite.OwnerOf(landing.collider) != null))
             {
                 float desiredY = landing.point.y + FootClearance;
                 next.y = Mathf.Max(desiredY, start.y - descent);
@@ -721,7 +722,8 @@ namespace Atlantis.Player
                 return;
 
             // Settle vertically if horizontal movement is blocked or the previous bite removed ground.
-            if (hasGround && ground.normal.y >= MinWalkableNormalY)
+            // Never rise more than a step: the tall ground probe can see an overhang above the creature.
+            if (hasGround && ground.normal.y >= MinWalkableNormalY && ground.point.y <= start.y + RideStepHeight)
             {
                 next = new Vector3(start.x, Mathf.Max(ground.point.y + FootClearance, start.y - descent), start.z);
                 if (!Blocked(start, next, ground.collider))

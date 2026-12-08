@@ -138,12 +138,7 @@ namespace Atlantis.Player
                 message = "Canlı zaten sahada";
                 return false;
             }
-            if (ridden && !companion.TryDismount(force: order is CompanionOrder.PickUp or CompanionOrder.Recall))
-            {
-                message = "Burada inilemez";
-                return false;
-            }
-
+            // Validate a dig target before dismounting so a refused order leaves the rider seated.
             ExcavationSite site = null;
             Vector3 point = default;
             if (order == CompanionOrder.Dig)
@@ -156,6 +151,12 @@ namespace Atlantis.Player
                     message = groundProbe.HasValue ? $"3 m ileride · {Tool.TargetHint(target)}" : Tool.TargetHint(target);
                     return false;
                 }
+            }
+
+            if (ridden && !companion.TryDismount(force: order is CompanionOrder.PickUp or CompanionOrder.Recall))
+            {
+                message = "Burada inilemez";
+                return false;
             }
 
             if (held && !companion.HasWorldVisual)
