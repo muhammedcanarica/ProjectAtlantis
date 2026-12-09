@@ -259,6 +259,12 @@ namespace Atlantis.DevTools.Tests
             Run("Sv 5", group: crab.id);
             Assert.That(actor.State, Is.EqualTo(CompanionState.Held));
             Assert.That(actor.Stock.Grams, Is.EqualTo(300_000));
+            Assert.That(input.TryOpenMenu(PlayerMenu.Inventory), Is.True);
+            Assert.That(RideCommand("mount"), Is.False);
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Held));
+            Assert.That(Tool.Companions.ActiveCount, Is.Zero);
+            input.CloseMenu(PlayerMenu.Inventory);
+
             Assert.That(RideCommand("spawn"), Is.True, session.Message);
             Assert.That(actor.Stock.CapacityGrams, Is.EqualTo(1_500_000));
             Assert.That(input.TryOpenMenu(PlayerMenu.Developer), Is.True);

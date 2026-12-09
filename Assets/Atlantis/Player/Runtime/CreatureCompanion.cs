@@ -102,12 +102,12 @@ namespace Atlantis.Player
         private FirstPersonLook riderLook;
         private Camera riderCamera;
         private IRiderVisual riderVisual;
-        private Vector3 preRidePosition, savedCameraPosition, cameraVelocity, lastCameraPosition;
+        private Vector3 preRidePosition, savedCameraPosition, cameraVelocity, lastCameraPosition, climbStartPosition;
         private Quaternion savedCameraRotation;
         private int savedCameraMask;
-        private float savedPitch, climbStartY;
+        private float savedPitch;
         private double climbUntil;
-        private bool climbPressed, rideStrike, rideCameraReady;
+        private bool climbPressed, rideStrike, rideSuctionHeld, rideCameraReady;
         private string rideFeedback;
 #if UNITY_EDITOR || ATLANTIS_DEV
         private double autoDriveUntil;
@@ -391,7 +391,7 @@ namespace Atlantis.Player
         private bool TryMount(out string message, bool fromDeveloper)
         {
             message = "Canlı şu anda binmeye hazır değil";
-            if (!IsRideable || IsHeld || IsRidden || seat == null || !isActiveAndEnabled || owner.Mounted != null)
+            if (!IsRideable || IsRidden || !isActiveAndEnabled || owner.Mounted != null || (IsHeld && !fromDeveloper))
                 return false;
 
             var player = owner.gameObject;
@@ -402,23 +402,34 @@ namespace Atlantis.Player
             var look = player.GetComponent<FirstPersonLook>();
             var input = player.GetComponent<PlayerInputReader>();
             var camera = player.GetComponentInChildren<Camera>();
+            bool developerMenu = false;
+#if UNITY_EDITOR || ATLANTIS_DEV
+            developerMenu = fromDeveloper && input != null && input.Menu == PlayerMenu.Developer &&
+                input.SwimmingSuspendedByMenu;
+#endif
             if (interactor == null || interactor.Override != null || vitals?.Vitals?.IsDead != false ||
-                swim == null || capsule == null || !capsule.enabled || look == null || input == null || camera == null ||
-                (!swim.enabled && !(fromDeveloper && input.SwimmingSuspendedByMenu)))
+                swim == null || capsule == null || !capsule.enabled || look == null ||
+                input == null || !input.isActiveAndEnabled || camera == null ||
+                ((input.HasMenu || !swim.enabled) && !developerMenu))
                 return false;
+
+            bool placed = IsHeld;
+            if (placed && !owner.TryDeploy(Growth, out string placementMessage))
+            {
+                message = placementMessage;
+                return false;
+            }
 
             Physics.SyncTransforms();
             Vector3 entry = player.transform.position;
-            if (fromDeveloper)
+            if (seat == null || (fromDeveloper ? !FindExit(capsule, out entry) : !owner.InPickupRange(this)))
             {
-                if (!FindExit(capsule, out entry))
-                {
+                if (placed)
+                    Hold();
+                if (fromDeveloper && seat != null)
                     message = CannotDismount;
-                    return false;
-                }
-            }
-            else if (input.HasMenu || !owner.InPickupRange(this))
                 return false;
+            }
 
             riderInteractor = interactor;
             riderVitals = vitals;
@@ -435,7 +446,7 @@ namespace Atlantis.Player
             savedPitch = look.Pitch;
             cameraVelocity = Vector3.zero;
             rideCameraReady = false;
-            climbPressed = rideStrike = false;
+            climbPressed = rideStrike = rideSuctionHeld = false;
             climbUntil = 0d;
             rideFeedback = null;
             hopping = false;
@@ -651,7 +662,7 @@ namespace Atlantis.Player
                 else
                 {
                     move = Vector2.up;
-                    held = true;
+                    pressed = held = true;
                 }
             }
 #endif
@@ -660,10 +671,7 @@ namespace Atlantis.Player
             if (enabledInput)
                 TickRideDig(now, pressed, held);
             else
-            {
-                rideStrike = false;
-                RideSuctionActive = false;
-            }
+                rideStrike = rideSuctionHeld = RideSuctionActive = false;
         }
 
         private void Drive(Vector3 direction, bool climb, bool sprint, double now)
@@ -684,36 +692,37 @@ namespace Atlantis.Player
                 heading = Vector3.RotateTowards(heading, direction.normalized, RideTurnSpeed * Mathf.Deg2Rad * dt, 0f);
 
             bool hasGround = TryRideGround(start, out var ground);
-            bool grounded = hasGround && Mathf.Abs(start.y - ground.point.y - FootClearance) <= 0.08f;
-            if (climb && !climbPressed && grounded && now >= climbUntil)
+            bool grounded = hasGround && IsRideSupport(ground) &&
+                Mathf.Abs(start.y - ground.point.y - FootClearance) <= 0.08f;
+            if (grounded && now >= climbUntil)
             {
-                climbPressed = true;
-                climbStartY = start.y;
-                climbUntil = now + RideClimbSeconds;
+                climbUntil = 0d;
+                if (climb && !climbPressed)
+                {
+                    climbPressed = true;
+                    climbStartPosition = start;
+                    climbUntil = now + RideClimbSeconds;
+                }
             }
 
             float step = stats.walkSpeed * (sprint ? 1.3f : 1f) * magnitude * dt;
             Vector3 next = start + heading * step;
             if (now < climbUntil)
             {
-                float rise = Mathf.Clamp(climbStartY + RideClimbHeight - start.y, 0f, RideClimbRiseSpeed * dt);
+                float rise = Mathf.Clamp(climbStartPosition.y + RideClimbHeight - start.y, 0f, RideClimbRiseSpeed * dt);
                 Vector3 lifted = start + Vector3.up * rise;
                 if (Blocked(start, lifted, ground.collider))
                     lifted = start;
                 next.y = lifted.y;
                 if (!InsideBoundary(next, CollisionRadius) || !TryRideGround(next, out var surface) ||
-                    next.y < surface.point.y + FootClearance || Blocked(lifted, next))
+                    !IsRideSupport(surface) || next.y < surface.point.y + FootClearance || Blocked(lifted, next))
                     next = lifted;
                 transform.SetPositionAndRotation(next, Quaternion.LookRotation(heading));
                 return;
             }
 
             float descent = dt * 5f;
-            // Dug excavation walls are walkable both ways (step height still applies), so the creature can
-            // enter and leave its own pit; natural terrain keeps the slope rule, so cliffs stay closed.
-            if (InsideBoundary(next, CollisionRadius) &&
-                TryRideGround(next, out var landing) &&
-                (landing.normal.y >= MinWalkableNormalY || ExcavationSite.OwnerOf(landing.collider) != null))
+            if (InsideBoundary(next, CollisionRadius) && TryRideGround(next, out var landing) && IsRideSupport(landing))
             {
                 float desiredY = landing.point.y + FootClearance;
                 next.y = Mathf.Max(desiredY, start.y - descent);
@@ -735,7 +744,7 @@ namespace Atlantis.Player
 
             // Settle vertically if horizontal movement is blocked or the previous bite removed ground.
             // Never rise more than a step: the tall ground probe can see an overhang above the creature.
-            if (hasGround && ground.normal.y >= MinWalkableNormalY && ground.point.y <= start.y + RideStepHeight)
+            if (hasGround && IsRideSupport(ground) && ground.point.y + FootClearance <= start.y + RideStepHeight)
             {
                 next = new Vector3(start.x, Mathf.Max(ground.point.y + FootClearance, start.y - descent), start.z);
                 if (!Blocked(start, next, ground.collider))
@@ -744,14 +753,24 @@ namespace Atlantis.Player
                         PlaceOn(ground, heading);
                     else
                         transform.SetPositionAndRotation(next, Quaternion.LookRotation(heading));
+                    return;
                 }
+            }
+
+            // At the end of a climb, a blocked descent can leave the feet next to a steep face.
+            if (climbUntil > 0d)
+            {
+                climbUntil = 0d;
+                transform.SetPositionAndRotation(climbStartPosition, Quaternion.LookRotation(heading));
             }
         }
 
         private void TickRideDig(double now, bool pressed, bool held)
         {
             bool crab = Tool.mode == ExcavationToolMode.Press;
-            if (!held && !pressed && !rideStrike)
+            if (!crab)
+                rideSuctionHeld = held && (pressed || rideSuctionHeld);
+            if (crab ? !pressed && !rideStrike : !rideSuctionHeld)
             {
                 RideSuctionActive = false;
                 rideFeedback = null;
@@ -766,7 +785,7 @@ namespace Atlantis.Player
 
             if (crab && (!rideStrike || contact && now >= strikeStart + stats.digInterval))
             {
-                rideStrike = pressed || held;
+                rideStrike = pressed || (rideStrike && held);
                 if (!rideStrike)
                     return;
                 strikeStart = now;
@@ -1014,6 +1033,10 @@ namespace Atlantis.Player
         // A ray from below the rim misses the excavation surface and can hit the lower seabed behind it.
         private bool TryRideGround(Vector3 point, out RaycastHit ground) =>
             TryGround(point + Vector3.up * RideGroundProbeHeight, 120f + RideGroundProbeHeight, out ground);
+
+        // Excavated walls are traversable at step height. Natural ground retains the slope limit.
+        private static bool IsRideSupport(RaycastHit ground) =>
+            ground.normal.y >= MinWalkableNormalY || ExcavationSite.OwnerOf(ground.collider) != null;
 
         private bool Blocked(Vector3 start, Vector3 end, Collider rideSupport = null)
         {

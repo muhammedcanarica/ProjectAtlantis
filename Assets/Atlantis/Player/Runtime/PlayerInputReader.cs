@@ -235,6 +235,7 @@ namespace Atlantis.Player
             if (HasMenu)
                 resumeSwimming = !riding;
             swim.enabled = !riding && !HasMenu;
+            RideToolPressed = false;
             ClearInput();
         }
 
@@ -306,7 +307,7 @@ namespace Atlantis.Player
                 return;
 
             bool riding = excavation != null && excavation.ExistingCompanions?.Mounted != null;
-            if (!riding && UpdateEquipmentWheel())
+            if (UpdateEquipmentWheel(riding))
                 return;
             if (Pressed(creatureCommands) && excavation != null && excavation.Companions.OpenMenu())
                 return;
@@ -352,7 +353,7 @@ namespace Atlantis.Player
                 SonarPressed?.Invoke();
         }
 
-        private bool UpdateEquipmentWheel()
+        private bool UpdateEquipmentWheel(bool riding)
         {
             if (!applicationFocused || applicationPaused)
                 return false;
@@ -368,7 +369,7 @@ namespace Atlantis.Player
                 return true;
             }
 
-            if (!keyHeld && !IsEquipmentWheelOpen)
+            if (riding || (!keyHeld && !IsEquipmentWheelOpen))
                 return false;
             if (excavation == null || !excavation.CanSelectEquipment || EquipmentSlotCount <= 1)
             {

@@ -321,9 +321,6 @@ namespace Atlantis.DevTools
                 var actor = Actor();
                 if (actor == null)
                     return DevResult.Failed("Önce binilebilir canlıyı oluştur");
-                // A carried creature (after death, load or pick-up) is placed beside the diver first.
-                if (actor.IsHeld && !excavation.Companions.TryDeploy(growth, out string placed))
-                    return DevResult.Failed(placed);
                 return actor.DeveloperMount(out string message) ? DevResult.Ok(message) : DevResult.Failed(message);
             },
                 () => Actor() is { IsRideable: true } && excavation.ExistingCompanions.Mounted == null,

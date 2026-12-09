@@ -31,10 +31,10 @@ namespace Atlantis.Presentation
         private Quaternion bodyRotation;
         private Transform hips, leftThigh, leftShin, leftFoot, rightThigh, rightShin, rightFoot;
         private float bodyScale = 1f;
-        private float headAboveHips;
+        private float eyesAboveHips;
 
         // Measured from this character's own rig, so another humanoid needs no gameplay change.
-        public float SeatedEyeHeight => headAboveHips + Character.SeatClearance * bodyScale;
+        public float SeatedEyeHeight => eyesAboveHips + Character.SeatClearance * bodyScale;
 
         public AtlanteanCharacter Character { get; private set; }
         public CharacterChoice Selected { get; private set; }
@@ -69,24 +69,8 @@ namespace Atlantis.Presentation
             excavation = GetComponent<ExcavationTool>();
             Selected = SelectCharacter(Environment.GetCommandLineArgs(), defaultCharacter);
             Character = Instantiate(Selected == CharacterChoice.Female ? female : male, transform);
-            if (firstPersonCamera != null)
-            {
-                // Fit the bind pose between the capsule sole and the existing first-person eyes.
-                Vector3 eye = transform.InverseTransformPoint(firstPersonCamera.transform.position);
-                float sole = capsule != null ? capsule.center.y - 0.5f * capsule.height : eye.y - EyeHeight;
-                float scale = (eye.y - sole) / EyeHeight;
-                Character.transform.localScale *= scale;
-                Character.transform.localPosition = new Vector3(eye.x, sole, eye.z - Character.EyeOffset * scale);
-                bodyScale = scale;
-                firstPersonCamera.cullingMask &= ~LayerMask.GetMask(HeadLayer);
-            }
-            else if (capsule != null)
-                Character.transform.localPosition = capsule.center - Vector3.up * (0.5f * capsule.height);
-            if (equipmentVisual != null)
-                equipmentVisual.AttachCharacter(Character);
-            bodyPosition = Character.transform.localPosition;
-            bodyRotation = Character.transform.localRotation;
             var rig = Character.Rig;
+            Vector3? bindEyes = null;
             if (rig != null && rig.isHuman)
             {
                 hips = rig.GetBoneTransform(HumanBodyBones.Hips);
@@ -96,11 +80,37 @@ namespace Atlantis.Presentation
                 rightThigh = rig.GetBoneTransform(HumanBodyBones.RightUpperLeg);
                 rightShin = rig.GetBoneTransform(HumanBodyBones.RightLowerLeg);
                 rightFoot = rig.GetBoneTransform(HumanBodyBones.RightFoot);
-                Transform head = rig.GetBoneTransform(HumanBodyBones.Head);
-                // World metres after the body fit above, so prefab and fit scales are both included.
-                if (hips != null && head != null)
-                    headAboveHips = Vector3.Dot(head.position - hips.position, Character.transform.up);
+                Transform leftEye = rig.GetBoneTransform(HumanBodyBones.LeftEye);
+                Transform rightEye = rig.GetBoneTransform(HumanBodyBones.RightEye);
+                bindEyes = leftEye != null && rightEye != null ? (leftEye.position + rightEye.position) * 0.5f :
+                    (leftEye != null ? leftEye : rightEye)?.position;
+                Vector3? seatedEyes = bindEyes ?? rig.GetBoneTransform(HumanBodyBones.Head)?.position;
+                if (hips != null && seatedEyes is Vector3 focus)
+                    eyesAboveHips = Vector3.Dot(focus - hips.position, Character.transform.up);
             }
+
+            if (firstPersonCamera != null)
+            {
+                // Fit the bind pose between the capsule sole and the existing first-person eyes.
+                Vector3 eye = transform.InverseTransformPoint(firstPersonCamera.transform.position);
+                float bindHeight = bindEyes is Vector3 eyes
+                    ? transform.InverseTransformPoint(eyes).y - Character.transform.localPosition.y : EyeHeight;
+                if (bindHeight <= 0f)
+                    bindHeight = EyeHeight;
+                float sole = capsule != null ? capsule.center.y - 0.5f * capsule.height : eye.y - bindHeight;
+                float scale = (eye.y - sole) / bindHeight;
+                Character.transform.localScale *= scale;
+                Character.transform.localPosition = new Vector3(eye.x, sole, eye.z - Character.EyeOffset * scale);
+                bodyScale = scale;
+                eyesAboveHips *= scale;
+                firstPersonCamera.cullingMask &= ~LayerMask.GetMask(HeadLayer);
+            }
+            else if (capsule != null)
+                Character.transform.localPosition = capsule.center - Vector3.up * (0.5f * capsule.height);
+            if (equipmentVisual != null)
+                equipmentVisual.AttachCharacter(Character);
+            bodyPosition = Character.transform.localPosition;
+            bodyRotation = Character.transform.localRotation;
         }
 
         private void Update()
