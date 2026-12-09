@@ -58,3 +58,15 @@ Nerisi için: `Hand_L_Grip`/`Hand_R_Grip` avuç merkezinde, avuç normali Humano
 2. `AtlanteanPlayerVisual`'ın `male`/`female` alanları Nerisi prefab'ını gösterir (ya da tek karakterse ikisi de).
 3. Testler: `HeldCreatureLeavesTheAimClearAndSitsLowerRightAtEveryPitch` (24 durum), `RideUsesItsSeatAndCameraThenReturnsControlToTheDiver` (SeatedEyeHeight 0,3–1,4 m aralığı, koltuk hizası), tüm Ride/Companion testleri.
 4. Görsel kontrol: elde tutuş 0/45/67/85°, binerken oturma ve kamera.
+
+## 7. Unity sürümü (09.12.2026)
+
+`main`, Unity 6000.3.9f1'den 6000.6.5f1'e yükseltildi (6000.3.9f1 bu makineden kaldırılmıştı). ART03 worktree'si hâlâ 6000.3.9f1'de. Birleşmede ART03 tarafı da 6000.6.5f1 ile açılmalı ve aynı geçişler uygulanmalı:
+
+- `Object.GetInstanceID()` → `GetEntityId()` (kimlik metni `GetEntityId().ToString()`; sıralama için `EntityId.ToULong`).
+- `Scene.handle` artık `SceneHandle`; `int` alan ve sözlük anahtarları `SceneHandle` olur.
+- `Physics.BakeMesh(int, …)` → `Physics.BakeMesh(EntityId, …)`.
+- Input System 1.20: `InputSystem.settings` değiştirilirken eski nesne `HideAndDontSave` ise paket onu yok eder. Testlerde ayar değiştirilecekse `PlayModeInputSettings` kullanılmalı (orijinal ve geçici nesne `DontSave` ile korunur).
+- Paketler: Input System 1.20.0, URP 17.6.0, Test Framework 1.8.0, Timeline 6.6.0, uGUI 2.6.0.
+
+`AtlanteanCharacterSetup`, Animator ve Humanoid sözleşmeleri bu yükseltmeden etkilenmedi.

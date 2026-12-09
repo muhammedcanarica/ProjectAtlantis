@@ -697,7 +697,7 @@ Durum: uygulandı; kullanıcı kabul etti ve push edildi (08.12.2026); devamı �
 
 **Binme.** `CompanionState.Ridden`. Sv 5 sahadaki canlıda E istemi "Bin"; binince oyuncunun yüzme ve CharacterController'ı kapanır, `PlayerInteractor.Override` canlı, oyuncu her karede `Seat`'e eşitlenir, el aletleri kullanılamaz, geçici karakter oturur. Kamera: FirstPersonLook bakışı korunur, kamera pivotun arkasına/üstüne yerel ofset (canlı boyuna göre), SphereCast (0,3 m) ile engel/zeminde kısalır, SmoothDamp; HeadLayer görünür; inince yerel konum/rotasyon, cullingMask ve pitch sınırı geri gelir. İniş E ile; yanlar/arka/üst aday noktaları zemin, engel ve sınırla denetlenir. Ölüm, yeniden doğma, kontrol noktasına dönüş, kayıt yükleme, F10 ışınlanma, Topla/Geri çağır, seviye değişimi ve bileşen kapanışı güvenli inişe zorlar (inceleme tüm çıkış yollarını izledi). Binme durumu kaydedilmez; yüklemede canlı "Yanında". Binilen canlıya G komutu verilince önce iner (kazı hedefi önce doğrulanır).
 
-**Sürüş.** Hareket kamera yaw'ına göre, dönüş 240°/sn, Shift ×1,3; zemin takibi (`TryRideGround` kazı derinliğinin üstünden yoklar), adım payı 0,42 m, Space ile 1,5 m'ye kadar kısa tırmanış; geniş kapsül (yengeç 1,25 m, salyangoz 1,05 m) duvar/kaya içinden geçmez; dünya sınırı aşılmaz. Kazı alanı yüzeyleri (kendi çukuru) iki yönde de yürünebilir (adım payı geçerli), doğal arazide eğim sınırı (normal.y ≥ 0,67) korunur; yerleşme adımı bir adım payından fazla yükselmez (çıkıntı üstüne fırlamaz).
+**Sürüş.** Hareket kamera yaw'ına göre, dönüş 240°/sn, Shift ×1,3; zemin takibi (`TryRideGround` kazı derinliğinin üstünden yoklar), adım payı 0,42 m, Space ile 1,5 m'ye kadar kenar sıçrayışı (bkz. 31.2); geniş kapsül (yengeç 1,25 m, salyangoz 1,05 m) duvar/kaya içinden geçmez; dünya sınırı aşılmaz. Kazı alanı yüzeyleri (kendi çukuru) iki yönde de yürünebilir (adım payı geçerli), doğal arazide eğim sınırı (normal.y ≥ 0,67) korunur; yerleşme adımı bir adım payından fazla yükselmez (çıkıntı üstüne fırlamaz).
 
 **Binek kazısı.** Mevcut deformasyon (`site.Dig`, L5 CompanionTool). Yengeç: sol tık vuruşu başlatır, temas karesinde kıskaç önündeki noktada tek kazı; basılı tutunca ardışık vuruşlar. Salyangoz: basılıyken 0,10 sn aralıkla ağız önünde emiş; hareket ettikçe şerit; emiş parçacıkları ağız soketine yönelir. Dolu depoda kazı durur ve "Dolu · X/Y L" bildirir. Tortu muhasebesi: kaldırılan = canlı stoku + dağılan (test). G menüsünde "Tortuyu al" (tüm türler; Sv 4'te E de çalışır) oyuncu stoku sınırı ve bölge kayıtlarıyla aktarır.
 
@@ -739,3 +739,28 @@ Durum: uygulandı; kullanıcı kabul etti ve push edildi (09.12.2026); kalan tı
 Açık riskler (31'e ek):
 - Codex reviewer-6a8105 dördüncü turda FAIL verdi; e67c926 düzeltmeleri bağımsız olarak yeniden incelenmedi. Kalan sınıf (büyük binek kapsülü ile aynı kazı mesh'i arasındaki görsel kesişim) normal yürüyüşte de vardır; kalıcı çözüm büyük canlılar için çok noktalı ayak desteği/özel çarpışma görevi olarak önerilir.
 - Göz yüksekliği farklı oranlı bir rig ile görsel doğrulanmadı (Nerisi birleşmesinde kontrol listesi).
+
+### 31.2 | ATL-D06.3 kenar sıçrayışı ve Unity 6000.6.5f1 (09.12.2026)
+Durum: uygulandı, commit edildi (`cf7f986`, `67a0fbd`, `75c6798`), push kullanıcı kabulünü bekliyor. D07 başlamadı. ART03 worktree'sine ve dalına dokunulmadı.
+
+**Neden.** e67c926 incelemesi (reviewer-0510fe) yine tırmanış sonrası iniş aramasında iki P2 buldu; dokuz turda her seferinde daha dar geometrik uç durumlar çıktı. Kullanıcı kararıyla havaya kalkıp iniş arayan tırmanış kaldırıldı; yerine kalkmadan önce bütünüyle denetlenen kenar sıçrayışı geldi.
+
+**Kenar sıçrayışı (`CreatureCompanion`).**
+- Space'in basıldığı karede (Ascend eylemi, `PlayerInputReader.AscendPressed`) ve canlı zemindeyken, hareket yönünde (yoksa baktığı yönde) R..2R+1 m arası 0,25 m adımla bir adımdan yüksek, en çok 1,5 m yüksek, yürünebilir zemin aranır; gövde kenarın en az R/2 içine oturmalıdır.
+- `LandingClear`: iniş düzlemine hizalı, ayak izini kapsayan kare kutu (yarım genişlik R), adım yüksekliğinden gövde boyuna kadar; zemin dahil herhangi bir collider inişi reddeder. Bilerek tutucu: yanlış ret kabul, yanlış kabul değil.
+- Yol: yukarı ve yatay parçalar `Blocked(..., strict: true)` ile (başlangıçta zaten temas edilenler dışında zemin dahil her temas engeldir); son 0,12 m'lik iniş kutu ve iniş desteği ile kapsanır.
+- Sıçrayış sırasında yalnız hareketli engeller denetlenir. Son karede iniş, `PlaceOn`'un kullanacağı yükseklikte yeniden denetlenir (kazı ile >5 cm değişim, eğim, kutu); değiştiyse iptal.
+- İptal: kalkış noktası hâlâ destekli ve boşsa (`StartStillFits`) oraya dönülür; değilse canlı toplanır (`Hold`). Binicili ve binicisiz aynı.
+- Sıçrayış sırasında binilemez. Havadaki basış kuyruğa alınmaz; Ctrl bırakmak veya menüyü kapatmak basış sayılmaz.
+- Silinen: `RimAboveStep`, `FootprintAboveSupport`, `RecoverClimbLanding`, `TryClimbLanding`, havadaki serbest alçalış dalları.
+
+**Unity 6000.6.5f1.** 6000.3.9f1 makineden kaldırılmıştı; kullanıcı kararıyla proje yükseltildi. Paketler: Input System 1.20.0, URP 17.6.0, Test Framework 1.8.0, Timeline 6.6.0, uGUI 2.6.0. API geçişleri: `GetInstanceID` → `GetEntityId` (sahip kimliği metni; sıralama `EntityId.ToULong`), `Scene.handle` → `SceneHandle`, `Physics.BakeMesh(EntityId, …)`. Input System 1.20, değiştirilen `HideAndDontSave` ayar nesnesini yok eder; test yardımcıları (`PlayModeInputSettings`, `DeveloperPanelTests`) orijinali ve kopyayı `DontSave` ile korur. İlk build URP ayarlarını yeniden yazdı (iki etkin olmayan, betiği kalmamış volume bileşeni referansı düştü; görsel değişiklik yok). `ProjectSettings/EditorSettings.asset` kullanıcının değişikliği olarak commit dışı kaldı.
+
+**Doğrulama (6000.6.5f1).** EditMode 428/429 (symlink atlandı). PlayMode 401/401: son kodla 396 batchmode + 5 `Cursor.lockState` testi pencereli; G menüsü durumu eklendikten sonra `Ride|Ledge` 20/20. Geliştirici build'i `ATL-D06.3 · 67a0fbd` PASS; normal build PASS, `Atlantis.DevTools.dll` yok. Smoke (izole kök, büyük kazı alanı): iki türde bin → 12 sn sür ve kaz, 0 istisna; D06.2 test kaydı yüklendi. Video ve kareler `Builds/Reports/D06.3/ride_{crab,snail}_67a0fbd*`. Performans (1600×900, 64 m alan, 12 sn, iki koşu; dizüstü ısı/arka plan nedeniyle oynak): canlısız 360–438 FPS, yengeç sürüş+kazı 323–356 FPS (p99 4,7–6,6 ms), salyangoz 331–433 FPS (p99 3,8–5,0 ms), eski kayıt 284–368 FPS; 50 ms'yi aşan kare yok. 6000.3.9f1 ölçümleriyle (488/480 FPS) doğrudan karşılaştırılamaz: motor sürümü değişti.
+
+**Bağımsız Codex incelemesi.** reviewer-0510fe: tur 1 (e67c926) FAIL 2 P2; tur 2 (kenar sıçrayışı) FAIL 4 P2 + 1 P3 (iptal dönüşü, kazı sırasında iniş, yatay rota temasları, havada tekrar binme); tur 3 FAIL 2 P2 + 1 P3 (binicisiz iptal, tolerans içi iniş + alçak levha, Ctrl bırakma); tur 4 **PASS** (P3: menü kapanışında basılı Space). Son değişiklik için yeni reviewer-57b273 **PASS** (P3: G menüsü testi; eklendi ve geçti).
+
+Açık riskler:
+- Kenar sıçrayışı tutucudur: kenar dibinde rampa veya duvara 1,4R'den yakın iniş reddedilir; oyuncu biraz ilerleyip yeniden dener.
+- Normal yürüyüşteki büyük kapsül ile aynı kazı mesh'i arasındaki görsel kesişim sınıfı (31.1) yürüyüşte duruyor; büyük canlılar için çok noktalı ayak desteği ayrı görev önerisidir.
+- ART03 birleşmesi aynı Unity yükseltmesini ve API geçişlerini gerektirir (`docs/ATL-ART03_Entegrasyon_Notlari.md` §7).
