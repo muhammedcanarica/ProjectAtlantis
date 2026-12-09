@@ -682,7 +682,7 @@ Açık riskler:
 **Kapanış (ATL-D06.3 başında, 08.12.2026).** Kullanıcı D06.2.1'i kabul edip push etti ve devam onayı verdi; ayrıntılı manuel test sonuçları verilmedi, bu yüzden manuel kriterler PASS olarak kaydedilmedi. Git: main = origin/main = 68ecff6, çalışma ağacında yalnız kullanıcıya ait dosyalar. ATL-ART01 karakter çalışması ayrı worktree'de (`feature/atl-art01-characters`); D06.3 geçici karakterle sürer. Sv 3→4 vuruş iptali tortu testi D06.3'te kapatılacak.
 
 ## 31 | ATL-D06.3: binilebilir Seviye 5 canlılar (08.12.2026)
-Durum: uygulandı; kullanıcı kabul etti ve push edildi (08.12.2026); devamı §31.1 (09.12.2026, kabul bekliyor). D07 başlamadı. Karakter geçici (ATL-ART01 ayrı worktree'de, dokunulmadı).
+Durum: uygulandı; kullanıcı kabul etti ve push edildi (08.12.2026); devamı §31.1 kabul edildi ve push edildi (09.12.2026). D07 başlamadı. Karakter geçici (ATL-ART01 ayrı worktree'de, dokunulmadı).
 
 **Seviye 5 verisi.** `CreatureGrowthDefinition.RideLevel = 5`, `CreatureGrowthLevel.rideable`; release MaxLevel = min(seviye sayısı, 5). Mevcut Sv 1–4 verisi ve fiyatları değişmedi; L5 mevcut asset'lere eklendi (`CreatureToolSetup.SetupGrowth`), prefab'lar `Setup Rideable Creature Tools` (yalnız Sv 5 üretir), ikonlar `Bake Rideable Creature Icons`.
 
@@ -719,7 +719,7 @@ Açık riskler:
 - D06.2'den: symlink testi, G menüsü gamepad bağlantısı, HUD OnGUI metin üretimi.
 
 ### 31.1 | ATL-D06.3 devamı (09.12.2026)
-Durum: uygulandı, kullanıcı kabulü bekliyor; push yok. D07 başlamadı. Başlangıç doğrulaması: `main` = `origin/main` = `eb58160`, D06.3 build'i mevcuttu; tamamlanmış işler yeniden yapılmadı. ATL-ART01/02 (Nerisi) kabul edildi, ATL-ART03 Codex'in `feature/atl-art01-characters` worktree'sinde sürüyor; o dala, worktree'ye ve Codex'in Unity oturumuna dokunulmadı. Geçici karakterle devam edildi.
+Durum: uygulandı; kullanıcı kabul etti ve push edildi (09.12.2026); kalan tırmanış sonrası iniş uç durumları açık risk olarak kabul edildi. D07 başlamadı. Başlangıç doğrulaması: `main` = `origin/main` = `eb58160`, D06.3 build'i mevcuttu; tamamlanmış işler yeniden yapılmadı. ATL-ART01/02 (Nerisi) kabul edildi, ATL-ART03 Codex'in `feature/atl-art01-characters` worktree'sinde sürüyor; o dala, worktree'ye ve Codex'in Unity oturumuna dokunulmadı. Geçici karakterle devam edildi.
 
 **Karakterden bağımsız binme bağlantısı.** Oynanış (`Atlantis.Player`) karakter kemiklerini okumaz: `IRiderVisual.SeatedEyeHeight` arayüzü Player'da, uygulaması görsel katmanda (`AtlanteanPlayerVisual`). Oturan göz yüksekliği karakterin kendi rig'inden ölçülür (Humanoid `LeftEye`/`RightEye` ortalaması, yoksa `Head`, eksi `Hips`, artı prefab başına `AtlanteanCharacter.seatClearance`); gövde uyumu da ölçülen göz yüksekliğini kullanır (ölçüm yoksa 1,055 m). Kamera odağı `Seat + SeatedEyeHeight` (arayüz yoksa 0,45 m). Birleşme sözleşmesi `docs/ATL-ART03_Entegrasyon_Notlari.md`: oyuncu görsel modeli, Animator durumları, oturma noktaları, kamera geçişleri, el IK ve ekipman tutuşları, kontrol listesi.
 
