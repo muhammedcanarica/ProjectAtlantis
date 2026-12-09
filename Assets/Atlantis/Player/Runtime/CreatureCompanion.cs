@@ -792,11 +792,24 @@ namespace Atlantis.Player
             Vector3 aboveLanding = new(landing.x, start.y, landing.z);
             // Move sideways at climb height before dropping, so an obstacle directly below can be cleared.
             if (landing.y > Mathf.Min(start.y, point.y) + RideStepHeight || Blocked(start, aboveLanding) ||
-                Blocked(aboveLanding, landing, ground.collider))
+                Blocked(aboveLanding, landing, ground.collider) || RimAboveStep(landing))
                 return false;
 
             PlaceOn(ground, heading);
             return true;
+        }
+
+        // The drop cast measures its step tolerance from the air; check the arrival footprint instead, so a
+        // landing at a pit floor cannot leave the wide capsule embedded in the dug rim beside it.
+        private bool RimAboveStep(Vector3 feet)
+        {
+            for (int angle = 0; angle < 360; angle += 45)
+            {
+                Vector3 edge = feet + Quaternion.AngleAxis(angle, Vector3.up) * Vector3.forward * CollisionRadius;
+                if (TryRideGround(edge, out var rim) && rim.point.y > feet.y + RideStepHeight)
+                    return true;
+            }
+            return false;
         }
 
         private void TickRideDig(double now, bool pressed, bool held)
