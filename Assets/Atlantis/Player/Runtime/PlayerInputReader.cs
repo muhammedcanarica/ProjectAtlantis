@@ -106,6 +106,9 @@ namespace Atlantis.Player
         public Vector2 MoveInput => swim.MoveInput;
         public float VerticalInput => swim.VerticalInput;
         internal bool RideToolPressed { get; private set; }
+        // The frame the ascend key went down. VerticalInput also changes when descend is released or a menu
+        // closes over a held key; neither is a new press.
+        internal bool AscendPressed { get; private set; }
         internal bool SwimmingSuspendedByMenu => HasMenu && resumeSwimming;
         public bool IsUseToolHeld => isActiveAndEnabled && !HasMenu && !WheelCapturesInput && menuChangeFrame != Time.frameCount &&
             useTool?.IsPressed() == true;
@@ -277,7 +280,7 @@ namespace Atlantis.Player
 
         private void Update()
         {
-            RideToolPressed = false;
+            RideToolPressed = AscendPressed = false;
             if (wheelProbeSlot >= 0)
             {
                 ClearInput();
@@ -314,6 +317,7 @@ namespace Atlantis.Player
                 return;
 
             swim.MoveInput = move.ReadValue<Vector2>();
+            AscendPressed = ascend.WasPressedThisFrame();
             swim.VerticalInput = (ascend.IsPressed() ? 1f : 0f) - (descend.IsPressed() ? 1f : 0f);
             swim.SprintInput = sprint.IsPressed();
             look.LookInput = lookDelta.ReadValue<Vector2>();
@@ -526,6 +530,7 @@ namespace Atlantis.Player
 
         private void ClearInput()
         {
+            AscendPressed = false;
             if (swim != null)
             {
                 swim.MoveInput = Vector2.zero;

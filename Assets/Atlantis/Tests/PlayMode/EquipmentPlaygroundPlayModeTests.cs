@@ -1758,142 +1758,330 @@ namespace Atlantis.Tests.PlayMode
             }
         }
 
-        // Codex review round 4: the climb fallback must accept a walkable slope and reject a narrow dug ridge.
+        // Ledge hop landing check: a walkable slope under the feet fits; a ridge inside the footprint does not.
         [UnityTest]
-        public IEnumerator ClimbLandingCheckAcceptsSlopesAndRejectsRidgesInsideTheCapsule()
+        public IEnumerator LedgeLandingCheckAcceptsSlopesAndRejectsRidgesInsideTheFootprint()
         {
             yield return Load(Playground);
             var actor = DeployRide(0);
-            var check = typeof(CreatureCompanion).GetMethod("RimAboveStep",
+            var check = typeof(CreatureCompanion).GetMethod("LandingClear",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
             Assert.That(check, Is.Not.Null);
             // Far above the playground so only these test colliders can overlap.
             Vector3 feet = new Vector3(0f, 200f, 0f);
-            var slope = AddRideTestWall(feet - Quaternion.Euler(21f, 0f, 0f) * Vector3.up * 0.5f, new Vector3(12f, 1f, 12f),
-                Quaternion.Euler(21f, 0f, 0f));
-            Physics.SyncTransforms();
-            Vector3 slopeNormal = Quaternion.Euler(21f, 0f, 0f) * Vector3.up;
-            Assert.That((bool)check.Invoke(actor, new object[] { feet, slopeNormal }), Is.False, "A 21° slope under the feet fits.");
-            UnityEngine.Object.DestroyImmediate(slope);
-            // The steepest walkable slope (normal.y 0.67, about 48°) must also fit.
-            Quaternion steepTilt = Quaternion.Euler(47.5f, 0f, 0f);
-            var steep = AddRideTestWall(feet - steepTilt * Vector3.up * 0.5f, new Vector3(12f, 1f, 12f), steepTilt);
-            Physics.SyncTransforms();
-            Assert.That((bool)check.Invoke(actor, new object[] { feet, steepTilt * Vector3.up }), Is.False,
-                "A walkable 47.5° slope under the feet fits.");
-            UnityEngine.Object.DestroyImmediate(steep);
+            foreach (float tilt in new[] { 21f, 47.5f })
+            {
+                Quaternion rotation = Quaternion.Euler(tilt, 0f, 0f);
+                var slope = AddRideTestWall(feet - rotation * Vector3.up * 0.5f, new Vector3(12f, 1f, 12f), rotation);
+                Physics.SyncTransforms();
+                Assert.That((bool)check.Invoke(actor, new object[] { feet, rotation * Vector3.up, Vector3.forward }), Is.True,
+                    $"A walkable {tilt}° slope under the feet fits.");
+                UnityEngine.Object.DestroyImmediate(slope);
+            }
 
             var floor = AddRideTestWall(feet - Vector3.up * 0.5f, new Vector3(12f, 1f, 12f), Quaternion.identity);
-            var ridge = AddRideTestWall(feet + new Vector3(0.625f, 0.4f, 0f), new Vector3(0.2f, 0.8f, 4f), Quaternion.identity);
             Physics.SyncTransforms();
-            Assert.That((bool)check.Invoke(actor, new object[] { feet, Vector3.up }), Is.True, "A 0.8 m ridge 0.625 m from the feet cuts the capsule.");
-            UnityEngine.Object.DestroyImmediate(ridge);
+            Assert.That((bool)check.Invoke(actor, new object[] { feet, Vector3.up, Vector3.forward }), Is.True, "A flat floor fits.");
+            foreach (float distance in new[] { 0.625f, 1.1f })
+            {
+                var ridge = AddRideTestWall(feet + new Vector3(distance, 0.3f, 0f), new Vector3(0.2f, 0.6f, 4f), Quaternion.identity);
+                Physics.SyncTransforms();
+                Assert.That((bool)check.Invoke(actor, new object[] { feet, Vector3.up, Vector3.forward }), Is.False,
+                    $"A 0.6 m ridge {distance} m from the feet cuts the footprint.");
+                UnityEngine.Object.DestroyImmediate(ridge);
+            }
+            var low = AddRideTestWall(feet + new Vector3(0.625f, 0.15f, 0f), new Vector3(0.2f, 0.3f, 4f), Quaternion.identity);
             Physics.SyncTransforms();
-            Assert.That((bool)check.Invoke(actor, new object[] { feet, Vector3.up }), Is.False, "A flat floor fits.");
+            Assert.That((bool)check.Invoke(actor, new object[] { feet, Vector3.up, Vector3.forward }), Is.True,
+                "A bump lower than a step fits.");
+            UnityEngine.Object.DestroyImmediate(low);
             UnityEngine.Object.DestroyImmediate(floor);
         }
 
-        // Codex review P3: the landing check on real excavation ground. A landing beside a dug wall is rejected
-        // (the wall would cut the body); the centre of a wide pit and untouched site ground are accepted.
+        // Space hops onto a ledge only when the landing and the path fit. Otherwise the creature stays put.
         [UnityTest]
-        public IEnumerator ClimbLandingCheckUsesTheRealExcavationSurface()
+        public IEnumerator RideHopsOntoALedgeOnlyWhenTheLandingAndPathFit()
+        {
+            // Fixed frame time, so a hop cannot finish inside the two frames before a mid-hop change.
+            float previousCapture = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60f;
+            try
+            {
+                yield return LedgeHopCases();
+            }
+            finally
+            {
+                Time.captureDeltaTime = previousCapture;
+            }
+        }
+
+        private IEnumerator LedgeHopCases()
         {
             yield return Load(Playground);
             var actor = DeployRide(0);
             const int chunks = 2;
             const int side = chunks * ExcavationGrid.ChunkCells;
             const int spacingMm = 250;
-            // Far above the playground props so only the test patch can touch the landing capsule.
-            Vector3 center = new(0f, EquipmentPlayground.FloorY + 80f, 0f);
-            float half = side * spacingMm / 2000f;
-            var patchRoot = new GameObject("Ride landing test");
-            patchRoot.SetActive(false);
-            SceneManager.MoveGameObjectToScene(patchRoot, scene);
-            patchRoot.transform.position = center - new Vector3(half, 0f, half);
-            var patch = patchRoot.AddComponent<ExcavationSite>();
-            var surface = new int[(side + 1) * (side + 1)];
-            var floor = Enumerable.Repeat(-1100, surface.Length).ToArray();
-            var sand = AssetDatabase.LoadAssetAtPath<Material>("Assets/Atlantis/Content/Models/Materials/Visual_Sand.mat");
-            patch.Configure("excavation.test.ride_landing", 1, chunks, chunks, spacingMm, 1000,
-                EquipmentPlayground.SedimentCapacity, sand, surface, floor);
-            patchRoot.SetActive(true);
-            player.GetComponent<ExcavationTool>().RestrictDiggingToSavedSites(InScene<ExcavationSite>().Select(site => site.State));
-            for (int i = 0; i < 4; i++)
-                Assert.That(patch.DigWide(center).Result, Is.EqualTo(DigResult.Dug));
-            patch.RebuildAll();
-            Physics.SyncTransforms();
-            Assert.That(patch.TryGroundHeight(center, out float bottom), Is.True);
-            // Keep the test geometry clear of the playground's own colliders and the diver.
-            var check = typeof(CreatureCompanion).GetMethod("RimAboveStep",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-            var capsule = player.GetComponent<CharacterController>();
-            capsule.enabled = false;
-            player.transform.position = center + new Vector3(0f, 6f, half + 6f);
-            Physics.SyncTransforms();
-            // The wide dig is about 6 m across: its centre fits the crab, a floor point beside the wall does not.
-            Assert.That((bool)check.Invoke(actor, new object[] { new Vector3(center.x, bottom, center.z), Vector3.up }),
-                Is.False, $"The centre of a pit {center.y - bottom:F2} m deep and wider than the crab fits.");
-            Vector3 nearWall = center + Vector3.right * 2.4f;
-            Assert.That(patch.TryGroundHeight(nearWall, out float wallFloor), Is.True);
-            Assert.That(center.y - wallFloor, Is.GreaterThan(0.5f), "The sample must still be inside the pit.");
-            Assert.That((bool)check.Invoke(actor, new object[] { new Vector3(nearWall.x, wallFloor, nearWall.z), Vector3.up }),
-                Is.True, "The dug wall beside this landing would cut into the crab.");
-            Vector3 flat = center + new Vector3(half - CreatureRideMargin, 0f, half - CreatureRideMargin);
-            Assert.That(patch.TryGroundHeight(flat, out float flatHeight), Is.True);
-            Assert.That((bool)check.Invoke(actor, new object[] { new Vector3(flat.x, flatHeight, flat.z), Vector3.up }),
-                Is.False, "Untouched dug-site ground beside the pit fits.");
-            capsule.enabled = true;
-        }
+            Vector3 origin = new(-8f, EquipmentPlayground.FloorY, -8f);
+            var dig = player.GetComponent<ExcavationTool>();
+            var look = player.GetComponent<FirstPersonLook>();
+            ExcavationSite patch = null;
 
-        // Codex review: the footprint branch on an authored excavation height field. A 0.6 m ridge about 1 m from the
-        // feet is outside the raised capsule but inside the footprint and must be rejected; the foot of a 45° ramp
-        // with flat ground behind it must be accepted.
-        [UnityTest]
-        public IEnumerator ClimbLandingFootprintRejectsHiddenRidgesAndAcceptsRampFeet()
-        {
-            yield return Load(Playground);
-            var actor = DeployRide(0);
-            var check = typeof(CreatureCompanion).GetMethod("RimAboveStep",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-            const int side = ExcavationGrid.ChunkCells;
-            const int spacingMm = 250;
-            Vector3 origin = new(-4f, EquipmentPlayground.FloorY + 80f, -4f);
-
-            ExcavationSite Patch(string id, Func<int, int, int> heightMm)
+            void Ledge(int heightMm)
             {
-                var root = new GameObject(id);
+                if (patch != null)
+                    UnityEngine.Object.DestroyImmediate(patch.gameObject);
+                var root = new GameObject("Ride ledge test");
                 root.SetActive(false);
                 SceneManager.MoveGameObjectToScene(root, scene);
                 root.transform.position = origin;
-                var site = root.AddComponent<ExcavationSite>();
+                patch = root.AddComponent<ExcavationSite>();
                 var surface = new int[(side + 1) * (side + 1)];
                 for (int z = 0; z <= side; z++)
                 for (int x = 0; x <= side; x++)
-                    surface[z * (side + 1) + x] = heightMm(x, z);
+                    surface[z * (side + 1) + x] = x >= 37 ? heightMm : 0;
                 var floor = Enumerable.Repeat(-1100, surface.Length).ToArray();
                 var sand = AssetDatabase.LoadAssetAtPath<Material>("Assets/Atlantis/Content/Models/Materials/Visual_Sand.mat");
-                site.Configure(id, 1, 1, 1, spacingMm, 1000, EquipmentPlayground.SedimentCapacity, sand, surface, floor);
+                patch.Configure("excavation.test.ride_ledge", 1, chunks, chunks, spacingMm, 1000,
+                    EquipmentPlayground.SedimentCapacity, sand, surface, floor);
                 root.SetActive(true);
-                site.RebuildAll();
+                patch.RebuildAll();
+                dig.RestrictDiggingToSavedSites(InScene<ExcavationSite>().Select(site => site.State));
                 Physics.SyncTransforms();
-                return site;
             }
 
-            // Landing at grid x = 16 (4 m); the ridge occupies x = 20 (1.0 m away) and is 0.6 m high.
-            var ridged = Patch("excavation.test.hidden_ridge", (x, z) => x == 20 ? 600 : 0);
-            Vector3 feet = origin + new Vector3(16 * 0.25f, 0f, 16 * 0.25f);
-            Assert.That((bool)check.Invoke(actor, new object[] { feet, Vector3.up }), Is.True,
-                "A 0.6 m ridge 1 m from the feet lies inside the moving capsule.");
-            UnityEngine.Object.DestroyImmediate(ridged.gameObject);
-            Physics.SyncTransforms();
+            // The ledge edge is at world x = 1.25; the crab starts 2.25 m before it, facing it.
+            Vector3 start = new(-1f, EquipmentPlayground.FloorY + 0.025f, 0f);
+            IEnumerator Hop()
+            {
+                actor.transform.SetPositionAndRotation(start, Quaternion.Euler(0f, 90f, 0f));
+                Physics.SyncTransforms();
+                look.SetView(90f, 12f);
+                yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
+                yield return null;
+                yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                for (int i = 0; i < 600 && actor.IsShortSwimming; i++)
+                    yield return null;
+            }
 
-            // Flat for x < 16, then a 45° ramp (height = distance). Land 0.25 m up the ramp.
-            var ramp = Patch("excavation.test.ramp_foot", (x, z) => x <= 16 ? 0 : (x - 16) * spacingMm);
-            Vector3 rampFeet = origin + new Vector3(17 * 0.25f, 0.25f, 16 * 0.25f);
-            Vector3 rampNormal = new Vector3(-1f, 1f, 0f).normalized;
-            Assert.That((bool)check.Invoke(actor, new object[] { rampFeet, rampNormal }), Is.False,
-                "The foot of a walkable ramp with flat ground behind it fits.");
-            UnityEngine.Object.DestroyImmediate(ramp.gameObject);
+            Ledge(1000);
+            actor.transform.position = start;
+            PositionForMount(actor);
+            Assert.That(actor.TryMount(out string message), Is.True, message);
+            yield return Hop();
+            Vector3 landed = actor.transform.position;
+            Assert.That(landed.y, Is.EqualTo(EquipmentPlayground.FloorY + 1.025f).Within(0.05f), "Lands on the 1 m ledge.");
+            Assert.That(landed.x, Is.GreaterThan(1.25f + 0.5f * 1.25f - 0.01f), "Lands with the body on the ledge.");
+            Assert.That(actor.IsShortSwimming, Is.False);
+
+            // Refused hops must not leave the ground at all.
+            IEnumerator Refused(string reason)
+            {
+                actor.transform.SetPositionAndRotation(start, Quaternion.Euler(0f, 90f, 0f));
+                Physics.SyncTransforms();
+                look.SetView(90f, 12f);
+                yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
+                float highest = start.y;
+                for (int i = 0; i < 20; i++)
+                {
+                    yield return null;
+                    Assert.That(actor.IsShortSwimming, Is.False, reason);
+                    highest = Mathf.Max(highest, actor.transform.position.y);
+                }
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                yield return null;
+                Assert.That(highest - start.y, Is.LessThan(0.01f), reason);
+                Assert.That(Vector3.Distance(actor.transform.position, start), Is.LessThan(0.05f), reason);
+            }
+
+            IEnumerator StartHop()
+            {
+                actor.transform.SetPositionAndRotation(start, Quaternion.Euler(0f, 90f, 0f));
+                Physics.SyncTransforms();
+                look.SetView(90f, 12f);
+                yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
+                yield return null;
+                yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                Assert.That(actor.IsShortSwimming, Is.True, "The hop has started.");
+            }
+
+            IEnumerator Land()
+            {
+                for (int i = 0; i < 600 && actor.IsShortSwimming; i++)
+                    yield return null;
+            }
+
+            Ledge(1700);
+            yield return Refused("A 1.7 m ledge is more than the climb height.");
+
+            Ledge(1000);
+            var block = AddRideTestWall(new Vector3(2.2f, EquipmentPlayground.FloorY + 1.6f, 0f), new Vector3(0.6f, 1.2f, 3f),
+                Quaternion.identity);
+            Physics.SyncTransforms();
+            yield return Refused("Something on the ledge top: the landing does not fit.");
+            UnityEngine.Object.DestroyImmediate(block);
+
+            // Something moves into the path after the hop started; the start is still clear, so the creature returns.
+            Physics.SyncTransforms();
+            yield return StartHop();
+            block = AddRideTestWall(new Vector3(0.6f, EquipmentPlayground.FloorY + 2.6f, 0f), new Vector3(0.3f, 3f, 4f),
+                Quaternion.identity);
+            Physics.SyncTransforms();
+            yield return Land();
+            Assert.That(Vector3.Distance(actor.transform.position, start), Is.LessThan(0.05f), "An interrupted hop goes back.");
+            Assert.That(actor.IsRidden, Is.True);
+            UnityEngine.Object.DestroyImmediate(block);
+
+            // The landing is dug away during the hop: it is checked again and the creature returns.
+            Physics.SyncTransforms();
+            yield return StartHop();
+            var target = new Vector3(landed.x, EquipmentPlayground.FloorY + 1f, 0f);
+            // A 1 m dig at the landing only; the start, 3 m back, keeps its ground.
+            Assert.That(patch.Dig(target, 1f, 0.4f).Result, Is.EqualTo(DigResult.Dug));
+            patch.RebuildAll();
+            Physics.SyncTransforms();
+            Assert.That(patch.TryGroundHeight(target, out float dug), Is.True);
+            Assert.That(EquipmentPlayground.FloorY + 1f - dug, Is.GreaterThan(0.05f), "The dig lowered the landing.");
+            Assert.That(actor.IsShortSwimming, Is.True, "Still in the air when the landing changes.");
+            yield return Land();
+            Assert.That(Vector3.Distance(actor.transform.position, start), Is.LessThan(0.05f),
+                $"A changed landing is refused; ended at {actor.transform.position}, planned {landed}, dug to {dug}.");
+
+            // The start becomes occupied while the creature is in the air: no return into the obstacle.
+            Ledge(1000);
+            yield return StartHop();
+            block = AddRideTestWall(start + Vector3.up * 1.2f, new Vector3(0.6f, 1.2f, 0.6f), Quaternion.identity);
+            var pathBlock = AddRideTestWall(new Vector3(0.6f, EquipmentPlayground.FloorY + 2.6f, 0f), new Vector3(0.3f, 3f, 4f),
+                Quaternion.identity);
+            Physics.SyncTransforms();
+            yield return Land();
+            Assert.That(actor.IsRidden, Is.False, "With no safe return the creature is collected.");
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Held));
+            UnityEngine.Object.DestroyImmediate(block);
+            UnityEngine.Object.DestroyImmediate(pathBlock);
+            Physics.SyncTransforms();
+            yield return null;
+            Assert.That(actor.TryMount(out message), Is.False, "A held creature is not mounted from the hand.");
+            // Place it again through the normal command path and mount.
+            var commands = player.GetComponent<ExcavationTool>().Companions;
+            Assert.That(commands.TryDeploy(actor.Growth, out message), Is.True, message);
+            Assert.That(commands.TryOrder(actor.Growth, CompanionOrder.Wait, out message), Is.True, message);
+            actor.transform.SetPositionAndRotation(start, Quaternion.Euler(0f, 90f, 0f));
+            PositionForMount(actor);
+            Assert.That(actor.TryMount(out message), Is.True, message);
+
+            // Dismounting mid-hop: the creature finishes the checked path, and cannot be mounted until it lands.
+            yield return StartHop();
+            Assert.That(actor.TryDismount(force: true), Is.True);
+            Assert.That(actor.TryMount(out message), Is.False, "No mounting during a hop.");
+            yield return Land();
+            Assert.That(actor.transform.position.y, Is.EqualTo(landed.y).Within(0.05f), "It lands on the checked ledge.");
+
+            // Dismounted mid-hop, with the start and the path blocked: the creature is collected, not returned
+            // into the obstacle.
+            Ledge(1000);
+            actor.transform.SetPositionAndRotation(start, Quaternion.Euler(0f, 90f, 0f));
+            PositionForMount(actor);
+            Assert.That(actor.TryMount(out message), Is.True, message);
+            yield return StartHop();
+            Assert.That(actor.TryDismount(force: true), Is.True);
+            block = AddRideTestWall(start + Vector3.up * 1.2f, new Vector3(0.6f, 1.2f, 0.6f), Quaternion.identity);
+            pathBlock = AddRideTestWall(new Vector3(0.6f, EquipmentPlayground.FloorY + 2.6f, 0f), new Vector3(0.3f, 3f, 4f),
+                Quaternion.identity);
+            Physics.SyncTransforms();
+            yield return Land();
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Held), "No return into an occupied start without a rider.");
+            UnityEngine.Object.DestroyImmediate(block);
+            UnityEngine.Object.DestroyImmediate(pathBlock);
+            Physics.SyncTransforms();
+            Assert.That(commands.TryDeploy(actor.Growth, out message), Is.True, message);
+            Assert.That(commands.TryOrder(actor.Growth, CompanionOrder.Wait, out message), Is.True, message);
+
+            // The landing sinks by less than the 5 cm tolerance and a low slab (not ground) sits there: the last sweep
+            // uses the real placement height, so the creature does not settle into the slab.
+            Ledge(1000);
+            float ledgeTop = EquipmentPlayground.FloorY + 1f;
+            var slab = AddRideTestWall(new Vector3(landed.x, ledgeTop + 0.075f, 0f), new Vector3(2f, 0.04f, 2f),
+                Quaternion.identity);
+            Physics.SyncTransforms();
+            actor.transform.SetPositionAndRotation(start, Quaternion.Euler(0f, 90f, 0f));
+            PositionForMount(actor);
+            Assert.That(actor.TryMount(out message), Is.True, message);
+            yield return StartHop();
+            target = new Vector3(landed.x, ledgeTop, 0f);
+            Assert.That(patch.Dig(target, 1f, 0.04f).Result, Is.EqualTo(DigResult.Dug));
+            patch.RebuildAll();
+            Physics.SyncTransforms();
+            Assert.That(patch.TryGroundHeight(target, out float sunk), Is.True);
+            Assert.That(ledgeTop - sunk, Is.InRange(0.015f, 0.05f), "The landing sank within the tolerance.");
+            yield return Land();
+            Assert.That(Vector3.Distance(actor.transform.position, start), Is.LessThan(0.05f),
+                $"The slab blocks the real landing; ended at {actor.transform.position}.");
+            UnityEngine.Object.DestroyImmediate(slab);
+
+            // Releasing Ctrl while Space stays held is not a new Space press.
+            Ledge(1000);
+            Physics.SyncTransforms();
+            actor.transform.SetPositionAndRotation(start, Quaternion.Euler(0f, 270f, 0f));
+            look.SetView(270f, 12f);
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space, Key.LeftCtrl));
+            for (int i = 0; i < 3; i++)
+                yield return null;
+            Assert.That(actor.IsShortSwimming, Is.False, "No ledge behind the creature.");
+            actor.transform.SetPositionAndRotation(start, Quaternion.Euler(0f, 90f, 0f));
+            look.SetView(90f, 12f);
+            Physics.SyncTransforms();
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
+            for (int i = 0; i < 10; i++)
+            {
+                yield return null;
+                Assert.That(actor.IsShortSwimming, Is.False, "Ctrl release must not start a hop.");
+            }
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return null;
+
+            // Space held through the G menu is not a new press when the menu closes; a real press then hops.
+            var reader = player.GetComponent<PlayerInputReader>();
+            actor.transform.SetPositionAndRotation(start, Quaternion.Euler(0f, 90f, 0f));
+            look.SetView(90f, 12f);
+            Physics.SyncTransforms();
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space, Key.G));
+            yield return null;
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.CreatureCommands));
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space, Key.G));
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
+            for (int i = 0; i < 10; i++)
+            {
+                yield return null;
+                Assert.That(actor.IsShortSwimming, Is.False, "Closing the menu over a held Space must not hop.");
+            }
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.None));
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
+            yield return null;
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            Assert.That(actor.IsShortSwimming, Is.True, "A fresh Space press after the menu hops.");
+            yield return Land();
+            Assert.That(actor.transform.position.y, Is.EqualTo(landed.y).Within(0.05f));
+
+            // Space on open ground with no ledge does nothing.
+            Ledge(0);
+            Assert.That(actor.IsRidden, Is.True);
+            yield return Refused("No ledge, no hop.");
+            Assert.That(actor.IsRidden, Is.True);
         }
 
         private const float CreatureRideMargin = 1.6f;
@@ -1926,7 +2114,7 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator RideSettlesAndCanMoveAfterClimbingAtASteepNaturalSlope()
+        public IEnumerator RideDoesNotHopOntoASteepNaturalSlope()
         {
             yield return Load(Playground);
             var actor = DeployRide(0);
@@ -1959,14 +2147,14 @@ namespace Atlantis.Tests.PlayMode
 
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space, Key.W));
                 float highest = start.y;
-                for (int i = 0; i < 23; i++)
+                for (int i = 0; i < 40; i++)
                 {
                     yield return null;
                     highest = Mathf.Max(highest, actor.transform.position.y);
                 }
-                Assert.That(highest - start.y, Is.GreaterThan(0.8f));
+                Assert.That(highest - start.y, Is.LessThan(0.47f), "A slope steeper than walkable is not a ledge.");
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                yield return new WaitForSeconds(2f);
+                yield return new WaitForSeconds(0.5f);
 
                 Vector3 settled = actor.transform.position;
                 Assert.That(settled.y, Is.EqualTo(start.y).Within(0.08f));
@@ -1984,59 +2172,6 @@ namespace Atlantis.Tests.PlayMode
                 UnityEngine.Object.Destroy(slope);
                 UnityEngine.Object.Destroy(terrainData);
             }
-        }
-
-        [UnityTest]
-        public IEnumerator RideFindsClearLandingWhenClimbStartBecomesBlocked()
-        {
-            yield return Load(Playground);
-            var actor = DeployRide(0);
-            const float floor = EquipmentPlayground.FloorY - 1.4f;
-            Vector3 takeoff = new(0f, floor + 0.025f, -2f);
-            actor.transform.SetPositionAndRotation(takeoff, Quaternion.identity);
-            PositionForMount(actor);
-            Assert.That(actor.TryMount(out string message), Is.True, message);
-            var look = player.GetComponent<FirstPersonLook>();
-            look.SetView(0f, 12f);
-
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W, Key.Space));
-            for (int i = 0; i < 20; i++)
-                yield return null;
-            Vector3 lifted = actor.transform.position;
-            Assert.That(actor.IsShortSwimming, Is.True);
-            Assert.That(lifted.y - takeoff.y, Is.GreaterThan(1.2f));
-            Assert.That(lifted.z - takeoff.z, Is.GreaterThan(2.25f));
-
-            Vector3 cube = Vector3.one * 0.9f;
-            var takeoffBlock = AddRideTestWall(takeoff + Vector3.up * 0.45f, cube, Quaternion.identity)
-                .GetComponent<BoxCollider>();
-            // Block the straight descent too, so the creature must choose another landing.
-            var descentPoint = new Vector3(lifted.x, floor + 0.45f, lifted.z);
-            var descentBlock = AddRideTestWall(descentPoint, cube, Quaternion.identity).GetComponent<BoxCollider>();
-            Physics.SyncTransforms();
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-
-            for (int i = 0; i < 55; i++)
-            {
-                yield return null;
-                Vector3 feet = actor.transform.position;
-                Collider[] occupants = Physics.OverlapCapsule(feet + Vector3.up * 1.33f, feet + Vector3.up * 1.35f,
-                    1.25f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-                Assert.That(occupants, Has.No.Member(takeoffBlock));
-                Assert.That(occupants, Has.No.Member(descentBlock));
-            }
-
-            Vector3 settled = actor.transform.position;
-            Assert.That(actor.IsRidden, Is.True);
-            Assert.That(actor.IsShortSwimming, Is.False);
-            Assert.That(settled.y, Is.EqualTo(takeoff.y).Within(0.08f));
-            Vector3 away = settled - descentPoint;
-            look.SetView(Quaternion.LookRotation(new Vector3(away.x, 0f, away.z)).eulerAngles.y, 12f);
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
-            for (int i = 0; i < 24; i++)
-                yield return null;
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-            Assert.That(Vector3.Distance(actor.transform.position, settled), Is.GreaterThan(0.7f));
         }
 
         [UnityTest]
@@ -2089,17 +2224,18 @@ namespace Atlantis.Tests.PlayMode
                 float climbStart = actor.transform.position.y;
                 float highest = climbStart;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W, Key.Space));
-                for (int i = 0; i < 27; i++)
+                yield return null;
+                yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                Assert.That(actor.IsShortSwimming, Is.True, $"yaw {yaw}: the ledge hop starts");
+                for (int i = 0; i < 600 && actor.IsShortSwimming; i++)
                 {
                     yield return null;
                     highest = Mathf.Max(highest, actor.transform.position.y);
                 }
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                for (int i = 0; i < 18; i++)
-                    yield return null;
                 Assert.That(actor.transform.position.y, Is.EqualTo(rim + 0.025f).Within(0.12f), $"yaw {yaw}");
                 Assert.That(Vector3.Dot(actor.transform.position - center, heading), Is.GreaterThan(3.25f), $"yaw {yaw}");
-                Assert.That(highest - climbStart, Is.GreaterThan(0.75f).And.LessThanOrEqualTo(1.53f), $"yaw {yaw}");
+                Assert.That(highest - climbStart, Is.GreaterThan(0.75f).And.LessThanOrEqualTo(1.65f), $"yaw {yaw}");
                 Assert.That(actor.IsShortSwimming, Is.False, $"yaw {yaw}");
             }
         }

@@ -279,7 +279,7 @@ namespace Atlantis.Player
                 // Bottom right: the centre keeps the interaction prompt and messages; the creature panel shows the state.
                 float hintWidth = Mathf.Min(470f, Screen.width - 16f);
                 GUILayout.BeginArea(new Rect(Screen.width - hintWidth - 12f, Screen.height - 44f, hintWidth, 34f), GUI.skin.box);
-                GUILayout.Label($"WASD sür · Sol tık {Mounted.WorkVerb} · Space tırman · E in · G komut");
+                GUILayout.Label($"WASD sür · Sol tık {Mounted.WorkVerb} · Space kenara sıçra · E in · G komut");
                 GUILayout.EndArea();
             }
             if (input.Menu != PlayerMenu.CreatureCommands)

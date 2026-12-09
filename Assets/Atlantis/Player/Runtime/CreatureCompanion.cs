@@ -55,11 +55,10 @@ namespace Atlantis.Player
         private const float RideStepHeight = 0.42f;
         private const float RideGroundProbeHeight = ExcavationSite.LargeDigDepthMm / 1000f + RideStepHeight;
         private const float RideClimbHeight = 1.5f;
-        private const float RideClimbRiseSpeed = 3.5f;
-        private const float RideClimbSeconds = 0.85f;
+        // Ledge hop: path speed and the gap kept above the higher end of the path.
+        private const float RideClimbSpeed = 5f;
+        private const float RideClimbClearance = 0.12f;
         private const float CameraRadius = 0.3f;
-        // Landing footprint samples after a climb: three rings of sixteen rays under the creature.
-        private const int FootprintRings = 3, FootprintRays = 16;
         // Used only when the player has no IRiderVisual (tests, headless rigs).
         private const float FallbackSeatedEyeHeight = 0.45f;
         private const string CannotDismount = "Burada inilemez";
@@ -80,10 +79,10 @@ namespace Atlantis.Player
         private GameObject model;
         private ICreatureCompanionVisual visual;
         private LineRenderer ring, beacon;
-        private Vector3 modelScale, hopStart, hopHeading;
+        private Vector3 modelScale, hopStart, hopHeading, hopRise, hopOver;
         private RaycastHit hopGround;
-        private double placedAt, hopStarted, swimUntil;
-        private bool hopping;
+        private double placedAt, hopStarted, swimUntil, hopSeconds;
+        private bool hopping, hopClimb;
         private Material markerMaterial;
         private ExcavationSite site;
         private Vector3 orderPoint, workPoint;
@@ -104,12 +103,11 @@ namespace Atlantis.Player
         private FirstPersonLook riderLook;
         private Camera riderCamera;
         private IRiderVisual riderVisual;
-        private Vector3 preRidePosition, savedCameraPosition, cameraVelocity, lastCameraPosition, climbStartPosition;
+        private Vector3 preRidePosition, savedCameraPosition, cameraVelocity, lastCameraPosition;
         private Quaternion savedCameraRotation;
         private int savedCameraMask;
         private float savedPitch;
-        private double climbUntil;
-        private bool climbPressed, rideStrike, rideSuctionHeld, rideCameraReady;
+        private bool rideStrike, rideSuctionHeld, rideCameraReady;
         private string rideFeedback;
 #if UNITY_EDITOR || ATLANTIS_DEV
         private double autoDriveUntil;
@@ -129,8 +127,7 @@ namespace Atlantis.Player
         internal string WorkVerb => Growth.kind == ExcavationToolKind.Shovel ? "kaz" : "emiş";
         internal bool HasWorldVisual => stats.prefab != null &&
             stats.prefab.GetComponentInChildren<ICreatureCompanionVisual>() is { SupportsCompanion: true };
-        public bool IsShortSwimming => !IsHeld && (hopping || Time.timeAsDouble < swimUntil ||
-            IsRidden && Time.timeAsDouble < climbUntil);
+        public bool IsShortSwimming => !IsHeld && (hopping || Time.timeAsDouble < swimUntil);
         private float CollisionRadius => IsRideable ? Growth.kind == ExcavationToolKind.Shovel ? 1.25f : 1.05f : BodyRadius;
         private float CollisionHeight => IsRideable ? 2.6f : BodyHeight;
         private string Species => Growth.kind == ExcavationToolKind.Shovel ? "Yengeç" : "Salyangoz";
@@ -393,7 +390,9 @@ namespace Atlantis.Player
         private bool TryMount(out string message, bool fromDeveloper)
         {
             message = "Canlı şu anda binmeye hazır değil";
-            if (!IsRideable || IsRidden || !isActiveAndEnabled || owner.Mounted != null || (IsHeld && !fromDeveloper))
+            // A hop in progress owns the creature's position until it lands or returns.
+            if (!IsRideable || IsRidden || hopping || !isActiveAndEnabled || owner.Mounted != null ||
+                (IsHeld && !fromDeveloper))
                 return false;
 
             var player = owner.gameObject;
@@ -448,8 +447,7 @@ namespace Atlantis.Player
             savedPitch = look.Pitch;
             cameraVelocity = Vector3.zero;
             rideCameraReady = false;
-            climbPressed = rideStrike = rideSuctionHeld = false;
-            climbUntil = 0d;
+            rideStrike = rideSuctionHeld = false;
             rideFeedback = null;
             hopping = false;
             pickupOnArrival = false;
@@ -518,7 +516,6 @@ namespace Atlantis.Player
             else if (riderSwim != null)
                 riderSwim.enabled = true;
             RideSuctionActive = false;
-            climbUntil = 0d;
 #if UNITY_EDITOR || ATLANTIS_DEV
             autoDriveUntil = 0d;
 #endif
@@ -653,7 +650,7 @@ namespace Atlantis.Player
             }
             bool enabledInput = !rideInput.HasMenu && !rideInput.WheelCapturesInput;
             Vector2 move = enabledInput ? rideInput.MoveInput : Vector2.zero;
-            bool climb = enabledInput && rideInput.VerticalInput > 0f;
+            bool climb = enabledInput && rideInput.AscendPressed;
             bool held = enabledInput && rideInput.IsUseToolHeld;
             bool pressed = enabledInput && rideInput.RideToolPressed;
 #if UNITY_EDITOR || ATLANTIS_DEV
@@ -678,8 +675,7 @@ namespace Atlantis.Player
 
         private void Drive(Vector3 direction, bool climb, bool sprint, double now)
         {
-            if (!climb)
-                climbPressed = false;
+            // climb is the frame Space went down; a press during a hop is dropped, not queued.
             if (hopping)
             {
                 AdvanceHop(now);
@@ -696,45 +692,19 @@ namespace Atlantis.Player
             bool hasGround = TryRideGround(start, out var ground);
             bool grounded = hasGround && IsRideSupport(ground) &&
                 Mathf.Abs(start.y - ground.point.y - FootClearance) <= 0.08f;
-            if (grounded && now >= climbUntil)
+            if (grounded && climb)
             {
-                climbUntil = 0d;
-                if (climb && !climbPressed)
-                {
-                    climbPressed = true;
-                    climbStartPosition = start;
-                    climbUntil = now + RideClimbSeconds;
-                }
+                Vector3 toward = magnitude > 0.01f ? Flat(direction).normalized : heading;
+                if (TryStartLedgeHop(toward, now))
+                    return;
             }
 
             float step = stats.walkSpeed * (sprint ? 1.3f : 1f) * magnitude * dt;
             Vector3 next = start + heading * step;
-            if (now < climbUntil)
-            {
-                float rise = Mathf.Clamp(climbStartPosition.y + RideClimbHeight - start.y, 0f, RideClimbRiseSpeed * dt);
-                Vector3 lifted = start + Vector3.up * rise;
-                if (Blocked(start, lifted, ground.collider))
-                    lifted = start;
-                next.y = lifted.y;
-                if (!InsideBoundary(next, CollisionRadius) || !TryRideGround(next, out var surface) ||
-                    !IsRideSupport(surface) || next.y < surface.point.y + FootClearance || Blocked(lifted, next))
-                    next = lifted;
-                transform.SetPositionAndRotation(next, Quaternion.LookRotation(heading));
-                return;
-            }
-
             float descent = dt * 5f;
             if (InsideBoundary(next, CollisionRadius) && TryRideGround(next, out var landing) && IsRideSupport(landing))
             {
                 float desiredY = landing.point.y + FootClearance;
-                // After a climb, a drop of more than a step must fit the capsule at the arrival point. Normal
-                // walking keeps the step-by-step descent, so the creature can still enter its own trench.
-                if (climbUntil > 0d && start.y - desiredY > RideStepHeight &&
-                    RimAboveStep(new Vector3(next.x, desiredY, next.z), landing.normal))
-                {
-                    RecoverClimbLanding(start, heading);
-                    return;
-                }
                 next.y = Mathf.Max(desiredY, start.y - descent);
                 if (desiredY - start.y <= RideStepHeight && !Blocked(start, next, landing.collider))
                 {
@@ -756,12 +726,6 @@ namespace Atlantis.Player
             // Never rise more than a step: the tall ground probe can see an overhang above the creature.
             if (hasGround && IsRideSupport(ground) && ground.point.y + FootClearance <= start.y + RideStepHeight)
             {
-                if (climbUntil > 0d && start.y - (ground.point.y + FootClearance) > RideStepHeight &&
-                    RimAboveStep(new Vector3(start.x, ground.point.y + FootClearance, start.z), ground.normal))
-                {
-                    RecoverClimbLanding(start, heading);
-                    return;
-                }
                 next = new Vector3(start.x, Mathf.Max(ground.point.y + FootClearance, start.y - descent), start.z);
                 if (!Blocked(start, next, ground.collider))
                 {
@@ -769,121 +733,71 @@ namespace Atlantis.Player
                         PlaceOn(ground, heading);
                     else
                         transform.SetPositionAndRotation(next, Quaternion.LookRotation(heading));
-                    return;
                 }
             }
-
-            if (climbUntil > 0d)
-                RecoverClimbLanding(start, heading);
         }
 
-        private void RecoverClimbLanding(Vector3 start, Vector3 heading)
+        // Space hops onto a ledge up to RideClimbHeight above the feet. The landing and the whole path (up, across,
+        // down) are checked before the creature leaves the ground, so it never searches for a landing in the air.
+        // If nothing fits, it stays where it is.
+        private bool TryStartLedgeHop(Vector3 heading, double now)
         {
-            climbUntil = 0d;
-            Physics.SyncTransforms();
-            if (TryClimbLanding(start, heading) || TryClimbLanding(climbStartPosition, heading))
-                return;
-
-            for (int ring = 1; ring <= 2; ring++)
-            {
-                float distance = ring * CollisionRadius;
-                for (int angle = 0; angle < 360; angle += 45)
-                {
-                    Vector3 offset = Quaternion.AngleAxis(angle, Vector3.up) * heading * distance;
-                    if (TryClimbLanding(start + offset, heading))
-                        return;
-                }
-            }
-            // If there is no clear landing nearby, collect the creature through the normal forced exit.
-            Hold();
-        }
-
-        private bool TryClimbLanding(Vector3 point, Vector3 heading)
-        {
-            if (!InsideBoundary(point, CollisionRadius) || !TryRideGround(point, out var ground) || !IsRideSupport(ground))
-                return false;
-
-            Vector3 landing = ground.point + Vector3.up * FootClearance;
             Vector3 start = transform.position;
-            Vector3 aboveLanding = new(landing.x, start.y, landing.z);
-            // Move sideways at climb height before dropping, so an obstacle directly below can be cleared.
-            if (landing.y > Mathf.Min(start.y, point.y) + RideStepHeight || Blocked(start, aboveLanding) ||
-                Blocked(aboveLanding, landing, ground.collider) || RimAboveStep(landing, ground.normal))
-                return false;
+            float radius = CollisionRadius;
+            float probe = RideClimbHeight + RideStepHeight;
+            for (float reach = radius; reach <= 2f * radius + 1f; reach += 0.25f)
+            {
+                Vector3 point = start + heading * reach;
+                if (!InsideBoundary(point, radius) || !TryGround(point + Vector3.up * probe, probe + RideStepHeight, out var ground))
+                    continue;
+                Vector3 end = ground.point + Vector3.up * FootClearance;
+                float rise = end.y - start.y;
+                if (rise <= RideStepHeight || rise > RideClimbHeight || ground.normal.y < MinWalkableNormalY)
+                    continue;
+                // Land with the body on the ledge, not balanced on its edge.
+                Vector3 behind = start + heading * (reach - 0.5f * radius);
+                if (!TryGround(behind + Vector3.up * probe, probe + RideStepHeight, out var inner) ||
+                    end.y - (inner.point.y + FootClearance) > RideStepHeight || !LandingClear(end, ground.normal, heading))
+                    continue;
 
-            PlaceOn(ground, heading);
-            return true;
+                float apex = end.y + RideClimbClearance;
+                Vector3 up = new(start.x, apex, start.z), over = new(end.x, apex, end.z);
+                // Up and across, nothing may touch the body, ground included. The short final drop is covered by
+                // LandingClear above a step and by the landing support below it.
+                if (Blocked(start, up, strict: true) || Blocked(up, over, strict: true) ||
+                    Blocked(over, end, ground.collider))
+                    continue;
+                hopping = hopClimb = true;
+                hopStart = start;
+                hopRise = up;
+                hopOver = over;
+                hopHeading = heading;
+                hopGround = ground;
+                hopStarted = now;
+                hopSeconds = ((apex - start.y) + Flat(over - up).magnitude + RideClimbClearance) / RideClimbSpeed;
+                return true;
+            }
+            return false;
         }
 
-        // The drop cast measures its step tolerance from the air. At the arrival point, a capsule raised by one
-        // step must touch nothing, ground included: support under the feet is allowed, a dug rim or ridge cutting
-        // into the body is not, and a walkable slope under the raised capsule still fits.
-        private bool RimAboveStep(Vector3 feet, Vector3 supportNormal)
+        // Nothing may stand more than a step above the landing's support plane inside the creature's footprint and
+        // body height. Ground counts too: a ridge or a dug rim beside the feet would cut into the body. The box is
+        // the square around the round footprint, so it errs on the side of refusing a landing.
+        private bool LandingClear(Vector3 feet, Vector3 supportNormal, Vector3 heading)
         {
-            float radius = CollisionRadius;
-            // On a slope the support plane itself rises under the sphere; clear it by the slope, not just a step.
-            // The 0.05 m margin covers PhysX contact offsets in overlap queries.
-            float slopeClearance = radius / Mathf.Max(supportNormal.y, MinWalkableNormalY) + 0.05f;
-            float lowHeight = Mathf.Max(RideStepHeight + radius, slopeClearance);
-            Vector3 low = feet + Vector3.up * lowHeight;
-            Vector3 high = feet + Vector3.up * Mathf.Max(lowHeight, CollisionHeight - radius);
+            Vector3 normal = supportNormal.normalized;
+            Vector3 forward = Vector3.ProjectOnPlane(heading, normal);
+            Quaternion frame = Quaternion.LookRotation(forward.sqrMagnitude > 0.0001f ? forward : Vector3.ProjectOnPlane(Vector3.forward, normal), normal);
+            float radius = CollisionRadius, height = CollisionHeight - RideStepHeight;
+            Vector3 center = feet + frame * Vector3.up * (RideStepHeight + 0.5f * height);
             int count;
-            while ((count = Physics.OverlapCapsuleNonAlloc(low, high, radius, overlaps,
+            while ((count = Physics.OverlapBoxNonAlloc(center, new Vector3(radius, 0.5f * height, radius), overlaps, frame,
                 Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) == overlaps.Length)
                 Array.Resize(ref overlaps, overlaps.Length * 2);
             for (int i = 0; i < count; i++)
                 if (!overlaps[i].transform.IsChildOf(owner.transform) && !overlaps[i].transform.IsChildOf(transform))
-                    return true;
-            return FootprintAboveSupport(feet, supportNormal);
-        }
-
-        // The raised capsule cannot see a ridge on the same ground mesh beside the feet. Reject any ground under
-        // the footprint that stands more than a step above both the feet and the support plane through them.
-        // Dug ground is a height field: every grid vertex under the footprint is checked exactly, so no ridge
-        // falls between samples. Other ground uses ring samples.
-        private bool FootprintAboveSupport(Vector3 feet, Vector3 supportNormal)
-        {
-            Vector3 normal = supportNormal.y > 0.01f ? supportNormal.normalized : Vector3.up;
-            bool TooHigh(Vector3 offset, float height) =>
-                height + FootClearance > Mathf.Max(feet.y, feet.y - (normal.x * offset.x + normal.z * offset.z) / normal.y) +
-                    RideStepHeight;
-
-            ExcavationSite dug = TryRideGround(feet, out var under) ? ExcavationSite.OwnerOf(under.collider) : null;
-            if (dug != null && dug.State != null)
-            {
-                var grid = dug.State.Grid;
-                float spacing = grid.Spacing, reach = CollisionRadius;
-                Vector3 local = dug.ToLocal(feet);
-                int minX = Mathf.Max(0, Mathf.FloorToInt((local.x - reach) / spacing));
-                int maxX = Mathf.Min(grid.CellsX, Mathf.CeilToInt((local.x + reach) / spacing));
-                int minZ = Mathf.Max(0, Mathf.FloorToInt((local.z - reach) / spacing));
-                int maxZ = Mathf.Min(grid.CellsZ, Mathf.CeilToInt((local.z + reach) / spacing));
-                for (int z = minZ; z <= maxZ; z++)
-                for (int x = minX; x <= maxX; x++)
-                {
-                    var offset = new Vector3(x * spacing - local.x, 0f, z * spacing - local.z);
-                    // Read the published collider, not the authority grid, which can run ahead of physics.
-                    Vector3 vertex = feet + offset;
-                    if (offset.sqrMagnitude <= reach * reach &&
-                        dug.TryPublishedGroundHeight(new Ray(vertex + Vector3.up * RideGroundProbeHeight, Vector3.down),
-                            out float published) && TooHigh(offset, published))
-                        return true;
-                }
-            }
-
-            for (int ring = 1; ring <= FootprintRings; ring++)
-            {
-                float distance = CollisionRadius * ring / FootprintRings;
-                for (int i = 0; i < FootprintRays; i++)
-                {
-                    Vector3 offset = Quaternion.AngleAxis(i * 360f / FootprintRays, Vector3.up) * Vector3.forward * distance;
-                    // Rings cover natural ground and other sites; the grid scan above already covered this site.
-                    if (TryRideGround(feet + offset, out var ground) &&
-                        (dug == null || ExcavationSite.OwnerOf(ground.collider) != dug) && TooHigh(offset, ground.point.y))
-                        return true;
-                }
-            }
-            return false;
+                    return false;
+            return true;
         }
 
         private void TickRideDig(double now, bool pressed, bool held)
@@ -1097,6 +1011,7 @@ namespace Atlantis.Player
             if (Blocked(start, apex) || Blocked(apex, end))
                 return false;
             hopping = true;
+            hopClimb = false;
             hopStart = start;
             hopHeading = heading;
             hopGround = ground;
@@ -1106,28 +1021,65 @@ namespace Atlantis.Player
 
         private void AdvanceHop(double now)
         {
-            float progress = (float)Math.Clamp((now - hopStarted) / HopSeconds, 0d, 1d);
+            float progress = (float)Math.Clamp((now - hopStarted) / (hopClimb ? hopSeconds : HopSeconds), 0d, 1d);
             Vector3 end = hopGround.point + Vector3.up * FootClearance;
-            Vector3 next = Vector3.Lerp(hopStart, end, progress) +
+            Vector3 next = hopClimb ? AlongClimb(end, progress) : Vector3.Lerp(hopStart, end, progress) +
                 Vector3.up * (HopLift * (1f - Mathf.Abs(2f * progress - 1f)));
             bool hasSurface = IsRidden ? TryRideGround(next, out var surface) :
                 TryGround(next + Vector3.up * MaxStep, MaxStep * 2f, out surface);
-            if (Blocked(transform.position, next) ||
+            // Sweep the last step to where PlaceOn will actually put the creature, not to the planned height.
+            if (hopClimb && progress >= 1f && hasSurface)
+                next = surface.point + Vector3.up * FootClearance;
+            // A ledge landing may have been dug away or changed during the hop: check it again before settling.
+            bool landingChanged = hopClimb && progress >= 1f && hasSurface &&
+                (Mathf.Abs(surface.point.y - hopGround.point.y) > 0.05f || surface.normal.y < MinWalkableNormalY ||
+                 !LandingClear(surface.point + Vector3.up * FootClearance, surface.normal, hopHeading));
+            // A ledge hop checked its whole path against the ground before it started; only moving obstacles remain.
+            if (Blocked(transform.position, next, ignoreGround: hopClimb) ||
                 (hasSurface && surface.point.y > next.y - FootClearance + 0.005f) ||
-                (progress >= 1f && !hasSurface))
+                (progress >= 1f && !hasSurface) || landingChanged)
             {
-                hopping = false;
+                bool climbed = hopClimb;
+                hopping = hopClimb = false;
+                // The start was clear when the hop began; something may have moved into it since. This holds with
+                // or without a rider: a dismounted creature finishes the hop on its own.
+                if (climbed && !StartStillFits())
+                {
+                    Hold();
+                    return;
+                }
                 transform.position = hopStart;
                 if (!IsRidden)
                     ChangeState(CompanionState.Waiting, Unreachable);
             }
             else if (progress >= 1f)
             {
-                hopping = false;
+                hopping = hopClimb = false;
                 PlaceOn(surface, hopHeading);
             }
             else
                 transform.SetPositionAndRotation(next, Quaternion.LookRotation(hopHeading, transform.up));
+        }
+
+        // Digging only lowers ground, so the start needs its support back and no object inside the body.
+        private bool StartStillFits()
+        {
+            Physics.SyncTransforms();
+            return TryRideGround(hopStart, out var ground) && IsRideSupport(ground) &&
+                Mathf.Abs(hopStart.y - ground.point.y - FootClearance) <= 0.08f &&
+                !Blocked(hopStart, hopStart);
+        }
+
+        // Up from the start, across above the ledge, then down onto it, at constant speed along the path.
+        private Vector3 AlongClimb(Vector3 end, float progress)
+        {
+            float rise = hopRise.y - hopStart.y, across = Vector3.Distance(hopRise, hopOver), drop = hopOver.y - end.y;
+            float distance = progress * (rise + across + drop);
+            if (distance <= rise)
+                return Vector3.MoveTowards(hopStart, hopRise, distance);
+            if (distance <= rise + across)
+                return Vector3.MoveTowards(hopRise, hopOver, distance - rise);
+            return Vector3.MoveTowards(hopOver, end, distance - rise - across);
         }
 
         private bool TryGround(Vector3 origin, float length, out RaycastHit ground)
@@ -1159,7 +1111,9 @@ namespace Atlantis.Player
         private static bool IsRideSupport(RaycastHit ground) =>
             ground.normal.y >= MinWalkableNormalY || ExcavationSite.OwnerOf(ground.collider) != null;
 
-        private bool Blocked(Vector3 start, Vector3 end, Collider rideSupport = null)
+        // strict: any contact blocks, ground included, except what the body already touches at the start.
+        private bool Blocked(Vector3 start, Vector3 end, Collider rideSupport = null, bool ignoreGround = false,
+            bool strict = false)
         {
             Vector3 movement = end - start;
             float length = movement.magnitude;
@@ -1175,14 +1129,15 @@ namespace Atlantis.Player
                 for (int i = 0; i < count; i++)
                 {
                     var hit = hits[i];
-                    if (hit.collider.transform.IsChildOf(owner.transform))
+                    if (hit.collider.transform.IsChildOf(owner.transform) || ignoreGround && owner.IsGround(hit.collider) ||
+                        strict && hit.distance <= 0.001f)
                         continue;
                     // Ride ground probes already check the foot height and slope. The wide capsule can
                     // touch that same surface ahead of the feet, within the permitted step height.
                     if (hit.collider == rideSupport &&
                         (hit.distance <= 0.001f || hit.point.y <= Mathf.Max(start.y, end.y) + RideStepHeight))
                         continue;
-                    if (!owner.IsGround(hit.collider) || hit.normal.y < MinWalkableNormalY)
+                    if (strict || !owner.IsGround(hit.collider) || hit.normal.y < MinWalkableNormalY)
                         return true;
                 }
             }
@@ -1190,7 +1145,7 @@ namespace Atlantis.Player
                 Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) == overlaps.Length)
                 Array.Resize(ref overlaps, overlaps.Length * 2);
             for (int i = 0; i < count; i++)
-                if (!overlaps[i].transform.IsChildOf(owner.transform) && !owner.IsGround(overlaps[i]))
+                if (!overlaps[i].transform.IsChildOf(owner.transform) && (strict || !owner.IsGround(overlaps[i])))
                     return true;
             return false;
         }

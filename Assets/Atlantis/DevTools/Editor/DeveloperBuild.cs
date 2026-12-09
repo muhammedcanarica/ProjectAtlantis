@@ -14,7 +14,7 @@ namespace Atlantis.DevTools
         private const string RideLauncher = @"@echo off
 setlocal
 rem Binilebilir Canli Testi - ATL-D06.3
-rem E: bin/in. WASD: sur. Sol tik: kazi/emis. Space: tirman. G: komut. F10: gelistirici paneli.
+rem E: bin/in. WASD: sur. Sol tik: kazi/emis. Space: kenara sicra (en cok 1,5 m). G: komut. F10: gelistirici paneli.
 pushd ""%~dp0"" || exit /b 1
 if not exist ""%~dp0ProjectAtlantis.exe"" (
     echo ProjectAtlantis.exe bulunamadi. Once ATL-D06.3 gelistirici build'ini alin.
