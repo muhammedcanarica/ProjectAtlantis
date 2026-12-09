@@ -725,6 +725,14 @@ namespace Atlantis.Player
             if (InsideBoundary(next, CollisionRadius) && TryRideGround(next, out var landing) && IsRideSupport(landing))
             {
                 float desiredY = landing.point.y + FootClearance;
+                // After a climb, a drop of more than a step must fit the capsule at the arrival point. Normal
+                // walking keeps the step-by-step descent, so the creature can still enter its own trench.
+                if (climbUntil > 0d && start.y - desiredY > RideStepHeight &&
+                    RimAboveStep(new Vector3(next.x, desiredY, next.z), landing.normal))
+                {
+                    RecoverClimbLanding(start, heading);
+                    return;
+                }
                 next.y = Mathf.Max(desiredY, start.y - descent);
                 if (desiredY - start.y <= RideStepHeight && !Blocked(start, next, landing.collider))
                 {
@@ -746,6 +754,12 @@ namespace Atlantis.Player
             // Never rise more than a step: the tall ground probe can see an overhang above the creature.
             if (hasGround && IsRideSupport(ground) && ground.point.y + FootClearance <= start.y + RideStepHeight)
             {
+                if (climbUntil > 0d && start.y - (ground.point.y + FootClearance) > RideStepHeight &&
+                    RimAboveStep(new Vector3(start.x, ground.point.y + FootClearance, start.z), ground.normal))
+                {
+                    RecoverClimbLanding(start, heading);
+                    return;
+                }
                 next = new Vector3(start.x, Mathf.Max(ground.point.y + FootClearance, start.y - descent), start.z);
                 if (!Blocked(start, next, ground.collider))
                 {
@@ -792,7 +806,7 @@ namespace Atlantis.Player
             Vector3 aboveLanding = new(landing.x, start.y, landing.z);
             // Move sideways at climb height before dropping, so an obstacle directly below can be cleared.
             if (landing.y > Mathf.Min(start.y, point.y) + RideStepHeight || Blocked(start, aboveLanding) ||
-                Blocked(aboveLanding, landing, ground.collider) || RimAboveStep(landing))
+                Blocked(aboveLanding, landing, ground.collider) || RimAboveStep(landing, ground.normal))
                 return false;
 
             PlaceOn(ground, heading);
@@ -802,11 +816,15 @@ namespace Atlantis.Player
         // The drop cast measures its step tolerance from the air. At the arrival point, a capsule raised by one
         // step must touch nothing, ground included: support under the feet is allowed, a dug rim or ridge cutting
         // into the body is not, and a walkable slope under the raised capsule still fits.
-        private bool RimAboveStep(Vector3 feet)
+        private bool RimAboveStep(Vector3 feet, Vector3 supportNormal)
         {
             float radius = CollisionRadius;
-            Vector3 low = feet + Vector3.up * (RideStepHeight + radius);
-            Vector3 high = feet + Vector3.up * Mathf.Max(RideStepHeight + radius, CollisionHeight - radius);
+            // On a slope the support plane itself rises under the sphere; clear it by the slope, not just a step.
+            // The 0.05 m margin covers PhysX contact offsets in overlap queries.
+            float slopeClearance = radius / Mathf.Max(supportNormal.y, MinWalkableNormalY) + 0.05f;
+            float lowHeight = Mathf.Max(RideStepHeight + radius, slopeClearance);
+            Vector3 low = feet + Vector3.up * lowHeight;
+            Vector3 high = feet + Vector3.up * Mathf.Max(lowHeight, CollisionHeight - radius);
             int count;
             while ((count = Physics.OverlapCapsuleNonAlloc(low, high, radius, overlaps,
                 Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) == overlaps.Length)

@@ -1772,16 +1772,24 @@ namespace Atlantis.Tests.PlayMode
             var slope = AddRideTestWall(feet - Quaternion.Euler(21f, 0f, 0f) * Vector3.up * 0.5f, new Vector3(12f, 1f, 12f),
                 Quaternion.Euler(21f, 0f, 0f));
             Physics.SyncTransforms();
-            Assert.That((bool)check.Invoke(actor, new object[] { feet }), Is.False, "A 21° slope under the feet fits.");
+            Vector3 slopeNormal = Quaternion.Euler(21f, 0f, 0f) * Vector3.up;
+            Assert.That((bool)check.Invoke(actor, new object[] { feet, slopeNormal }), Is.False, "A 21° slope under the feet fits.");
             UnityEngine.Object.DestroyImmediate(slope);
+            // The steepest walkable slope (normal.y 0.67, about 48°) must also fit.
+            Quaternion steepTilt = Quaternion.Euler(47.5f, 0f, 0f);
+            var steep = AddRideTestWall(feet - steepTilt * Vector3.up * 0.5f, new Vector3(12f, 1f, 12f), steepTilt);
+            Physics.SyncTransforms();
+            Assert.That((bool)check.Invoke(actor, new object[] { feet, steepTilt * Vector3.up }), Is.False,
+                "A walkable 47.5° slope under the feet fits.");
+            UnityEngine.Object.DestroyImmediate(steep);
 
             var floor = AddRideTestWall(feet - Vector3.up * 0.5f, new Vector3(12f, 1f, 12f), Quaternion.identity);
             var ridge = AddRideTestWall(feet + new Vector3(0.625f, 0.4f, 0f), new Vector3(0.2f, 0.8f, 4f), Quaternion.identity);
             Physics.SyncTransforms();
-            Assert.That((bool)check.Invoke(actor, new object[] { feet }), Is.True, "A 0.8 m ridge 0.625 m from the feet cuts the capsule.");
+            Assert.That((bool)check.Invoke(actor, new object[] { feet, Vector3.up }), Is.True, "A 0.8 m ridge 0.625 m from the feet cuts the capsule.");
             UnityEngine.Object.DestroyImmediate(ridge);
             Physics.SyncTransforms();
-            Assert.That((bool)check.Invoke(actor, new object[] { feet }), Is.False, "A flat floor fits.");
+            Assert.That((bool)check.Invoke(actor, new object[] { feet, Vector3.up }), Is.False, "A flat floor fits.");
             UnityEngine.Object.DestroyImmediate(floor);
         }
 
