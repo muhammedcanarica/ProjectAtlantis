@@ -852,7 +852,7 @@ namespace Atlantis.Player
             if (dug != null && dug.State != null)
             {
                 var grid = dug.State.Grid;
-                float spacing = grid.Spacing, reach = CollisionRadius + spacing;
+                float spacing = grid.Spacing, reach = CollisionRadius;
                 Vector3 local = dug.ToLocal(feet);
                 int minX = Mathf.Max(0, Mathf.FloorToInt((local.x - reach) / spacing));
                 int maxX = Mathf.Min(grid.CellsX, Mathf.CeilToInt((local.x + reach) / spacing));
@@ -862,8 +862,11 @@ namespace Atlantis.Player
                 for (int x = minX; x <= maxX; x++)
                 {
                     var offset = new Vector3(x * spacing - local.x, 0f, z * spacing - local.z);
+                    // Read the published collider, not the authority grid, which can run ahead of physics.
+                    Vector3 vertex = feet + offset;
                     if (offset.sqrMagnitude <= reach * reach &&
-                        TooHigh(offset, dug.transform.position.y + grid.SampleHeight(x * spacing, z * spacing)))
+                        dug.TryPublishedGroundHeight(new Ray(vertex + Vector3.up * RideGroundProbeHeight, Vector3.down),
+                            out float published) && TooHigh(offset, published))
                         return true;
                 }
             }
@@ -874,8 +877,9 @@ namespace Atlantis.Player
                 for (int i = 0; i < FootprintRays; i++)
                 {
                     Vector3 offset = Quaternion.AngleAxis(i * 360f / FootprintRays, Vector3.up) * Vector3.forward * distance;
-                    if (TryRideGround(feet + offset, out var ground) && ExcavationSite.OwnerOf(ground.collider) != dug &&
-                        TooHigh(offset, ground.point.y))
+                    // Rings cover natural ground and other sites; the grid scan above already covered this site.
+                    if (TryRideGround(feet + offset, out var ground) &&
+                        (dug == null || ExcavationSite.OwnerOf(ground.collider) != dug) && TooHigh(offset, ground.point.y))
                         return true;
                 }
             }
