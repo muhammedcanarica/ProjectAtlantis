@@ -1391,6 +1391,10 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(camera.cullingMask & headMask, Is.EqualTo(headMask));
             Assert.That(Vector3.Distance(camera.transform.position, player.transform.position), Is.GreaterThan(5f));
             var seat = actor.GetComponentsInChildren<Transform>().Single(bone => bone.name == "Seat");
+            // The seat link comes from the visual layer's own rig, not fixed anatomy (ATL-ART03 hand-off).
+            var riderVisual = player.GetComponent<IRiderVisual>();
+            Assert.That(riderVisual, Is.Not.Null);
+            Assert.That(riderVisual.SeatedEyeHeight, Is.InRange(0.3f, 1.4f));
             Assert.That(Vector3.Distance(seat.position, player.transform.position), Is.LessThan(0.02f));
 
             Vector3 mountStart = actor.transform.position;

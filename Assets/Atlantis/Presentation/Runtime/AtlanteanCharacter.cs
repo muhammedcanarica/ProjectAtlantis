@@ -35,6 +35,8 @@ namespace Atlantis.Presentation
         [SerializeField] private GameObject bubble;
         [SerializeField] private Transform[] accessorySockets;
         [SerializeField] private float eyeOffset, waveDuration;
+        // Hips height above the sitting surface in bind-pose metres; each character prefab sets its own.
+        [SerializeField, Min(0f)] private float seatClearance = 0.09f;
 
         private Arm left, right;
         private int locomotion;
@@ -49,6 +51,7 @@ namespace Atlantis.Presentation
         public Transform RightGrip => rightGrip;
         public GameObject Bubble => bubble;
         public float EyeOffset => eyeOffset;
+        public float SeatClearance => seatClearance;
         internal bool IsWaving => Time.time < waveEnds;
 
         public void Configure(Animator animator, Transform anchor, Transform leftHandGrip, Transform rightHandGrip,

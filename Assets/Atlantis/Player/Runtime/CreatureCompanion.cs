@@ -13,6 +13,14 @@ namespace Atlantis.Player
         void PoseCompanionMotion(float distance, bool swimming, float deltaTime);
     }
 
+    // The player's visual layer reports its seated proportions; gameplay never reads character bones directly.
+    // A new character (e.g. ATL-ART03 Nerisi) only implements this on its player visual component.
+    public interface IRiderVisual
+    {
+        // Height of the rider's eyes above the creature's Seat socket while seated.
+        float SeatedEyeHeight { get; }
+    }
+
     public sealed class CreatureCompanion : MonoBehaviour, IInteractable
     {
         private const float BodyRadius = 0.24f;
@@ -50,6 +58,8 @@ namespace Atlantis.Player
         private const float RideClimbRiseSpeed = 3.5f;
         private const float RideClimbSeconds = 0.85f;
         private const float CameraRadius = 0.3f;
+        // Used only when the player has no IRiderVisual (tests, headless rigs).
+        private const float FallbackSeatedEyeHeight = 0.45f;
         private const string CannotDismount = "Burada inilemez";
         private static readonly Vector3[] ExitDirections = { Vector3.right, Vector3.left, Vector3.back, Vector3.up };
 
@@ -91,6 +101,7 @@ namespace Atlantis.Player
         private PlayerVitals riderVitals;
         private FirstPersonLook riderLook;
         private Camera riderCamera;
+        private IRiderVisual riderVisual;
         private Vector3 preRidePosition, savedCameraPosition, cameraVelocity, lastCameraPosition;
         private Quaternion savedCameraRotation;
         private int savedCameraMask;
@@ -416,6 +427,7 @@ namespace Atlantis.Player
             riderLook = look;
             rideInput = input;
             riderCamera = camera;
+            riderVisual = player.GetComponent<IRiderVisual>();
             preRidePosition = entry;
             savedCameraPosition = camera.transform.localPosition;
             savedCameraRotation = camera.transform.localRotation;
@@ -586,7 +598,7 @@ namespace Atlantis.Player
             if (riderLook == null || riderCamera == null || seat == null)
                 return;
             SyncRiderToSeat();
-            Vector3 focus = seat.position + Vector3.up * 0.45f;
+            Vector3 focus = seat.position + Vector3.up * (riderVisual?.SeatedEyeHeight ?? FallbackSeatedEyeHeight);
             Quaternion orbit = Quaternion.Euler(riderLook.Pitch, riderLook.transform.eulerAngles.y, 0f);
             Vector3 desired = focus + orbit * (Vector3.back * 6.5f) + Vector3.up * 1.1f;
             Vector3 visible = ShortenCameraArm(focus, desired);

@@ -6,7 +6,7 @@ namespace Atlantis.Presentation
 {
     [DefaultExecutionOrder(125)] // Read the current vitals and excavation state before Animator evaluation.
     [DisallowMultipleComponent]
-    public sealed class AtlanteanPlayerVisual : MonoBehaviour
+    public sealed class AtlanteanPlayerVisual : MonoBehaviour, IRiderVisual
     {
         public enum CharacterChoice { Male, Female }
 
@@ -31,6 +31,10 @@ namespace Atlantis.Presentation
         private Quaternion bodyRotation;
         private Transform hips, leftThigh, leftShin, leftFoot, rightThigh, rightShin, rightFoot;
         private float bodyScale = 1f;
+        private float headAboveHips;
+
+        // Measured from this character's own rig, so another humanoid needs no gameplay change.
+        public float SeatedEyeHeight => headAboveHips + Character.SeatClearance * bodyScale;
 
         public AtlanteanCharacter Character { get; private set; }
         public CharacterChoice Selected { get; private set; }
@@ -92,6 +96,10 @@ namespace Atlantis.Presentation
                 rightThigh = rig.GetBoneTransform(HumanBodyBones.RightUpperLeg);
                 rightShin = rig.GetBoneTransform(HumanBodyBones.RightLowerLeg);
                 rightFoot = rig.GetBoneTransform(HumanBodyBones.RightFoot);
+                Transform head = rig.GetBoneTransform(HumanBodyBones.Head);
+                // World metres after the body fit above, so prefab and fit scales are both included.
+                if (hips != null && head != null)
+                    headAboveHips = Vector3.Dot(head.position - hips.position, Character.transform.up);
             }
         }
 
@@ -135,7 +143,7 @@ namespace Atlantis.Presentation
             if (excavation?.IsMounted != true || hips == null)
                 return;
             Transform body = Character.transform;
-            body.position += transform.position + Vector3.up * (0.09f * bodyScale) - hips.position;
+            body.position += transform.position + Vector3.up * (Character.SeatClearance * bodyScale) - hips.position;
             PoseLeg(leftThigh, leftShin, leftFoot, -1f);
             PoseLeg(rightThigh, rightShin, rightFoot, 1f);
 
