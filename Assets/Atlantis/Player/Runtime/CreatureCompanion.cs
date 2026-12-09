@@ -837,21 +837,45 @@ namespace Atlantis.Player
             return FootprintAboveSupport(feet, supportNormal);
         }
 
-        // The raised capsule cannot see a ridge on the same ground mesh beside the feet. Sample the footprint and
-        // reject any ground standing more than a step above the support plane through the landing point.
+        // The raised capsule cannot see a ridge on the same ground mesh beside the feet. Reject any ground under
+        // the footprint that stands more than a step above both the feet and the support plane through them.
+        // Dug ground is a height field: every grid vertex under the footprint is checked exactly, so no ridge
+        // falls between samples. Other ground uses ring samples.
         private bool FootprintAboveSupport(Vector3 feet, Vector3 supportNormal)
         {
             Vector3 normal = supportNormal.y > 0.01f ? supportNormal.normalized : Vector3.up;
+            bool TooHigh(Vector3 offset, float height) =>
+                height + FootClearance > Mathf.Max(feet.y, feet.y - (normal.x * offset.x + normal.z * offset.z) / normal.y) +
+                    RideStepHeight;
+
+            ExcavationSite dug = TryRideGround(feet, out var under) ? ExcavationSite.OwnerOf(under.collider) : null;
+            if (dug != null && dug.State != null)
+            {
+                var grid = dug.State.Grid;
+                float spacing = grid.Spacing, reach = CollisionRadius + spacing;
+                Vector3 local = dug.ToLocal(feet);
+                int minX = Mathf.Max(0, Mathf.FloorToInt((local.x - reach) / spacing));
+                int maxX = Mathf.Min(grid.CellsX, Mathf.CeilToInt((local.x + reach) / spacing));
+                int minZ = Mathf.Max(0, Mathf.FloorToInt((local.z - reach) / spacing));
+                int maxZ = Mathf.Min(grid.CellsZ, Mathf.CeilToInt((local.z + reach) / spacing));
+                for (int z = minZ; z <= maxZ; z++)
+                for (int x = minX; x <= maxX; x++)
+                {
+                    var offset = new Vector3(x * spacing - local.x, 0f, z * spacing - local.z);
+                    if (offset.sqrMagnitude <= reach * reach &&
+                        TooHigh(offset, dug.transform.position.y + grid.SampleHeight(x * spacing, z * spacing)))
+                        return true;
+                }
+            }
+
             for (int ring = 1; ring <= FootprintRings; ring++)
             {
                 float distance = CollisionRadius * ring / FootprintRings;
                 for (int i = 0; i < FootprintRays; i++)
                 {
                     Vector3 offset = Quaternion.AngleAxis(i * 360f / FootprintRays, Vector3.up) * Vector3.forward * distance;
-                    if (!TryRideGround(feet + offset, out var ground))
-                        continue;
-                    float plane = feet.y - (normal.x * offset.x + normal.z * offset.z) / normal.y;
-                    if (ground.point.y + FootClearance > plane + RideStepHeight)
+                    if (TryRideGround(feet + offset, out var ground) && ExcavationSite.OwnerOf(ground.collider) != dug &&
+                        TooHigh(offset, ground.point.y))
                         return true;
                 }
             }

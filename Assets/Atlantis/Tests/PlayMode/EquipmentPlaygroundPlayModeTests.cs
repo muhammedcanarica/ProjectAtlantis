@@ -1845,6 +1845,57 @@ namespace Atlantis.Tests.PlayMode
             capsule.enabled = true;
         }
 
+        // Codex review: the footprint branch on an authored excavation height field. A 0.6 m ridge about 1 m from the
+        // feet is outside the raised capsule but inside the footprint and must be rejected; the foot of a 45° ramp
+        // with flat ground behind it must be accepted.
+        [UnityTest]
+        public IEnumerator ClimbLandingFootprintRejectsHiddenRidgesAndAcceptsRampFeet()
+        {
+            yield return Load(Playground);
+            var actor = DeployRide(0);
+            var check = typeof(CreatureCompanion).GetMethod("RimAboveStep",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            const int side = ExcavationGrid.ChunkCells;
+            const int spacingMm = 250;
+            Vector3 origin = new(-4f, EquipmentPlayground.FloorY + 80f, -4f);
+
+            ExcavationSite Patch(string id, Func<int, int, int> heightMm)
+            {
+                var root = new GameObject(id);
+                root.SetActive(false);
+                SceneManager.MoveGameObjectToScene(root, scene);
+                root.transform.position = origin;
+                var site = root.AddComponent<ExcavationSite>();
+                var surface = new int[(side + 1) * (side + 1)];
+                for (int z = 0; z <= side; z++)
+                for (int x = 0; x <= side; x++)
+                    surface[z * (side + 1) + x] = heightMm(x, z);
+                var floor = Enumerable.Repeat(-1100, surface.Length).ToArray();
+                var sand = AssetDatabase.LoadAssetAtPath<Material>("Assets/Atlantis/Content/Models/Materials/Visual_Sand.mat");
+                site.Configure(id, 1, 1, 1, spacingMm, 1000, EquipmentPlayground.SedimentCapacity, sand, surface, floor);
+                root.SetActive(true);
+                site.RebuildAll();
+                Physics.SyncTransforms();
+                return site;
+            }
+
+            // Landing at grid x = 16 (4 m); the ridge occupies x = 20 (1.0 m away) and is 0.6 m high.
+            var ridged = Patch("excavation.test.hidden_ridge", (x, z) => x == 20 ? 600 : 0);
+            Vector3 feet = origin + new Vector3(16 * 0.25f, 0f, 16 * 0.25f);
+            Assert.That((bool)check.Invoke(actor, new object[] { feet, Vector3.up }), Is.True,
+                "A 0.6 m ridge 1 m from the feet lies inside the moving capsule.");
+            UnityEngine.Object.DestroyImmediate(ridged.gameObject);
+            Physics.SyncTransforms();
+
+            // Flat for x < 16, then a 45° ramp (height = distance). Land 0.25 m up the ramp.
+            var ramp = Patch("excavation.test.ramp_foot", (x, z) => x <= 16 ? 0 : (x - 16) * spacingMm);
+            Vector3 rampFeet = origin + new Vector3(17 * 0.25f, 0.25f, 16 * 0.25f);
+            Vector3 rampNormal = new Vector3(-1f, 1f, 0f).normalized;
+            Assert.That((bool)check.Invoke(actor, new object[] { rampFeet, rampNormal }), Is.False,
+                "The foot of a walkable ramp with flat ground behind it fits.");
+            UnityEngine.Object.DestroyImmediate(ramp.gameObject);
+        }
+
         private const float CreatureRideMargin = 1.6f;
 
         [UnityTest]
