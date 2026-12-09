@@ -741,7 +741,7 @@ Açık riskler (31'e ek):
 - Göz yüksekliği farklı oranlı bir rig ile görsel doğrulanmadı (Nerisi birleşmesinde kontrol listesi).
 
 ### 31.2 | ATL-D06.3 kenar sıçrayışı ve Unity 6000.6.5f1 (09.12.2026)
-Durum: uygulandı, commit edildi (`cf7f986`, `67a0fbd`, `75c6798`), push kullanıcı kabulünü bekliyor. D07 başlamadı. ART03 worktree'sine ve dalına dokunulmadı.
+Durum: uygulandı; kullanıcı kabul etti ve push edildi (`837a68f..9d552e5`, 09.12.2026). D07 başlamadı. ART03 worktree'sine ve dalına dokunulmadı.
 
 **Neden.** e67c926 incelemesi (reviewer-0510fe) yine tırmanış sonrası iniş aramasında iki P2 buldu; dokuz turda her seferinde daha dar geometrik uç durumlar çıktı. Kullanıcı kararıyla havaya kalkıp iniş arayan tırmanış kaldırıldı; yerine kalkmadan önce bütünüyle denetlenen kenar sıçrayışı geldi.
 
@@ -759,6 +759,8 @@ Durum: uygulandı, commit edildi (`cf7f986`, `67a0fbd`, `75c6798`), push kullan�
 **Doğrulama (6000.6.5f1).** EditMode 428/429 (symlink atlandı). PlayMode 401/401: son kodla 396 batchmode + 5 `Cursor.lockState` testi pencereli; G menüsü durumu eklendikten sonra `Ride|Ledge` 20/20. Geliştirici build'i `ATL-D06.3 · 67a0fbd` PASS; normal build PASS, `Atlantis.DevTools.dll` yok. Smoke (izole kök, büyük kazı alanı): iki türde bin → 12 sn sür ve kaz, 0 istisna; D06.2 test kaydı yüklendi. Video ve kareler `Builds/Reports/D06.3/ride_{crab,snail}_67a0fbd*`. Performans (1600×900, 64 m alan, 12 sn, iki koşu; dizüstü ısı/arka plan nedeniyle oynak): canlısız 360–438 FPS, yengeç sürüş+kazı 323–356 FPS (p99 4,7–6,6 ms), salyangoz 331–433 FPS (p99 3,8–5,0 ms), eski kayıt 284–368 FPS; 50 ms'yi aşan kare yok. 6000.3.9f1 ölçümleriyle (488/480 FPS) doğrudan karşılaştırılamaz: motor sürümü değişti.
 
 **Bağımsız Codex incelemesi.** reviewer-0510fe: tur 1 (e67c926) FAIL 2 P2; tur 2 (kenar sıçrayışı) FAIL 4 P2 + 1 P3 (iptal dönüşü, kazı sırasında iniş, yatay rota temasları, havada tekrar binme); tur 3 FAIL 2 P2 + 1 P3 (binicisiz iptal, tolerans içi iniş + alçak levha, Ctrl bırakma); tur 4 **PASS** (P3: menü kapanışında basılı Space). Son değişiklik için yeni reviewer-57b273 **PASS** (P3: G menüsü testi; eklendi ve geçti).
+
+**Sıçrayış ortasında ölüm ve kayıt (ATL-D06.3-T1).** Kabulden sonra Codex Developer (developer-84eaad, 3 tur) iki PlayMode testi ekledi: `RideLedgeHopSurvivesDeathMidHop` (ölüm anında canlı binili ve kalkıştan >0,1 m yukarıda; dalgıç canlanır, canlı kenara x > 1,865 m'den içeri ya da kalkışa iner, altında oyunun zemin saydığı yüzey ≤0,1 m, yeniden binilir) ve `RideLedgeHopIsClosedBySaveAndLoad` (F5'ten kayıt yazılana kadar her karede canlı binili ve havada; yüklemede `Held`, tortu korunur, yeniden konuşlandırınca yerde ve binilebilir). Ortak yardımcılar `CreateRideLedge`, `StartRideLedgeHop`, `WaitForRideHopToEnd`. Bağımsız Codex Reviewer reviewer-f23a02: tur 1 FAIL 2 P2 (ölçüm yeterince sıkı değil), tur 2 FAIL 1 P2, tur 3 **PASS** (P3: F5 öncesi sabit bir kare bekleme sıçrayış hızına bağlı). Unity 6000.6.5f1 `Ride|Ledge` 22/22.
 
 Açık riskler:
 - Kenar sıçrayışı tutucudur: kenar dibinde rampa veya duvara 1,4R'den yakın iniş reddedilir; oyuncu biraz ilerleyip yeniden dener.

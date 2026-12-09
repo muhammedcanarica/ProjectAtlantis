@@ -253,6 +253,7 @@ namespace Atlantis.Tests.PlayMode
         private static readonly float[] HoldPitches = { 0f, 45f, 67f, 85f };
         private static readonly int[] CreatureSlots = { 0, 1 };
         private static readonly bool[] CrabLongFrameCases = { false, true };
+        private static readonly Vector3 RideLedgeStart = new(-1f, EquipmentPlayground.FloorY + 0.025f, 0f);
         private readonly PlayModeInputSettings inputSettings = new();
         private InputActionAsset actions;
         private InputDevice[] previousDevices;
@@ -1819,11 +1820,6 @@ namespace Atlantis.Tests.PlayMode
         {
             yield return Load(Playground);
             var actor = DeployRide(0);
-            const int chunks = 2;
-            const int side = chunks * ExcavationGrid.ChunkCells;
-            const int spacingMm = 250;
-            Vector3 origin = new(-8f, EquipmentPlayground.FloorY, -8f);
-            var dig = player.GetComponent<ExcavationTool>();
             var look = player.GetComponent<FirstPersonLook>();
             ExcavationSite patch = null;
 
@@ -1831,27 +1827,11 @@ namespace Atlantis.Tests.PlayMode
             {
                 if (patch != null)
                     UnityEngine.Object.DestroyImmediate(patch.gameObject);
-                var root = new GameObject("Ride ledge test");
-                root.SetActive(false);
-                SceneManager.MoveGameObjectToScene(root, scene);
-                root.transform.position = origin;
-                patch = root.AddComponent<ExcavationSite>();
-                var surface = new int[(side + 1) * (side + 1)];
-                for (int z = 0; z <= side; z++)
-                for (int x = 0; x <= side; x++)
-                    surface[z * (side + 1) + x] = x >= 37 ? heightMm : 0;
-                var floor = Enumerable.Repeat(-1100, surface.Length).ToArray();
-                var sand = AssetDatabase.LoadAssetAtPath<Material>("Assets/Atlantis/Content/Models/Materials/Visual_Sand.mat");
-                patch.Configure("excavation.test.ride_ledge", 1, chunks, chunks, spacingMm, 1000,
-                    EquipmentPlayground.SedimentCapacity, sand, surface, floor);
-                root.SetActive(true);
-                patch.RebuildAll();
-                dig.RestrictDiggingToSavedSites(InScene<ExcavationSite>().Select(site => site.State));
-                Physics.SyncTransforms();
+                patch = CreateRideLedge(heightMm);
             }
 
             // The ledge edge is at world x = 1.25; the crab starts 2.25 m before it, facing it.
-            Vector3 start = new(-1f, EquipmentPlayground.FloorY + 0.025f, 0f);
+            Vector3 start = RideLedgeStart;
             IEnumerator Hop()
             {
                 actor.transform.SetPositionAndRotation(start, Quaternion.Euler(0f, 90f, 0f));
@@ -1897,24 +1877,9 @@ namespace Atlantis.Tests.PlayMode
                 Assert.That(Vector3.Distance(actor.transform.position, start), Is.LessThan(0.05f), reason);
             }
 
-            IEnumerator StartHop()
-            {
-                actor.transform.SetPositionAndRotation(start, Quaternion.Euler(0f, 90f, 0f));
-                Physics.SyncTransforms();
-                look.SetView(90f, 12f);
-                yield return null;
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
-                yield return null;
-                yield return null;
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                Assert.That(actor.IsShortSwimming, Is.True, "The hop has started.");
-            }
+            IEnumerator StartHop() => StartRideLedgeHop(actor);
 
-            IEnumerator Land()
-            {
-                for (int i = 0; i < 600 && actor.IsShortSwimming; i++)
-                    yield return null;
-            }
+            IEnumerator Land() => WaitForRideHopToEnd(actor);
 
             Ledge(1700);
             yield return Refused("A 1.7 m ledge is more than the climb height.");
@@ -2082,6 +2047,200 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(actor.IsRidden, Is.True);
             yield return Refused("No ledge, no hop.");
             Assert.That(actor.IsRidden, Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator RideLedgeHopSurvivesDeathMidHop()
+        {
+            float previousCapture = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60f;
+            try
+            {
+                yield return Load(Playground);
+                var actor = DeployRide(0);
+                CreateRideLedge(1000);
+                var vitals = player.GetComponent<PlayerVitals>();
+                bool diedMidHop = false;
+                bool respawned = false;
+                float liftAtDeath = 0f;
+                vitals.Died += () =>
+                {
+                    diedMidHop = actor.IsRidden && actor.IsShortSwimming;
+                    liftAtDeath = actor.transform.position.y - RideLedgeStart.y;
+                };
+                vitals.Respawned += () => respawned = true;
+
+                actor.transform.position = RideLedgeStart;
+                PositionForMount(actor);
+                Assert.That(actor.TryMount(out string message), Is.True, message);
+                yield return StartRideLedgeHop(actor);
+
+                // The takeoff is inside the spawn refill zone. Let PlayerVitals.Update deliver the lethal tick.
+                InScene<RefillZone>().Single(zone => zone.IsCamp).enabled = false;
+                vitals.Vitals.Tick(new VitalsInput { DeltaTime = 200f, Depth = vitals.Depth, Immortal = true });
+                vitals.FreezeVitals = false;
+                for (int i = 0; i < 30 && !respawned; i++)
+                    yield return null;
+
+                Assert.That(diedMidHop, Is.True, "The diver dies during the mounted hop.");
+                Assert.That(liftAtDeath, Is.GreaterThan(0.1f), "The creature has lifted off when the diver dies.");
+                Assert.That(respawned, Is.True);
+                Assert.That(vitals.Vitals.IsDead, Is.False);
+                Assert.That(actor.IsRidden, Is.False);
+                Assert.That(player.GetComponent<PlayerSwimController>().enabled, Is.True);
+                Assert.That(player.GetComponent<CharacterController>().enabled, Is.True);
+
+                yield return WaitForRideHopToEnd(actor);
+                Assert.That(actor.IsShortSwimming, Is.False);
+                Assert.That(actor.State, Is.Not.EqualTo(CompanionState.Held));
+                Vector3 feet = actor.transform.position;
+                bool reachedLedge = Mathf.Abs(feet.y - (EquipmentPlayground.FloorY + 1.025f)) <= 0.05f &&
+                    feet.x > 1.25f + 0.5f * 1.25f - 0.01f;
+                bool returnedToStart = Vector3.Distance(feet, RideLedgeStart) <= 0.05f;
+                Assert.That(reachedLedge || returnedToStart, Is.True,
+                    $"The creature settles at the ledge or takeoff point. It ended at {feet}.");
+                Assert.That(HasGroundBelow(actor, 0.1f), Is.True, "There is ground within 0.1 m below the creature's feet.");
+
+                PositionForMount(actor);
+                Assert.That(actor.TryMount(out message), Is.True, message);
+            }
+            finally
+            {
+                Time.captureDeltaTime = previousCapture;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator RideLedgeHopIsClosedBySaveAndLoad()
+        {
+            float previousCapture = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60f;
+            try
+            {
+                yield return Load(Playground);
+                Assert.That(saves.ResolvedSaveRoot, Is.EqualTo(Path.GetFullPath(root)));
+                var actor = DeployRide(0);
+                CreateRideLedge(1000);
+
+                // Seed sediment from a saved patch so the creature is recreated by loading the save.
+                var station = Station(0);
+                Assert.That(station.Patch.Dig(station.Position, 0.25f, 0.01f).Result, Is.EqualTo(DigResult.Dug));
+                long carried = station.Patch.Stock.TransferTo(actor.Stock);
+                Assert.That(carried, Is.Positive);
+
+                actor.transform.position = RideLedgeStart;
+                PositionForMount(actor);
+                Assert.That(actor.TryMount(out string message), Is.True, message);
+                yield return StartRideLedgeHop(actor);
+                yield return null; // Give the feet time to clear the takeoff height by 0.1 m.
+
+                long sequence = saves.SaveSequence;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.F5));
+                for (int i = 0; i < 60 && saves.SaveSequence <= sequence; i++)
+                {
+                    // SaveManager writes in LateUpdate. Verify the current frame before yielding.
+                    int frame = Time.frameCount;
+                    Assert.That(actor.IsRidden, Is.True, $"The creature should be ridden on frame {frame}.");
+                    Assert.That(actor.IsShortSwimming, Is.True, $"The hop should be active on frame {frame}.");
+                    Assert.That(actor.transform.position.y - RideLedgeStart.y, Is.GreaterThan(0.1f),
+                        $"The creature should have lifted off on frame {frame}.");
+                    Assert.That(HasGroundBelow(actor, 0.1f), Is.False,
+                        $"The creature should clear the ground by more than 0.1 m on frame {frame}.");
+                    yield return null;
+                    if (i == 0)
+                        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                }
+                Assert.That(saves.SaveSequence, Is.GreaterThan(sequence), player.LastMessage);
+                long writtenSequence = saves.SaveSequence;
+                var growth = actor.Growth;
+                yield return Load(Playground);
+
+                Assert.That(saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+                Assert.That(saves.SaveSequence, Is.EqualTo(writtenSequence));
+                var commands = player.GetComponent<ExcavationTool>().Companions;
+                actor = commands.Get(growth.kind);
+                Assert.That(actor, Is.Not.Null);
+                Assert.That(actor.State, Is.EqualTo(CompanionState.Held));
+                Assert.That(actor.IsShortSwimming, Is.False);
+                Assert.That(actor.IsRidden, Is.False);
+                Assert.That(actor.Stock.Grams, Is.EqualTo(carried));
+
+                Assert.That(commands.TryDeploy(growth, out message), Is.True, message);
+                Assert.That(actor.IsShortSwimming, Is.False);
+                for (int i = 0; i < 3; i++)
+                {
+                    yield return null;
+                    Assert.That(actor.IsShortSwimming, Is.False, "The redeployed creature stays settled.");
+                }
+                Assert.That(HasGroundBelow(actor, 0.1f), Is.True, "The redeployed creature has ground within 0.1 m of its feet.");
+                PositionForMount(actor);
+                Assert.That(actor.TryMount(out message), Is.True, message);
+            }
+            finally
+            {
+                Time.captureDeltaTime = previousCapture;
+            }
+        }
+
+        private bool HasGroundBelow(CreatureCompanion actor, float maxDistance)
+        {
+            var isPlaygroundGround = typeof(EquipmentPlayground).GetMethod("IsGround",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            Assert.That(isPlaygroundGround, Is.Not.Null);
+            Physics.SyncTransforms();
+            return Physics.RaycastAll(actor.transform.position, Vector3.down, maxDistance,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
+                .Any(hit =>
+                {
+                    Collider collider = hit.collider;
+                    return !collider.transform.IsChildOf(actor.transform) && !collider.transform.IsChildOf(player.transform) &&
+                        (ExcavationSite.OwnerOf(collider) != null || collider is TerrainCollider ||
+                            (bool)isPlaygroundGround.Invoke(null, new object[] { collider }));
+                });
+        }
+
+        private ExcavationSite CreateRideLedge(int heightMm)
+        {
+            const int chunks = 2;
+            const int side = chunks * ExcavationGrid.ChunkCells;
+            const int spacingMm = 250;
+            var ledge = new GameObject("Ride ledge test");
+            ledge.SetActive(false);
+            SceneManager.MoveGameObjectToScene(ledge, scene);
+            ledge.transform.position = new Vector3(-8f, EquipmentPlayground.FloorY, -8f);
+            var patch = ledge.AddComponent<ExcavationSite>();
+            var surface = new int[(side + 1) * (side + 1)];
+            for (int z = 0; z <= side; z++)
+            for (int x = 0; x <= side; x++)
+                surface[z * (side + 1) + x] = x >= 37 ? heightMm : 0;
+            var floor = Enumerable.Repeat(-1100, surface.Length).ToArray();
+            var sand = AssetDatabase.LoadAssetAtPath<Material>("Assets/Atlantis/Content/Models/Materials/Visual_Sand.mat");
+            patch.Configure("excavation.test.ride_ledge", 1, chunks, chunks, spacingMm, 1000,
+                EquipmentPlayground.SedimentCapacity, sand, surface, floor);
+            ledge.SetActive(true);
+            patch.RebuildAll();
+            player.GetComponent<ExcavationTool>().RestrictDiggingToSavedSites(InScene<ExcavationSite>().Select(site => site.State));
+            Physics.SyncTransforms();
+            return patch;
+        }
+
+        private IEnumerator StartRideLedgeHop(CreatureCompanion actor)
+        {
+            actor.transform.SetPositionAndRotation(RideLedgeStart, Quaternion.Euler(0f, 90f, 0f));
+            Physics.SyncTransforms();
+            player.GetComponent<FirstPersonLook>().SetView(90f, 12f);
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
+            yield return null;
+            yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            Assert.That(actor.IsShortSwimming, Is.True, "The hop has started.");
+        }
+
+        private static IEnumerator WaitForRideHopToEnd(CreatureCompanion actor)
+        {
+            for (int i = 0; i < 600 && actor.IsShortSwimming; i++)
+                yield return null;
         }
 
         private const float CreatureRideMargin = 1.6f;
