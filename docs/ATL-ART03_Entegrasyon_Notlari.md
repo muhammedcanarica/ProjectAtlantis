@@ -32,7 +32,7 @@ ART03 için: Nerisi'nin 19 animasyonu bu durum adlarına eşlenmeli. Eksik durum
 | `Seat` soketi | Sv 5 canlı modeli (Blender kemiği) | Yengeç `Body` altında (0; 0,01; 1,08) m, salyangoz `Spine.02` altında (0; 0,7748; 1,192) m. Canlı animasyonuyla hareket eder. |
 | Oyuncu kökü | `CreatureCompanion.SyncRiderToSeat` | Binerken oyuncu kökü her karede `Seat` konumuna konur; yüzme ve `CharacterController` kapalı, `PlayerInteractor.Override` = canlı. |
 | Kalça | `AtlanteanPlayerVisual.LateUpdate` | Görsel katman `Hips` kemiğini `Seat + seatClearance × bodyScale` noktasına taşır; uyluk ve baldırlar Humanoid kemik adlarıyla öne ve aşağı yönlendirilir. |
-| Oturan göz yüksekliği | `IRiderVisual.SeatedEyeHeight` (Player arayüzü) | Görsel katman kendi rig'inden ölçer: baş − kalça mesafesi + `seatClearance`. Üçüncü şahıs kamera odağı `Seat + SeatedEyeHeight`. Arayüz yoksa 0,45 m yedek değeri kullanılır. |
+| Oturan göz yüksekliği | `IRiderVisual.SeatedEyeHeight` (Player arayüzü) | Görsel katman kendi rig'inden ölçer: Humanoid `LeftEye`/`RightEye` ortalaması (yoksa `Head`) − kalça + `seatClearance`. Gövde uyumu da ölçülen göz yüksekliğini kullanır, ölçüm yoksa 1,055 m. Üçüncü şahıs kamera odağı `Seat + SeatedEyeHeight`. Arayüz yoksa 0,45 m yedek değeri kullanılır. |
 
 Nerisi için: oyuncu görsel bileşeni `IRiderVisual`'ı uygulamaya devam etmeli (Nerisi başka bir görsel bileşen kullanırsa onun uygulaması gerekir). Ayrı bir oturma animasyonu eklenirse bacak IK'sı kaldırılabilir, oynanış tarafı değişmez.
 
