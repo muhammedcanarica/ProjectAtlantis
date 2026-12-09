@@ -39,7 +39,7 @@ namespace Atlantis.Player
 
         private void Awake()
         {
-            PlayerId = "player." + GetInstanceID();
+            PlayerId = "player." + GetEntityId();
             interactor = GetComponent<PlayerInteractor>();
             swim = GetComponent<PlayerSwimController>();
             vitals = GetComponent<PlayerVitals>();

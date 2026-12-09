@@ -565,7 +565,7 @@ namespace Atlantis.Tests.PlayMode
                 yield return WaitUntil(() => !device.spaceKey.isPressed, 1, "Release Space between feedings.");
             }
 
-            Assert.That(candidate.State.OwnerId, Is.EqualTo(player.GetInstanceID().ToString()));
+            Assert.That(candidate.State.OwnerId, Is.EqualTo(player.GetEntityId().ToString()));
             Assert.That(SharkCreature.FindOwnedBy(player), Is.SameAs(candidate));
         }
 

@@ -203,7 +203,7 @@ namespace Atlantis.Creatures
             inventory.CompleteTutorial("mount");
         }
 
-        private static string OwnerId(PlayerInventory player) => player.GetInstanceID().ToString();
+        private static string OwnerId(PlayerInventory player) => player.GetEntityId().ToString();
 
         private void EquipSaddle(PlayerInventory inventory)
         {

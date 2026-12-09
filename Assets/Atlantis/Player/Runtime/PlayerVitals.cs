@@ -189,7 +189,7 @@ namespace Atlantis.Player
 
                 float distance = (position - playerPosition).sqrMagnitude;
                 if (nearestPoint == null || distance < nearestDistance ||
-                    (distance == nearestDistance && point.GetInstanceID() < nearestPoint.GetInstanceID()))
+                    (distance == nearestDistance && EntityId.ToULong(point.GetEntityId()) < EntityId.ToULong(nearestPoint.GetEntityId())))
                 {
                     nearestPoint = point;
                     nearestDistance = distance;

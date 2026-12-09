@@ -31,7 +31,7 @@ namespace Atlantis.Player
         public const string LargeDigRegionId = "excavation.coral_gardens.large_dig";
         public const int LargeDigDepthMm = 4000;
 
-        private static int loadedSceneHandle;
+        private static SceneHandle loadedSceneHandle;
         private static long sceneLoadedAt;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -1297,7 +1297,7 @@ namespace Atlantis.Player
             mesh.RecalculateBounds();
             // Both meshes use the collider's options and the chunk transform has unit scale, so
             // binding the baked mesh can reuse this cook when the whole group is ready.
-            Physics.BakeMesh(mesh.GetInstanceID(), false, chunk.Collider.cookingOptions);
+            Physics.BakeMesh(mesh.GetEntityId(), false, chunk.Collider.cookingOptions);
             RecordColliderCook(colliderStart);
         }
 

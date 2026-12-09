@@ -44,7 +44,7 @@ namespace Atlantis.Presentation
             instruments = inventory.GetComponent<DiverInstruments>();
             excavation = inventory.GetComponent<ExcavationTool>();
             view = inventory.GetComponentInChildren<Camera>();
-            ownerId = inventory.GetInstanceID().ToString();
+            ownerId = inventory.GetEntityId().ToString();
         }
 
         private void OnEnable()

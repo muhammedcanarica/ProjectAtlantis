@@ -12,8 +12,8 @@ namespace Atlantis.Player
     [DefaultExecutionOrder(-100)]
     public sealed class SalvageWorld : MonoBehaviour
     {
-        private static readonly Dictionary<int, SalvageWorld> worldsByScene = new();
-        private int registeredScene;
+        private static readonly Dictionary<SceneHandle, SalvageWorld> worldsByScene = new();
+        private SceneHandle registeredScene;
         [SerializeField] private Seabed seabed;
         private readonly Dictionary<string, SalvageObject> objects = new();
         private readonly List<SalvageSpawnPoint> spawnPoints = new();

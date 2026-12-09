@@ -85,7 +85,7 @@ namespace Atlantis.Creatures
             owner = player;
             ownerReader = reader;
             ownerVitals = vitals;
-            State.Bond(owner.GetInstanceID().ToString());
+            State.Bond(owner.GetEntityId().ToString());
             OwnedSharks.Add(owner, this);
             if (isActiveAndEnabled)
                 SubscribeToOwner();
@@ -268,7 +268,7 @@ namespace Atlantis.Creatures
         }
 
         private bool IsOwner(PlayerInventory player) =>
-            player != null && State?.OwnerId == player.GetInstanceID().ToString();
+            player != null && State?.OwnerId == player.GetEntityId().ToString();
 
         private void SubscribeToOwner()
         {

@@ -11,6 +11,7 @@ namespace Atlantis.Tests.PlayMode
     {
         private InputSettings original;
         private InputSettings temporary;
+        private HideFlags originalFlags;
         private readonly HashSet<InputDevice> ownedDevices = new();
 
         public unsafe void Apply()
@@ -18,7 +19,11 @@ namespace Atlantis.Tests.PlayMode
             original = InputSystem.settings;
             temporary = ScriptableObject.CreateInstance<InputSettings>();
             EditorUtility.CopySerialized(original, temporary);
-            temporary.hideFlags = HideFlags.HideAndDontSave;
+            // Input System 1.20 destroys a replaced settings object flagged HideAndDontSave. Neither the original
+            // nor the temporary copy may carry that flag while they are swapped; this class destroys its own copy.
+            originalFlags = original.hideFlags;
+            original.hideFlags = HideFlags.DontSave;
+            temporary.hideFlags = HideFlags.DontSave;
             temporary.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
             temporary.editorInputBehaviorInPlayMode =
                 InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
@@ -48,6 +53,7 @@ namespace Atlantis.Tests.PlayMode
             try
             {
                 InputSystem.settings = original;
+                original.hideFlags = originalFlags;
             }
             finally
             {

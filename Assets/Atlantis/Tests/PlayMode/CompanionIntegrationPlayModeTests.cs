@@ -482,7 +482,7 @@ namespace Atlantis.Tests.PlayMode
             manta.transform.SetPositionAndRotation(new Vector3(23f, -11.5f, -10f), Quaternion.LookRotation(Vector3.right));
             controller.enabled = true;
             inventory.State.Equipment.Add(SaddleId);
-            manta.State.Bond(inventory.GetInstanceID().ToString());
+            manta.State.Bond(inventory.GetEntityId().ToString());
             Assert.That(manta.State.TryEquip(SaddleId, inventory.State.Equipment), Is.True);
             PlaceDiver(inventory, new Vector3(25f, -11.5f, -10f), Quaternion.LookRotation(Vector3.right));
             manta.Interact(inventory);
@@ -541,7 +541,7 @@ namespace Atlantis.Tests.PlayMode
             var vitals = inventory.GetComponent<PlayerVitals>();
             var swim = inventory.GetComponent<PlayerSwimController>();
             inventory.State.Equipment.Add(SaddleId);
-            manta.State.Bond(inventory.GetInstanceID().ToString());
+            manta.State.Bond(inventory.GetEntityId().ToString());
             Assert.That(manta.State.TryEquip(SaddleId, inventory.State.Equipment), Is.True);
             Approach(manta);
             manta.Interact(inventory);

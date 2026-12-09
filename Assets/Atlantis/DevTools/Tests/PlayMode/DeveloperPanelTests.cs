@@ -29,6 +29,7 @@ namespace Atlantis.DevTools.Tests
         private float previousDelta;
         private InputSettings previousSettings;
         private InputSettings testSettings;
+        private HideFlags previousFlags;
         private InputActionAsset actions;
         private UnityEngine.InputSystem.Utilities.ReadOnlyArray<InputDevice>? previousDevices;
         private Keyboard keyboard;
@@ -52,6 +53,10 @@ namespace Atlantis.DevTools.Tests
             previousSettings = InputSystem.settings;
             testSettings = ScriptableObject.CreateInstance<InputSettings>();
             EditorUtility.CopySerialized(previousSettings, testSettings);
+            // Input System 1.20 destroys a replaced settings object flagged HideAndDontSave; keep both alive.
+            previousFlags = previousSettings.hideFlags;
+            previousSettings.hideFlags = HideFlags.DontSave;
+            testSettings.hideFlags = HideFlags.DontSave;
             testSettings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
             testSettings.editorInputBehaviorInPlayMode =
                 InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
@@ -83,7 +88,10 @@ namespace Atlantis.DevTools.Tests
                 if (keyboard != null && keyboard.added)
                     InputSystem.RemoveDevice(keyboard);
                 if (previousSettings != null)
+                {
                     InputSystem.settings = previousSettings;
+                    previousSettings.hideFlags = previousFlags;
+                }
                 if (testSettings != null)
                     UnityEngine.Object.Destroy(testSettings);
                 if (Directory.Exists(root))

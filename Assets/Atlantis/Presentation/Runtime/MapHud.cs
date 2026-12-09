@@ -77,7 +77,7 @@ namespace Atlantis.Presentation
             exploration = GetComponent<PlayerExploration>();
             input = GetComponent<PlayerInputReader>();
             inventory = GetComponent<PlayerInventory>();
-            ownerId = inventory.GetInstanceID().ToString();
+            ownerId = inventory.GetEntityId().ToString();
             for (int i = 0; i < markerLabels.Length; i++)
                 markerLabels[i] = (i + 1).ToString();
         }

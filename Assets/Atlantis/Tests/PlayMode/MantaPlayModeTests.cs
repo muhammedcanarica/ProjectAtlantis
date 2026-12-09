@@ -628,7 +628,7 @@ namespace Atlantis.Tests.PlayMode
             yield return null;
             Assert.That(manta.Bonding.State, Is.EqualTo(BondingState.Succeeded));
             Assert.That(manta.State.IsBonded, Is.True);
-            Assert.That(manta.State.OwnerId, Is.EqualTo(inventory.GetInstanceID().ToString()));
+            Assert.That(manta.State.OwnerId, Is.EqualTo(inventory.GetEntityId().ToString()));
             Assert.That(reader.enabled && !reader.HasMenu && swim.enabled, Is.True);
         }
 

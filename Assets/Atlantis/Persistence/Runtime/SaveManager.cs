@@ -955,7 +955,7 @@ namespace Atlantis.Persistence
             creatureId = state.Id,
             // Existing gameplay owners are scene instances. The local persistence identity survives reloads.
             ownerId = state.IsBonded
-                ? state.OwnerId == inventory.GetInstanceID().ToString() ? LocalPlayerId : state.OwnerId
+                ? state.OwnerId == inventory.GetEntityId().ToString() ? LocalPlayerId : state.OwnerId
                 : string.Empty,
             equipped = state.Equipped.ToArray()
         };
