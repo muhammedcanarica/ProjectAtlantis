@@ -293,6 +293,7 @@ namespace Atlantis.Player
                 RequestManualSave();
             if (HasMenu)
             {
+                UpdateEquipmentWheel(canOpen: false);
                 UpdateMenu();
                 return;
             }
@@ -307,7 +308,7 @@ namespace Atlantis.Player
                 return;
 
             bool riding = excavation != null && excavation.ExistingCompanions?.Mounted != null;
-            if (UpdateEquipmentWheel(riding))
+            if (UpdateEquipmentWheel(canOpen: !riding))
                 return;
             if (Pressed(creatureCommands) && excavation != null && excavation.Companions.OpenMenu())
                 return;
@@ -353,7 +354,7 @@ namespace Atlantis.Player
                 SonarPressed?.Invoke();
         }
 
-        private bool UpdateEquipmentWheel(bool riding)
+        private bool UpdateEquipmentWheel(bool canOpen)
         {
             if (!applicationFocused || applicationPaused)
                 return false;
@@ -364,12 +365,12 @@ namespace Atlantis.Player
                 ClearInput();
                 // Focus changes can cancel the action while a bound button remains held.
                 wheelAwaitingRelease = keyHeld || WheelControlIsPressed();
-                if (!wheelAwaitingRelease)
+                if (!wheelAwaitingRelease && !HasMenu)
                     menuChangeFrame = Time.frameCount;
                 return true;
             }
 
-            if (riding || (!keyHeld && !IsEquipmentWheelOpen))
+            if (!canOpen || (!keyHeld && !IsEquipmentWheelOpen))
                 return false;
             if (excavation == null || !excavation.CanSelectEquipment || EquipmentSlotCount <= 1)
             {

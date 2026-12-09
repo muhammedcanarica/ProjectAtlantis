@@ -668,7 +668,7 @@ namespace Atlantis.Player
 #endif
             Vector3 direction = riderLook.transform.rotation * new Vector3(move.x, 0f, move.y);
             Drive(direction, climb, enabledInput && riderSwim.SprintInput, now);
-            if (enabledInput)
+            if (enabledInput && IsRidden)
                 TickRideDig(now, pressed, held);
             else
                 rideStrike = rideSuctionHeld = RideSuctionActive = false;
@@ -757,12 +757,46 @@ namespace Atlantis.Player
                 }
             }
 
-            // At the end of a climb, a blocked descent can leave the feet next to a steep face.
             if (climbUntil > 0d)
+                RecoverClimbLanding(start, heading);
+        }
+
+        private void RecoverClimbLanding(Vector3 start, Vector3 heading)
+        {
+            climbUntil = 0d;
+            Physics.SyncTransforms();
+            if (TryClimbLanding(start, heading) || TryClimbLanding(climbStartPosition, heading))
+                return;
+
+            for (int ring = 1; ring <= 2; ring++)
             {
-                climbUntil = 0d;
-                transform.SetPositionAndRotation(climbStartPosition, Quaternion.LookRotation(heading));
+                float distance = ring * CollisionRadius;
+                for (int angle = 0; angle < 360; angle += 45)
+                {
+                    Vector3 offset = Quaternion.AngleAxis(angle, Vector3.up) * heading * distance;
+                    if (TryClimbLanding(start + offset, heading))
+                        return;
+                }
             }
+            // If there is no clear landing nearby, collect the creature through the normal forced exit.
+            Hold();
+        }
+
+        private bool TryClimbLanding(Vector3 point, Vector3 heading)
+        {
+            if (!InsideBoundary(point, CollisionRadius) || !TryRideGround(point, out var ground) || !IsRideSupport(ground))
+                return false;
+
+            Vector3 landing = ground.point + Vector3.up * FootClearance;
+            Vector3 start = transform.position;
+            Vector3 aboveLanding = new(landing.x, start.y, landing.z);
+            // Move sideways at climb height before dropping, so an obstacle directly below can be cleared.
+            if (landing.y > Mathf.Min(start.y, point.y) + RideStepHeight || Blocked(start, aboveLanding) ||
+                Blocked(aboveLanding, landing, ground.collider))
+                return false;
+
+            PlaceOn(ground, heading);
+            return true;
         }
 
         private void TickRideDig(double now, bool pressed, bool held)

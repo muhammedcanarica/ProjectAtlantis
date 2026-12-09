@@ -1621,6 +1621,52 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator CreatureMenuTransfersSedimentAfterFocusReturns()
+        {
+            yield return Load(Playground);
+            var actor = DeployRide(0);
+            PositionForRideDig(actor, Station(0));
+            Assert.That(actor.TryMount(out string message), Is.True, message);
+            player.GetComponent<FirstPersonLook>().SetView(0f, 12f);
+            var reader = player.GetComponent<PlayerInputReader>();
+            var stock = player.GetComponent<ExcavationTool>().Stock;
+
+            Use(true);
+            yield return null;
+            Use(false);
+            for (int i = 0; i < 50 && actor.Stock.Grams == 0; i++)
+                yield return null;
+            long carried = actor.Stock.Grams;
+            long playerGrams = stock.Grams;
+            Assert.That(carried, Is.Positive);
+
+            yield return Tap(Key.G);
+            yield return Tap(Key.UpArrow);
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.CreatureCommands));
+            Assert.That(reader.SelectedRow, Is.EqualTo(5));
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Z));
+            yield return null;
+            Assert.That(reader.IsEquipmentWheelOpen, Is.False);
+            reader.SendMessage("OnApplicationFocus", false);
+            yield return null;
+            reader.SendMessage("OnApplicationFocus", true);
+
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Z, Key.Enter));
+            yield return null;
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.CreatureCommands));
+            Assert.That(actor.Stock.Grams, Is.EqualTo(carried));
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Z));
+            yield return null;
+            yield return Tap(Key.Enter);
+
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.None), player.LastMessage);
+            Assert.That(reader.IsEquipmentWheelOpen, Is.False);
+            Assert.That(actor.IsRidden, Is.True);
+            Assert.That(actor.Stock.Grams, Is.Zero);
+            Assert.That(stock.Grams, Is.EqualTo(playerGrams + carried));
+        }
+
+        [UnityTest]
         public IEnumerator RideDigRequiresAPressAfterMounting([ValueSource(nameof(RideSpecies))] int slot)
         {
             yield return Load(Playground);
@@ -1798,6 +1844,59 @@ namespace Atlantis.Tests.PlayMode
                 UnityEngine.Object.Destroy(slope);
                 UnityEngine.Object.Destroy(terrainData);
             }
+        }
+
+        [UnityTest]
+        public IEnumerator RideFindsClearLandingWhenClimbStartBecomesBlocked()
+        {
+            yield return Load(Playground);
+            var actor = DeployRide(0);
+            const float floor = EquipmentPlayground.FloorY - 1.4f;
+            Vector3 takeoff = new(0f, floor + 0.025f, -2f);
+            actor.transform.SetPositionAndRotation(takeoff, Quaternion.identity);
+            PositionForMount(actor);
+            Assert.That(actor.TryMount(out string message), Is.True, message);
+            var look = player.GetComponent<FirstPersonLook>();
+            look.SetView(0f, 12f);
+
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W, Key.Space));
+            for (int i = 0; i < 20; i++)
+                yield return null;
+            Vector3 lifted = actor.transform.position;
+            Assert.That(actor.IsShortSwimming, Is.True);
+            Assert.That(lifted.y - takeoff.y, Is.GreaterThan(1.2f));
+            Assert.That(lifted.z - takeoff.z, Is.GreaterThan(2.25f));
+
+            Vector3 cube = Vector3.one * 0.9f;
+            var takeoffBlock = AddRideTestWall(takeoff + Vector3.up * 0.45f, cube, Quaternion.identity)
+                .GetComponent<BoxCollider>();
+            // Block the straight descent too, so the creature must choose another landing.
+            var descentPoint = new Vector3(lifted.x, floor + 0.45f, lifted.z);
+            var descentBlock = AddRideTestWall(descentPoint, cube, Quaternion.identity).GetComponent<BoxCollider>();
+            Physics.SyncTransforms();
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+
+            for (int i = 0; i < 55; i++)
+            {
+                yield return null;
+                Vector3 feet = actor.transform.position;
+                Collider[] occupants = Physics.OverlapCapsule(feet + Vector3.up * 1.33f, feet + Vector3.up * 1.35f,
+                    1.25f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                Assert.That(occupants, Has.No.Member(takeoffBlock));
+                Assert.That(occupants, Has.No.Member(descentBlock));
+            }
+
+            Vector3 settled = actor.transform.position;
+            Assert.That(actor.IsRidden, Is.True);
+            Assert.That(actor.IsShortSwimming, Is.False);
+            Assert.That(settled.y, Is.EqualTo(takeoff.y).Within(0.08f));
+            Vector3 away = settled - descentPoint;
+            look.SetView(Quaternion.LookRotation(new Vector3(away.x, 0f, away.z)).eulerAngles.y, 12f);
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+            for (int i = 0; i < 24; i++)
+                yield return null;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            Assert.That(Vector3.Distance(actor.transform.position, settled), Is.GreaterThan(0.7f));
         }
 
         [UnityTest]
