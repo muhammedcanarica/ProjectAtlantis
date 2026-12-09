@@ -58,6 +58,8 @@ namespace Atlantis.Player
         private const float RideClimbRiseSpeed = 3.5f;
         private const float RideClimbSeconds = 0.85f;
         private const float CameraRadius = 0.3f;
+        // Landing footprint samples after a climb: three rings of sixteen rays under the creature.
+        private const int FootprintRings = 3, FootprintRays = 16;
         // Used only when the player has no IRiderVisual (tests, headless rigs).
         private const float FallbackSeatedEyeHeight = 0.45f;
         private const string CannotDismount = "Burada inilemez";
@@ -832,6 +834,27 @@ namespace Atlantis.Player
             for (int i = 0; i < count; i++)
                 if (!overlaps[i].transform.IsChildOf(owner.transform) && !overlaps[i].transform.IsChildOf(transform))
                     return true;
+            return FootprintAboveSupport(feet, supportNormal);
+        }
+
+        // The raised capsule cannot see a ridge on the same ground mesh beside the feet. Sample the footprint and
+        // reject any ground standing more than a step above the support plane through the landing point.
+        private bool FootprintAboveSupport(Vector3 feet, Vector3 supportNormal)
+        {
+            Vector3 normal = supportNormal.y > 0.01f ? supportNormal.normalized : Vector3.up;
+            for (int ring = 1; ring <= FootprintRings; ring++)
+            {
+                float distance = CollisionRadius * ring / FootprintRings;
+                for (int i = 0; i < FootprintRays; i++)
+                {
+                    Vector3 offset = Quaternion.AngleAxis(i * 360f / FootprintRays, Vector3.up) * Vector3.forward * distance;
+                    if (!TryRideGround(feet + offset, out var ground))
+                        continue;
+                    float plane = feet.y - (normal.x * offset.x + normal.z * offset.z) / normal.y;
+                    if (ground.point.y + FootClearance > plane + RideStepHeight)
+                        return true;
+                }
+            }
             return false;
         }
 

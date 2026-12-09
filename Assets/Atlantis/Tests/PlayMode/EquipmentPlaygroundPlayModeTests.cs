@@ -1793,6 +1793,60 @@ namespace Atlantis.Tests.PlayMode
             UnityEngine.Object.DestroyImmediate(floor);
         }
 
+        // Codex review P3: the landing check on real excavation ground. A landing beside a dug wall is rejected
+        // (the wall would cut the body); the centre of a wide pit and untouched site ground are accepted.
+        [UnityTest]
+        public IEnumerator ClimbLandingCheckUsesTheRealExcavationSurface()
+        {
+            yield return Load(Playground);
+            var actor = DeployRide(0);
+            const int chunks = 2;
+            const int side = chunks * ExcavationGrid.ChunkCells;
+            const int spacingMm = 250;
+            // Far above the playground props so only the test patch can touch the landing capsule.
+            Vector3 center = new(0f, EquipmentPlayground.FloorY + 80f, 0f);
+            float half = side * spacingMm / 2000f;
+            var patchRoot = new GameObject("Ride landing test");
+            patchRoot.SetActive(false);
+            SceneManager.MoveGameObjectToScene(patchRoot, scene);
+            patchRoot.transform.position = center - new Vector3(half, 0f, half);
+            var patch = patchRoot.AddComponent<ExcavationSite>();
+            var surface = new int[(side + 1) * (side + 1)];
+            var floor = Enumerable.Repeat(-1100, surface.Length).ToArray();
+            var sand = AssetDatabase.LoadAssetAtPath<Material>("Assets/Atlantis/Content/Models/Materials/Visual_Sand.mat");
+            patch.Configure("excavation.test.ride_landing", 1, chunks, chunks, spacingMm, 1000,
+                EquipmentPlayground.SedimentCapacity, sand, surface, floor);
+            patchRoot.SetActive(true);
+            player.GetComponent<ExcavationTool>().RestrictDiggingToSavedSites(InScene<ExcavationSite>().Select(site => site.State));
+            for (int i = 0; i < 4; i++)
+                Assert.That(patch.DigWide(center).Result, Is.EqualTo(DigResult.Dug));
+            patch.RebuildAll();
+            Physics.SyncTransforms();
+            Assert.That(patch.TryGroundHeight(center, out float bottom), Is.True);
+            // Keep the test geometry clear of the playground's own colliders and the diver.
+            var check = typeof(CreatureCompanion).GetMethod("RimAboveStep",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var capsule = player.GetComponent<CharacterController>();
+            capsule.enabled = false;
+            player.transform.position = center + new Vector3(0f, 6f, half + 6f);
+            Physics.SyncTransforms();
+            // The wide dig is about 6 m across: its centre fits the crab, a floor point beside the wall does not.
+            Assert.That((bool)check.Invoke(actor, new object[] { new Vector3(center.x, bottom, center.z), Vector3.up }),
+                Is.False, $"The centre of a pit {center.y - bottom:F2} m deep and wider than the crab fits.");
+            Vector3 nearWall = center + Vector3.right * 2.4f;
+            Assert.That(patch.TryGroundHeight(nearWall, out float wallFloor), Is.True);
+            Assert.That(center.y - wallFloor, Is.GreaterThan(0.5f), "The sample must still be inside the pit.");
+            Assert.That((bool)check.Invoke(actor, new object[] { new Vector3(nearWall.x, wallFloor, nearWall.z), Vector3.up }),
+                Is.True, "The dug wall beside this landing would cut into the crab.");
+            Vector3 flat = center + new Vector3(half - CreatureRideMargin, 0f, half - CreatureRideMargin);
+            Assert.That(patch.TryGroundHeight(flat, out float flatHeight), Is.True);
+            Assert.That((bool)check.Invoke(actor, new object[] { new Vector3(flat.x, flatHeight, flat.z), Vector3.up }),
+                Is.False, "Untouched dug-site ground beside the pit fits.");
+            capsule.enabled = true;
+        }
+
+        private const float CreatureRideMargin = 1.6f;
+
         [UnityTest]
         public IEnumerator RideTracksWalkableSlopeWithoutLeavingTheGround()
         {
