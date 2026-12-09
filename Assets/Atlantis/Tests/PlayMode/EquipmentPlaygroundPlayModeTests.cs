@@ -1758,6 +1758,33 @@ namespace Atlantis.Tests.PlayMode
             }
         }
 
+        // Codex review round 4: the climb fallback must accept a walkable slope and reject a narrow dug ridge.
+        [UnityTest]
+        public IEnumerator ClimbLandingCheckAcceptsSlopesAndRejectsRidgesInsideTheCapsule()
+        {
+            yield return Load(Playground);
+            var actor = DeployRide(0);
+            var check = typeof(CreatureCompanion).GetMethod("RimAboveStep",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.That(check, Is.Not.Null);
+            // Far above the playground so only these test colliders can overlap.
+            Vector3 feet = new Vector3(0f, 200f, 0f);
+            var slope = AddRideTestWall(feet - Quaternion.Euler(21f, 0f, 0f) * Vector3.up * 0.5f, new Vector3(12f, 1f, 12f),
+                Quaternion.Euler(21f, 0f, 0f));
+            Physics.SyncTransforms();
+            Assert.That((bool)check.Invoke(actor, new object[] { feet }), Is.False, "A 21° slope under the feet fits.");
+            UnityEngine.Object.DestroyImmediate(slope);
+
+            var floor = AddRideTestWall(feet - Vector3.up * 0.5f, new Vector3(12f, 1f, 12f), Quaternion.identity);
+            var ridge = AddRideTestWall(feet + new Vector3(0.625f, 0.4f, 0f), new Vector3(0.2f, 0.8f, 4f), Quaternion.identity);
+            Physics.SyncTransforms();
+            Assert.That((bool)check.Invoke(actor, new object[] { feet }), Is.True, "A 0.8 m ridge 0.625 m from the feet cuts the capsule.");
+            UnityEngine.Object.DestroyImmediate(ridge);
+            Physics.SyncTransforms();
+            Assert.That((bool)check.Invoke(actor, new object[] { feet }), Is.False, "A flat floor fits.");
+            UnityEngine.Object.DestroyImmediate(floor);
+        }
+
         [UnityTest]
         public IEnumerator RideTracksWalkableSlopeWithoutLeavingTheGround()
         {

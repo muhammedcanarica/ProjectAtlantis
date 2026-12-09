@@ -799,16 +799,21 @@ namespace Atlantis.Player
             return true;
         }
 
-        // The drop cast measures its step tolerance from the air; check the arrival footprint instead, so a
-        // landing at a pit floor cannot leave the wide capsule embedded in the dug rim beside it.
+        // The drop cast measures its step tolerance from the air. At the arrival point, a capsule raised by one
+        // step must touch nothing, ground included: support under the feet is allowed, a dug rim or ridge cutting
+        // into the body is not, and a walkable slope under the raised capsule still fits.
         private bool RimAboveStep(Vector3 feet)
         {
-            for (int angle = 0; angle < 360; angle += 45)
-            {
-                Vector3 edge = feet + Quaternion.AngleAxis(angle, Vector3.up) * Vector3.forward * CollisionRadius;
-                if (TryRideGround(edge, out var rim) && rim.point.y > feet.y + RideStepHeight)
+            float radius = CollisionRadius;
+            Vector3 low = feet + Vector3.up * (RideStepHeight + radius);
+            Vector3 high = feet + Vector3.up * Mathf.Max(RideStepHeight + radius, CollisionHeight - radius);
+            int count;
+            while ((count = Physics.OverlapCapsuleNonAlloc(low, high, radius, overlaps,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) == overlaps.Length)
+                Array.Resize(ref overlaps, overlaps.Length * 2);
+            for (int i = 0; i < count; i++)
+                if (!overlaps[i].transform.IsChildOf(owner.transform) && !overlaps[i].transform.IsChildOf(transform))
                     return true;
-            }
             return false;
         }
 
