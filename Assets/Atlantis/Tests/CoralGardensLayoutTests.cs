@@ -346,14 +346,15 @@ namespace Atlantis.Tests.EditMode
         }
 
         [Test]
-        public void PrototypeIsFirstEnabledBuildScene()
+        public void CharacterSelectionBootsBeforeCoralGardens()
         {
             string[] enabled = EditorBuildSettings.scenes.Where(scene => scene.enabled).Select(scene => scene.path).ToArray();
-            Assert.That(enabled, Is.Not.Empty);
-            Assert.That(enabled[0], Is.EqualTo(Scenes + "Prototype_CoralGardens.unity"));
+            Assert.That(enabled.Length, Is.GreaterThanOrEqualTo(2));
+            Assert.That(enabled[0], Is.EqualTo(Scenes + "CharacterSelection.unity"));
+            Assert.That(enabled[1], Is.EqualTo(Scenes + "Prototype_CoralGardens.unity"));
             int traversal = System.Array.IndexOf(enabled, Scenes + "Test_Traversal.unity");
             if (traversal >= 0)
-                Assert.That(traversal, Is.EqualTo(1));
+                Assert.That(traversal, Is.EqualTo(2));
         }
 
         [Test]

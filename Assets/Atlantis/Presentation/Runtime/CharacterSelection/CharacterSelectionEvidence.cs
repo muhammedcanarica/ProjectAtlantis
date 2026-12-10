@@ -400,7 +400,7 @@ namespace Atlantis.Presentation
         [DllImport("user32.dll", EntryPoint = "GetUserObjectInformationW")]
         private static extern bool GetDesktopFlag(IntPtr handle, int index, out int value, uint length, out uint needed);
 
-        private static bool CheckPrivateDesktop(out string name)
+        internal static bool CheckPrivateDesktop(out string name)
         {
             name = "unsupported platform";
             if (Application.platform != RuntimePlatform.WindowsPlayer)

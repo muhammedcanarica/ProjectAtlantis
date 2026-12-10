@@ -171,9 +171,21 @@ namespace Atlantis.Presentation
             Transform view = camera.transform;
             Transform root = tool.transform;
 
-            Vector3 anchor = camera.ViewportToWorldPoint(new Vector3(HoldViewportX, HoldViewportY,
+            // The tall shell needs more room below the aim during the local swim pose.
+            // The same reach correction and palm sockets still drive the two hands.
+            bool localSwim = Nerisi?.IsLocalSwimPose == true;
+            bool swimSnail = snail && localSwim;
+            Vector3 anchor = camera.ViewportToWorldPoint(new Vector3(
+                swimSnail ? 0.70f : HoldViewportX, swimSnail ? 0.20f : HoldViewportY,
                 Mathf.Clamp(tool.HoldSpan * HoldDepthPerSpan, MinHoldDepth, MaxHoldDepth)));
-            Vector3 toTarget = hasTarget ? target - anchor : view.forward;
+            // Short arms keep the weight below the eyes when looking up. Following the optical axis
+            // into that unreachable region pulls large shells past the near plane during the reach solve.
+            float elevation = localSwim ? Mathf.Asin(Mathf.Clamp(view.forward.y, -1f, 1f)) * Mathf.Rad2Deg : 0f;
+            float excess = Mathf.Max(0f, elevation - 28f);
+            Quaternion drop = Quaternion.AngleAxis(excess * Mathf.SmoothStep(0f, 1f, excess / 10f), view.right);
+            if (excess > 0f)
+                anchor = view.position + drop * (anchor - view.position);
+            Vector3 toTarget = hasTarget ? target - anchor : drop * view.forward;
             Vector3 flat = Vector3.ProjectOnPlane(toTarget, Vector3.up);
             // Looking straight down the target is under the hold; keep the creature facing away from the diver.
             if (flat.sqrMagnitude < 0.04f * toTarget.sqrMagnitude)
@@ -253,7 +265,7 @@ namespace Atlantis.Presentation
                         (snail ? MaxSnailAim : MaxCrabAim) * share) * joint.rotation;
             }
 
-            if (nerisi && !snail)
+            if (nerisi && !snail && elevation < 40f)
             {
                 Vector3 center = root.TransformPoint(tool.HoldCenter);
                 float shellRadius = tool.HoldSpan * 0.34f;

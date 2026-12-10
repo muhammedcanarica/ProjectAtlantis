@@ -40,3 +40,17 @@ Windows inceleme build’inde fareyle hover ve seçim, klavye, gamepad, iki tepk
 - EditMode kayıt testleri: 104 geçti, bir bağlantı testi Windows’un sembolik bağlantı oluşturma yetkisi olmadan atlandı (Win32 1314).
 - PlayMode kayıt testleri: 9 geçti.
 - Grafik sandbox’ında mevcut dünya kaydının yedek dosyasını değiştirme adımı bir erişim uyarısı verdi. Karakter seçimi aynı kökte iki kez onaylandı ve her açılışta son seçim yüklendi.
+
+## Birinci şahıs yüzme
+
+- **Kök neden.** Keşifçi ve Mercan Bekçisi’nin onaylı FBX’lerindeki `Swim` ve `FastSwim` klipleri, yüzen gövdeyi yaklaşık 0,84 m kaldırıp 64° ve 72° öne yatıran bir `Root` pozu içeriyordu. Animator’ın root motion seçeneği kapalıyken de bu kemik hareketi skin’e uygulanıyordu. Oyuncu kamerası kapsülün göz hizasında sabit kalınca gövde ve kıyafet kameranın içinden görünüyordu. Kafa, saç, başlık ve oksijen zarı zaten `AtlanteanHead` katmanına alınıyordu. Kamera hiyerarşisi ile 0,05 m yakın kırpma değerinin ölçümde aynı kaldığı doğrulandı.
+- **Poz.** `NerisiMotion`, Animator örneklendikten sonra birinci şahıs yüzme kökünü bağ pozuna yaklaştırır ve dik aşağı bakışta tunik ile yakayı nişan çizgisinden çekilirken botları görünür tutar. Düzeltme animasyon geçişinin iki tarafında çalışır. `DiverViewModel` ardından aynı avuç destek noktalarına mevcut IK çözümünü uygular. Yukarı bakışta canlı ellerin erişebildiği bölgede kalır. Uzun salyangoz kabuğu için görüntünün sağ alt tarafında biraz daha boşluk bırakılır.
+- **Üçüncü şahıs.** Binek kamerasında ve inceleme kamerasında FBX’in tam gövde pozu kullanılır. Saç, başlık ve su altındaki baloncuk görünür. İki FBX ve atlaslar kaynakla aynı.
+
+### Yüzme düzeltmesinin doğrulaması
+
+Windows build’i 1600 × 900 ve D3D11 ile, NVIDIA RTX 3060 Laptop GPU üzerinde Codex’in girdi almayan özel masaüstünde çalıştırıldı. Her karakterde 1.532 birinci şahıs ve 150 üçüncü şahıs kare örneği incelendi. Derlenmiş Unity kamerasındaki skin üçgenleriyle nişan ışını, yakın düzlem, avuç teması ve ±85° bakış tarandı. Birinci şahıs örneklerinde nişan çizgisi kesişimi, yakın düzlem kesişimi ve kamera içinde görünür yüzey tespiti olmadı. 83° ve üzerindeki hareket ve bekleme örneklerinde iki bot da kadraja girdi.
+
+- Normal ve hızlı yüzme, yükselme/alçalma, geri ve yana yüzme, yön değiştirme, dik bakış, Sv 1 ve Sv 3 canlı tutuşu, hareketle gerçek kazı ve emiş, su yüzeyi geçişleri ve binme/inme doğrulandı. Ayrı üçüncü şahıs kaydı özgün `Swim` ile `FastSwim` kliplerini gösterir.
+- Tam EditMode 428 geçti, 1 sembolik bağlantı testi Windows 1314 nedeniyle atlandı. Hedefli PlayMode 48 test, imleç kilidi testi grafik aygıtlı özel masaüstü tekrarında geçti (toplam 49). Grafik sandbox’ında mevcut dünya kaydının yedekleme adımı erişim uyarısı verebilir.
+- Güncel başlatıcı [ATL-ART05.cmd](../Builds/ATL-ART05/ATL-ART05.cmd). İki karakteri sırayla seç, **Oyuna başla** ile gir, `WASD` ile yüz, `Shift` ile hızlan ve fareyle aşağı/yukarı bak. `Space` yükselir, `Ctrl` alçalır. Görsel kanıt [Keşifçi](../Builds/ATL-ART05/SwimReview/Kesifci_Once_Sonra.mp4), [Mercan Bekçisi](../Builds/ATL-ART05/SwimReview/Mercan_Bekcisi_Once_Sonra.mp4) ve [ölçüm özeti](../Builds/ATL-ART05/SwimReview/Audit.json).

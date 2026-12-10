@@ -13,6 +13,7 @@ namespace Atlantis.Presentation
 
     public enum NerisiExpression { Neutral, Happy, Surprised, Angry, Sad }
 
+    [DefaultExecutionOrder(-100)] // Stabilize the sampled body before DiverViewModel solves the hands.
     [DisallowMultipleComponent]
     public sealed class NerisiMotion : MonoBehaviour
     {
@@ -43,6 +44,13 @@ namespace Atlantis.Presentation
         private readonly int[] shape = new int[4];
         private FootPlant leftPlant, rightPlant;
         private AnimatorUpdateMode originalUpdateMode;
+        private Transform motionRoot;
+        private Vector3 restRoot, sampledPosition;
+        private Quaternion restRotation, sampledRotation;
+        private bool restoreRoot;
+
+        internal Camera LocalEye { get; set; }
+        internal bool IsLocalSwimPose => restoreRoot;
 
         public float EyeHeight => eyeHeight;
         public Transform Hips => hips;
@@ -77,6 +85,9 @@ namespace Atlantis.Presentation
         private void Awake()
         {
             originalUpdateMode = rig.updateMode;
+            motionRoot = hips.parent; // The FBX Root bone owns the authored swimming rise and pitch.
+            restRoot = transform.InverseTransformPoint(motionRoot.position);
+            restRotation = Quaternion.Inverse(transform.rotation) * motionRoot.rotation;
             equipmentLayer = rig.GetLayerIndex(EquipmentLayer);
             for (int i = 0; i < shape.Length; i++)
                 shape[i] = FindExpression(eyes.sharedMesh, expressions[i]);
@@ -229,12 +240,13 @@ namespace Atlantis.Presentation
 
         internal void AfterAnimation(bool mounted, float lookDown)
         {
-            if (!mounted && lookDown > 0.82f && current is NerisiClip.Idle or NerisiClip.SwimIdle)
+            if (!mounted && lookDown > 0.82f && (IsLocalSwimPose || current == NerisiClip.Idle))
             {
-                // Bring the boot toes past the tunic as the player looks down, while keeping the aim ray clear.
+                // As the view approaches vertical, keep the toes beyond the tunic and to either side of the aim.
                 float amount = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.82f, 0.98f, lookDown));
-                leftPlant.Offset(transform.TransformVector(new Vector3(-0.017f, 0, 0.105f)) * amount);
-                rightPlant.Offset(transform.TransformVector(new Vector3(0.017f, 0, 0.105f)) * amount);
+                float forward = IsLocalSwimPose ? 0.145f : 0.105f;
+                leftPlant.Offset(transform.TransformVector(new Vector3(-0.026f, 0, forward)) * amount);
+                rightPlant.Offset(transform.TransformVector(new Vector3(0.026f, 0, forward)) * amount);
             }
             if (!movingOnLand || preview.HasValue || IsSocial || mounted ||
                 current is not (NerisiClip.Walk or NerisiClip.Run) || rig.IsInTransition(0))
@@ -249,8 +261,58 @@ namespace Atlantis.Presentation
             rightPlant.Solve(phase + 0.5f, stance, plantGeneration);
         }
 
+        private void Update() => RestoreSwimRoot();
+
+        private void OnDisable()
+        {
+            RestoreSwimRoot();
+            LocalEye = null;
+        }
+
+        private void RestoreSwimRoot()
+        {
+            if (!restoreRoot)
+                return;
+            motionRoot.SetLocalPositionAndRotation(sampledPosition, sampledRotation);
+            restoreRoot = false;
+        }
+
+        private void StabilizeSwimRoot()
+        {
+            if (LocalEye == null)
+                return;
+
+            static bool WaterPose(int state) => state == State(NerisiClip.Swim) ||
+                state == State(NerisiClip.FastSwim) || state == State(NerisiClip.SwimIdle);
+
+            // Use the sampled motion on both sides of a crossfade, including the last swim frame as we surface.
+            if (!WaterPose(rig.GetCurrentAnimatorStateInfo(0).fullPathHash) &&
+                (!rig.IsInTransition(0) || !WaterPose(rig.GetNextAnimatorStateInfo(0).fullPathHash)))
+                return;
+
+            sampledPosition = motionRoot.localPosition;
+            sampledRotation = motionRoot.localRotation;
+            restoreRoot = true;
+
+            // The third-person clips lift Root by 84 cm and tip it up to 75 degrees.
+            // Under a fixed eye camera, keep the body near its bind origin and let the limbs still stroke/kick.
+            Vector3 rise = transform.InverseTransformPoint(motionRoot.position) - restRoot;
+            rise.y *= 0.075f;
+            float lookDown = -LocalEye.transform.forward.y;
+            float steep = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.68f, 0.98f, lookDown));
+            // As the optical axis points down, the collar and front of the tunic recede beneath it.
+            rise.z -= 0.075f * steep;
+            Quaternion turn = Quaternion.Inverse(transform.rotation) * motionRoot.rotation *
+                Quaternion.Inverse(restRotation);
+            Vector3 angles = turn.eulerAngles;
+            angles.x = Mathf.DeltaAngle(0f, angles.x) * 0.09f - 11f * steep;
+            motionRoot.SetPositionAndRotation(transform.TransformPoint(restRoot + rise),
+                transform.rotation * Quaternion.Euler(angles) * restRotation);
+        }
+
         private void LateUpdate()
         {
+            StabilizeSwimRoot();
             if (!expression.HasValue)
                 return;
             for (int i = 0; i < shape.Length; i++)

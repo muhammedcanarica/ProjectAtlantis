@@ -207,7 +207,10 @@ namespace Atlantis.Presentation
             Character.transform.localRotation = mount != null
                 ? Quaternion.Euler(0f, Mathf.DeltaAngle(transform.eulerAngles.y, mount.transform.eulerAngles.y), 0f)
                 : bodyRotation;
-            if (firstPersonCamera != null)
+            bool firstPerson = mount == null && ReviewCamera == null && firstPersonCamera != null;
+            if (motion != null)
+                motion.LocalEye = firstPerson ? firstPersonCamera : null;
+            if (firstPerson)
             {
                 float lookDown = Mathf.Clamp01(-firstPersonCamera.transform.forward.y);
                 float steep = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.6f, 0.97f, lookDown));
@@ -222,7 +225,7 @@ namespace Atlantis.Presentation
             }
             if (mount != null)
                 Character.transform.localPosition = Vector3.down * (0.5f * bodyScale);
-            else if (firstPersonCamera == null)
+            else if (!firstPerson)
                 Character.transform.localPosition = bodyPosition;
             if (motion != null && mount == null)
             {
