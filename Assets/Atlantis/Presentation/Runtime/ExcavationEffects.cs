@@ -22,7 +22,7 @@ namespace Atlantis.Presentation
         [SerializeField] private Mesh stoneMesh;
 
         private ExcavationTool tool;
-        private AudioSource speaker, gurgle, suction, waterLoop, drillLoop;
+        private AudioSource speaker, crabContactAudio, gurgle, suction, waterLoop, drillLoop;
         private AudioClip shovelContact, crabClack, snailStart, snailStop, revealSound, growthChime;
         private ParticleSystem particles, suctionParticles, waterParticles, foamParticles, stoneParticles, growthParticles;
         private LineRenderer jetCore, suctionCore;
@@ -64,6 +64,13 @@ namespace Atlantis.Presentation
             audio.transform.SetParent(transform, false);
             speaker = audio.AddComponent<AudioSource>();
             speaker.playOnAwake = false;
+            var impactAudio = new GameObject("Crab Contact Audio");
+            impactAudio.transform.SetParent(audio.transform, false);
+            crabContactAudio = impactAudio.AddComponent<AudioSource>();
+            crabContactAudio.playOnAwake = false;
+            crabContactAudio.spatialBlend = 0.75f;
+            crabContactAudio.dopplerLevel = 0f;
+            crabContactAudio.minDistance = 2f;
             // Prepare the one-shot clips along with the particle pools before the first accepted dig.
             shovelContact = ProceduralAudio.Thud;
             crabClack = ProceduralAudio.CrabContact;
@@ -76,7 +83,15 @@ namespace Atlantis.Presentation
                 growthParticles = CreateParticles("Creature Growth Sparkles", 32);
             }
             gurgle = CreateLoop(audio, ProceduralAudio.ExcavationGurgle);
-            suction = CreateLoop(audio, ProceduralAudio.ExcavationSuction);
+            GameObject suctionEmitter = audio;
+            if (viewModel != null && viewModel.HasSnail)
+            {
+                suctionEmitter = new GameObject("Suction Contact Audio");
+                suctionEmitter.transform.SetParent(audio.transform, false);
+            }
+            suction = CreateLoop(suctionEmitter, ProceduralAudio.ExcavationSuction);
+            suction.dopplerLevel = 0f;
+            suction.minDistance = 2f;
             waterLoop = CreateLoop(audio, ProceduralAudio.ExcavationJet);
             drillLoop = CreateLoop(audio, ProceduralAudio.ExcavationDrill);
             waterLoop.volume = 0.45f;
@@ -196,6 +211,7 @@ namespace Atlantis.Presentation
             snailRunning = false;
             load = 0f;
             speaker.Stop();
+            crabContactAudio.Stop();
             particles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             stoneParticles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             CancelInvoke(nameof(StopRevealFlash));
@@ -210,10 +226,13 @@ namespace Atlantis.Presentation
                 bool creature = viewModel != null && viewModel.HasCrab;
                 if (creature)
                 {
-                    speaker.PlayOneShot(crabClack, 0.65f);
+                    var contact = new HeldDigContact(point, tool.AimNormal, false, definition.Reach(arcade));
+                    point = contact.Surface;
+                    crabContactAudio.transform.position = point;
+                    crabContactAudio.PlayOneShot(crabClack, 0.65f);
                     Burst(point, 4, new Color(0.84f, 0.67f, 0.44f, 0.42f), 0.026f, 0.19f, 0.21f, spread: 0.025f);
                     Burst(point, 1, new Color(0.75f, 0.58f, 0.32f, 0.88f), 0.042f, 0.15f, 0.29f,
-                        drift: Vector3.up * 0.42f, spread: 0.01f);
+                        drift: contact.Normal * 0.42f, spread: 0.01f);
                 }
                 else
                     speaker.PlayOneShot(shovelContact, 0.65f);
@@ -228,7 +247,11 @@ namespace Atlantis.Presentation
                 {
                     case ExcavationToolKind.Vacuum:
                         if (viewModel != null && viewModel.HasSnail)
-                            QueueSnailSand(point);
+                        {
+                            var contact = new HeldDigContact(point, tool.AimNormal, true, definition.Reach(arcade));
+                            suction.transform.position = contact.Surface;
+                            QueueSnailSand(contact.Surface, contact.Normal, held: true);
+                        }
                         else
                             PullSand(point, arcade ? definition.ArcadeRadius : definition.radius);
                         break;
@@ -336,6 +359,11 @@ namespace Atlantis.Presentation
                 return;
             }
 
+            bool held = mouth == null && hasSnail;
+            suction.spatialBlend = held ? 0.75f : 0f;
+            if (held && activeSuction)
+                suction.transform.position = new HeldDigContact(tool.AimPoint, tool.AimNormal, true,
+                    tool.ActiveTool.Reach(tool.Site.UsesArcadeMasks)).Surface;
             load = Mathf.MoveTowards(load, activeSuction ? 1f : 0f, Time.deltaTime * 4f);
             gurgle.pitch = 1f;
             gurgle.volume = Mathf.Lerp(0.20f, 0.62f, load);
@@ -343,13 +371,13 @@ namespace Atlantis.Presentation
                 gurgle.Play();
             suction.pitch = Mathf.Lerp(0.88f, 1.16f, load);
             suction.volume = Mathf.Lerp(0.08f, 0.60f, load);
-            if (activeSuction && !suction.isPlaying)
+            if ((activeSuction || (held && snailSandCount > 0)) && !suction.isPlaying)
                 suction.Play();
             if (hasSnail)
             {
                 // The last successful tick can exhaust the spot before LateUpdate.
                 if (snailSandCount > 0)
-                    DrawSnailSand(intake, mouthForward);
+                    DrawSnailSand(intake, mouthForward, held);
             }
             else if (tool.IsSuctionActive && hasIntake)
             {
@@ -363,31 +391,29 @@ namespace Atlantis.Presentation
             }
         }
 
-        private void QueueSnailSand(Vector3 point) => QueueSnailSand(point, tool.AimNormal);
-
-        private void QueueSnailSand(Vector3 point, Vector3 normal)
+        private void QueueSnailSand(Vector3 point, Vector3 normal, bool held = false)
         {
             for (int i = 0; i < 8 && snailSandCount < snailSand.Length; i++)
             {
                 Vector2 scatter = Random.insideUnitCircle * 0.075f;
-                Vector3 source = point + Vector3.ProjectOnPlane(new Vector3(scatter.x, 0f, scatter.y), normal) + normal * 0.045f;
+                Vector3 source = point + Vector3.ProjectOnPlane(new Vector3(scatter.x, 0f, scatter.y), normal) + normal * (held ? 0.023f : 0.045f);
                 snailSand[snailSandCount++] = new SuctionGrain
                 {
                     Source = source,
-                    Lift = source + normal * Random.Range(0.17f, 0.27f),
-                    Duration = Random.Range(0.27f, 0.43f),
+                    Lift = source + normal * (held ? Random.Range(0.06f, 0.115f) : Random.Range(0.17f, 0.27f)),
+                    Duration = held ? Random.Range(0.19f, 0.30f) : Random.Range(0.27f, 0.43f),
                     Size = Random.Range(0.028f, 0.049f)
                 };
             }
         }
 
-        private void DrawSnailSand(Vector3 intake, Vector3 forward)
+        private void DrawSnailSand(Vector3 intake, Vector3 forward, bool held = false)
         {
             if (!suctionParticles.isPlaying)
                 suctionParticles.Play();
 
             // The final control point sits in front of the animated opening, so grains enter the lips.
-            Vector3 entry = intake + forward * 0.19f;
+            Vector3 entry = intake + forward * (held ? 0.060f : 0.19f);
             Vector3 inside = intake - forward * 0.018f;
             int count = 0;
             for (int i = 0; i < snailSandCount;)

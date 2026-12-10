@@ -42,6 +42,10 @@ namespace Atlantis.Presentation
         private Arms arms;
         private Transform aimedJoint;
         private Quaternion unsteeredRotation;
+        private Vector3 unsteeredPosition;
+        private Transform contactMouth;
+        private Vector3 preContactMouthPosition;
+        private Quaternion preContactMouthRotation;
         private float waveEnds = float.NegativeInfinity;
 
         public Animator Rig => rig;
@@ -157,8 +161,9 @@ namespace Atlantis.Presentation
 
         internal void RestoreToolPose()
         {
+            RestoreContactMouth();
             if (aimedJoint != null)
-                aimedJoint.localRotation = unsteeredRotation;
+                aimedJoint.SetLocalPositionAndRotation(unsteeredPosition, unsteeredRotation);
             aimedJoint = null;
         }
 
@@ -255,6 +260,7 @@ namespace Atlantis.Presentation
             Transform joint = snail ? tip.parent : tip.parent.parent.parent;
             aimedJoint = joint;
             unsteeredRotation = joint.localRotation;
+            unsteeredPosition = joint.localPosition;
             if (hasTarget)
             {
                 float share = snail ? (working ? 1f : RestAimShare) : Mathf.Lerp(RestAimShare, 1f, strikeReach);
@@ -349,6 +355,26 @@ namespace Atlantis.Presentation
                 left.Solve(tool.LeftGrip.position, leftPole, leftPalm, MaxForearmRoll);
                 right.Solve(tool.RightGrip.position, rightPole, rightPalm, MaxForearmRoll);
             }
+        }
+
+        internal void AimMouthAtSand(Transform tip, Vector3 digPoint, float weight)
+        {
+            Transform joint = tip.parent;
+            contactMouth = joint;
+            preContactMouthPosition = joint.localPosition;
+            preContactMouthRotation = joint.localRotation;
+            Vector3 centre = tip.position;
+            Quaternion turn = Quaternion.FromToRotation(tip.forward, digPoint - centre);
+            joint.rotation = Quaternion.RotateTowards(Quaternion.identity, turn, 80f * weight) * joint.rotation;
+            // Keep the mouth on the working point as the soft neck changes direction.
+            joint.position += centre - tip.position;
+        }
+
+        internal void RestoreContactMouth()
+        {
+            if (contactMouth != null)
+                contactMouth.SetLocalPositionAndRotation(preContactMouthPosition, preContactMouthRotation);
+            contactMouth = null;
         }
 
         private struct Arm

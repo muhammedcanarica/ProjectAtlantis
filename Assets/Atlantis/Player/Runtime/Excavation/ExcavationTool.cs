@@ -108,6 +108,9 @@ namespace Atlantis.Player
         public ExcavationTarget Target { get; private set; }
         public Vector3 AimPoint { get; private set; }
         public Vector3 AimNormal { get; private set; } = Vector3.up;
+#if UNITY_EDITOR
+        public Vector3? DebugAimRayHit { get; private set; }
+#endif
         public bool HasDigProbe => probe?.DrivesTool == true;
         public bool HasPendingDigProbe => probe?.IsPending == true;
         public bool ShowOverflowNotice => DisplaySite is { DiscardsOverflow: true } region && region.Stock?.Free == 0 &&
@@ -121,6 +124,12 @@ namespace Atlantis.Player
             ? shovelStroke.Progress(Time.timeAsDouble, Site.IntervalSeconds(ActiveTool)) : 1f;
         public double ShovelStarted => shovelStroke.Started;
         public bool IsContinuousRunning { get; private set; }
+        // The mouth reaches the sand before the first tick. A tap already accepted on sand can finish that tick.
+        private const double VacuumReachSeconds = 0.10d;
+        private double vacuumReachStarted = double.NegativeInfinity;
+        private bool vacuumFirstTick, animateVacuumReach;
+        public float VacuumReachProgress => IsVacuumRunning
+            ? Mathf.Clamp01((float)((Time.timeAsDouble - vacuumReachStarted) / VacuumReachSeconds)) : 0f;
         public bool IsVacuumRunning => ActiveTool?.kind == ExcavationToolKind.Vacuum && IsContinuousRunning;
         public bool IsSuctionActive => ActiveTool?.kind == ExcavationToolKind.Vacuum && IsWorking;
         public bool IsWorking { get; private set; }
@@ -519,6 +528,16 @@ namespace Atlantis.Player
             ActiveTool = tools.Length == 0 || OutOfHand(tools[selectedTool].kind) ? null : tools[selectedTool];
         }
 
+        public void SetVacuumReachAnimation(bool enabled)
+        {
+            if (animateVacuumReach == enabled)
+                return;
+            animateVacuumReach = enabled;
+            ResetVacuumReach();
+            if (ActiveTool?.kind == ExcavationToolKind.Vacuum)
+                nextUse = double.NegativeInfinity;
+        }
+
         public void SetEquipmentProbeUse(bool held)
         {
             if (held && !probeUse)
@@ -536,6 +555,7 @@ namespace Atlantis.Player
         private void Stop()
         {
             pressed = acceptedHold = IsContinuousRunning = false;
+            ResetVacuumReach();
             shovelStroke.Cancel();
             nextUse = double.NegativeInfinity;
             Target = ExcavationTarget.Outside;
@@ -597,6 +617,7 @@ namespace Atlantis.Player
                 if (targetSite != null)
                     targetSite.ResetDrill();
                 shovelStroke.Cancel();
+                ResetVacuumReach();
                 nextUse = double.NegativeInfinity;
                 targetSite = owner;
                 ActiveTool = tools[selectedTool];
@@ -624,16 +645,26 @@ namespace Atlantis.Player
                     ActiveTool = tools[selectedTool];
             }
             else
-                UpdateContinuous(point, rock);
+                UpdateContinuous(point, rock, press);
         }
 
-        private void UpdateContinuous(Vector3 point, ExcavationRock rock)
+        private void UpdateContinuous(Vector3 point, ExcavationRock rock, bool press)
         {
             ExcavationSite site = Site;
-            IsContinuousRunning = acceptedHold;
-            bool stagedDrill = site.UsesArcadeMasks && ActiveTool.kind == ExcavationToolKind.Drill;
-            if (!acceptedHold || Target != ExcavationTarget.Diggable)
+            double now = Time.timeAsDouble;
+            bool windup = animateVacuumReach && ActiveTool.kind == ExcavationToolKind.Vacuum;
+            if (windup && Target == ExcavationTarget.Diggable && (press || acceptedHold) &&
+                double.IsNegativeInfinity(vacuumReachStarted))
             {
+                vacuumReachStarted = now;
+                vacuumFirstTick = true;
+            }
+
+            IsContinuousRunning = acceptedHold || (windup && vacuumFirstTick && Target == ExcavationTarget.Diggable);
+            bool stagedDrill = site.UsesArcadeMasks && ActiveTool.kind == ExcavationToolKind.Drill;
+            if (!IsContinuousRunning || Target != ExcavationTarget.Diggable)
+            {
+                ResetVacuumReach();
                 if (stagedDrill)
                     site.ResetDrill();
                 nextUse = double.NegativeInfinity;
@@ -644,20 +675,31 @@ namespace Atlantis.Player
 
             if (stagedDrill && site.TrackDrillTarget(point, ActiveTool, rock))
                 nextUse = double.NegativeInfinity;
-            double now = Time.timeAsDouble;
             double interval = Math.Max(0.01, site.IntervalSeconds(ActiveTool));
             if (double.IsNegativeInfinity(nextUse))
-                nextUse = now;
+                nextUse = windup ? vacuumReachStarted + VacuumReachSeconds : now;
+            if (vacuumFirstTick && now < nextUse)
+            {
+                SetWorking(false);
+                return;
+            }
             nextUse = ClampVacuumTickTime(nextUse, now, interval);
             while (nextUse <= now && Target == ExcavationTarget.Diggable)
             {
                 nextUse += interval;
+                vacuumFirstTick = false;
                 ApplyDig(point, rock);
-                if (rock != null && !rock.gameObject.activeSelf)
-                    break; // The next raycast will hit whatever was behind the rock.
+                if (!acceptedHold || (rock != null && !rock.gameObject.activeSelf))
+                    break; // A released tap owes one tick, and a removed rock needs a fresh raycast.
             }
             SetWorking(Target == ExcavationTarget.Diggable ||
                 (ActiveTool.kind == ExcavationToolKind.Jet && Target is ExcavationTarget.Floor or ExcavationTarget.HardLayer));
+        }
+
+        private void ResetVacuumReach()
+        {
+            vacuumReachStarted = double.NegativeInfinity;
+            vacuumFirstTick = false;
         }
 
         internal static double ClampVacuumTickTime(double nextTick, double now, double interval) =>
@@ -686,11 +728,17 @@ namespace Atlantis.Player
             AimNormal = Vector3.up;
             rock = null;
             owner = null;
+#if UNITY_EDITOR
+            DebugAimRayHit = null;
+#endif
             // Check the first solid surface before distinguishing distant ground from non-diggable space.
             if (!Physics.Raycast(view.position, view.forward, out RaycastHit hit, Mathf.Infinity,
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
                 return ExcavationTarget.Outside;
 
+#if UNITY_EDITOR
+            DebugAimRayHit = hit.point;
+#endif
             ExcavationTarget result = DescribeAim(hit, ActiveTool, out rock, out owner, out point);
             if (owner != null)
                 AimNormal = hit.normal;
