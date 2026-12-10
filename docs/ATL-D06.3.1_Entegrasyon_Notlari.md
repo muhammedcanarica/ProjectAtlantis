@@ -9,7 +9,7 @@
 | 9529f49 | Kazı geometrisi, debi ve tortu kapasiteleri |
 | fceebdf | İnceleme düzeltmeleri ve Büyük Kazı alanında taşmanın kapatılması |
 | d517411 | İkinci inceleme, binek hareketi ve denge ölçüm düzeltmeleri |
-| Bu notu ekleyen commit | Başarılı son kesiden sonra depoda artık boşluk kalsa bile doygunluğu bildirme, regresyonlar ve belgeler |
+| fd00821 | Son keside doygunluk bildirimi, aynı kazı alanının parçaları arasında binek geçişi, kuzey şeridi regresyonu ve devir notu |
 
 D06.3.1 dizisi `5e6d02e` sonrasında başlar. Tam fark `git diff --name-status 5e6d02e..main` ile görülebilir. Kullanıcının kabul ettiği Nerisi ve FPS temas zinciri `4a2eb85 → e45239d → e6ba6ff` ve kaynak dalı `feature/atl-art05-character-selection`. Ortak ata `9d552e5`. ATL-INT01 bu atadan başlıyorsa D06.3 test ve doğrulama commitleri `4536353` ile `5e6d02e` de kontrol edilmeli.
 
@@ -62,7 +62,8 @@ Tekne deposu 4.800 L. Sv 5 yengeç 16.000 L, Sv 5 salyangoz 21.000 L taşıyor. 
 
 ## Bu kapanışın doğrulaması
 
-- EditMode 429 geçti, 1 sembolik bağlantı testi Win32 1314 nedeniyle atlandı. [XML](../Builds/Reports/D06.3.1/Final-EditMode.xml)
-- Odaklı PlayMode penceresiz koşusunda 44/45 geçti. İmleç kilidi kullanan kalan vaka, UOI_IO=0 özel masaüstünde RTX 3060 Laptop GPU ve D3D11 ile tekrar çalıştırıldı ve geçti. [PlayMode XML](../Builds/Reports/D06.3.1/Final-PlayMode.xml) · [Özel masaüstü XML](../Builds/Reports/D06.3.1/Final-Cursor.xml)
-- Büyük Kazı ölçümünde 12/12 satır geçti. Yengeç bineği 211,9 sn, salyangoz bineği 184,8 sn içinde sıfırdan doldu. Sv 5 saha modunda iki dolum rotası sonuna ulaşmadı. Ayrı saha vuruşu ve debi örnekleri hedefleri karşıladı. [Ölçüm logu](../Builds/Reports/D06.3.1/Final-PlayMode.log)
-- Penceresiz koşular Unity 6000.6.5f1 ile `-batchmode -nographics -runTests -testPlatform EditMode` ve `-testPlatform PlayMode` kullanılarak çalıştırıldı. ATL-INT01 birleşik sahne doğrulaması ve 10.12.2026 kapanış build üretimi bu çalışmanın dışında.
+- Oynanış commit’i `fd00821` için EditMode 429 geçti, 1 sembolik bağlantı testi Win32 1314 nedeniyle atlandı. [XML](../Builds/Reports/D06.3.1/Committed-EditMode.xml)
+- Aynı kaynakta paylaşılan PlayMode koşusu 55/55 geçti. Kuzey şeridinde kazarken binek geçişi, son başarılı kesiden sonra doygunluk ve 12 satırlık Büyük Kazı denge raporu geçti. [PlayMode XML](../Builds/Reports/D06.3.1/Committed-PlayMode.xml) · [Denge çıktısı](../Builds/Reports/D06.3.1/Committed-DigBalance.log)
+- İlk odaklı koşuda 44/45 geçti. İmleç kilidi vakası UOI_IO=0 özel masaüstünde, RTX 3060 Laptop GPU ve D3D11 ile ayrı koşuda geçti. [İlk PlayMode XML](../Builds/Reports/D06.3.1/Final-PlayMode.xml) · [Özel masaüstü XML](../Builds/Reports/D06.3.1/Final-Cursor.xml)
+- Binek dolum süreleri yengeç için 211,9 sn, salyangoz için 184,8 sn. Sv 5 saha modunda iki dolum rotası sonuna ulaşmadı. Ayrı saha vuruşu ve debi örnekleri geçti.
+- EditMode Unity 6000.6.5f1 ile `-batchmode -nographics -runTests -testPlatform EditMode`, paylaşılan PlayMode koşusu `-batchmode -runTests -testPlatform PlayMode` kullanılarak çalıştırıldı. Bu sonuçlar D06.3.1 kaynak dalına aittir. Mevcut oynanabilir test build’i önceki `fceebdf` sürümüdür.
