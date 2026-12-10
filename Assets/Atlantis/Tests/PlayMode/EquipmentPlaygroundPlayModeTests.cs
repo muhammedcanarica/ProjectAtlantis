@@ -1531,11 +1531,13 @@ namespace Atlantis.Tests.PlayMode
             yield return RideInputForFrames(24, Key.W);
             Assert.That(Mathf.DeltaAngle(look.transform.eulerAngles.y, 90f), Is.EqualTo(0f).Within(0.5f));
             Assert.That(actor.transform.position.z - start.z, Is.GreaterThan(0.6f));
+            Assert.That(actor.LastRideSweepBlocker, Is.Null);
             yield return RideInputForFrames(60, Key.W);
             Assert.That(actor.transform.position.z - start.z, Is.InRange(1.1f, 2.2f));
             Assert.That(actor.transform.position.y, Is.EqualTo(start.y).Within(0.08f));
             Assert.That(actor.transform.position.x, Is.EqualTo(start.x).Within(0.02f));
             Assert.That(Vector3.Angle(actor.transform.forward, Vector3.forward), Is.LessThan(1f));
+            Assert.That(actor.LastRideSweepBlocker, Is.EqualTo(wall.GetComponent<Collider>()));
             UnityEngine.Object.Destroy(wall);
 
             Vector3 stopped = actor.transform.position;
@@ -1581,6 +1583,63 @@ namespace Atlantis.Tests.PlayMode
             Vector3 stopped = actor.transform.position;
             yield return RideInputForFrames(6);
             Assert.That(Vector3.Distance(actor.transform.position, stopped), Is.LessThan(0.005f));
+        }
+
+        [UnityTest]
+        public IEnumerator RideCrabSprintStopsAtRidgeBehindAdjacentChunkLipAndCanReverse()
+        {
+            const float frameStep = 0.06f, footClearance = 0.025f, radius = 1.25f;
+            Time.captureDeltaTime = frameStep;
+            yield return Load(Playground);
+            var actor = DeployRide(0);
+            var patch = CreateRideRidgePatch();
+            Vector3 start = new(-3.75f, EquipmentPlayground.FloorY + footClearance, 0.0625f);
+            actor.transform.SetPositionAndRotation(start, Quaternion.LookRotation(Vector3.right));
+            PositionForMount(actor);
+            Assert.That(actor.TryMount(out string message), Is.True, message);
+
+            yield return RideInputForFrames(11, Key.W, Key.LeftShift);
+            float before = actor.transform.position.x;
+            yield return null;
+            float sprintStep = actor.transform.position.x - before;
+            float speed = actor.Growth.At(CreatureGrowthDefinition.RideLevel).walkSpeed;
+            Assert.That(Time.deltaTime, Is.EqualTo(frameStep).Within(0.00001f));
+            Assert.That(sprintStep, Is.EqualTo(speed * 1.3f * frameStep).Within(0.002f));
+
+            // Preserve full sprint speed and put the body just into the lip on the east chunk.
+            Vector3 feet = new(-0.58f, start.y, start.z);
+            actor.transform.position = feet;
+            Physics.SyncTransforms();
+            Vector3 travel = Vector3.right * sprintStep;
+            Vector3 end = feet + travel;
+            Assert.That(end.x, Is.LessThan(0f), "The support ray stays in the west chunk.");
+            Assert.That(patch.TryGroundHeight(end, out float ground), Is.True);
+            Assert.That(ground + footClearance, Is.EqualTo(feet.y).Within(0.001f));
+
+            var east = patch.transform.Find("Excavation Chunk 1,0").GetComponent<MeshCollider>();
+            Vector3 low = feet + Vector3.up * (radius + 0.08f);
+            Vector3 high = feet + Vector3.up * (2.6f - radius);
+            Vector3 lift = Vector3.up * (0.42f - 0.08f);
+            const QueryTriggerInteraction triggers = QueryTriggerInteraction.Ignore;
+            int layers = Physics.DefaultRaycastLayers;
+            Assert.That(Physics.CapsuleCastAll(low, high, radius, Vector3.right, sprintStep, layers, triggers)
+                .Any(hit => hit.collider == east && hit.distance <= 0.001f && hit.normal.y < 0.67f), Is.True,
+                "The unraised sweep hits the adjacent mesh at the lip immediately.");
+            Assert.That(Physics.OverlapCapsule(low + lift, high + lift, radius, layers, triggers), Has.No.Member(east),
+                "The raised capsule is clear at the start.");
+            Assert.That(Physics.CapsuleCastAll(low + lift, high + lift, radius, Vector3.right, sprintStep, layers, triggers)
+                .Any(hit => hit.collider == east), Is.True, "The raised sweep reaches the ridge on the same mesh.");
+            Assert.That(Physics.OverlapCapsule(low + lift + travel, high + lift + travel, radius, layers, triggers), Has.Member(east),
+                "The proposed endpoint would overlap the ridge.");
+
+            yield return null;
+            Assert.That(actor.transform.position.x, Is.EqualTo(feet.x).Within(0.005f));
+            Assert.That(actor.IsShortSwimming, Is.False);
+
+            yield return RideInputForFrames(8, Key.S);
+            Assert.That(actor.transform.position.x, Is.LessThan(feet.x - 0.6f));
+            Assert.That(actor.transform.position.y, Is.EqualTo(feet.y).Within(0.005f));
+            Assert.That(actor.IsRidden, Is.True);
         }
 
         [UnityTest]
@@ -2560,6 +2619,32 @@ namespace Atlantis.Tests.PlayMode
                         (ExcavationSite.OwnerOf(collider) != null || collider is TerrainCollider ||
                             (bool)isPlaygroundGround.Invoke(null, new object[] { collider }));
                 });
+        }
+
+        private ExcavationSite CreateRideRidgePatch()
+        {
+            const int cells = ExcavationGrid.ChunkCells, spacingMm = 125, samplesX = 2 * cells + 1;
+            var surface = new int[samplesX * (cells + 1)];
+            // The east chunk has a sloped lip at x=0 reaching 0.29 m and a 1.10 m ridge at x=0.75.
+            for (int z = 0; z <= cells; z++)
+            {
+                surface[z * samplesX + cells] = 280;
+                for (int x = cells + 1; x < samplesX; x++)
+                    surface[z * samplesX + x] = x < cells + 6 ? 290 : 1100;
+            }
+
+            var root = new GameObject("Ride ridge test");
+            root.SetActive(false);
+            SceneManager.MoveGameObjectToScene(root, scene);
+            root.transform.position = new Vector3(-4f, EquipmentPlayground.FloorY, -2f);
+            var patch = root.AddComponent<ExcavationSite>();
+            var floor = Enumerable.Repeat(-1100, surface.Length).ToArray();
+            var sand = AssetDatabase.LoadAssetAtPath<Material>("Assets/Atlantis/Content/Models/Materials/Visual_Sand.mat");
+            patch.Configure("excavation.test.ride_ridge", 1, 2, 1, spacingMm, 1000,
+                EquipmentPlayground.SedimentCapacity, sand, surface, floor);
+            root.SetActive(true);
+            Physics.SyncTransforms();
+            return patch;
         }
 
         private ExcavationSite CreateRideLedge(int heightMm)

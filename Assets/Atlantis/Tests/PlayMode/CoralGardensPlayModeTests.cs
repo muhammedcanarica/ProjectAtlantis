@@ -2235,9 +2235,8 @@ namespace Atlantis.Tests.PlayMode
                 if (frame - lastRideProgressFrame >= 3 * DigBalanceFps)
                 {
                     RequireDigBalance(!turningRide && rideKeys.Forward, $"The crab turn stalled toward {site.ToLocal(rideLegEnd)} at {local}.");
-                    Vector3 forward = Vector3.ProjectOnPlane(actor.transform.forward, Vector3.up).normalized;
-                    Collider blocker = FindRideBlocker(position + forward * 0.25f, position + forward * 1.25f);
-                    RequireDigBalance(blocker != null, $"The crab stalled on a clear path toward {site.ToLocal(rideLegEnd)} at {local}.");
+                    Collider blocker = actor.LastRideSweepBlocker;
+                    RequireDigBalance(blocker != null, $"The crab stalled toward {site.ToLocal(rideLegEnd)} at {local} without a prop blocking its drive sweep.");
                     RecordBlockedRideStrip(blocker);
                     return AdvanceRideStrip(frame, blocked: true);
                 }

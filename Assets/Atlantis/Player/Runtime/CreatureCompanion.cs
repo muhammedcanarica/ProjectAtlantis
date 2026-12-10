@@ -138,6 +138,10 @@ namespace Atlantis.Player
         public bool IsRideable => stats?.rideable == true;
         public Transform WorkSocket => visual?.CompanionToolSocket;
         public bool RideSuctionActive { get; private set; }
+#if UNITY_EDITOR
+        // The balance report only skips a stalled strip for an obstacle hit by the actual drive sweep.
+        public Collider LastRideSweepBlocker { get; private set; }
+#endif
         internal string WorkVerb => Growth.kind == ExcavationToolKind.Shovel ? "kaz" : "emiş";
         internal bool HasWorldVisual => stats.prefab != null &&
             stats.prefab.GetComponentInChildren<ICreatureCompanionVisual>() is { SupportsCompanion: true };
@@ -769,6 +773,9 @@ namespace Atlantis.Player
 
         private void Drive(Vector2 move, bool climb, bool sprint, double now)
         {
+#if UNITY_EDITOR
+            LastRideSweepBlocker = null;
+#endif
             // climb is the frame Space went down; a press during a hop is dropped, not queued.
             if (hopping)
             {
@@ -1265,12 +1272,11 @@ namespace Atlantis.Player
             Vector3 high = Vector3.up * Mathf.Max(radius + capsuleClearance, CollisionHeight - radius);
             if (length >= 0.001f)
             {
-                int count;
-                while ((count = Physics.CapsuleCastNonAlloc(start + low, start + high, radius, movement / length, hits, length,
-                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) == hits.Length)
-                    Array.Resize(ref hits, hits.Length * 2);
+                Vector3 direction = movement / length;
+                int count = QueryCapsuleSweep(start + low, start + high, radius, direction, length);
                 ExcavationSite rideSite = sharedExcavationSupport && count > 0 ? ExcavationSite.OwnerOf(rideSupport) : null;
                 float stepTop = Mathf.Max(start.y, end.y) + RideStepHeight;
+                bool checkStepClearance = false;
                 for (int i = 0; i < count; i++)
                 {
                     var hit = hits[i];
@@ -1283,23 +1289,33 @@ namespace Atlantis.Player
                     if (hit.collider == rideSupport && (initialContact || hit.point.y <= stepTop))
                         continue;
                     if (strict || !owner.IsGround(hit.collider))
+                    {
+#if UNITY_EDITOR
+                        if (sharedExcavationSupport && (movement.x != 0f || movement.z != 0f))
+                            LastRideSweepBlocker = hit.collider;
+#endif
                         return true;
+                    }
                     if (hit.normal.y >= MinWalkableNormalY)
                         continue;
                     // The feet can be on one chunk while the body touches another from the same site.
-                    if (rideSite == null || ExcavationSite.OwnerOf(hit.collider) != rideSite)
+                    if (rideSite == null || ExcavationSite.OwnerOf(hit.collider) != rideSite ||
+                        !initialContact && hit.point.y > stepTop)
                         return true;
-                    if (!initialContact)
-                    {
-                        if (hit.point.y > stepTop)
+                    checkStepClearance = true;
+                }
+                if (checkStepClearance)
+                {
+                    // A low first hit can hide a higher ridge on the same mesh. Check above the step along the full move.
+                    Vector3 lift = Vector3.up * (RideStepHeight - capsuleClearance);
+                    count = QueryCapsuleSweep(start + low + lift, start + high + lift, radius, direction, length);
+                    for (int i = 0; i < count; i++)
+                        if (ExcavationSite.OwnerOf(hits[i].collider) == rideSite)
                             return true;
-                        continue;
-                    }
-                    // Initial overlaps have no contact point. Check the same chunk above the allowed step.
-                    Vector3 raised = new(start.x, stepTop - capsuleClearance, start.z);
-                    int raisedCount = QueryCapsuleOverlaps(raised + low, raised + high, radius);
-                    if (Array.IndexOf(overlaps, hit.collider, 0, raisedCount) >= 0)
-                        return true;
+                    count = QueryCapsuleOverlaps(end + low + lift, end + high + lift, radius);
+                    for (int i = 0; i < count; i++)
+                        if (ExcavationSite.OwnerOf(overlaps[i]) == rideSite)
+                            return true;
                 }
             }
             int endCount = QueryCapsuleOverlaps(end + low, end + high, radius);
@@ -1307,6 +1323,15 @@ namespace Atlantis.Player
                 if (!overlaps[i].transform.IsChildOf(owner.transform) && (strict || !owner.IsGround(overlaps[i])))
                     return true;
             return false;
+        }
+
+        private int QueryCapsuleSweep(Vector3 low, Vector3 high, float radius, Vector3 direction, float length)
+        {
+            int count;
+            while ((count = Physics.CapsuleCastNonAlloc(low, high, radius, direction, hits, length,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) == hits.Length)
+                Array.Resize(ref hits, hits.Length * 2);
+            return count;
         }
 
         private int QueryCapsuleOverlaps(Vector3 low, Vector3 high, float radius)
