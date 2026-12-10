@@ -12,6 +12,20 @@ namespace Atlantis.DevTools
         private const string CompanionOutput = "Builds/ATL-D06.2.1/ProjectAtlantis.exe";
         private const string RideOutput = "Builds/ATL-D06.3/ProjectAtlantis.exe";
         private const string RideMotionOutput = "Builds/ATL-D06.3.1/ProjectAtlantis.exe";
+        private const string IntegrationOutput = "Builds/ATL-INT01/ProjectAtlantis.exe";
+        private const string IntegrationLauncher = @"@echo off
+setlocal
+rem Entegrasyon Testi - ATL-INT01 (ART05 karakter secimi + D06.3.1 binek ve kazi dengesi)
+rem Karakter secimi: fare/klavye/gamepad. Oyunda: W/S ileri-geri, A/D don, Sol tik kazi/emis, Space kenara sicra, E bin/in, G komut, F10 gelistirici paneli
+pushd ""%~dp0"" || exit /b 1
+if not exist ""%~dp0ProjectAtlantis.exe"" (
+    echo ProjectAtlantis.exe bulunamadi. Once ATL-INT01 gelistirici build'ini alin.
+    popd
+    exit /b 1
+)
+start """" ""%~dp0ProjectAtlantis.exe"" -atlantisSaveRoot ""%~dp0EntegrasyonKayit""
+popd
+";
         private const string RideMotionLauncher = @"@echo off
 setlocal
 rem Binek Hareket Testi - ATL-D06.3.1
@@ -79,6 +93,14 @@ popd
             BuildWindows64(RideMotionOutput, "ATL-D06.3.1");
             string launcher = Path.Combine(Path.GetDirectoryName(RideMotionOutput), "Binek_Hareket_Testi.cmd");
             File.WriteAllText(launcher, RideMotionLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+        }
+
+        [MenuItem("Atlantis/Build Developer Build (INT01)")]
+        public static void BuildWindows64Int01()
+        {
+            BuildWindows64(IntegrationOutput, "ATL-INT01");
+            string launcher = Path.Combine(Path.GetDirectoryName(IntegrationOutput), "Atlantis_Entegrasyon_Testi.cmd");
+            File.WriteAllText(launcher, IntegrationLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
         }
 
         private static void BuildWindows64(string output, string task)

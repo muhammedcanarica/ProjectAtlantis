@@ -1,0 +1,143 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!319 &31900000
+AvatarMask:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Nerisi_Equipment
+  m_Mask: 01000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000u
+  m_Elements:
+  - m_Path: 
+    m_Weight: 0
+  - m_Path: Lantern / Stretched sea glass / skin
+    m_Weight: 0
+  - m_Path: Nerisi_Body
+    m_Weight: 0
+  - m_Path: Nerisi_Boot
+    m_Weight: 0
+  - m_Path: Nerisi_Clothes
+    m_Weight: 0
+  - m_Path: Nerisi_Eyes
+    m_Weight: 0
+  - m_Path: Nerisi_Flask
+    m_Weight: 0
+  - m_Path: Nerisi_Gear
+    m_Weight: 0
+  - m_Path: Nerisi_Head
+    m_Weight: 0
+  - m_Path: Nerisi_Hood
+    m_Weight: 0
+  - m_Path: Nerisi_Rig
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Lantern
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Pouch
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/SkirtBack
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/SkirtFront.L
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/SkirtFront.R
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Spine
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.L
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.L/UpperArm.L
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.L/UpperArm.L/Forearm.L
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.L/UpperArm.L/Forearm.L/Hand.L
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.L/UpperArm.L/Forearm.L/Hand.L/Index_01.L
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.L/UpperArm.L/Forearm.L/Hand.L/Index_01.L/Index_02.L
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.L/UpperArm.L/Forearm.L/Hand.L/Middle_01.L
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.L/UpperArm.L/Forearm.L/Hand.L/Middle_01.L/Middle_02.L
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.L/UpperArm.L/Forearm.L/Hand.L/Outer_01.L
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.L/UpperArm.L/Forearm.L/Hand.L/Outer_01.L/Outer_02.L
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.L/UpperArm.L/Forearm.L/Hand.L/PalmContact.L
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.L/UpperArm.L/Forearm.L/Hand.L/Thumb_01.L
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.L/UpperArm.L/Forearm.L/Hand.L/Thumb_01.L/Thumb_02.L
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.R
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.R/UpperArm.R
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.R/UpperArm.R/Forearm.R
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.R/UpperArm.R/Forearm.R/Hand.R
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.R/UpperArm.R/Forearm.R/Hand.R/Index_01.R
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.R/UpperArm.R/Forearm.R/Hand.R/Index_01.R/Index_02.R
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.R/UpperArm.R/Forearm.R/Hand.R/Middle_01.R
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.R/UpperArm.R/Forearm.R/Hand.R/Middle_01.R/Middle_02.R
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.R/UpperArm.R/Forearm.R/Hand.R/Outer_01.R
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.R/UpperArm.R/Forearm.R/Hand.R/Outer_01.R/Outer_02.R
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.R/UpperArm.R/Forearm.R/Hand.R/PalmContact.R
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.R/UpperArm.R/Forearm.R/Hand.R/Thumb_01.R
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Clavicle.R/UpperArm.R/Forearm.R/Hand.R/Thumb_01.R/Thumb_02.R
+    m_Weight: 1
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Neck
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Neck/Head
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Neck/Head/Shell
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Neck/Head/Shell/CoralBase.L
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Neck/Head/Shell/CoralBase.L/CoralTip.L
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Neck/Head/Shell/CoralBase.R
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Neck/Head/Shell/CoralBase.R/CoralTip.R
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Chest/Neck/Scarf
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Spine/Flask
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Thigh.L
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Thigh.L/Shin.L
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Thigh.L/Shin.L/Foot.L
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Thigh.L/Shin.L/Foot.L/Toe.L
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Thigh.R
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Thigh.R/Shin.R
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Thigh.R/Shin.R/Foot.R
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Hips/Thigh.R/Shin.R/Foot.R/Toe.R
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Tool.Crab
+    m_Weight: 0
+  - m_Path: Nerisi_Rig/Root/Tool.Snail
+    m_Weight: 0
+  - m_Path: Oxygen / Separate thin shell / skin
+    m_Weight: 0

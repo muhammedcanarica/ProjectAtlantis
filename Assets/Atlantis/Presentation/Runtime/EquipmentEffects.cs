@@ -364,10 +364,11 @@ namespace Atlantis.Presentation
             if (Event.current.type != EventType.Repaint || equipment.Contacts.Count == 0)
                 return;
             GUIStyle panel = HudStyle.Panel;
+            Camera display = AtlanteanPlayerVisual.ResolveDisplayCamera(view);
             for (int i = 0; i < equipment.Contacts.Count; i++)
             {
                 GroundContact contact = equipment.Contacts[i];
-                Vector3 screen = view.WorldToScreenPoint(contact.Position + Vector3.up * 0.62f);
+                Vector3 screen = display.WorldToScreenPoint(contact.Position + Vector3.up * 0.62f);
                 if (screen.z <= 0f || screen.x < 0f || screen.x > Screen.width || screen.y < 0f || screen.y > Screen.height)
                     continue;
                 GUIContent label = ContactLabels[(int)contact.Size * 3 + (int)contact.Depth];

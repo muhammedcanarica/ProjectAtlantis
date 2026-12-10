@@ -500,7 +500,7 @@ namespace Atlantis.Tests.PlayMode
             yield return WaitForClip(snail, "SuckStart", CheckVisibleGrips);
             AssertGrip(snail);
             yield return WaitForClip(snail, "SuckLoop", CheckVisibleGrips);
-            Transform mouth = snail.EffectSocket;
+            var view = player.GetComponentInChildren<DiverViewModel>();
             AssertSocketInView(snail);
             AssertHeldBelowRight(snail);
 
@@ -509,10 +509,11 @@ namespace Atlantis.Tests.PlayMode
             bool entering = false;
             for (int frame = 0; frame < 18 && !entering; frame++)
             {
+                Assert.That(view.TryGetExcavationIntake(out Vector3 mouth, out Vector3 forward), Is.True);
                 int count = stream.GetParticles(sand);
                 for (int i = 0; i < count && !entering; i++)
-                    entering = (sand[i].position - mouth.position).sqrMagnitude < 0.14f * 0.14f &&
-                        Vector3.Dot(sand[i].velocity.normalized, -mouth.forward) > 0.65f &&
+                    entering = (sand[i].position - mouth).sqrMagnitude < 0.14f * 0.14f &&
+                        Vector3.Dot(sand[i].velocity.normalized, -forward) > 0.65f &&
                         sand[i].startSize < 0.028f;
                 if (!entering)
                     yield return null;
@@ -3490,6 +3491,12 @@ namespace Atlantis.Tests.PlayMode
             dig.Dug += RecordFirstSuctionCredit;
             Use(true);
             yield return WaitForClip(snail, "SuckStart", CheckVisibleGrips);
+            for (int frame = 0; frame < 20 && !dig.IsSuctionActive; frame++)
+            {
+                CheckVisibleGrips();
+                yield return null;
+            }
+            yield return null;
             Assert.That(dig.IsSuctionActive, Is.True);
             // Allow one frame for queued input, then at most 0.1 seconds of suction.
             double creditDeadline = pressedAt + Time.captureDeltaTime + 0.1d + 0.00001d;
@@ -3561,6 +3568,42 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator TappingTheSnailCompletesOneContactAndReturnsToRest()
+        {
+            yield return Load(Playground);
+            player.GetComponent<PlayerSwimController>().enabled = false;
+            var dig = player.GetComponent<ExcavationTool>();
+            Assert.That(dig.SelectEquipmentSlot(1), Is.True);
+            AimAtStation(1);
+            var snail = Creature("Tool_Snail");
+            yield return WaitForClip(snail, "Idle");
+            Assert.That(dig.Target, Is.EqualTo(ExcavationTarget.Diggable));
+
+            int ticks = 0;
+            void Count(ExcavationToolDefinition definition, DigOutcome outcome, Vector3 point) => ticks++;
+            dig.Dug += Count;
+            float captureDelta = Time.captureDeltaTime;
+            try
+            {
+                Use(true);
+                yield return null;
+                Use(false);
+                // A delayed frame can cross several tick boundaries, but the released tap owes one tick.
+                Time.captureDeltaTime = 0.6f;
+                yield return null;
+                Time.captureDeltaTime = captureDelta;
+                yield return new WaitForSeconds(0.55f);
+                Assert.That(ticks, Is.EqualTo(1));
+                Assert.That(dig.IsSuctionActive, Is.False);
+            }
+            finally
+            {
+                Use(false);
+                dig.Dug -= Count;
+                Time.captureDeltaTime = captureDelta;
+            }
+        }
+        [UnityTest]
         public IEnumerator SnailDrainsGrainsFromATickThatExhaustsItsTarget()
         {
             yield return Load(Playground);
@@ -3593,8 +3636,10 @@ namespace Atlantis.Tests.PlayMode
             long before = dig.Stock.Grams;
             Use(true);
             yield return WaitForClip(Creature("Tool_Snail"), "SuckStart");
+            // D06.2.2: opening the funnel is the wind-up before the first contact tick. D06.3.1: a tick cuts a
+            // fraction of a millimetre, so the 1 mm patch needs several ticks after the wind-up.
             int finalTick = Mathf.CeilToInt(0.5f / (dig.ActiveTool.ArcadeBrush(0f, 0f).Depth * 1000f));
-            double deadline = Time.timeAsDouble + finalTick * patch.IntervalSeconds(dig.ActiveTool);
+            double deadline = Time.timeAsDouble + 0.5d + finalTick * patch.IntervalSeconds(dig.ActiveTool);
             while (patch.State.LastCommandId < finalTick && Time.timeAsDouble < deadline)
                 yield return null;
             Assert.That(patch.State.LastCommandId, Is.EqualTo(finalTick));

@@ -29,6 +29,12 @@ Oyuncular, batık memleketleri **Atlantis**'i arayan Atlantis halkının torunla
 
 **Renk paleti (kadim ve pastel):** turkuaz/deniz yeşili `#5FA8A0`, kum altını `#D9AE5F`, krem `#EADFC8`, gül kurusu `#C9867A`, lavanta `#8A86C2`; desen motifleri dalga, meander ve nilüfer. Parlayan desenler turkuaz-beyaz.
 
+### Nerisi · Birinci ve üçüncü şahıs yüzme
+
+ART05’te Keşifçi ve Mercan Bekçisi aynı kapsül ve göz kamerası düzenini kullanır. Baş, saç, başlık ve oksijen zarı yerel kamerada `AtlanteanHead` maskesiyle gizlenir. `Swim` ve `FastSwim` kliplerindeki yüzme yükselmesi ile gövde eğimi, yalnız birinci şahıs pozunda bağ pozuna yaklaştırılır. Aşağı bakışta tunik nişan alanından çekilir ve botlar görünür. Eldeki yengeç ve salyangoz iki avuçtan desteklenir. Yukarı bakarken eller ve canlı göz hizasının altında kalır.
+
+Üçüncü şahısta tüm model, baloncuk ve onaylı klip gövde hareketi görünür. Karakter seçiminde aynı onaylı varlıklar kullanılır. [Unity uygulama ve görsel doğrulama notları](ATL-ART05_Sinematik_Karakter_Secimi.md#birinci-şahıs-yüzme)
+
 ## 4. Oksijen baloncuğu
 
 Başı çevreleyen şeffaf, hafif sedefli/iridesan hava küresi. Yüz, saç ve kulaklar görünür kalır; kenarlarda ince parıltı. Su altında görünür, yüzeyde kaybolur. Birinci şahıs kamerayı engellemez. Mekanik değildir: oksijen ve basınç kuralları değişmez.
