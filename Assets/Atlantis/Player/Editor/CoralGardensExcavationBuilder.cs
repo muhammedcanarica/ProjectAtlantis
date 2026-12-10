@@ -216,7 +216,7 @@ namespace Atlantis.Player.Editor
                 site.transform.position = new Vector3(bounds.xMin, 0f, bounds.yMin);
                 site.Configure(id, revision, cellsX / ExcavationGrid.ChunkCells, cellsZ / ExcavationGrid.ChunkCells,
                     SpacingMm, profile.DensityKgPerM3,
-                    profile.CapacityGrams, material, heights, floors, overflow: largeDig);
+                    profile.CapacityGrams, material, heights, floors);
                 site.ConfigureOcean(terrain, profile, hardGround, hole);
                 strip = BuildStrip(terrain, hole, bounds, holeCells, cellsX, cellsZ, heights, strip, stripPath, name);
                 var transition = new GameObject(name + " Seabed Transition");

@@ -939,8 +939,8 @@ namespace Atlantis.Tests.EditMode
             try
             {
                 var site = root.AddComponent<ExcavationSite>();
-                site.Configure("region.budget", 1, 4, 4, 125, 1000, 1, null,
-                    new int[samples * samples], Enumerable.Repeat(-4000, samples * samples).ToArray(), overflow: true);
+                site.Configure("region.budget", 1, 4, 4, 125, 1000, 100_000_000, null,
+                    new int[samples * samples], Enumerable.Repeat(-4000, samples * samples).ToArray());
                 site.ColliderCookBudgetPerFrame = 2;
                 site.Initialize();
                 var frame = typeof(ExcavationSite).GetMethod("LateUpdate",
@@ -1015,7 +1015,7 @@ namespace Atlantis.Tests.EditMode
         }
 
         [Test]
-        public void OverflowRegionKeepsDiggingAndBalancesCarriedAndDiscardedExactly()
+        public void LegacyOverflowSaveKeepsItsDiscardedMassAfterOverflowIsDisabled()
         {
             ExcavationState state = Make(2, 2, spacing: 125, profileId: "C", density: 1000, overflow: true);
             var stock = new SedimentStock(600_000);
@@ -1029,11 +1029,13 @@ namespace Atlantis.Tests.EditMode
             Assert.That(first.Grams + second.Grams, Is.EqualTo(stock.Grams + stock.DispersedGrams));
             AssertMassConserved(state, state.RemovedGrams);
             ExcavationSaveData save = state.Capture(stock, null);
-            var restored = Make(2, 2, spacing: 125, profileId: "C", density: 1000, overflow: true);
-            Assert.That(restored.Restore(save, new SedimentStock(600_000)), Is.True);
+            var restored = Make(2, 2, spacing: 125, profileId: "C", density: 1000);
+            var restoredStock = new SedimentStock(600_000);
+            Assert.That(restored.Restore(save, restoredStock), Is.True);
             Assert.That(restored.DispersedGrams, Is.EqualTo(first.DiscardedGrams + second.DiscardedGrams));
-            ExcavationState ordinary = Make(2, 2, spacing: 125, profileId: "C", density: 1000);
-            Assert.That(ordinary.Dig(1, brush, stock).Result, Is.EqualTo(DigResult.Full));
+            Assert.That(restoredStock.DispersedGrams, Is.EqualTo(restored.DispersedGrams));
+            Assert.That(restored.Dig(restored.NextCommandId, brush, restoredStock).Result, Is.EqualTo(DigResult.Full));
+            AssertMassConserved(restored, restoredStock.Grams + restoredStock.DispersedGrams);
         }
 
         [Test]
@@ -1058,8 +1060,8 @@ namespace Atlantis.Tests.EditMode
         [Test]
         public void WideWallSlopeReachesFourMetresAndKeepsExactMass()
         {
-            ExcavationState state = Make(4, 4, floorMm: -4000, spacing: 125, profileId: "C", density: 1000, overflow: true);
-            var stock = new SedimentStock(600_000);
+            ExcavationState state = Make(4, 4, floorMm: -4000, spacing: 125, profileId: "C", density: 1000);
+            var stock = new SedimentStock(100_000_000);
             for (int i = 0; i < 24; i++)
             {
                 var brush = new DigBrush(8f + (i % 2 == 0 ? -0.4f : 0.4f), 8f, 2.5f, 0.3f,
@@ -1081,7 +1083,8 @@ namespace Atlantis.Tests.EditMode
             }
             Assert.That(maxStep, Is.LessThanOrEqualTo(212));
             Assert.That(maxDiagonal, Is.LessThanOrEqualTo(299));
-            AssertMassConserved(state, stock.Grams + stock.DispersedGrams);
+            Assert.That(stock.DispersedGrams, Is.Zero);
+            AssertMassConserved(state, stock.Grams);
             Assert.That(state.IsValid(state.Capture(stock, null, shared: true), shared: true), Is.True);
         }
 

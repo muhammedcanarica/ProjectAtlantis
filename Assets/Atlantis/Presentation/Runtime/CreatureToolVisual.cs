@@ -22,6 +22,7 @@ namespace Atlantis.Presentation
         private const float RideSnailMaxBend = 18f;
         private const float RideSnailBendPerYawRate = 0.24f;
         private const float RideSnailBendSpeed = 90f;
+        private const float RideSnailRestBlend = 0.18f;
         // Palms cup the lower flanks a little behind the body centre, so both hands show beside the creature.
         private const float RearSupportShare = 0.6f, FlankLiftShare = 0.3f;
 
@@ -31,9 +32,9 @@ namespace Atlantis.Presentation
 
         private PlayableGraph graph;
         private AnimationPlayableOutput output;
-        private AnimationMixerPlayable releaseMixer;
+        private AnimationMixerPlayable releaseMixer, rideBaseMixer;
         private AnimationLayerMixerPlayable rideSuctionMixer;
-        private AnimationClipPlayable rideGlide;
+        private AnimationClipPlayable rideGlide, rideRest;
         private AnimationClipPlayable[] poses;
         private Transform modelOrientation;
         private Quaternion modelRestRotation;
@@ -44,7 +45,7 @@ namespace Atlantis.Presentation
         private CrabLeg[] legs;
         private float gaitPhase;
         private Transform snailNeck, snailHead, snailTail;
-        private float snailBend;
+        private float snailBend, rideGlideWeight, rideRestTime;
         private Vector3 holdCenter, leftSupport, rightSupport;
         private float holdSpan;
 
@@ -370,6 +371,7 @@ namespace Atlantis.Presentation
                 return;
             posingRide = true;
             ResetGait();
+            rideGlideWeight = rideRestTime = 0f;
             if (IsSnail && !rideSuctionMixer.IsValid())
                 ConfigureRideSuction();
         }
@@ -395,8 +397,13 @@ namespace Atlantis.Presentation
             }
             rideGlide = AnimationClipPlayable.Create(graph, walk);
             rideGlide.SetSpeed(0d);
+            rideRest = AnimationClipPlayable.Create(graph, idle);
+            rideRest.SetSpeed(0d);
+            rideBaseMixer = AnimationMixerPlayable.Create(graph, 2);
+            rideBaseMixer.ConnectInput(0, rideRest, 0, 1f);
+            rideBaseMixer.ConnectInput(1, rideGlide, 0, 0f);
             rideSuctionMixer = AnimationLayerMixerPlayable.Create(graph, 2);
-            rideSuctionMixer.ConnectInput(0, rideGlide, 0, 1f);
+            rideSuctionMixer.ConnectInput(0, rideBaseMixer, 0, 1f);
             rideSuctionMixer.SetLayerMaskFromAvatarMask(1, mask);
             Destroy(mask);
         }
@@ -413,18 +420,23 @@ namespace Atlantis.Presentation
         {
             float turnDistance = Mathf.Abs(yawDegrees) * Mathf.Deg2Rad * RideSnailTurnRadius;
             float distance = forwardDistance + Mathf.Sign(forwardDistance) * turnDistance;
-            float? glideTime = null;
-            if (Mathf.Abs(distance) > 0.0001f)
+            bool moving = Mathf.Abs(distance) > 0.0001f;
+            if (moving)
             {
                 gaitPhase = Mathf.Repeat(gaitPhase + distance / SnailStride, 1f);
-                glideTime = gaitPhase * walk.length;
+                rideGlide.SetTime(gaitPhase * walk.length);
             }
+            // Hold the last moving sample while the body settles. The head keeps its suction layer.
+            rideGlideWeight = moving ? 1f : Mathf.MoveTowards(rideGlideWeight, 0f, deltaTime / RideSnailRestBlend);
+            float glideWeight = Mathf.SmoothStep(0f, 1f, rideGlideWeight);
+            rideRestTime = Mathf.Repeat(rideRestTime + deltaTime, idle.length);
+            rideRest.SetTime(rideRestTime);
+            rideBaseMixer.SetInputWeight(0, 1f - glideWeight);
+            rideBaseMixer.SetInputWeight(1, glideWeight);
             if (sucking || FinishingSuction)
-                PoseSnail(sucking, deltaTime, glideTime);
-            else if (glideTime is float time)
-                Sample(Pose.Walk, time);
+                PoseSnail(sucking, deltaTime, riding: true);
             else
-                Sample(Pose.Idle, pose == Pose.Idle ? Mathf.Repeat(elapsed + deltaTime, idle.length) : 0f);
+                SampleRideSnailMotion();
 
             float targetBend = Mathf.Clamp(yawDegrees / deltaTime * RideSnailBendPerYawRate,
                 -RideSnailMaxBend, RideSnailMaxBend);
@@ -432,6 +444,14 @@ namespace Atlantis.Presentation
             snailNeck.rotation = Quaternion.AngleAxis(snailBend * 0.55f, transform.up) * snailNeck.rotation;
             snailHead.rotation = Quaternion.AngleAxis(snailBend * 0.45f, transform.up) * snailHead.rotation;
             snailTail.rotation = Quaternion.AngleAxis(-snailBend * 0.35f, transform.up) * snailTail.rotation;
+        }
+
+        private void SampleRideSnailMotion()
+        {
+            if (rideGlideWeight > 0f)
+                Sample(Pose.Walk, gaitPhase * walk.length, riding: true);
+            else
+                Sample(Pose.Idle, rideRestTime, riding: true);
         }
 
         private void ConfigureLegs()
@@ -495,16 +515,20 @@ namespace Atlantis.Presentation
                 Vector3 offset = model.TransformPoint(rest) - model.position;
                 Vector3 movement = translation + yawRadians * Vector3.Cross(Vector3.up, offset);
                 float distance = movement.magnitude;
+                bool crossedCycle = false;
                 if (distance > 0.0001f)
                 {
-                    rideGait = Mathf.Repeat(rideGait + distance / CrabStride, 1f);
+                    float nextGait = rideGait + distance / CrabStride;
+                    crossedCycle = Mathf.Floor(nextGait + phaseOffset) > Mathf.Floor(rideGait + phaseOffset);
+                    rideGait = Mathf.Repeat(nextGait, 1f);
                     rideHeading = movement / distance;
                 }
                 if (rideHeading != Vector3.zero)
-                    Place(model, rideHeading, up, rideGait, Mathf.Clamp01(distance / deltaTime));
+                    Place(model, rideHeading, up, rideGait, Mathf.Clamp01(distance / deltaTime), crossedCycle);
             }
 
-            public void Place(Transform model, Vector3 heading, Vector3 up, float gait, float? rideLiftWeight = null)
+            public void Place(Transform model, Vector3 heading, Vector3 up, float gait, float? rideLiftWeight = null,
+                bool crossedCycle = false)
             {
                 float phase = Mathf.Repeat(gait + phaseOffset, 1f);
                 Vector3 pad = model.TransformPoint(rest);
@@ -529,7 +553,7 @@ namespace Atlantis.Presentation
                 if (phase <= Stance)
                 {
                     // Freeze the planted pad in world space across the whole support phase.
-                    if (previousPhase > Stance || phase < previousPhase)
+                    if (crossedCycle || previousPhase > Stance || phase < previousPhase)
                     {
                         planted = pad + heading * (lead - phase * CrabStride);
                         plantedRotation = foot.rotation;
@@ -563,44 +587,44 @@ namespace Atlantis.Presentation
             }
         }
 
-        internal void PoseSnail(bool sucking, float deltaTime, float? glideTime = null)
+        internal void PoseSnail(bool sucking, float deltaTime, bool riding = false)
         {
             if (sucking)
             {
                 if (pose is not (Pose.Start or Pose.Loop))
-                    Sample(Pose.Start, 0f, glideTime);
+                    Sample(Pose.Start, 0f, riding);
                 else if (pose == Pose.Start && elapsed + deltaTime >= start.length)
-                    Sample(Pose.Loop, Mathf.Repeat(elapsed + deltaTime - start.length, loop.length), glideTime);
+                    Sample(Pose.Loop, Mathf.Repeat(elapsed + deltaTime - start.length, loop.length), riding);
                 else
                     Sample(pose, pose == Pose.Start ? elapsed + deltaTime : Mathf.Repeat(elapsed + deltaTime, loop.length),
-                        glideTime);
+                        riding);
             }
             else if (pose is Pose.Start or Pose.Loop)
-                BeginRelease(glideTime);
+                BeginRelease(riding);
             else if (pose == Pose.Stop && elapsed + deltaTime < stop.length)
-                SampleRelease(elapsed + deltaTime, glideTime);
-            else if (glideTime is float time)
-                Sample(Pose.Walk, time);
+                SampleRelease(elapsed + deltaTime, riding);
+            else if (riding)
+                SampleRideSnailMotion();
             else
                 PoseRest(deltaTime);
         }
 
-        private void BeginRelease(float? glideTime = null)
+        private void BeginRelease(bool riding = false)
         {
             // Keep the last sampled pose frozen as the blend source.
             releaseSource = pose;
             releaseSourceTime = elapsed;
             DisconnectRideSuctionSource();
             graph.Connect(poses[(int)pose], 0, releaseMixer, 0);
-            SampleRelease(0f, glideTime);
+            SampleRelease(0f, riding);
         }
 
-        private void SampleRelease(float seconds, float? glideTime = null)
+        private void SampleRelease(float seconds, bool riding = false)
         {
             float weight = Mathf.SmoothStep(0f, 1f, seconds / SuctionReleaseBlend);
             releaseMixer.SetInputWeight(0, 1f - weight);
             releaseMixer.SetInputWeight(1, weight);
-            Evaluate(Pose.Stop, seconds, glideTime);
+            Evaluate(Pose.Stop, seconds, riding);
         }
 
         private void PoseRest(float deltaTime)
@@ -613,11 +637,11 @@ namespace Atlantis.Presentation
                 Sample(Pose.Idle, pose == Pose.Idle ? Mathf.Repeat(elapsed + deltaTime, idle.length) : 0f);
         }
 
-        private void Sample(Pose next, float seconds, float? glideTime = null)
+        private void Sample(Pose next, float seconds, bool riding = false)
         {
             if (pose == Pose.Stop && next != Pose.Stop)
                 DisconnectReleaseSource();
-            Evaluate(next, seconds, glideTime);
+            Evaluate(next, seconds, riding);
         }
 
         private void DisconnectRideSuctionSource()
@@ -632,15 +656,14 @@ namespace Atlantis.Presentation
                 graph.Disconnect(releaseMixer, 0);
         }
 
-        private void Evaluate(Pose next, float seconds, float? glideTime)
+        private void Evaluate(Pose next, float seconds, bool riding)
         {
             pose = next;
             equipped = true;
             elapsed = seconds;
             Playable source = next == Pose.Stop ? releaseMixer : poses[(int)next];
-            if (glideTime is float time)
+            if (riding && next is (Pose.Start or Pose.Loop or Pose.Stop))
             {
-                rideGlide.SetTime(time);
                 if (!rideSuctionMixer.GetInput(1).Equals(source))
                 {
                     DisconnectRideSuctionSource();
@@ -649,7 +672,11 @@ namespace Atlantis.Presentation
                 source = rideSuctionMixer;
             }
             else
+            {
                 DisconnectRideSuctionSource();
+                if (riding)
+                    source = rideBaseMixer;
+            }
             if (!output.GetSourcePlayable().Equals(source))
                 output.SetSourcePlayable(source);
             poses[(int)next].SetTime(seconds);

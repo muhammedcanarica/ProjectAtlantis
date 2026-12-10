@@ -71,14 +71,14 @@ MonoBehaviour:
     companionCapacityLitres: 7200
   - name: Dev Binek Emici
     price: 10000
-    power: 1.8
+    power: 3.5
     width: 1.8
-    speed: 1.77
+    speed: 3.5
     size: 1.625
     prefab: {fileID: 4676066046697777188, guid: 5c44e2877ae66a049aff63598717f8ce, type: 3}
     icon: {fileID: 2800000, guid: eb4f6d42539b6ee4d820f0caf55504ba, type: 3}
     commandable: 1
     rideable: 1
     walkSpeed: 3.8
-    digInterval: 0.1
-    companionCapacityLitres: 20000
+    digInterval: 0.4
+    companionCapacityLitres: 21000

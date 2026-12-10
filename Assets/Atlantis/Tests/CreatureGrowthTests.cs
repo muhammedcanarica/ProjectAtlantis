@@ -57,7 +57,7 @@ namespace Atlantis.Tests.EditMode
         }
 
         [TestCase(ExcavationToolKind.Shovel, 12000, 16000, 1.83f, 1.5f, 1f, 4.5f, 0.9f)]
-        [TestCase(ExcavationToolKind.Vacuum, 10000, 20000, 1.8f, 1.8f, 1.77f, 3.8f, 0.1f)]
+        [TestCase(ExcavationToolKind.Vacuum, 10000, 21000, 3.5f, 1.8f, 3.5f, 3.8f, 0.4f)]
         public void LevelFiveHasRideAndCompanionStats(ExcavationToolKind kind, int price, int litres,
             float power, float width, float speed, float walkSpeed, float interval)
         {

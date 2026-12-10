@@ -786,7 +786,7 @@ namespace Atlantis.Player
         {
             ExcavationTarget.Diggable => "Kazılabilir zemin",
             ExcavationTarget.Floor => "Taban · kenarlardan genişlet",
-            ExcavationTarget.Full => "Tortu dolu",
+            ExcavationTarget.Full => "Dolu",
             ExcavationTarget.HardLayer => Array.Exists(tools, tool => tool.kind == ExcavationToolKind.Drill)
                 ? "Sert zemin — matkap gerekir" : "Sert zemin — yakındaki kumu kaz",
             ExcavationTarget.Protected => "Eserin çevresinde kazı durdu",

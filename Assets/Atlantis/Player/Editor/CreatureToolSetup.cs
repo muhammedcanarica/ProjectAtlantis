@@ -82,7 +82,7 @@ namespace Atlantis.Player.Editor
                 Level("Kum Emicisi", 0), Level("Akıntı Emicisi", 1500, 1f, 1.10f, 1.033f, 1.15f),
                 Level("Derinlik Emicisi", 2500, 1.05f, 1.20f, 1.10f, 1.3f),
                 Companion("Orta Emici", 4000, 3.6f, 1.60f, 3.6f, 3.25f, 0.10f, 7200),
-                Ride("Dev Binek Emici", 10000, 1.8f, 1.80f, 1.77f, 3.8f, 0.10f, 20000));
+                Ride("Dev Binek Emici", 10000, 3.50f, 1.80f, 3.50f, 3.8f, 0.40f, 21000));
             var tracks = new[] { crab, snail };
             foreach (var growth in tracks)
             {

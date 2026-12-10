@@ -1703,6 +1703,52 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator RideCrabReplantsOutsidePadsAfterASprintTurnSpansACycle()
+        {
+            Time.captureDeltaTime = 0.06f;
+            yield return Load(Playground);
+            var actor = MountRideOnFlatFloor(0);
+            var visual = actor.GetComponentInChildren<CreatureToolVisual>();
+            var model = visual.Rig.transform.parent;
+            const System.Reflection.BindingFlags fields =
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var legs = (Array)typeof(CreatureToolVisual).GetField("legs", fields).GetValue(visual);
+            Type legType = legs.GetType().GetElementType();
+            var anchor = legType.GetField("planted", fields);
+            var rest = legType.GetField("rest", fields);
+            const float stance = 17f / 30f, stride = 0.36f;
+            int crossedStances = 0;
+            yield return RideInputForFrames(4);
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.LeftShift, Key.W, Key.D));
+            for (int frame = 0; frame < 48; frame++)
+            {
+                Vector3 position = actor.transform.position;
+                float yaw = actor.transform.eulerAngles.y;
+                var previousPhases = Enumerable.Range(0, legs.Length).Select(visual.RideFootPhase).ToArray();
+                var previousAnchors = legs.Cast<object>().Select(leg => (Vector3)anchor.GetValue(leg)).ToArray();
+                yield return null;
+                Assert.That(Time.deltaTime, Is.EqualTo(0.06f).Within(0.00001f));
+                Vector3 heading = actor.transform.forward;
+                Vector3 translation = heading * Vector3.Dot(actor.transform.position - position, heading);
+                float yawRadians = Mathf.DeltaAngle(yaw, actor.transform.eulerAngles.y) * Mathf.Deg2Rad;
+                for (int i = 0; i < legs.Length; i++)
+                {
+                    object leg = legs.GetValue(i);
+                    Vector3 offset = model.TransformPoint((Vector3)rest.GetValue(leg)) - model.position;
+                    float travel = (translation + yawRadians * Vector3.Cross(Vector3.up, offset)).magnitude;
+                    float phase = visual.RideFootPhase(i), previous = previousPhases[i];
+                    // Both wrapped phases are in stance and increasing. Only the unwrapped travel reveals the new step.
+                    if (travel <= stride || previous > stance || phase > stance || phase <= previous)
+                        continue;
+                    Assert.That(Vector3.Distance((Vector3)anchor.GetValue(leg), previousAnchors[i]), Is.GreaterThan(0.05f),
+                        $"Leg {i} kept an anchor from the previous stance at frame {frame}.");
+                    crossedStances++;
+                }
+            }
+            Assert.That(crossedStances, Is.Positive);
+        }
+
+        [UnityTest]
         public IEnumerator RideSnailReversesItsGlideAndKeepsTheFootWaveDuringSuction()
         {
             Time.captureDeltaTime = 1f / 60f;
@@ -1711,9 +1757,12 @@ namespace Atlantis.Tests.PlayMode
             var visual = actor.GetComponentInChildren<CreatureToolVisual>();
             Transform[] bones = visual.Rig.GetComponentsInChildren<Transform>();
             var foot = bones.Single(bone => bone.name == "Foot.01");
+            var feet = bones.Where(bone => bone.name.StartsWith("Foot.", StringComparison.Ordinal)).ToArray();
             var mouth = bones.Single(bone => bone.name == "Mouth");
             yield return RideInputForFrames(16);
             Vector3 closedMouth = mouth.localScale;
+            Vector3[] FootScales() => feet.Select(bone => bone.localScale).ToArray();
+            Vector3[] restScales = FootScales();
 
             float GlideAngle() => 360f * visual.CurrentClipTime / visual.WalkClip.length;
             yield return RideInputForFrames(5, Key.S);
@@ -1748,6 +1797,33 @@ namespace Atlantis.Tests.PlayMode
             }
             Assert.That(wave, Is.GreaterThan(0.05f));
 
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            Vector3[] lastGlide = null, firstRest = null;
+            for (int frame = 0; frame < 24; frame++)
+            {
+                Vector3 position = actor.transform.position;
+                Vector3[] scales = FootScales();
+                yield return null;
+                Assert.That(visual.CurrentClip.name, Is.EqualTo("SuckLoop"));
+                if (Vector3.ProjectOnPlane(actor.transform.position - position, Vector3.up).sqrMagnitude > 0.00000001f)
+                    continue;
+                lastGlide = scales;
+                firstRest = FootScales();
+                break;
+            }
+            Assert.That(lastGlide, Is.Not.Null, "The snail must finish braking with suction held.");
+            float glideToRest = lastGlide.Zip(restScales, Vector3.Distance).Max();
+            Assert.That(glideToRest, Is.GreaterThan(0.05f));
+            Assert.That(lastGlide.Zip(firstRest, Vector3.Distance).Max(), Is.LessThan(glideToRest * 0.3f));
+            for (int frame = 0; frame < 14; frame++)
+            {
+                yield return null;
+                Assert.That(visual.CurrentClip.name, Is.EqualTo("SuckLoop"));
+                Assert.That(Vector3.Distance(mouth.localScale, closedMouth), Is.GreaterThan(0.1f));
+            }
+            Assert.That(FootScales().Zip(restScales, Vector3.Distance).Max(), Is.LessThan(0.01f));
+
+            yield return RideInputForFrames(8, Key.W);
             Vector3 mouthBeforeRelease = mouth.localScale;
             Use(false);
             yield return null;
@@ -1799,8 +1875,10 @@ namespace Atlantis.Tests.PlayMode
                     yield return null;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
             }
-            // Sample the moving intake after the mount has accelerated from its initial contact.
-            for (int i = 0; i < 75 && bites.Count < (slot == 0 ? 1 : 4); i++)
+            int movingFrom = bites.Count;
+            // Sample the moving intake after W. The level-five snail ticks every 0.4 s and its work point is ~1.7 m
+            // ahead, so the 4 m practice patch leaves room for one contact while driving.
+            for (float until = Time.time + 3f; Time.time < until && bites.Count < (slot == 0 ? 1 : movingFrom + 1);)
                 yield return null;
             Use(false);
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
@@ -1814,7 +1892,7 @@ namespace Atlantis.Tests.PlayMode
             }
             else
             {
-                Assert.That(bites.Count, Is.GreaterThanOrEqualTo(4));
+                Assert.That(bites.Count - movingFrom, Is.GreaterThanOrEqualTo(1), "A contact while driving.");
                 Vector3 travel = Vector3.ProjectOnPlane(bites[^1] - bites[^2], Vector3.up);
                 Assert.That(travel.magnitude, Is.GreaterThan(0.05f));
             }
@@ -2022,6 +2100,42 @@ namespace Atlantis.Tests.PlayMode
                 "A bump lower than a step fits.");
             UnityEngine.Object.DestroyImmediate(low);
             UnityEngine.Object.DestroyImmediate(floor);
+        }
+
+        [UnityTest]
+        public IEnumerator RideCrabBacksOverALowLipWithoutChangingYaw()
+        {
+            Time.captureDeltaTime = 1f / 60f;
+            yield return Load(Playground);
+            var actor = MountRideOnFlatFloor(0);
+            yield return RideInputForFrames(4);
+            Vector3 start = actor.transform.position;
+            float yaw = actor.transform.eulerAngles.y;
+            // The lip clips the capsule during a ground step and sits below the short hop arc.
+            var lip = AddRideTestWall(start + new Vector3(0f, 0.055f, -0.38f), new Vector3(0.6f, 0.1f, 0.02f),
+                Quaternion.identity);
+            try
+            {
+                Physics.SyncTransforms();
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.S));
+                bool hopped = false;
+                for (int frame = 0; frame < 60; frame++)
+                {
+                    yield return null;
+                    hopped |= actor.IsShortSwimming;
+                    Assert.That(Mathf.Abs(Mathf.DeltaAngle(yaw, actor.transform.eulerAngles.y)), Is.LessThan(0.05f));
+                    if (hopped && !actor.IsShortSwimming)
+                        break;
+                }
+                Assert.That(hopped, Is.True, "Reverse input must start a short hop across the lip.");
+                Assert.That(actor.IsShortSwimming, Is.False);
+                Assert.That(actor.transform.position.z, Is.LessThan(start.z - 0.6f));
+                Assert.That(actor.transform.position.y, Is.EqualTo(start.y).Within(0.02f));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(lip);
+            }
         }
 
         // Space hops onto a ledge only when the landing and the path fit. Otherwise the creature stays put.

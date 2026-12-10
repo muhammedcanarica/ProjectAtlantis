@@ -346,8 +346,11 @@ namespace Atlantis.DevTools.Tests
             Assert.That(input.GetComponent<PlayerInteractor>().Override, Is.Null);
         }
 
+        private static readonly bool[] RideMeasurementSaturation = { false, true };
+
         [UnityTest]
-        public IEnumerator RideMeasurementRunsForTenSecondsAndReportsTheExcavatedVolume()
+        public IEnumerator RideMeasurementRunsForTenSecondsAndReportsTheExcavatedVolume(
+            [ValueSource(nameof(RideMeasurementSaturation))] bool saturates)
         {
             var crab = Inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
             var measure = session.Commands.Single(command => command.AutomationId == "creatures.crab.ride.measure");
@@ -363,6 +366,10 @@ namespace Atlantis.DevTools.Tests
             input.GetComponent<PlayerVitals>().FreezeVitals = true;
             Run("Bin", group: crab.id);
 
+            long capacity = actor.Stock.CapacityGrams;
+            if (saturates)
+                actor.Stock.CapacityGrams = 30_000;
+            bool filled = false;
             double litres = 0d;
             Tool.RideDug += (rider, outcome, _, _) => { if (rider == actor) litres += outcome.VolumeLitres; };
             Assert.That(input.TryOpenMenu(PlayerMenu.Developer), Is.True);
@@ -374,6 +381,12 @@ namespace Atlantis.DevTools.Tests
             {
                 yield return null;
                 session.UpdateRideMeasurement();
+                if (saturates && !filled && actor.Stock.Free == 0)
+                {
+                    filled = true;
+                    // Supply more free space after sampling the full stock to check that saturation stays recorded.
+                    actor.Stock.CapacityGrams = capacity;
+                }
             }
 
             double elapsed = Time.timeAsDouble - started;
@@ -381,7 +394,13 @@ namespace Atlantis.DevTools.Tests
             Assert.That(litres, Is.Positive);
             Assert.That(actor.transform.position.x - start.x, Is.GreaterThan(0.5f));
             Assert.That(session.RideMeasurementResult?.Success, Is.True, session.Message);
-            Assert.That(session.Message, Does.Contain($"{litres / 10d:0.0} L/sn").And.Contain("Boştan doluma"));
+            Assert.That(filled, Is.EqualTo(saturates));
+            Assert.That(actor.Stock.Free, Is.Positive);
+            Assert.That(session.Message, Does.Contain($"{litres / 10d:0.0} L/sn"));
+            if (saturates)
+                Assert.That(session.Message, Does.Contain("doygun").And.Not.Contain("Boştan doluma").And.Not.Contain("Kalan"));
+            else
+                Assert.That(session.Message, Does.Contain("Boştan doluma"));
             Assert.That(Inventory.LastMessage, Is.EqualTo(session.Message));
             Assert.That(session.CreatureSummary(crab.id), Does.Contain("Son 5 sn"));
         }

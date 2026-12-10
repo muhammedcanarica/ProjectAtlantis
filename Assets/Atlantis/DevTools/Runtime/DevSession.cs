@@ -36,7 +36,7 @@ namespace Atlantis.DevTools
         private readonly Func<AsyncOperation> reloadScene;
         private bool switchingScene;
         private bool companionCapturePose;
-        private (CreatureCompanion Actor, double EndsAt, double LitresBefore)? rideMeasurement;
+        private (CreatureCompanion Actor, double EndsAt, double LitresBefore, bool Saturated)? rideMeasurement;
 
         internal DevSession(PlayerInputReader input, bool automation = false, Func<AsyncOperation> reloadScene = null)
         {
@@ -105,7 +105,7 @@ namespace Atlantis.DevTools
                 return DevResult.Failed("Kazı ölçümü sürüyor");
 
             actor.DeveloperAutoDrive(RideMeasurementSeconds);
-            rideMeasurement = (actor, actor.DeveloperAutoDriveUntil, actor.Stock.DeveloperDugLitres);
+            rideMeasurement = (actor, actor.DeveloperAutoDriveUntil, actor.Stock.DeveloperDugLitres, actor.Stock.Free == 0);
             RideMeasurementResult = null;
             Input.CloseMenu(PlayerMenu.Developer);
             const string started = "10 sn kazı ölçümü başladı";
@@ -120,8 +120,15 @@ namespace Atlantis.DevTools
             CreatureCompanion actor = sample.Actor;
             bool cancelled = !Enabled || actor == null || !actor.IsRidden || Input.HasMenu || Input.WheelCapturesInput ||
                 actor.DeveloperAutoDriveUntil != sample.EndsAt;
-            if (!cancelled && Time.timeAsDouble < sample.EndsAt)
-                return;
+            if (!cancelled)
+            {
+                sample.Saturated |= actor.Stock.Free == 0;
+                if (Time.timeAsDouble < sample.EndsAt)
+                {
+                    rideMeasurement = sample;
+                    return;
+                }
+            }
 
             rideMeasurement = null;
             if (actor != null)
@@ -133,8 +140,8 @@ namespace Atlantis.DevTools
                 SedimentStock stock = actor.Stock;
                 double litres = stock.DeveloperDugLitres - sample.LitresBefore;
                 double rate = litres / RideMeasurementSeconds;
-                RideMeasurementResult = DevResult.Ok($"{actor.Growth.displayName} · 10 sn: {litres:0.0} L · {rate:0.0} L/sn · " +
-                    FillEstimates(stock, 1000, rate));
+                string fill = sample.Saturated ? "doygun" : FillEstimates(stock, 1000, rate);
+                RideMeasurementResult = DevResult.Ok($"{actor.Growth.displayName} · 10 sn: {litres:0.0} L · {rate:0.0} L/sn · {fill}");
             }
 
             Message = RideMeasurementResult.Value.Message;

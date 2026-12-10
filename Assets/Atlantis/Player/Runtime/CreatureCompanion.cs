@@ -89,7 +89,7 @@ namespace Atlantis.Player
         private GameObject model;
         private ICreatureCompanionVisual visual;
         private LineRenderer ring, beacon;
-        private Vector3 modelScale, hopStart, hopHeading, hopRise, hopOver;
+        private Vector3 modelScale, hopStart, hopFacing, hopRise, hopOver;
         private RaycastHit hopGround;
         private double placedAt, hopStarted, swimUntil, hopSeconds;
         private bool hopping, hopClimb;
@@ -821,8 +821,7 @@ namespace Atlantis.Player
                     return;
                 }
             }
-            if (grounded && throttle > 0f && step > 0f && InsideBoundary(start + heading * HopReach, CollisionRadius) &&
-                TryStartHop(heading, HopReach, now))
+            if (grounded && throttle * step > 0f && TryStartHop(step < 0f ? -heading : heading, heading, HopReach, now))
                 return;
 
             rideSpeed = 0f;
@@ -875,7 +874,7 @@ namespace Atlantis.Player
                 hopStart = start;
                 hopRise = up;
                 hopOver = over;
-                hopHeading = heading;
+                hopFacing = heading;
                 hopGround = ground;
                 hopStarted = now;
                 hopSeconds = ((apex - start.y) + Flat(over - up).magnitude + RideClimbClearance) / RideClimbSpeed;
@@ -1115,16 +1114,16 @@ namespace Atlantis.Player
                         break;
                     }
                 }
-                if (angle == 0f && TryStartHop(heading, Mathf.Min(remaining, HopReach), now))
+                if (angle == 0f && TryStartHop(heading, heading, Mathf.Min(remaining, HopReach), now))
                     break;
             }
             return false;
         }
 
-        private bool TryStartHop(Vector3 heading, float reach, double now)
+        private bool TryStartHop(Vector3 direction, Vector3 facing, float reach, double now)
         {
             Vector3 start = transform.position;
-            Vector3 point = start + heading * reach;
+            Vector3 point = start + direction * reach;
             if (reach < 0.25f || IsRideable && !InsideBoundary(point, CollisionRadius))
                 return false;
             bool hasGround = IsRidden ? TryRideGround(point, out var ground) :
@@ -1141,7 +1140,7 @@ namespace Atlantis.Player
             hopping = true;
             hopClimb = false;
             hopStart = start;
-            hopHeading = heading;
+            hopFacing = facing;
             hopGround = ground;
             hopStarted = now;
             return true;
@@ -1161,7 +1160,7 @@ namespace Atlantis.Player
             // A ledge landing may have been dug away or changed during the hop: check it again before settling.
             bool landingChanged = hopClimb && progress >= 1f && hasSurface &&
                 (Mathf.Abs(surface.point.y - hopGround.point.y) > 0.05f || surface.normal.y < MinWalkableNormalY ||
-                 !LandingClear(surface.point + Vector3.up * FootClearance, surface.normal, hopHeading));
+                 !LandingClear(surface.point + Vector3.up * FootClearance, surface.normal, hopFacing));
             // A ledge hop checked its whole path against the ground before it started; only moving obstacles remain.
             if (Blocked(transform.position, next, ignoreGround: hopClimb) ||
                 (hasSurface && surface.point.y > next.y - FootClearance + 0.005f) ||
@@ -1183,10 +1182,10 @@ namespace Atlantis.Player
             else if (progress >= 1f)
             {
                 hopping = hopClimb = false;
-                PlaceOn(surface, hopHeading);
+                PlaceOn(surface, hopFacing);
             }
             else
-                transform.SetPositionAndRotation(next, Quaternion.LookRotation(hopHeading, transform.up));
+                transform.SetPositionAndRotation(next, Quaternion.LookRotation(hopFacing, transform.up));
         }
 
         // Digging only lowers ground, so the start needs its support back and no object inside the body.

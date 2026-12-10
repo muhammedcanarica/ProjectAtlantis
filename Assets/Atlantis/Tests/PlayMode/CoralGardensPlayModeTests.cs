@@ -1342,12 +1342,16 @@ namespace Atlantis.Tests.PlayMode
             }
         }
 
+        // These fixtures exercise geometry and salvage, independently of the player's bag limit.
+        private const long LargeDigGeometryCapacityGrams = 100_000_000;
+
         [UnityTest]
         public IEnumerator LargeDigWideBrushCrossesChunkSeamsToFourMetresAndDiverCanExit()
         {
             yield return Load(Prototype);
             FreezeForEquipment();
             ExcavationSite site = RequireLargeDig();
+            site.Stock.CapacityGrams = LargeDigGeometryCapacityGrams;
             site.ColliderCookBudgetPerFrame = 2;
             ExcavationGrid grid = site.State.Grid;
             Vector3 probe = new(-76f, 0f, 25f); // Clear of the kelp footings that constrain the new wall slope.
@@ -1369,8 +1373,8 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(site.MaxRenderMeshesPreparedPerFrame, Is.InRange(1, 2));
             Assert.That(site.TryPublishedGroundHeight(new Ray(probe, Vector3.down), out float dugY), Is.True);
             Assert.That(originalY - dugY, Is.EqualTo(4f).Within(0.002f));
-            Assert.That(site.Stock.Grams, Is.EqualTo(600_000));
-            Assert.That(site.State.DispersedGrams, Is.Positive);
+            Assert.That(site.Stock.Grams, Is.Positive.And.EqualTo(site.State.RemovedGrams));
+            Assert.That(site.State.DispersedGrams, Is.Zero);
 
             // Enter below the original surface, swim across the chunk seam, then ascend out of the pit.
             Place(new Vector3(probe.x - 0.5f, originalY + 1f, probe.z));
@@ -1417,6 +1421,7 @@ namespace Atlantis.Tests.PlayMode
             yield return Load(Prototype);
             FreezeForEquipment();
             ExcavationSite site = RequireLargeDig();
+            site.Stock.CapacityGrams = LargeDigGeometryCapacityGrams;
             var world = SalvageWorld.Find();
             SalvageObject coin = world.FindObject(coinId);
             var burial = coin.GetComponent<BuriedExcavationObject>();
@@ -1435,6 +1440,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(inventory.State.Bag.Count(itemId), Is.EqualTo(1));
             var ray = new Ray(new Vector3(focus.x, 0f, focus.z), Vector3.down);
             Assert.That(site.TryPublishedGroundHeight(ray, out float cutY), Is.True);
+            site.Stock.DepositAll();
             Saves.SaveOnExit();
             var snapshot = SaveData.ParseJson(File.ReadAllText(Path.Combine(saveRoot, WorldId, SaveFileStore.MainFile)));
             var savedRegion = snapshot.excavationRegions.Single(region => region.regionId == site.RegionId);
@@ -1456,37 +1462,93 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(inventory.State.Bag.Count(itemId), Is.EqualTo(1));
         }
 
+        [UnityTest]
+        public IEnumerator LargeDigWithAFullBagLeavesTheSurfaceAndRemovedMassUnchanged()
+        {
+            yield return Load(Prototype);
+            FreezeForEquipment();
+            var site = RequireLargeDig();
+            var tool = player.GetComponent<ExcavationTool>();
+            var point = new Vector3(-76f, 0f, 25f);
+            Assert.That(tool.SelectEquipmentSlot(0), Is.True);
+            Assert.That(site.TryGroundHeight(point, out point.y), Is.True);
+            PlaceEye(point + new Vector3(-0.65f, 1.55f, 0f), point);
+            yield return null;
+            Assert.That(tool.Target, Is.EqualTo(ExcavationTarget.Diggable));
+            Assert.That(tool.DisplaySite, Is.SameAs(site));
+            // Fill the real bag capacity with a cut elsewhere in the same region.
+            Assert.That(site.DigWide(point + Vector3.right * 6f).Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(site.State.HasDigCapacity(site.Stock), Is.False);
+            var ray = new Ray(new Vector3(point.x, 0f, point.z), Vector3.down);
+            Assert.That(site.TryPublishedGroundHeight(ray, out float publishedBefore), Is.True);
+            long removedBefore = site.State.RemovedGrams;
+            long carriedBefore = site.Stock.Grams;
+
+            InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
+            for (int frame = 0; frame < 60; frame++)
+                yield return null;
+            InputSystem.QueueStateEvent(mouse, new MouseState());
+            yield return null;
+
+            Assert.That(tool.Target, Is.EqualTo(ExcavationTarget.Full));
+            Assert.That(inventory.LastMessage, Is.EqualTo("Dolu"));
+            Assert.That(tool.ShowOverflowNotice, Is.False);
+            Assert.That(site.State.RemovedGrams, Is.EqualTo(removedBefore));
+            Assert.That(site.Stock.Grams, Is.EqualTo(carriedBefore));
+            Assert.That(site.State.DispersedGrams, Is.Zero);
+            Assert.That(site.TryGroundHeight(point, out float groundAfter), Is.True);
+            Assert.That(groundAfter, Is.EqualTo(point.y));
+            Assert.That(site.TryPublishedGroundHeight(ray, out float publishedAfter), Is.True);
+            Assert.That(publishedAfter, Is.EqualTo(publishedBefore));
+        }
+
         private ExcavationSite RequireLargeDig()
         {
             ExcavationSite site = InScene<ExcavationSite>().SingleOrDefault(candidate => candidate.RegionId == ExcavationSite.LargeDigRegionId);
             Assert.That(site, Is.Not.Null, "Rebuild Prototype_CoralGardens with the 64 m Large Dig variant.");
             Assert.That(site.State.Grid.ChunksX, Is.EqualTo(16));
-            Assert.That(site.UsesArcadeMasks && site.DiscardsOverflow, Is.True);
+            Assert.That(site.UsesArcadeMasks, Is.True);
+            Assert.That(site.DiscardsOverflow, Is.False);
             return site;
         }
 
         private const int DigBalanceFps = 60;
         private const int DigBalanceRateSeconds = 10;
         private const int DigBalanceFillLimitSeconds = 300;
-        private const int DigBalanceCrabRideFillLimitSeconds = 240;
+        private const int DigBalanceCrabRideFillLimitSeconds = 330;
         private const int DigBalanceFieldApproachFrames = 4 * DigBalanceFps;
+        private const double DigBalanceMinFieldRateRatio = 0.95d;
+        // Three 48 m hand passes at the same pace as the short rate sample.
+        private const int DigBalanceHandLaneSeconds = 24;
+        private static readonly float[] DigBalanceHandLaneOffsets = { 0f, -2.5f, 2.5f };
+        private static readonly (string Tier, int Litres)[] DigBalanceBags = { ("I", 600), ("II", 1200), ("III", 2400) };
+        private static readonly (int Level, DigBalanceMode Mode, (int Min, int Max)? FillTarget)[] DigBalanceRows =
+        {
+            (1, DigBalanceMode.Hand, (20, 30)),
+            (2, DigBalanceMode.Hand, (35, 45)),
+            (3, DigBalanceMode.Hand, (50, 70)),
+            (4, DigBalanceMode.Field, (120, 180)),
+            (5, DigBalanceMode.Ride, (180, 300)),
+            (5, DigBalanceMode.Field, null)
+        };
         private static readonly Vector2Int[] DigBalanceFieldRatePads =
         {
             new(38, 11), new(41, 21), new(47, 21), new(50, 11), new(47, 33),
             new(41, 33), new(38, 39), new(38, 45), new(44, 45), new(39, 51)
         };
 
+        private enum DigBalanceMode { Hand, Field, Ride }
         private enum DigBalanceWindow { Stroke, Rate, Fill }
 
         private sealed class DigBalanceSample
         {
             public long CapacityGrams, StockGrams, Ticks, FirstDigGrams;
             public long? FillStartGrams;
-            public int SiteDigs, RideDigs, Density, SkippedFieldPads, RideTurns, FreshRideDigs;
-            public double Litres, FirstDigLitres;
+            public int SiteDigs, RideDigs, Density, SkippedFieldPads, RideTurns, RideStrips, FreshRideDigs;
+            public double Litres, FirstDigLitres, FillElapsedSeconds;
             public float Interval;
             public double? FillSeconds;
-            public string Failure;
+            public string Failure, FillStopReason;
         }
 
         private sealed class DigBalanceMeasurementException : Exception
@@ -1507,35 +1569,42 @@ namespace Atlantis.Tests.PlayMode
             {
                 var summary = new List<string>
                 {
-                    "Species | Level | Mode | Capacity (L) | Stroke (L) | L/s | Est. fill (s) | Measured fill (s) | Status"
+                    "Species | Level | Mode | Capacity (L) | Stroke (L) | L/s | Target | Est. fill (s) | Measured fill (s) | Status"
                 };
                 var failures = new List<string>();
+                var fieldAtFour = new Dictionary<int, (double StrokeLitres, double RateLitres)>();
                 foreach (int slot in GrowthCreatureSlots)
-                for (int level = 1; level <= CreatureGrowthDefinition.RideLevel; level++)
+                foreach (var (level, digMode, fillTarget) in DigBalanceRows)
                 {
                     bool crab = slot == 0;
                     string species = crab ? "crab" : "snail";
-                    bool hand = level <= CreatureGrowthDefinition.LastHandLevel;
-                    bool ride = level == CreatureGrowthDefinition.RideLevel;
-                    string mode = hand ? "hand" : ride ? "ride" : "field";
+                    bool hand = digMode == DigBalanceMode.Hand;
+                    bool ride = digMode == DigBalanceMode.Ride;
+                    string mode = digMode.ToString().ToLowerInvariant();
                     string method = hand ? "handAimSweep2mps"
                         : ride ? (crab ? "rideSnakeHeld" : "rideForwardHeld") : "fieldDigOrderFreshPads";
-                    string prefix = $"species={species} level={level} mode={mode}";
+                    bool compareField = !fillTarget.HasValue;
+                    string fillTargetText = fillTarget is { } range ? $"{range.Min}-{range.Max}" : "-";
+                    string target = compareField ? "≥ L4 L/tick, ≥ 95% L4 L/s" : $"{fillTargetText} s";
+                    string prefix = $"species={species} level={level} mode={mode} targetFillS={fillTargetText}";
+                    if (hand)
+                    {
+                        var (tier, litres) = DigBalanceBags[level - 1];
+                        prefix += $" bagId=upgrade.sediment_carry bagTier={tier} bagL={litres}";
+                    }
                     string summaryRow = $"{species} | {level} | {mode}";
                     var stroke = new DigBalanceSample();
                     var rate = new DigBalanceSample();
-                    var fill = hand ? null : new DigBalanceSample();
-                    var samples = new List<(DigBalanceWindow Window, DigBalanceSample Sample)>
+                    var fill = new DigBalanceSample();
+                    var samples = new (DigBalanceWindow Window, DigBalanceSample Sample)[]
                     {
-                        (DigBalanceWindow.Stroke, stroke), (DigBalanceWindow.Rate, rate)
+                        (DigBalanceWindow.Stroke, stroke), (DigBalanceWindow.Rate, rate), (DigBalanceWindow.Fill, fill)
                     };
-                    if (fill != null)
-                        samples.Add((DigBalanceWindow.Fill, fill));
                     var rowFailures = new List<string>();
                     foreach (var (window, sample) in samples)
                     {
-                        yield return CaptureDigBalanceFailure(MeasureLargeDigBalance(slot, level, window, sample), sample);
-                        if (sample.Failure != null)
+                        yield return CaptureDigBalanceFailure(MeasureLargeDigBalance(slot, level, digMode, window, sample), sample);
+                        if (sample.Failure != null && (window != DigBalanceWindow.Fill || !compareField))
                             rowFailures.Add($"{window} {sample.Failure}");
                         if (window == DigBalanceWindow.Rate)
                         {
@@ -1546,16 +1615,40 @@ namespace Atlantis.Tests.PlayMode
                             TestContext.WriteLine(report);
                         }
                     }
-                    string measuredFill = fill?.FillSeconds is double seconds ? FormattableString.Invariant($"{seconds:F3}") : "-";
-                    string fillDetails = fill == null ? string.Empty :
-                        $" fillMeasuredS={measuredFill} fillStartGrams={fill.FillStartGrams?.ToString() ?? "-"}";
+                    if (rate.Failure == null && fill.Failure == null && fill.CapacityGrams != rate.CapacityGrams)
+                    {
+                        fill.Failure = $"Capacity changed between rate ({rate.CapacityGrams} g) and fill ({fill.CapacityGrams} g).";
+                        if (!compareField)
+                            rowFailures.Add(fill.Failure);
+                    }
+                    string measuredFill = "-";
+                    string fillDetails = $" fillMeasured=unavailable fillMeasuredS=- fillStartGrams={fill.FillStartGrams?.ToString() ?? "-"}";
+                    double? fillTime = null;
+                    if (fill.Failure is string fillFailure)
+                        fillDetails += $" fillStop=\"{fillFailure}\"";
+                    else if (fill.FillSeconds is double seconds)
+                    {
+                        fillTime = seconds;
+                        measuredFill = FormattableString.Invariant($"{seconds:F3}");
+                        fillDetails = $" fillMeasured=actual fillMeasuredS={measuredFill} fillStartGrams={fill.FillStartGrams}";
+                    }
+                    else if (fill.FillStopReason is string fillStopReason)
+                    {
+                        double fillRate = fill.StockGrams / (double)fill.Density / fill.FillElapsedSeconds;
+                        double remaining = (fill.CapacityGrams - fill.StockGrams) / (fill.Density * fillRate);
+                        fillTime = fill.FillElapsedSeconds + remaining;
+                        measuredFill = FormattableString.Invariant($"partial → {fillTime:F3}");
+                        fillDetails = FormattableString.Invariant($" fillMeasured=partial fillMeasuredS=- fillStartGrams={fill.FillStartGrams} fillElapsedS={fill.FillElapsedSeconds:F3} fillCollectedL={fill.StockGrams / (double)fill.Density:F3} fillRateLps={fillRate:F3} fillRemainingEstS={remaining:F3} fillTotalEstS={fillTime:F3}") +
+                            $" fillStop=\"{fillStopReason}\"";
+                    }
+                    if (fillTarget is { } measuredTarget && fillTime is double checkedFill &&
+                        (checkedFill < measuredTarget.Min || checkedFill > measuredTarget.Max))
+                        rowFailures.Add(FormattableString.Invariant($"Fill {checkedFill:F3} s is outside {target}."));
                     if (rate.Failure != null)
                     {
-                        WriteRow($"{prefix} method={method}{fillDetails}", summaryRow + $" | - | - | - | - | {measuredFill}", rowFailures);
+                        WriteRow($"{prefix} method={method}{fillDetails}", summaryRow + $" | - | - | - | {target} | - | {measuredFill}", rowFailures);
                         continue;
                     }
-                    if (fill != null && fill.CapacityGrams > 0 && fill.CapacityGrams != rate.CapacityGrams)
-                        rowFailures.Add($"Capacity changed between rate ({rate.CapacityGrams} g) and fill ({fill.CapacityGrams} g).");
                     var site = RequireLargeDig();
                     var boat = InScene<BoatSedimentProcessor>().Single();
                     using var serializedBoat = new SerializedObject(boat);
@@ -1565,30 +1658,41 @@ namespace Atlantis.Tests.PlayMode
                         distribution.yields.Sum(entry => (double)entry.unitsPerKiloLitre * entry.mineral.price) / 1000d;
                     double sieveRate = boat.CapacityLitres(SedimentStation.Manual) / (double)settings.sieveSeconds;
                     double chuteRate = boat.CapacityLitres(SedimentStation.Sluice) / (double)settings.sluiceSeconds;
-                    var bag = inventory.Content.FindUpgrade(UpgradeStat.SedimentCarry);
-                    int[] bagLitres = Enumerable.Range(1, 3).Select(tier => (int)bag.At(tier).value).ToArray();
                     int density = rate.Density;
                     double capacity = rate.CapacityGrams / (double)density;
-                    string strokeLitres = stroke.Failure != null ? "-" :
-                        FormattableString.Invariant($"{(crab ? stroke.FirstDigLitres : stroke.Litres / stroke.Ticks):F3}");
+                    double? strokeVolume = stroke.Failure != null ? null :
+                        (crab ? stroke.FirstDigLitres : stroke.Litres / stroke.Ticks);
+                    string strokeLitres = strokeVolume is double volume ? FormattableString.Invariant($"{volume:F3}") : "-";
                     double rateLitres = rate.StockGrams / (double)density / DigBalanceRateSeconds;
-                    double estimatedFill = capacity / rateLitres;
-                    double income = rateLitres * 60d * pricePerLitre;
-                    int bagTrips = (int)Math.Ceiling(capacity / bagLitres[0]);
-                    string line = prefix + FormattableString.Invariant($" capacityL={capacity:0.###} strokeL={strokeLitres} rateLps={rateLitres:F3} fillS={estimatedFill:F3}") +
-                        FormattableString.Invariant($" strokes={rate.Ticks} interval={rate.Interval:F3} method={method} incomePerMin={income:F3} moneyPerL={pricePerLitre:F6} sieveS={capacity / sieveRate:F3} chuteS={capacity / chuteRate:F3} bagTrips={bagTrips}");
-                    if (hand)
+                    if (digMode == DigBalanceMode.Field && level == CreatureGrowthDefinition.CommandLevel && strokeVolume is double fieldVolume)
+                        fieldAtFour[slot] = (fieldVolume, rateLitres);
+                    if (compareField)
                     {
-                        line += $" bagL={string.Join(",", bagLitres)}";
-                        foreach (int litres in bagLitres)
-                            line += FormattableString.Invariant($" fillS{litres}={litres / rateLitres:F3}");
+                        if (!fieldAtFour.TryGetValue(slot, out var baseline))
+                            rowFailures.Add("No valid level 4 field stroke and rate samples.");
+                        else
+                        {
+                            double minRate = baseline.RateLitres * DigBalanceMinFieldRateRatio;
+                            target = FormattableString.Invariant($"≥ {baseline.StrokeLitres:F3} L/tick, ≥ {minRate:F3} L/s");
+                            prefix += FormattableString.Invariant($" targetStrokeL={baseline.StrokeLitres:F3} targetRateLps={minRate:F3}");
+                            if (strokeVolume is double measuredStroke && measuredStroke < baseline.StrokeLitres)
+                                rowFailures.Add(FormattableString.Invariant($"Field volume {measuredStroke:F3} L is below the level 4 volume of {baseline.StrokeLitres:F3} L."));
+                            if (rateLitres < minRate)
+                                rowFailures.Add(FormattableString.Invariant($"Field rate {rateLitres:F3} L/s is below 95% of the level 4 rate ({minRate:F3} L/s)."));
+                        }
                     }
-                    else
-                        line += fillDetails;
-                    if (fill != null && !ride)
+                    double estimatedFill = capacity / rateLitres;
+                    if (hand && fillTarget is { } handTarget && (estimatedFill < handTarget.Min || estimatedFill > handTarget.Max))
+                        rowFailures.Add(FormattableString.Invariant($"Bag fill estimate {estimatedFill:F3} s is outside {target}."));
+                    double income = rateLitres * 60d * pricePerLitre;
+                    int bagTrips = (int)Math.Ceiling(capacity / DigBalanceBags[0].Litres);
+                    string line = prefix + FormattableString.Invariant($" capacityL={capacity:0.###} strokeL={strokeLitres} rateLps={rateLitres:F3} fillS={estimatedFill:F3}") +
+                        FormattableString.Invariant($" strokes={rate.Ticks} interval={rate.Interval:F3} method={method} incomePerMin={income:F3} moneyPerL={pricePerLitre:F6} sieveS={capacity / sieveRate:F3} chuteS={capacity / chuteRate:F3} bagTrips={bagTrips}") +
+                        fillDetails;
+                    if (digMode == DigBalanceMode.Field)
                         line += $" fillSkippedPads={fill.SkippedFieldPads}";
-                    if (crab && ride && fill != null)
-                        line += $" rateFreshBites={rate.FreshRideDigs} fillFreshBites={fill.FreshRideDigs} fillTurns={fill.RideTurns}";
+                    if (crab && ride)
+                        line += $" rateFreshBites={rate.FreshRideDigs} fillFreshBites={fill.FreshRideDigs} fillStrips={fill.RideStrips} fillTurns={fill.RideTurns}";
                     if (!crab && stroke.Failure == null)
                         line += FormattableString.Invariant($" perSecondL={stroke.Litres:F3} strokeTicks={stroke.Ticks}");
                     if (crab && ride && stroke.Failure == null)
@@ -1598,7 +1702,7 @@ namespace Atlantis.Tests.PlayMode
                             rowFailures.Add("One mounted crab press must apply and credit one dig.");
                         line += FormattableString.Invariant($" singlePressDigs={stroke.SiteDigs} singlePressRideDigs={stroke.RideDigs} singlePressStockL={stroke.StockGrams / (double)density:F3} singlePressMassMatches={(massMatches ? "true" : "false")}");
                     }
-                    WriteRow(line, summaryRow + FormattableString.Invariant($" | {capacity:0.###} | {strokeLitres} | {rateLitres:F3} | {estimatedFill:F3} | {measuredFill}"), rowFailures);
+                    WriteRow(line, summaryRow + FormattableString.Invariant($" | {capacity:0.###} | {strokeLitres} | {rateLitres:F3} | {target} | {estimatedFill:F3} | {measuredFill}"), rowFailures);
                 }
 
                 string table = string.Join("\n", summary);
@@ -1658,9 +1762,9 @@ namespace Atlantis.Tests.PlayMode
                 throw new DigBalanceMeasurementException(message);
         }
 
-        private IEnumerator MeasureLargeDigBalance(int slot, int level, DigBalanceWindow window, DigBalanceSample sample)
+        private IEnumerator MeasureLargeDigBalance(int slot, int level, DigBalanceMode mode, DigBalanceWindow window, DigBalanceSample sample)
         {
-            string caseRoot = Path.Combine(saveRoot, $"dig-balance-{slot}-{level}-{window}");
+            string caseRoot = Path.Combine(saveRoot, $"dig-balance-{slot}-{level}-{mode}-{window}");
             SaveManager.TestSaveRoot = caseRoot;
             yield return Load(Prototype);
             var saves = Saves;
@@ -1672,12 +1776,14 @@ namespace Atlantis.Tests.PlayMode
             var grid = site.State.Grid;
             sample.Density = site.State.DensityKgPerM3;
             bool crab = slot == 0;
-            bool hand = level <= CreatureGrowthDefinition.LastHandLevel;
-            bool ride = level == CreatureGrowthDefinition.RideLevel;
-            bool field = !hand && !ride;
+            bool hand = mode == DigBalanceMode.Hand;
+            bool ride = mode == DigBalanceMode.Ride;
+            bool field = mode == DigBalanceMode.Field;
             bool fieldFill = field && window == DigBalanceWindow.Fill;
             bool repeatFieldPads = fieldFill && !crab;
             bool snakeRide = crab && ride && window != DigBalanceWindow.Stroke;
+            bool allowPartialFill = window == DigBalanceWindow.Fill &&
+                (snakeRide || (field && level == CreatureGrowthDefinition.RideLevel));
             bool shortPress = crab && window == DigBalanceWindow.Stroke;
             if (!field && !snakeRide)
                 RequireDigBalance(HasFreshSand(6f, 59f, 44f, 53f), "The original tool lane must have fresh sand.");
@@ -1692,6 +1798,8 @@ namespace Atlantis.Tests.PlayMode
             var seabed = snakeRide ? InScene<Seabed>().Single() : null;
             int rideFrame = 0, resumeRideFrame = 0, lastFreshBiteFrame = 0;
             float rideYaw = 0f, lastFeedbackTime = float.NegativeInfinity;
+            float? nextStripYaw = null;
+            Vector3 stripEnd = default;
             bool turningRide = false;
             (bool Forward, Key Steering) rideKeys = (false, Key.None);
             var dig = player.GetComponent<ExcavationTool>();
@@ -1700,6 +1808,13 @@ namespace Atlantis.Tests.PlayMode
             var upgrades = new List<UpgradeLevelSaveData> { new() { upgradeId = growth.id, level = level } };
             if (growth.ownership != null)
                 upgrades.Add(new UpgradeLevelSaveData { upgradeId = growth.ownership.id, level = CreatureGrowthDefinition.OwnershipLevel });
+            if (hand)
+            {
+                var bag = inventory.Content.FindUpgrade(UpgradeStat.SedimentCarry);
+                RequireDigBalance(bag?.At(level)?.value == DigBalanceBags[level - 1].Litres,
+                    $"SedimentCarry tier {DigBalanceBags[level - 1].Tier} must hold {DigBalanceBags[level - 1].Litres} L.");
+                upgrades.Add(new UpgradeLevelSaveData { upgradeId = bag.id, level = level });
+            }
             SalvageWorld.Find(scene).Economy.Restore(new EconomySaveData { upgrades = upgrades.ToArray() });
             RequireDigBalance(dig.CreatureLevel(growth) == level, "The requested creature level was not applied.");
 
@@ -1721,7 +1836,10 @@ namespace Atlantis.Tests.PlayMode
                 {
                     RequireDigBalance(commands.TryOrder(growth, CompanionOrder.Wait, out message), message);
                     if (snakeRide)
+                    {
                         (start, rideYaw) = FindRideStart();
+                        sample.RideStrips = 1;
+                    }
                     Vector3 heading = snakeRide ? RideHeading(rideYaw) : Vector3.right;
                     Vector3 seatAim = PlaceCompanion(start, heading) + Vector3.up * 1.1f;
                     PlaceEye(seatAim - heading * 2.7f, seatAim);
@@ -1737,14 +1855,17 @@ namespace Atlantis.Tests.PlayMode
             dig.RideDug += RecordRideDig;
             try
             {
-                RequireDigBalance(sample.CapacityGrams > 0, "The measured stock has no capacity.");
+                long expectedCapacity = hand ? (long)DigBalanceBags[level - 1].Litres * sample.Density :
+                    growth.At(level).CompanionCapacityGrams;
+                RequireDigBalance(sample.CapacityGrams > 0 && sample.CapacityGrams == expectedCapacity,
+                    $"Expected {expectedCapacity} g at the requested tier, got {sample.CapacityGrams} g.");
                 if (window != DigBalanceWindow.Fill)
                     stock.CapacityGrams = long.MaxValue / 4;
                 if (field)
                 {
                     do
                     {
-                        OrderNextFieldDig();
+                        RequireDigBalance(TryOrderNextFieldDig(out string failure), failure);
                         for (int frame = 0; actor.State == CompanionState.MovingToTarget && frame < DigBalanceFieldApproachFrames; frame++)
                             yield return null;
                         if (actor.State == CompanionState.Digging)
@@ -1758,16 +1879,13 @@ namespace Atlantis.Tests.PlayMode
                     RequireDigBalance(dig.DisplaySite == site && dig.Target == ExcavationTarget.Diggable,
                         $"The initial hand aim did not resolve to Large Dig sand ({dig.Target}).");
                 if (window == DigBalanceWindow.Fill)
-                {
                     sample.FillStartGrams = stock.Grams;
-                    RequireDigBalance(stock.CapacityGrams == growth.At(level).CompanionCapacityGrams,
-                        $"The fill window must use the authored capacity, got {stock.CapacityGrams} g.");
-                }
                 RequireDigBalance(stock.Grams == 0 && site.State.RemovedGrams == 0, "The measurement must start with empty stock and fresh sand.");
 
                 long firstCommand = site.State.LastCommandId;
                 int rateFrames = DigBalanceRateSeconds * DigBalanceFps;
-                int fillSecondsLimit = snakeRide ? DigBalanceCrabRideFillLimitSeconds : DigBalanceFillLimitSeconds;
+                int fillSecondsLimit = hand ? DigBalanceHandLaneSeconds * DigBalanceHandLaneOffsets.Length :
+                    snakeRide ? DigBalanceCrabRideFillLimitSeconds : DigBalanceFillLimitSeconds;
                 int limit = window switch
                 {
                     DigBalanceWindow.Rate => rateFrames,
@@ -1780,13 +1898,26 @@ namespace Atlantis.Tests.PlayMode
                     InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
                 if (!field)
                     InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
+                int measuredFrames = 0;
                 for (int frame = 1; frame <= limit; frame++)
                 {
-                    if (hand && window == DigBalanceWindow.Rate)
-                        AimAtSand(start + Vector3.right * (2f * (frame - 1) / DigBalanceFps));
-                    if (snakeRide)
-                        SteerRideCourse(frame);
+                    if (hand && window != DigBalanceWindow.Stroke)
+                    {
+                        const int laneFrames = DigBalanceHandLaneSeconds * DigBalanceFps;
+                        int lane = (frame - 1) / laneFrames;
+                        float distance = 2f * ((frame - 1) % laneFrames) / DigBalanceFps;
+                        if (lane % 2 != 0)
+                            distance = 2f * DigBalanceHandLaneSeconds - distance;
+                        AimAtSand(start + new Vector3(distance, 0f, DigBalanceHandLaneOffsets[lane]));
+                    }
+                    if (snakeRide && !SteerRideCourse(frame, out string routeFailure))
+                    {
+                        RequireDigBalance(allowPartialFill, routeFailure);
+                        sample.FillStopReason = routeFailure;
+                        break;
+                    }
                     yield return null;
+                    measuredFrames = frame;
 
                     if (ride && (actor == null || !actor.IsRidden))
                         throw new DigBalanceMeasurementException($"The ride ended at frame {frame}.");
@@ -1795,11 +1926,19 @@ namespace Atlantis.Tests.PlayMode
                     // A field order repeats by itself. Its first contact is the one-stroke sample.
                     if (shortPress && field && sample.SiteDigs > 0)
                         break;
-                    if (window == DigBalanceWindow.Fill && (field ? actor.Reason == "Dolu" :
-                        !site.State.HasDigCapacity(stock) && inventory.LastMessage?.Contains("Dolu", StringComparison.Ordinal) == true))
+                    if (window == DigBalanceWindow.Fill && !site.State.HasDigCapacity(stock))
                     {
-                        sample.FillSeconds = frame / (double)DigBalanceFps;
-                        break;
+                        bool reportedFull = mode switch
+                        {
+                            DigBalanceMode.Hand => dig.Target == ExcavationTarget.Full,
+                            DigBalanceMode.Field => actor.Reason == "Dolu",
+                            _ => inventory.LastMessage?.Contains("Dolu", StringComparison.Ordinal) == true
+                        };
+                        if (reportedFull)
+                        {
+                            sample.FillSeconds = frame / (double)DigBalanceFps;
+                            break;
+                        }
                     }
                     if (field)
                     {
@@ -1815,7 +1954,12 @@ namespace Atlantis.Tests.PlayMode
                             // Both windows pay for a new order and approach after the first work point.
                             if (window != DigBalanceWindow.Stroke && frame < limit)
                             {
-                                OrderNextFieldDig();
+                                if (!TryOrderNextFieldDig(out string failure))
+                                {
+                                    RequireDigBalance(allowPartialFill, failure);
+                                    sample.FillStopReason = failure;
+                                    break;
+                                }
                                 fieldApproachFrame = frame;
                             }
                         }
@@ -1842,8 +1986,14 @@ namespace Atlantis.Tests.PlayMode
                         $"No fresh Large Dig bite in the last {dryStrikeLimit} strike intervals.");
                 if (window == DigBalanceWindow.Fill)
                 {
+                    sample.FillElapsedSeconds = measuredFrames / (double)DigBalanceFps;
                     RequireDigBalance(stock.CapacityGrams == sample.CapacityGrams, "The stock capacity changed during the fill window.");
-                    RequireDigBalance(sample.FillSeconds.HasValue, $"Filled {stock.Grams / (double)sample.Density:F1} L in {fillSecondsLimit} s without reaching capacity.");
+                    if (!sample.FillSeconds.HasValue)
+                    {
+                        sample.FillStopReason ??= $"Reached the {fillSecondsLimit} s measurement limit.";
+                        RequireDigBalance(allowPartialFill,
+                            $"Filled {stock.Grams / (double)sample.Density:F1} L in {fillSecondsLimit} s without reaching capacity.");
+                    }
                 }
             }
             finally
@@ -1874,7 +2024,7 @@ namespace Atlantis.Tests.PlayMode
                 return site.transform.position + new Vector3(pad.x + offset, 0f, pad.y + offset);
             }
 
-            void OrderNextFieldDig()
+            bool TryOrderNextFieldDig(out string failure)
             {
                 for (int attempt = 0; attempt < fieldPads.Length; attempt++)
                 {
@@ -1905,7 +2055,10 @@ namespace Atlantis.Tests.PlayMode
                     PlaceCompanion(target - heading * 2.5f, heading);
                     AimAtSand(target);
                     if (commands.TryOrder(growth, CompanionOrder.Dig, out string message))
-                        return;
+                    {
+                        failure = null;
+                        return true;
+                    }
                     SkipFieldPad(message);
 
                     bool ClearApproach(Vector3 direction)
@@ -1920,7 +2073,8 @@ namespace Atlantis.Tests.PlayMode
                     }
                 }
 
-                throw new DigBalanceMeasurementException($"Ran out of fresh field pads after {sample.SkippedFieldPads} skips. {lastFieldFailure}");
+                failure = $"Ran out of fresh field pads after {sample.SkippedFieldPads} skips. {lastFieldFailure}";
+                return false;
             }
 
             void SkipFieldPad(string reason)
@@ -1941,7 +2095,7 @@ namespace Atlantis.Tests.PlayMode
                     Vector3 candidate = site.transform.position + new Vector3(x, 0f, z);
                     if (!TryRideSand(candidate, edgeMargin + 0.75f, out candidate.y) || !RideBodyClear(candidate))
                         continue;
-                    for (int yaw = 0; yaw < 360; yaw += 45)
+                    for (int yaw = 0; yaw < 360; yaw += window == DigBalanceWindow.Fill ? 90 : 45)
                     {
                         int distance = SurveyRideLane(candidate, RideHeading(yaw), 64, out _);
                         if (distance <= longest)
@@ -1953,41 +2107,54 @@ namespace Atlantis.Tests.PlayMode
                 return (best, bearing);
             }
 
-            void SteerRideCourse(int frame)
+            bool SteerRideCourse(int frame, out string failure)
             {
                 rideFrame = frame;
                 Vector3 position = actor.transform.position;
-                RequireDigBalance(InsideRideMargin(position, edgeMargin),
-                    $"The crab crossed the 5 m edge margin at frame {frame} ({site.ToLocal(position)}).");
-                RequireDigBalance(frame - lastFreshBiteFrame < 3 * DryRideFrames(),
-                    $"The crab found no fresh sand after trying to turn at {site.ToLocal(position)}. {actor.Stock.Grams} g collected.");
+                if (!InsideRideMargin(position, edgeMargin))
+                {
+                    failure = $"The crab reached the {edgeMargin:0} m edge margin at {site.ToLocal(position)}.";
+                    return false;
+                }
+                if (frame - lastFreshBiteFrame >= 3 * DryRideFrames())
+                {
+                    failure = $"No fresh crab bite after trying to turn at {site.ToLocal(position)}.";
+                    return false;
+                }
+                failure = null;
                 Vector3 forward = Vector3.ProjectOnPlane(actor.transform.forward, Vector3.up).normalized;
                 float yaw = Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg;
                 bool rejected = inventory.LastMessageTime != lastFeedbackTime &&
                     inventory.LastMessage?.StartsWith("Yengeç · ", StringComparison.Ordinal) == true;
                 lastFeedbackTime = inventory.LastMessageTime;
 
-                if (!turningRide && frame >= resumeRideFrame &&
-                    (rejected || frame - Math.Max(lastFreshBiteFrame, resumeRideFrame) >= DryRideFrames() ||
-                     frame % 6 == 1 && SurveyRideLane(position, forward, 2, out _) < 2))
+                if (!turningRide && frame >= resumeRideFrame)
                 {
-                    float bestScore = float.NegativeInfinity;
-                    for (int turn = 45; turn < 360; turn += 15)
+                    if (nextStripYaw is float nextYaw)
                     {
-                        float candidate = yaw + turn;
-                        int distance = SurveyRideLane(position, RideHeading(candidate), 64, out int fresh);
-                        if (distance < 2)
-                            continue;
-                        // Prefer a long run over fresh sand, allowing for the time needed to turn right.
-                        float score = fresh + distance * 0.25f - turn / 24f;
-                        if (score <= bestScore)
-                            continue;
-                        (rideYaw, bestScore) = (candidate, score);
+                        // Allow for braking before the end of the cross-lane connector.
+                        bool arrived = Vector3.Dot(stripEnd - position, RideHeading(rideYaw)) <= 0.5f;
+                        if (arrived || frame % 6 == 1 && SurveyRideLane(position, forward, 1, out _) < 1)
+                        {
+                            nextStripYaw = null;
+                            if (arrived)
+                                sample.RideStrips++;
+                            StartTurn(nextYaw);
+                        }
                     }
-                    RequireDigBalance(!float.IsNegativeInfinity(bestScore),
-                        $"No open turn at {site.ToLocal(position)} on frame {frame} with {actor.Stock.Grams} g collected. {inventory.LastMessage}");
-                    turningRide = true;
-                    sample.RideTurns++;
+                    else if (rejected || frame - Math.Max(lastFreshBiteFrame, resumeRideFrame) >= DryRideFrames() ||
+                             frame % 6 == 1 && SurveyRideLane(position, forward, 3, out _) < 3)
+                    {
+                        if (window == DigBalanceWindow.Fill && TryNextRideStrip(position, out float crossYaw))
+                            StartTurn(crossYaw);
+                        else if (FindOpenRideHeading(position, yaw) is float openYaw)
+                            StartTurn(openYaw);
+                        else
+                        {
+                            failure = $"No open turn toward fresh sand at {site.ToLocal(position)}.";
+                            return false;
+                        }
+                    }
                 }
 
                 float error = Mathf.DeltaAngle(yaw, rideYaw);
@@ -1995,10 +2162,10 @@ namespace Atlantis.Tests.PlayMode
                 {
                     if (Mathf.Abs(error) > 11f)
                     {
-                        QueueRideKeys(false, Key.D);
-                        return;
+                        QueueRideKeys(false, error > 0f ? Key.D : Key.A);
+                        return true;
                     }
-                    // Release D before the target yaw so the mount's turn can brake in place.
+                    // Release the turn key before the target yaw so the mount can brake in place.
                     turningRide = false;
                     resumeRideFrame = frame + Mathf.CeilToInt(0.25f * DigBalanceFps);
                 }
@@ -2006,6 +2173,59 @@ namespace Atlantis.Tests.PlayMode
                     QueueRideKeys(false, Key.None);
                 else
                     QueueRideKeys(true, Mathf.Abs(error) < 3f ? Key.None : error > 0f ? Key.D : Key.A);
+                return true;
+            }
+
+            void StartTurn(float targetYaw)
+            {
+                rideYaw = targetYaw;
+                turningRide = true;
+                sample.RideTurns++;
+            }
+
+            bool TryNextRideStrip(Vector3 position, out float crossYaw)
+            {
+                crossYaw = 0f;
+                float bestScore = float.NegativeInfinity;
+                float returnYaw = rideYaw + 180f;
+                // The bite is about 1.3 m wide. Survey parallel strips at least 2 m apart and their connectors.
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    float candidateYaw = rideYaw + side * 90f;
+                    Vector3 heading = RideHeading(candidateYaw);
+                    int clearDistance = SurveyRideLane(position, heading, 12, out _);
+                    for (int offset = 2; offset <= clearDistance; offset += 2)
+                    {
+                        Vector3 candidate = position + heading * offset;
+                        int distance = SurveyRideLane(candidate, RideHeading(returnYaw), 64, out int fresh);
+                        float score = fresh + distance * 0.25f - offset * 0.5f;
+                        if (fresh < 3 || score <= bestScore)
+                            continue;
+                        bestScore = score;
+                        crossYaw = candidateYaw;
+                        stripEnd = candidate;
+                    }
+                }
+                if (float.IsNegativeInfinity(bestScore))
+                    return false;
+                nextStripYaw = returnYaw;
+                return true;
+            }
+
+            float? FindOpenRideHeading(Vector3 position, float yaw)
+            {
+                float? bestYaw = null;
+                float bestScore = float.NegativeInfinity;
+                for (int turn = 45; turn <= 315; turn += 15)
+                {
+                    float candidate = yaw + turn;
+                    int distance = SurveyRideLane(position, RideHeading(candidate), 64, out int fresh);
+                    float score = fresh + distance * 0.25f - Mathf.Min(turn, 360 - turn) / 24f;
+                    if (distance < 2 || fresh == 0 || score <= bestScore)
+                        continue;
+                    (bestYaw, bestScore) = (candidate, score);
+                }
+                return bestYaw;
             }
 
             int DryRideFrames() => Mathf.CeilToInt(dryStrikeLimit * sample.Interval * DigBalanceFps);
@@ -2238,6 +2458,7 @@ namespace Atlantis.Tests.PlayMode
             var site = RequireLargeDig();
             var dig = player.GetComponent<ExcavationTool>();
             var point = new Vector3(-76f, 0f, 25f);
+            site.Stock.CapacityGrams = LargeDigGeometryCapacityGrams;
             for (int i = 0; i < 24; i++)
                 site.DigWide(point + Vector3.right * (i % 2 == 0 ? -0.4f : 0.4f));
             Assert.That(site.Dig(point, dig.Shovel).Result, Is.EqualTo(DigResult.NothingToDig).Or.EqualTo(DigResult.HardLayer));
@@ -2295,6 +2516,7 @@ namespace Atlantis.Tests.PlayMode
             yield return Load(Prototype, EnableAllToolsForFixture);
             FreezeForEquipment();
             var site = RequireLargeDig();
+            site.Stock.CapacityGrams = LargeDigGeometryCapacityGrams;
             var world = SalvageWorld.Find();
             SalvageObject hoard = world.FindObject(id);
             var burial = hoard.GetComponent<BuriedExcavationObject>();
@@ -2318,7 +2540,8 @@ namespace Atlantis.Tests.PlayMode
             yield return WaitForPublication();
             Assert.That(CurrentDepth(), Is.LessThan(shallowDepth));
             yield return FinishCut(shallowAim, () => CurrentDepth() >= shallowDepth);
-            Assert.That(tool.ShowOverflowNotice, Is.True);
+            Assert.That(site.State.DispersedGrams, Is.Zero);
+            Assert.That(site.Stock.Grams, Is.EqualTo(site.State.RemovedGrams));
             Assert.That(CurrentDepth(), Is.InRange(shallowDepth, 2.75f));
             Assert.That(carrier.TryAttachBalloon(hoard, "front"), Is.EqualTo(SalvageResult.Unavailable),
                 "A published 2.7 m cut still leaves the hoard buried.");
@@ -2370,6 +2593,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(burial.IsExposed, Is.True, "The diver alone must not keep the published load buried.");
             Assert.That(carrier.TryAttachBalloon(hoard, "front"), Is.EqualTo(SalvageResult.Success));
             Assert.That(world.Authority.Get(id).Status, Is.EqualTo(SalvageStatus.InWorld));
+            site.Stock.DepositAll();
             Saves.SaveOnExit();
 
             yield return Load(Prototype);
@@ -2421,6 +2645,7 @@ namespace Atlantis.Tests.PlayMode
         {
             yield return Load(Prototype);
             var site = RequireLargeDig();
+            site.Stock.CapacityGrams = LargeDigGeometryCapacityGrams;
             var tool = player.GetComponent<ExcavationTool>();
             Check(tool.Shovel, new Vector3(-83f, 0f, 23f));
             Check(tool.Vacuum, new Vector3(-69f, 0f, 23f));
