@@ -3498,8 +3498,9 @@ namespace Atlantis.Tests.PlayMode
             }
             yield return null;
             Assert.That(dig.IsSuctionActive, Is.True);
-            // Allow one frame for queued input, then at most 0.1 seconds of suction.
-            double creditDeadline = pressedAt + Time.captureDeltaTime + 0.1d + 0.00001d;
+            // D06.2.2 opens the funnel before the first tick, so count from active suction: one frame, then at
+            // most 0.1 seconds of sub-millimetre ticks (D06.3.1) before sediment arrives.
+            double creditDeadline = Math.Max(pressedAt, Time.timeAsDouble) + Time.captureDeltaTime + 0.1d + 0.00001d;
             while (double.IsPositiveInfinity(firstCredit) && Time.timeAsDouble < creditDeadline)
             {
                 yield return null;

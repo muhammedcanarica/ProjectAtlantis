@@ -17,6 +17,7 @@ namespace Atlantis.Player
         public static readonly Vector3 SurfaceProbeOffset = new(10.25f, 0f, 4f);
         public static readonly Vector3 HardProbeOffset = new(25.125f, 0f, 4.25f);
         private const int MaxTicksPerFrame = 4;
+        private const int MaxTapTicks = 4;
 
         public static Vector3 ProbeOffset(ExcavationToolKind kind, bool arcade = false)
         {
@@ -684,13 +685,21 @@ namespace Atlantis.Player
                 return;
             }
             nextUse = ClampVacuumTickTime(nextUse, now, interval);
+            int tapTicks = 0;
             while (nextUse <= now && Target == ExcavationTarget.Diggable)
             {
                 nextUse += interval;
                 vacuumFirstTick = false;
-                ApplyDig(point, rock);
-                if (!acceptedHold || (rock != null && !rock.gameObject.activeSelf))
-                    break; // A released tap owes one tick, and a removed rock needs a fresh raycast.
+                bool cut = ApplyDig(point, rock);
+                if (rock != null && !rock.gameObject.activeSelf)
+                    break; // A removed rock needs a fresh raycast.
+                if (acceptedHold)
+                    continue;
+                // A released tap owes one visible contact. Arcade vacuum ticks cut a fraction of a millimetre, so
+                // keep cutting until a sample drops (bounded); each tap still pays the funnel wind-up.
+                if (cut || rock != null || ++tapTicks >= MaxTapTicks)
+                    break;
+                nextUse = now;
             }
             SetWorking(Target == ExcavationTarget.Diggable ||
                 (ActiveTool.kind == ExcavationToolKind.Jet && Target is ExcavationTarget.Floor or ExcavationTarget.HardLayer));
@@ -705,15 +714,17 @@ namespace Atlantis.Player
         internal static double ClampVacuumTickTime(double nextTick, double now, double interval) =>
             Math.Max(nextTick, now - (MaxTicksPerFrame - 1) * interval);
 
-        private void ApplyDig(Vector3 point, ExcavationRock rock)
+        private bool ApplyDig(Vector3 point, ExcavationRock rock)
         {
             ExcavationSite site = Site;
             DigOutcome outcome = rock != null ? site.DrillRock(rock) : site.Dig(point, ActiveTool, view.forward);
             ShowDiscardedSediment(outcome);
             Target = outcome.Result == DigResult.Dug
                 ? Describe(site.Preview(point, ActiveTool, view.forward)) : Describe(outcome.Result);
-            if (outcome.Result == DigResult.RockHit || (outcome.Result == DigResult.Dug && outcome.ChangedSamples > 0))
+            bool changed = outcome.Result == DigResult.RockHit || (outcome.Result == DigResult.Dug && outcome.ChangedSamples > 0);
+            if (changed)
                 Dug?.Invoke(ActiveTool, outcome, point);
+            return changed;
         }
 
         private void ShowDiscardedSediment(DigOutcome outcome)
