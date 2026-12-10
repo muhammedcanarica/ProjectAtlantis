@@ -23,9 +23,9 @@ MonoBehaviour:
   price: 0
   kind: 1
   arcade:
-    radius: 1.4
+    radius: 0.9
     falloffWidth: 0.375
-    depth: 0.01
+    depth: 0.00032
     intervalSeconds: 0.05
     reach: 3.5
     surfaceLimitMm: 550

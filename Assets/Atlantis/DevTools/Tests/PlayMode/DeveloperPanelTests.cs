@@ -236,9 +236,11 @@ namespace Atlantis.DevTools.Tests
             Run("Geri çağır", group: crab.id);
             Assert.That(actor.State, Is.EqualTo(CompanionState.Returning));
             Run("Tortuyu doldur", group: crab.id);
-            long capacity = crab.At(4).CompanionCapacityGrams;
+            var level = crab.At(4);
+            long capacity = level.CompanionCapacityGrams;
             Assert.That(actor.Stock.Grams, Is.EqualTo(capacity));
-            Assert.That(session.CreatureSummary(crab.id), Does.Contain("300/300 L"));
+            Assert.That(session.CreatureSummary(crab.id), Does.Contain($"{level.companionCapacityLitres}/{level.companionCapacityLitres} L")
+                .And.Contain($"Son 5 sn {0d:0.0} L/sn"));
             Assert.That(session.TryRun(Command("Tortuyu boşalt", crab.id)), Is.False);
             long before = Tool.Stock.DepositedGrams;
             Run("Tortuyu boşalt", true, crab.id);
@@ -267,7 +269,7 @@ namespace Atlantis.DevTools.Tests
             var actor = Tool.Companions.Get(crab.kind);
             Run("Sv 5", group: crab.id);
             Assert.That(actor.State, Is.EqualTo(CompanionState.Held));
-            Assert.That(actor.Stock.Grams, Is.EqualTo(300_000));
+            Assert.That(actor.Stock.Grams, Is.EqualTo(crab.At(4).CompanionCapacityGrams));
             Assert.That(input.TryOpenMenu(PlayerMenu.Inventory), Is.True);
             Assert.That(RideCommand("mount"), Is.False);
             Assert.That(actor.State, Is.EqualTo(CompanionState.Held));
@@ -275,7 +277,8 @@ namespace Atlantis.DevTools.Tests
             input.CloseMenu(PlayerMenu.Inventory);
 
             Assert.That(RideCommand("spawn"), Is.True, session.Message);
-            Assert.That(actor.Stock.CapacityGrams, Is.EqualTo(1_500_000));
+            long rideCapacity = crab.At(5).CompanionCapacityGrams;
+            Assert.That(actor.Stock.CapacityGrams, Is.EqualTo(rideCapacity));
             Assert.That(input.TryOpenMenu(PlayerMenu.Developer), Is.True);
             Assert.That(RideCommand("mount"), Is.True, session.Message);
             Assert.That(actor.IsRidden, Is.True);
@@ -338,9 +341,49 @@ namespace Atlantis.DevTools.Tests
             Assert.That(Save.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
             var restored = Tool.Companions.Get(crab.kind);
             Assert.That(restored.State, Is.EqualTo(CompanionState.Held));
-            Assert.That(restored.Stock.Grams, Is.EqualTo(1_500_000));
+            Assert.That(restored.Stock.Grams, Is.EqualTo(rideCapacity));
             Assert.That(input.GetComponent<CharacterController>().enabled, Is.True);
             Assert.That(input.GetComponent<PlayerInteractor>().Override, Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator RideMeasurementRunsForTenSecondsAndReportsTheExcavatedVolume()
+        {
+            var crab = Inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
+            var measure = session.Commands.Single(command => command.AutomationId == "creatures.crab.ride.measure");
+            Assert.That(session.CanRun(measure), Is.False);
+            Run("Büyük kazı alanına ışınlan");
+            Run("Binilebilir canlı oluştur", group: crab.id);
+            var actor = Tool.Companions.Get(crab.kind);
+            var site = UnityEngine.Object.FindObjectsByType<ExcavationSite>().Single(patch => patch.IsLargeDig);
+            Vector3 start = site.transform.position + new Vector3(9.0625f, 0f, 48.5625f);
+            Assert.That(site.TryGroundHeight(start, out start.y), Is.True);
+            start.y += 0.025f;
+            actor.transform.SetPositionAndRotation(start, Quaternion.LookRotation(Vector3.right));
+            input.GetComponent<PlayerVitals>().FreezeVitals = true;
+            Run("Bin", group: crab.id);
+
+            double litres = 0d;
+            Tool.RideDug += (rider, outcome, _, _) => { if (rider == actor) litres += outcome.VolumeLitres; };
+            Assert.That(input.TryOpenMenu(PlayerMenu.Developer), Is.True);
+            double started = Time.timeAsDouble;
+            Assert.That(session.TryRun(measure), Is.True, session.Message);
+            Assert.That(input.HasMenu, Is.False);
+            Assert.That(session.CanRun(measure), Is.False);
+            for (int frame = 0; frame < 210 && session.IsMeasuringRide; frame++)
+            {
+                yield return null;
+                session.UpdateRideMeasurement();
+            }
+
+            double elapsed = Time.timeAsDouble - started;
+            Assert.That(elapsed, Is.InRange(10d - 0.00001d, 10d + 2d * Time.captureDeltaTime + 0.00001d));
+            Assert.That(litres, Is.Positive);
+            Assert.That(actor.transform.position.x - start.x, Is.GreaterThan(0.5f));
+            Assert.That(session.RideMeasurementResult?.Success, Is.True, session.Message);
+            Assert.That(session.Message, Does.Contain($"{litres / 10d:0.0} L/sn").And.Contain("Boştan doluma"));
+            Assert.That(Inventory.LastMessage, Is.EqualTo(session.Message));
+            Assert.That(session.CreatureSummary(crab.id), Does.Contain("Son 5 sn"));
         }
 
         [UnityTest]

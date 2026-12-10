@@ -314,7 +314,9 @@ namespace Atlantis.Tests.PlayMode
                 AimAtGround(point);
                 long before = site.State.LastCommandId;
                 TriggerDown(true);
-                yield return WaitFor(() => item.IsExposed, $"{kind} did not uncover its starter loot.", 8f);
+                // The vacuum coin is 220 mm deep, about 34 s at the new 6.4 mm/s centre rate.
+                float timeout = kind == ExcavationToolKind.Vacuum ? 42f : 8f;
+                yield return WaitFor(() => item.IsExposed, $"{kind} did not uncover its starter loot.", timeout);
                 Assert.That(HeightAt(point), Is.LessThan(point.y));
                 Assert.That(site.State.LastCommandId, Is.GreaterThanOrEqualTo(before + 2));
                 if (kind == ExcavationToolKind.Jet)
@@ -573,7 +575,8 @@ namespace Atlantis.Tests.PlayMode
             yield return AssertFourChunkJunction(tool.ActiveTool, stamps);
             Vector3 junction = At(16f, 8f);
             float depthPerStamp = tool.ActiveTool.ArcadeBrush(0f, 0f).Depth;
-            Assert.That(HeightAt(junction), Is.EqualTo(junction.y - stamps * depthPerStamp).Within(0.001f));
+            float quantizedDrop = Mathf.Round(stamps * depthPerStamp * 1000f) / 1000f;
+            Assert.That(HeightAt(junction), Is.EqualTo(junction.y - quantizedDrop).Within(0.0001f));
         }
 
         [UnityTest]
@@ -656,6 +659,7 @@ namespace Atlantis.Tests.PlayMode
             Vector3 point = At(15.625f, 10f);
             int initialCooks = site.ColliderCookCount;
             float initialHeight = westRender.vertices[centre].y;
+            float shovelDepth = tool.Shovel.ArcadeBrush(0f, 0f).Depth;
 
             // The scoop reaches one sample from the border, leaving the east collider unchanged.
             Assert.That(site.Dig(point, tool.Shovel).Result, Is.EqualTo(DigResult.Dug));
@@ -663,22 +667,23 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(site.ColliderCookCount - initialCooks, Is.EqualTo(1));
             Assert.That(site.HasPendingRebuilds, Is.False);
             Assert.That(site.IsSandSettling, Is.True);
-            Assert.That(west.sharedMesh.vertices[centre].y, Is.EqualTo(initialHeight - 0.18f).Within(0.00001f));
+            Assert.That(west.sharedMesh.vertices[centre].y, Is.EqualTo(initialHeight - shovelDepth).Within(0.00001f));
             float beforeRetarget = westRender.vertices[centre].y;
             Assert.That(beforeRetarget, Is.GreaterThan(west.sharedMesh.vertices[centre].y));
 
             // A small overlapping cut extends the same transition from its current height.
-            Assert.That(site.Dig(point, 0.11f, 0.002f).Result, Is.EqualTo(DigResult.Dug));
+            const float retargetDepth = 0.002f;
+            Assert.That(site.Dig(point, 0.11f, retargetDepth).Result, Is.EqualTo(DigResult.Dug));
             double deadline = Time.unscaledTimeAsDouble + site.Profile.SandTransitionSeconds + 2f / 60f;
             yield return null;
             float finalHeight = west.sharedMesh.vertices[centre].y;
-            Assert.That(finalHeight, Is.EqualTo(initialHeight - 0.182f).Within(0.00001f));
+            Assert.That(finalHeight, Is.EqualTo(initialHeight - shovelDepth - retargetDepth).Within(0.00001f));
             Assert.That(westRender.vertices[centre].y, Is.InRange(finalHeight, beforeRetarget));
             Assert.That(site.ColliderCookCount - initialCooks, Is.EqualTo(2));
             while (site.IsSandSettling && Time.unscaledTimeAsDouble <= deadline)
             {
                 float renderHeight = westRender.vertices[centre].y;
-                Assert.That(renderHeight - finalHeight, Is.InRange(-0.00001f, 0.18001f));
+                Assert.That(renderHeight, Is.InRange(finalHeight - 0.00001f, beforeRetarget + 0.00001f));
                 Assert.That(Vector3.Distance(westRender.normals[seam], eastRender.normals[row]), Is.LessThan(0.00001f));
                 Assert.That(site.HasPendingRebuilds, Is.False);
                 yield return null;
@@ -712,11 +717,16 @@ namespace Atlantis.Tests.PlayMode
             Vector3 junction = At(16f, 8f);
             MeshCollider sw = GetChunk(11), se = GetChunk(12), nw = GetChunk(19), ne = GetChunk(20);
             MeshCollider eastOfNe = GetChunk(21);
-            Assert.That(site.Dig(At(2f, 2f), definition).Result, Is.EqualTo(DigResult.Dug));
+            // Leave a visible change in the other chunks, even when one vacuum tick only accumulates a fraction.
+            int sideStamps = definition.kind == ExcavationToolKind.Vacuum
+                ? Mathf.CeilToInt(0.002f / definition.ArcadeBrush(0f, 0f).Depth) : 1;
+            for (int i = 0; i < sideStamps; i++)
+                Assert.That(site.Dig(At(2f, 2f), definition).Result, Is.EqualTo(DigResult.Dug));
             for (int i = 0; i < stamps; i++)
                 Assert.That(site.Dig(junction, definition).Result, Is.EqualTo(DigResult.Dug));
             // The second cut overlaps the pending corner cut and also extends into another chunk.
-            Assert.That(site.Dig(At(19.875f, 9f), definition).Result, Is.EqualTo(DigResult.Dug));
+            for (int i = 0; i < sideStamps; i++)
+                Assert.That(site.Dig(At(19.875f, 9f), definition).Result, Is.EqualTo(DigResult.Dug));
 
             bool sawLoweredRenderBorder = false;
             double deadline = Time.unscaledTimeAsDouble + 1d;

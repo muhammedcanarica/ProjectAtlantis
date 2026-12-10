@@ -19,6 +19,7 @@ namespace Atlantis.DevTools
     internal sealed partial class DevSession
     {
         private static readonly CultureInfo Turkish = CultureInfo.GetCultureInfo("tr-TR");
+        private const float RideMeasurementSeconds = 10f;
         private readonly Scene scene;
         private readonly PlayerInventory inventory;
         private readonly PlayerVitals vitals;
@@ -35,6 +36,7 @@ namespace Atlantis.DevTools
         private readonly Func<AsyncOperation> reloadScene;
         private bool switchingScene;
         private bool companionCapturePose;
+        private (CreatureCompanion Actor, double EndsAt, double LitresBefore)? rideMeasurement;
 
         internal DevSession(PlayerInputReader input, bool automation = false, Func<AsyncOperation> reloadScene = null)
         {
@@ -69,6 +71,8 @@ namespace Atlantis.DevTools
         internal long Balance => world?.Economy.Balance ?? 0;
         internal string BalanceText => Balance.ToString("N0", Turkish);
         internal string Message { get; private set; }
+        internal bool IsMeasuringRide => rideMeasurement.HasValue;
+        internal DevResult? RideMeasurementResult { get; private set; }
         internal bool HasSwim => swim != null;
         internal float Speed => swim != null ? swim.DeveloperSpeedMultiplier : 1f;
         internal void SetSpeed(float speed)
@@ -79,6 +83,9 @@ namespace Atlantis.DevTools
 
         internal void RestorePlayer()
         {
+            if (rideMeasurement is { } sample && sample.Actor != null)
+                sample.Actor.CancelDeveloperAutoDrive(sample.EndsAt);
+            rideMeasurement = null;
             if (vitals != null)
                 vitals.DeveloperUnlimitedOxygen = vitals.DeveloperPressureImmunity = vitals.DeveloperImmortality = false;
             if (excavation != null && excavation.Stock != null)
@@ -88,6 +95,51 @@ namespace Atlantis.DevTools
                 swim.DeveloperSpeedMultiplier = 1f;
                 swim.SetDeveloperNoclip(false);
             }
+        }
+
+        private DevResult StartRideMeasurement(CreatureCompanion actor)
+        {
+            if (actor is not { IsRidden: true })
+                return DevResult.Failed("Önce canlıya bin");
+            if (IsMeasuringRide)
+                return DevResult.Failed("Kazı ölçümü sürüyor");
+
+            actor.DeveloperAutoDrive(RideMeasurementSeconds);
+            rideMeasurement = (actor, actor.DeveloperAutoDriveUntil, actor.Stock.DeveloperDugLitres);
+            RideMeasurementResult = null;
+            Input.CloseMenu(PlayerMenu.Developer);
+            const string started = "10 sn kazı ölçümü başladı";
+            inventory.Report(started);
+            return DevResult.Ok(started);
+        }
+
+        internal void UpdateRideMeasurement()
+        {
+            if (rideMeasurement is not { } sample)
+                return;
+            CreatureCompanion actor = sample.Actor;
+            bool cancelled = !Enabled || actor == null || !actor.IsRidden || Input.HasMenu || Input.WheelCapturesInput ||
+                actor.DeveloperAutoDriveUntil != sample.EndsAt;
+            if (!cancelled && Time.timeAsDouble < sample.EndsAt)
+                return;
+
+            rideMeasurement = null;
+            if (actor != null)
+                actor.CancelDeveloperAutoDrive(sample.EndsAt);
+            if (cancelled)
+                RideMeasurementResult = DevResult.Failed("Kazı ölçümü yarıda kesildi");
+            else
+            {
+                SedimentStock stock = actor.Stock;
+                double litres = stock.DeveloperDugLitres - sample.LitresBefore;
+                double rate = litres / RideMeasurementSeconds;
+                RideMeasurementResult = DevResult.Ok($"{actor.Growth.displayName} · 10 sn: {litres:0.0} L · {rate:0.0} L/sn · " +
+                    FillEstimates(stock, 1000, rate));
+            }
+
+            Message = RideMeasurementResult.Value.Message;
+            if (inventory != null)
+                inventory.Report(Message);
         }
 
         private GameContent Content => inventory != null ? inventory.Content : null;

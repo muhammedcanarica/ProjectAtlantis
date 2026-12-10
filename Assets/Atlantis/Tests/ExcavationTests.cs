@@ -237,7 +237,8 @@ namespace Atlantis.Tests.EditMode
             var stock = new SedimentStock(profile.CapacityGrams);
             var brush = LoadTool(name).ArcadeBrush(2f, 2f);
             int height = 0;
-            for (int i = 0; i < 30; i++)
+            int ticks = Mathf.Max(30, Mathf.CeilToInt(-expected / (brush.Depth * 1000f)) + 1);
+            for (int i = 0; i < ticks; i++)
             {
                 state.Dig(state.NextCommandId, brush, stock);
                 int next = state.Grid.HeightMm(16, 16);
@@ -261,7 +262,7 @@ namespace Atlantis.Tests.EditMode
             var state = Make(2, 2, spacing: 125, profile: profile, profileId: "C");
             var stock = new SedimentStock(profile.CapacityGrams);
             var brush = LoadTool("Vacuum").ArcadeBrush(3.03125f, 3.046875f);
-            const int rimX = 37, rimZ = 30;
+            const int rimX = 33, rimZ = 25;
             Assert.That(state.Dig(1, brush, stock).Result, Is.EqualTo(DigResult.Dug));
             Assert.That(state.Grid.HeightMm(rimX, rimZ), Is.Zero);
             int rimIndex = state.Grid.Index(rimX, rimZ);
@@ -276,7 +277,7 @@ namespace Atlantis.Tests.EditMode
             Assert.That(state.Grid.HeightMm(24, 24), Is.EqualTo(-centreDrop));
             Assert.That(state.Grid.HeightMm(rimX, rimZ), Is.EqualTo(-1));
             Assert.That(state.Grid.HeightMm(rimX + 1, rimZ), Is.Zero);
-            for (int x = 34; x <= rimX; x++)
+            for (int x = rimX - 3; x <= rimX; x++)
                 Assert.That(state.Grid.HeightMm(x + 1, rimZ) - state.Grid.HeightMm(x, rimZ),
                     Is.InRange(0, Mathf.CeilToInt(centreDrop * 0.5f)));
             AssertMassConserved(state, stock.Grams);
@@ -336,8 +337,8 @@ namespace Atlantis.Tests.EditMode
             Assert.That(state.Dig(2, fill, stock).Result, Is.EqualTo(DigResult.Dug));
             Assert.That(stock.Free, Is.EqualTo(16));
 
-            // These two samples are equally far into the feather and each advances by about 0.33 mm per tick.
-            var vacuum = LoadTool("Vacuum").ArcadeBrush(3.02f, 3.125f);
+            // These two samples are equally far into the feather and each advances by about 0.30 mm per tick.
+            var vacuum = LoadTool("Vacuum").ArcadeBrush(3.8f, 3.125f);
             Assert.That(state.Dig(3, vacuum, stock).ChangedSamples, Is.Zero);
             DigOutcome clipped = state.Dig(4, vacuum, stock);
             Assert.That(clipped.Result, Is.EqualTo(DigResult.Dug));
@@ -403,8 +404,8 @@ namespace Atlantis.Tests.EditMode
                     Assert.That(restored.Dig(i, brush, restoredStock).Result, Is.EqualTo(DigResult.Dug));
             }
 
-            AssertRim(left, 20);
-            AssertRim(right, 76);
+            AssertRim(left, 24);
+            AssertRim(right, 72);
             Assert.That(restoredStock.Grams, Is.EqualTo(stock.Grams));
             AssertMassConserved(restored, restoredStock.Grams);
 
@@ -420,19 +421,25 @@ namespace Atlantis.Tests.EditMode
         }
 
         [Test]
-        public void ArcadeVacuumKeepsAtLeast250LitresPerSecondOverTenSeconds()
+        public void ArcadeStarterToolsSustainTheNewDigRateAndVacuumCarriesFractionalDepth()
         {
             var profile = LoadProfile("C_SimpleArcade");
             var (shovel, _) = Hold("Shovel");
             var (vacuum, firstSecond) = Hold("Vacuum");
-            Assert.That(vacuum, Is.GreaterThanOrEqualTo(shovel * 5));
-            Assert.That(vacuum / 10d, Is.GreaterThanOrEqualTo(250d));
-            Assert.That(firstSecond, Is.GreaterThanOrEqualTo(1250d), "The vacuum must cut fresh sand quickly.");
-            TestContext.WriteLine($"Vacuum: {firstSecond:F1} L/s on fresh sand, {vacuum / 10d:F1} L/s over a 10 s hold.");
+            Assert.That(shovel / 10d, Is.EqualTo(24d).Within(1.2d));
+            Assert.That(vacuum / 10d, Is.EqualTo(24d).Within(1.2d));
+
+            var tool = LoadTool("Vacuum");
+            var brush = tool.ArcadeBrush(2.25f, 2.25f);
+            double r = brush.Radius, band = brush.FalloffWidth;
+            // Integrate the full disc and the smoothstep-weighted outer band.
+            double area = System.Math.PI * (r * r + r * band + 0.3d * band * band);
+            double expected = area * brush.Depth * 1000d / tool.ArcadeIntervalSeconds;
+            Assert.That(firstSecond, Is.EqualTo(expected).Within(expected * 0.05d));
 
             (double Litres, double FirstSecond) Hold(string name)
             {
-                var state = Make(1, 1, floorMm: -600, spacing: 125, profile: profile, profileId: "C");
+                var state = Make(1, 1, spacing: 125, profile: profile, profileId: "C");
                 var stock = new SedimentStock(profile.CapacityGrams);
                 var tool = LoadTool(name);
                 var brush = tool.ArcadeBrush(2.25f, 2.25f);
@@ -453,22 +460,22 @@ namespace Atlantis.Tests.EditMode
             }
         }
 
-        [TestCase("Shovel", 250, 180, 135)]
-        [TestCase("Vacuum", 375, null, 4)]
-        [TestCase("Jet", 250, 30, 23)]
+        [TestCase("Shovel", 250, 1, 110, 83)]
+        [TestCase("Vacuum", 375, 20, 6, 3)]
+        [TestCase("Jet", 250, 1, 30, 23)]
         public void ArcadeSoftBrushKeepsItsCentreDepthAndFeathersAcrossNeighbourSamples(
-            string name, int bandMm, int? expectedCentreMm, int maxStepMm)
+            string name, int bandMm, int ticks, int centreMm, int maxStepMm)
         {
             var profile = LoadProfile("C_SimpleArcade");
             var tool = LoadTool(name);
             var centre = Make(2, 2, spacing: 125, profile: profile, profileId: "C");
             var stock = new SedimentStock(profile.CapacityGrams);
             DigBrush brush = tool.ArcadeBrush(3f, 3f);
-            int centreMm = expectedCentreMm ?? Mathf.RoundToInt(brush.Depth * 1000f);
             Assert.That(brush.FalloffWidth, Is.EqualTo(bandMm / 1000f));
-            Assert.That(centre.Dig(1, brush, stock).Result, Is.EqualTo(DigResult.Dug));
+            for (int tick = 1; tick <= ticks; tick++)
+                Assert.That(centre.Dig(tick, brush, stock).Result, Is.EqualTo(DigResult.Dug));
             Assert.That(centre.Grid.HeightMm(24, 24), Is.EqualTo(-centreMm));
-            Assert.That(centre.Dig(1, brush, stock).Result, Is.EqualTo(DigResult.Duplicate));
+            Assert.That(centre.Dig(ticks, brush, stock).Result, Is.EqualTo(DigResult.Duplicate));
             AssertMassConserved(centre, stock.Grams + centre.DispersedGrams);
 
             // Put a real grid sample on the inner edge, then walk across the band to its zero-depth rim.
@@ -476,7 +483,8 @@ namespace Atlantis.Tests.EditMode
             var edge = Make(2, 2, spacing: 125, profile: profile, profileId: "C");
             var edgeStock = new SedimentStock(profile.CapacityGrams);
             brush = tool.ArcadeBrush(3f - (extent - brush.FalloffWidth), 3f);
-            Assert.That(edge.Dig(1, brush, edgeStock).Result, Is.EqualTo(DigResult.Dug));
+            for (int tick = 1; tick <= ticks; tick++)
+                Assert.That(edge.Dig(tick, brush, edgeStock).Result, Is.EqualTo(DigResult.Dug));
             int previous = -edge.Grid.HeightMm(24, 24);
             Assert.That(previous, Is.EqualTo(centreMm));
             int bandSamples = bandMm / edge.Grid.SpacingMm;
@@ -613,12 +621,13 @@ namespace Atlantis.Tests.EditMode
             var state = Make(1, 1, spacing: 125, profile: arcade, profileId: "C");
             var stock = new SedimentStock(2_000);
             var brush = LoadTool("Vacuum").ArcadeBrush(2f, 2f);
-            Assert.That(state.Dig(1, brush, stock).Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(state.Dig(1, brush, stock).ChangedSamples, Is.Zero);
+            Assert.That(state.Dig(2, brush, stock).Result, Is.EqualTo(DigResult.Dug));
             Assert.That(stock.Grams, Is.EqualTo(2_000));
-            Assert.That(state.Dig(1, brush, stock).Result, Is.EqualTo(DigResult.Duplicate));
-            Assert.That(state.Dig(2, brush, stock).Result, Is.EqualTo(DigResult.Full));
+            Assert.That(state.Dig(2, brush, stock).Result, Is.EqualTo(DigResult.Duplicate));
+            Assert.That(state.Dig(3, brush, stock).Result, Is.EqualTo(DigResult.Full));
             stock.DepositAll();
-            state.Dig(2, LoadTool("Jet").ArcadeBrush(2f, 2f), stock);
+            state.Dig(3, LoadTool("Jet").ArcadeBrush(2f, 2f), stock);
             AssertMassConserved(state, stock.Grams + stock.DepositedGrams + state.DispersedGrams);
 
             ExcavationSaveData data = JsonUtility.FromJson<ExcavationSaveData>(JsonUtility.ToJson(state.Capture(stock, new[] { "coin" })));
@@ -1025,6 +1034,25 @@ namespace Atlantis.Tests.EditMode
             Assert.That(restored.DispersedGrams, Is.EqualTo(first.DiscardedGrams + second.DiscardedGrams));
             ExcavationState ordinary = Make(2, 2, spacing: 125, profileId: "C", density: 1000);
             Assert.That(ordinary.Dig(1, brush, stock).Result, Is.EqualTo(DigResult.Full));
+        }
+
+        [Test]
+        public void FullCompanionStockStopsTheCutEvenInAnOverflowRegion()
+        {
+            var state = Make(1, 1, spacing: 125, profileId: "C", density: 1000, overflow: true);
+            var stock = new SedimentStock(1_000, allowsOverflow: false);
+            var brush = LoadTool("Vacuum").ArcadeBrush(2f, 2f);
+            Assert.That(state.Dig(1, brush, stock).VolumeLitres, Is.Zero);
+            Assert.That(state.Dig(2, brush, stock).CarriedGrams, Is.EqualTo(stock.CapacityGrams));
+            Assert.That(state.HasDigCapacity(stock), Is.False);
+
+            int height = state.Grid.HeightMm(16, 16);
+            Assert.That(state.Dig(3, brush, stock).Result, Is.EqualTo(DigResult.Full));
+            Assert.That(state.Grid.HeightMm(16, 16), Is.EqualTo(height));
+            Assert.That(state.LastCommandId, Is.EqualTo(2));
+            Assert.That(state.RemovedGrams, Is.EqualTo(stock.Grams));
+            Assert.That(state.DispersedGrams, Is.Zero);
+            AssertMassConserved(state, stock.Grams);
         }
 
         [Test]

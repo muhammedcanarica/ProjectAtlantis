@@ -648,7 +648,12 @@ namespace Atlantis.Player
             if (IsLocked)
                 return new DigOutcome(DigResult.Locked);
             long id = commandId > 0 ? commandId : State.NextCommandId;
-            DigOutcome outcome = State.Dig(id, brush, destination ?? Stock);
+            SedimentStock stock = destination ?? Stock;
+            DigOutcome outcome = State.Dig(id, brush, stock);
+#if UNITY_EDITOR || ATLANTIS_DEV
+            if (!brush.Disperses && outcome.VolumeLitres > 0d)
+                stock.RecordDeveloperDig(Time.timeAsDouble, outcome.VolumeLitres);
+#endif
             if (outcome.Result == DigResult.Dug && outcome.ChangedSamples > 0)
                 Dug?.Invoke(outcome, world);
             return outcome;

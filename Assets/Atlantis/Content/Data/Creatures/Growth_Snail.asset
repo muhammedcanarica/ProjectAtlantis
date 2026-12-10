@@ -32,9 +32,9 @@ MonoBehaviour:
     companionCapacityLitres: 0
   - name: "Ak\u0131nt\u0131 Emicisi"
     price: 1500
-    power: 1.3
-    width: 1.2
-    speed: 1.25
+    power: 1
+    width: 1.1
+    speed: 1.033
     size: 1.15
     prefab: {fileID: 855095839135472714, guid: f8496813fbc75904b9ff546d584d1729, type: 3}
     icon: {fileID: 2800000, guid: fdf51a1afba28b14091a17b1c5b77486, type: 3}
@@ -45,9 +45,9 @@ MonoBehaviour:
     companionCapacityLitres: 0
   - name: Derinlik Emicisi
     price: 2500
-    power: 1.6
-    width: 1.45
-    speed: 1.5
+    power: 1.05
+    width: 1.2
+    speed: 1.1
     size: 1.3
     prefab: {fileID: 7769927926095843464, guid: b15047b0091580846abec8247fc2168a, type: 3}
     icon: {fileID: 2800000, guid: ed3454f0dd1518744b1fd410a930a2ef, type: 3}
@@ -58,9 +58,9 @@ MonoBehaviour:
     companionCapacityLitres: 0
   - name: Orta Emici
     price: 4000
-    power: 1.6
-    width: 1.45
-    speed: 1.5
+    power: 3.6
+    width: 1.6
+    speed: 3.6
     size: 1.625
     prefab: {fileID: 564088411700097211, guid: 91c0bfb653282ab409e99e361db91636, type: 3}
     icon: {fileID: 2800000, guid: bf02d4b1e71115648a31fb33a059eca8, type: 3}
@@ -68,12 +68,12 @@ MonoBehaviour:
     rideable: 0
     walkSpeed: 3.25
     digInterval: 0.1
-    companionCapacityLitres: 600
+    companionCapacityLitres: 7200
   - name: Dev Binek Emici
     price: 10000
-    power: 2.6
-    width: 2.3
-    speed: 1.8
+    power: 1.8
+    width: 1.8
+    speed: 1.77
     size: 1.625
     prefab: {fileID: 4676066046697777188, guid: 5c44e2877ae66a049aff63598717f8ce, type: 3}
     icon: {fileID: 2800000, guid: eb4f6d42539b6ee4d820f0caf55504ba, type: 3}
@@ -81,4 +81,4 @@ MonoBehaviour:
     rideable: 1
     walkSpeed: 3.8
     digInterval: 0.1
-    companionCapacityLitres: 3000
+    companionCapacityLitres: 20000

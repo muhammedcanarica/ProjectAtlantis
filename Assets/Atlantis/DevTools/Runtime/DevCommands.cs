@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Atlantis.Player;
 using Atlantis.Core;
+using UnityEngine;
 
 namespace Atlantis.DevTools
 {
@@ -344,6 +345,9 @@ namespace Atlantis.DevTools
                 Input.CloseMenu(PlayerMenu.Developer);
                 return DevResult.Ok("12 saniye ileri sürüş ve kazı");
             }, () => Actor() is { IsRidden: true }, saves: false, automationId: prefix + ".autoDrive").Group = growth.id;
+            RegisterResult(DevTab.Creatures, "10 sn kazı ölçümü", () => StartRideMeasurement(Actor()),
+                () => Actor() is { IsRidden: true } && !IsMeasuringRide,
+                saves: false, automationId: prefix + ".measure").Group = growth.id;
             RegisterResult(DevTab.Creatures, "26 sn hareket gösterisi", () =>
             {
                 var actor = Actor();
@@ -366,7 +370,7 @@ namespace Atlantis.DevTools
                     string level = $"{growth.displayName} · Sv {current}/{growth.MaxLevel}";
                     var companion = excavation?.ExistingCompanions?.Get(growth.kind);
                     if (companion != null)
-                        level += $" · {companion.Status} · {companion.FillText}";
+                        level += companion.IsHeld || !Enabled ? $" · {companion.Status} · {companion.FillText}" : $" · {companion.Status}";
                     if (growth.At(current) is { rideable: true } ride)
                     {
                         float width = (excavation?.CreatureBaseWidth(growth.kind) ?? 0f) * ride.width;
@@ -374,9 +378,32 @@ namespace Atlantis.DevTools
                         level += $"\n{ride.walkSpeed:0.##} m/sn · Güç ×{ride.power:0.##} · Genişlik {widthText} · " +
                             $"{ride.digInterval:0.##} sn · {ride.companionCapacityLitres} L";
                     }
+                    if (Enabled && companion is { IsHeld: false })
+                        level += $"\n{DigStockSummary(companion.Stock, 1000)}";
+                    else if (Enabled && Stock != null && excavation.ActiveTool?.kind == growth.kind &&
+                        excavation.EquipmentSlotKind(excavation.EquipmentSlot) is EquipmentKind.Shovel or EquipmentKind.Vacuum)
+                        level += $"\n{DigStockSummary(Stock, excavation.DisplaySite?.State?.DensityKgPerM3 ?? 1000)}";
                     return level;
                 }
             return group;
+        }
+
+        private static string DigStockSummary(SedimentStock stock, int density)
+        {
+            double rate = stock.DeveloperDigRate(Time.timeAsDouble);
+            string capacity = stock.DeveloperUnlimitedCapacity ? "sınırsız" : $"{stock.CapacityGrams / (double)density:0.#}";
+            return $"Depo {stock.Grams / (double)density:0.#}/{capacity} L · Son 5 sn {rate:0.0} L/sn\n" +
+                FillEstimates(stock, density, rate);
+        }
+
+        private static string FillEstimates(SedimentStock stock, int density, double rate)
+        {
+            string full = Estimate(stock.CapacityGrams);
+            string remaining = Estimate(stock.Free);
+            return $"Boştan doluma {full} · Kalan {remaining}";
+
+            string Estimate(long grams) => grams == 0 ? "0 sn" : stock.DeveloperUnlimitedCapacity || rate <= 0d
+                ? "—" : $"{grams / (density * rate):0.0} sn";
         }
 
         private bool OwnsCreature(CreatureGrowthDefinition growth) => HasEconomy && growth.IsOwned(Economy);

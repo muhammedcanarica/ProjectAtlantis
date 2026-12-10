@@ -41,23 +41,23 @@ namespace Atlantis.Tests.EditMode
             }
         }
 
-        [TestCase(ExcavationToolKind.Shovel, 5000, 300)]
-        [TestCase(ExcavationToolKind.Vacuum, 4000, 600)]
-        public void LevelFourEnablesCompanionCommandsWithoutRiding(ExcavationToolKind kind, int price, int litres)
+        [TestCase(ExcavationToolKind.Shovel, 5000, 6000, 1.58f, 1.2f, 1.4f, 3.6f, 0.7f)]
+        [TestCase(ExcavationToolKind.Vacuum, 4000, 7200, 3.6f, 1.6f, 3.6f, 3.25f, 0.1f)]
+        public void LevelFourEnablesCompanionCommandsWithoutRiding(ExcavationToolKind kind, int price, int litres,
+            float power, float width, float speed, float walkSpeed, float interval)
         {
             var growth = LoadContent().FindGrowth(kind);
             Assert.That(growth.levels.Take(3).Select(level => level.commandable), Is.All.EqualTo(false));
             var midSize = growth.At(4);
             Assert.That(midSize.commandable, Is.True);
             Assert.That(growth.levels.Take(4).Select(level => level.rideable), Is.All.False);
-            Assert.That(midSize.price, Is.EqualTo(price));
             Assert.That(midSize.CompanionCapacityGrams, Is.EqualTo(litres * 1000L));
-            Assert.That(midSize.walkSpeed, Is.Positive);
-            Assert.That(midSize.digInterval, Is.Positive);
+            Assert.That((midSize.price, midSize.power, midSize.width, midSize.speed, midSize.walkSpeed, midSize.digInterval),
+                Is.EqualTo((price, power, width, speed, walkSpeed, interval)));
         }
 
-        [TestCase(ExcavationToolKind.Shovel, 12000, 1500, 3.2f, 2.6f, 1f, 4.5f, 0.9f)]
-        [TestCase(ExcavationToolKind.Vacuum, 10000, 3000, 2.6f, 2.3f, 1.8f, 3.8f, 0.1f)]
+        [TestCase(ExcavationToolKind.Shovel, 12000, 16000, 1.83f, 1.5f, 1f, 4.5f, 0.9f)]
+        [TestCase(ExcavationToolKind.Vacuum, 10000, 20000, 1.8f, 1.8f, 1.77f, 3.8f, 0.1f)]
         public void LevelFiveHasRideAndCompanionStats(ExcavationToolKind kind, int price, int litres,
             float power, float width, float speed, float walkSpeed, float interval)
         {

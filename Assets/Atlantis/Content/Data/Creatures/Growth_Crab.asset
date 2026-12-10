@@ -32,9 +32,9 @@ MonoBehaviour:
     companionCapacityLitres: 0
   - name: "Resif Kaz\u0131c\u0131s\u0131"
     price: 2000
-    power: 1.35
-    width: 1.2
-    speed: 1.2
+    power: 1.1
+    width: 1.05
+    speed: 1.03
     size: 1.15
     prefab: {fileID: 5743271082865601126, guid: 74045a1a0c117c04888dea7183ada2f4, type: 3}
     icon: {fileID: 2800000, guid: 9f078a87eefa6be4ca0cc764d5bdbdfb, type: 3}
@@ -45,9 +45,9 @@ MonoBehaviour:
     companionCapacityLitres: 0
   - name: "Derinlik Kaz\u0131c\u0131s\u0131"
     price: 3000
-    power: 1.75
-    width: 1.4
-    speed: 1.4
+    power: 1.25
+    width: 1.1
+    speed: 1.1
     size: 1.3
     prefab: {fileID: 7574076744247003787, guid: b7911c9a458397447844e049f9da42b0, type: 3}
     icon: {fileID: 2800000, guid: 2fce202b6ce49f84bbe2ead1e60de424, type: 3}
@@ -58,8 +58,8 @@ MonoBehaviour:
     companionCapacityLitres: 0
   - name: "Orta Kaz\u0131c\u0131"
     price: 5000
-    power: 1.75
-    width: 1.4
+    power: 1.58
+    width: 1.2
     speed: 1.4
     size: 1.625
     prefab: {fileID: 2132794782948965461, guid: 1ae45e7c8c6f9ab45a44b06e58543843, type: 3}
@@ -68,11 +68,11 @@ MonoBehaviour:
     rideable: 0
     walkSpeed: 3.6
     digInterval: 0.7
-    companionCapacityLitres: 300
+    companionCapacityLitres: 6000
   - name: "Dev Binek Kaz\u0131c\u0131"
     price: 12000
-    power: 3.2
-    width: 2.6
+    power: 1.83
+    width: 1.5
     speed: 1
     size: 1.625
     prefab: {fileID: 7054252699102834727, guid: 6716cc811f7695149a864c3b13529018, type: 3}
@@ -81,4 +81,4 @@ MonoBehaviour:
     rideable: 1
     walkSpeed: 4.5
     digInterval: 0.9
-    companionCapacityLitres: 1500
+    companionCapacityLitres: 16000

@@ -83,7 +83,17 @@ namespace Atlantis.Persistence
                 case 0:
                 case 1:
                     var buried = target.GetComponent<BuriedExcavationObject>();
-                    yield return UseUntil(() => Surface(patch, station.Position), () => buried.IsExposed, 13f);
+                    float uncoverSeconds = 13f;
+                    if (slot == 1 && excavation.ActiveTool is { } vacuum)
+                    {
+                        float depthPerTick = vacuum.ArcadeBrush(0f, 0f).Depth;
+                        if (depthPerTick > 0f)
+                        {
+                            float cover = buried.RemainingDepth(Surface(patch, station.Position));
+                            uncoverSeconds += Mathf.Ceil(cover / depthPerTick) * patch.IntervalSeconds(vacuum);
+                        }
+                    }
+                    yield return UseUntil(() => Surface(patch, station.Position), () => buried.IsExposed, uncoverSeconds);
                     Completed = buried.IsExposed && patch.Stock.Grams > 0;
                     break;
                 case 2:

@@ -347,7 +347,6 @@ namespace Atlantis.Tests.PlayMode
             inventory.State.Plans.Add(depth.requiredPlanId);
             vitals.Vitals.ApplyDepthTier(depth.oxygenCapacity, depth.safeDepth);
             dig.Stock.CapacityGrams = 20_000L * boat.Density;
-            int digIndex = 0;
             Fill(40L * boat.Density);
             Assert.That(boat.Deposit(inventory), Is.Positive);
             var settings = AssetDatabase.LoadAssetAtPath<BoatSedimentDefinition>(
@@ -391,11 +390,13 @@ namespace Atlantis.Tests.PlayMode
 
             void Fill(long target)
             {
-                for (int attempt = 0; attempt < 96 && dig.Stock.Grams < target; attempt++, digIndex++)
-                {
-                    Vector3 point = dig.HomeSite.transform.position + new Vector3(3f + digIndex % 30 * 0.25f, 0f, 4f + digIndex / 30);
-                    dig.HomeSite.Dig(point, dig.Vacuum);
-                }
+                // The soft patch has enough depth to fill the fixture at one aim. Budget from the full-depth disc.
+                var brush = dig.Vacuum.ArcadeBrush(3f, 4f);
+                double gramsPerTick = Math.PI * brush.Radius * brush.Radius * brush.Depth * 1000d * boat.Density;
+                int ticks = (int)Math.Ceiling((target - dig.Stock.Grams) / gramsPerTick) + 4;
+                Vector3 point = dig.HomeSite.transform.position + new Vector3(brush.X, 0f, brush.Z);
+                for (int i = 0; i < ticks && dig.Stock.Grams < target; i++)
+                    Assert.That(dig.HomeSite.Dig(point, dig.Vacuum).Result, Is.EqualTo(DigResult.Dug));
                 Assert.That(dig.Stock.Grams, Is.GreaterThanOrEqualTo(target));
             }
         }
@@ -1464,6 +1465,677 @@ namespace Atlantis.Tests.PlayMode
             return site;
         }
 
+        private const int DigBalanceFps = 60;
+        private const int DigBalanceRateSeconds = 10;
+        private const int DigBalanceFillLimitSeconds = 300;
+        private const int DigBalanceCrabRideFillLimitSeconds = 240;
+        private const int DigBalanceFieldApproachFrames = 4 * DigBalanceFps;
+        private static readonly Vector2Int[] DigBalanceFieldRatePads =
+        {
+            new(38, 11), new(41, 21), new(47, 21), new(50, 11), new(47, 33),
+            new(41, 33), new(38, 39), new(38, 45), new(44, 45), new(39, 51)
+        };
+
+        private enum DigBalanceWindow { Stroke, Rate, Fill }
+
+        private sealed class DigBalanceSample
+        {
+            public long CapacityGrams, StockGrams, Ticks, FirstDigGrams;
+            public long? FillStartGrams;
+            public int SiteDigs, RideDigs, Density, SkippedFieldPads, RideTurns, FreshRideDigs;
+            public double Litres, FirstDigLitres;
+            public float Interval;
+            public double? FillSeconds;
+            public string Failure;
+        }
+
+        private sealed class DigBalanceMeasurementException : Exception
+        {
+            public DigBalanceMeasurementException(string message) : base(message) { }
+        }
+
+        [UnityTest]
+        [Explicit("ATL-D06.3.1-C1: opt-in digging balance report for the full Coral Gardens scene.")]
+        [Category("Report")]
+        public IEnumerator LargeDigBalanceAcrossCreatureLevels()
+        {
+            float previousCapture = Time.captureDeltaTime;
+            float previousTimeScale = Time.timeScale;
+            Time.captureDeltaTime = 1f / DigBalanceFps;
+            Time.timeScale = 1f;
+            try
+            {
+                var summary = new List<string>
+                {
+                    "Species | Level | Mode | Capacity (L) | Stroke (L) | L/s | Est. fill (s) | Measured fill (s) | Status"
+                };
+                var failures = new List<string>();
+                foreach (int slot in GrowthCreatureSlots)
+                for (int level = 1; level <= CreatureGrowthDefinition.RideLevel; level++)
+                {
+                    bool crab = slot == 0;
+                    string species = crab ? "crab" : "snail";
+                    bool hand = level <= CreatureGrowthDefinition.LastHandLevel;
+                    bool ride = level == CreatureGrowthDefinition.RideLevel;
+                    string mode = hand ? "hand" : ride ? "ride" : "field";
+                    string method = hand ? "handAimSweep2mps"
+                        : ride ? (crab ? "rideSnakeHeld" : "rideForwardHeld") : "fieldDigOrderFreshPads";
+                    string prefix = $"species={species} level={level} mode={mode}";
+                    string summaryRow = $"{species} | {level} | {mode}";
+                    var stroke = new DigBalanceSample();
+                    var rate = new DigBalanceSample();
+                    var fill = hand ? null : new DigBalanceSample();
+                    var samples = new List<(DigBalanceWindow Window, DigBalanceSample Sample)>
+                    {
+                        (DigBalanceWindow.Stroke, stroke), (DigBalanceWindow.Rate, rate)
+                    };
+                    if (fill != null)
+                        samples.Add((DigBalanceWindow.Fill, fill));
+                    var rowFailures = new List<string>();
+                    foreach (var (window, sample) in samples)
+                    {
+                        yield return CaptureDigBalanceFailure(MeasureLargeDigBalance(slot, level, window, sample), sample);
+                        if (sample.Failure != null)
+                            rowFailures.Add($"{window} {sample.Failure}");
+                        if (window == DigBalanceWindow.Rate)
+                        {
+                            string report = sample.Failure == null
+                                ? FormattableString.Invariant($"[DigBalanceRate] {prefix} method={method} rateLps={sample.StockGrams / (double)sample.Density / DigBalanceRateSeconds:F3} status=PASS")
+                                : $"[DigBalanceRate] {prefix} method={method} status=FAIL reason={sample.Failure}";
+                            Debug.Log(report);
+                            TestContext.WriteLine(report);
+                        }
+                    }
+                    string measuredFill = fill?.FillSeconds is double seconds ? FormattableString.Invariant($"{seconds:F3}") : "-";
+                    string fillDetails = fill == null ? string.Empty :
+                        $" fillMeasuredS={measuredFill} fillStartGrams={fill.FillStartGrams?.ToString() ?? "-"}";
+                    if (rate.Failure != null)
+                    {
+                        WriteRow($"{prefix} method={method}{fillDetails}", summaryRow + $" | - | - | - | - | {measuredFill}", rowFailures);
+                        continue;
+                    }
+                    if (fill != null && fill.CapacityGrams > 0 && fill.CapacityGrams != rate.CapacityGrams)
+                        rowFailures.Add($"Capacity changed between rate ({rate.CapacityGrams} g) and fill ({fill.CapacityGrams} g).");
+                    var site = RequireLargeDig();
+                    var boat = InScene<BoatSedimentProcessor>().Single();
+                    using var serializedBoat = new SerializedObject(boat);
+                    var settings = (BoatSedimentDefinition)serializedBoat.FindProperty("definition").objectReferenceValue;
+                    var distribution = settings.otherRegions.Single(region => region.regionId == site.RegionId);
+                    double pricePerLitre = (1d - distribution.wastePermille / 1000d) *
+                        distribution.yields.Sum(entry => (double)entry.unitsPerKiloLitre * entry.mineral.price) / 1000d;
+                    double sieveRate = boat.CapacityLitres(SedimentStation.Manual) / (double)settings.sieveSeconds;
+                    double chuteRate = boat.CapacityLitres(SedimentStation.Sluice) / (double)settings.sluiceSeconds;
+                    var bag = inventory.Content.FindUpgrade(UpgradeStat.SedimentCarry);
+                    int[] bagLitres = Enumerable.Range(1, 3).Select(tier => (int)bag.At(tier).value).ToArray();
+                    int density = rate.Density;
+                    double capacity = rate.CapacityGrams / (double)density;
+                    string strokeLitres = stroke.Failure != null ? "-" :
+                        FormattableString.Invariant($"{(crab ? stroke.FirstDigLitres : stroke.Litres / stroke.Ticks):F3}");
+                    double rateLitres = rate.StockGrams / (double)density / DigBalanceRateSeconds;
+                    double estimatedFill = capacity / rateLitres;
+                    double income = rateLitres * 60d * pricePerLitre;
+                    int bagTrips = (int)Math.Ceiling(capacity / bagLitres[0]);
+                    string line = prefix + FormattableString.Invariant($" capacityL={capacity:0.###} strokeL={strokeLitres} rateLps={rateLitres:F3} fillS={estimatedFill:F3}") +
+                        FormattableString.Invariant($" strokes={rate.Ticks} interval={rate.Interval:F3} method={method} incomePerMin={income:F3} moneyPerL={pricePerLitre:F6} sieveS={capacity / sieveRate:F3} chuteS={capacity / chuteRate:F3} bagTrips={bagTrips}");
+                    if (hand)
+                    {
+                        line += $" bagL={string.Join(",", bagLitres)}";
+                        foreach (int litres in bagLitres)
+                            line += FormattableString.Invariant($" fillS{litres}={litres / rateLitres:F3}");
+                    }
+                    else
+                        line += fillDetails;
+                    if (fill != null && !ride)
+                        line += $" fillSkippedPads={fill.SkippedFieldPads}";
+                    if (crab && ride && fill != null)
+                        line += $" rateFreshBites={rate.FreshRideDigs} fillFreshBites={fill.FreshRideDigs} fillTurns={fill.RideTurns}";
+                    if (!crab && stroke.Failure == null)
+                        line += FormattableString.Invariant($" perSecondL={stroke.Litres:F3} strokeTicks={stroke.Ticks}");
+                    if (crab && ride && stroke.Failure == null)
+                    {
+                        bool massMatches = stroke.StockGrams == stroke.FirstDigGrams;
+                        if (stroke.Ticks != 1 || stroke.SiteDigs != 1 || stroke.RideDigs != 1 || !massMatches)
+                            rowFailures.Add("One mounted crab press must apply and credit one dig.");
+                        line += FormattableString.Invariant($" singlePressDigs={stroke.SiteDigs} singlePressRideDigs={stroke.RideDigs} singlePressStockL={stroke.StockGrams / (double)density:F3} singlePressMassMatches={(massMatches ? "true" : "false")}");
+                    }
+                    WriteRow(line, summaryRow + FormattableString.Invariant($" | {capacity:0.###} | {strokeLitres} | {rateLitres:F3} | {estimatedFill:F3} | {measuredFill}"), rowFailures);
+                }
+
+                string table = string.Join("\n", summary);
+                Debug.Log(table);
+                TestContext.WriteLine(table);
+                if (failures.Count > 0)
+                    Assert.Fail("Invalid dig balance rows:\n" + string.Join("\n", failures));
+
+                void WriteRow(string line, string tableRow, List<string> rowFailures)
+                {
+                    string status = rowFailures.Count == 0 ? "PASS" : "FAIL";
+                    line += $" status={status}";
+                    if (rowFailures.Count > 0)
+                    {
+                        string reason = string.Join(" | ", rowFailures).Replace('\r', ' ').Replace('\n', ' ');
+                        line += $" reason=\"{reason.Replace("\\", "\\\\").Replace("\"", "\\\"")}\"";
+                        failures.Add(line);
+                    }
+                    string report = "[DigBalance] " + line;
+                    Debug.Log(report);
+                    TestContext.WriteLine(report);
+                    summary.Add($"{tableRow} | {status}");
+                }
+            }
+            finally
+            {
+                SaveManager.TestSaveRoot = saveRoot;
+                Time.captureDeltaTime = previousCapture;
+                Time.timeScale = previousTimeScale;
+            }
+        }
+
+        private static IEnumerator CaptureDigBalanceFailure(IEnumerator measurement, DigBalanceSample sample)
+        {
+            using var cleanup = measurement as IDisposable;
+            while (sample.Failure == null)
+            {
+                object next;
+                try
+                {
+                    if (!measurement.MoveNext())
+                        yield break;
+                    next = measurement.Current;
+                }
+                catch (DigBalanceMeasurementException failure)
+                {
+                    sample.Failure = failure.Message;
+                    yield break;
+                }
+                yield return next is IEnumerator nested ? CaptureDigBalanceFailure(nested, sample) : next;
+            }
+        }
+
+        private static void RequireDigBalance(bool condition, string message)
+        {
+            if (!condition)
+                throw new DigBalanceMeasurementException(message);
+        }
+
+        private IEnumerator MeasureLargeDigBalance(int slot, int level, DigBalanceWindow window, DigBalanceSample sample)
+        {
+            string caseRoot = Path.Combine(saveRoot, $"dig-balance-{slot}-{level}-{window}");
+            SaveManager.TestSaveRoot = caseRoot;
+            yield return Load(Prototype);
+            var saves = Saves;
+            RequireDigBalance(saves.IsIsolatedSaveRoot && saves.ResolvedSaveRoot == Path.GetFullPath(caseRoot) &&
+                saves.LoadResult == SaveLoadResult.Missing, "The scene did not load with an empty isolated save root.");
+            RequireDigBalance(Mathf.Abs(Time.deltaTime - 1f / DigBalanceFps) <= 0.00001f, "The frame step must be 1/60 s.");
+            FreezeForEquipment();
+            var site = RequireLargeDig();
+            var grid = site.State.Grid;
+            sample.Density = site.State.DensityKgPerM3;
+            bool crab = slot == 0;
+            bool hand = level <= CreatureGrowthDefinition.LastHandLevel;
+            bool ride = level == CreatureGrowthDefinition.RideLevel;
+            bool field = !hand && !ride;
+            bool fieldFill = field && window == DigBalanceWindow.Fill;
+            bool repeatFieldPads = fieldFill && !crab;
+            bool snakeRide = crab && ride && window != DigBalanceWindow.Stroke;
+            bool shortPress = crab && window == DigBalanceWindow.Stroke;
+            if (!field && !snakeRide)
+                RequireDigBalance(HasFreshSand(6f, 59f, 44f, 53f), "The original tool lane must have fresh sand.");
+            float sizeX = grid.CellsX * grid.Spacing, sizeZ = grid.CellsZ * grid.Spacing;
+            var fieldPads = fieldFill && crab ? FillPads().ToArray() : DigBalanceFieldRatePads;
+            int fieldTargetIndex = -1;
+            string lastFieldFailure = null;
+            const float edgeMargin = 5f, crabRadius = 1.25f, clawReach = 1.9f;
+            const int dryStrikeLimit = 3;
+            var rideCuts = snakeRide ? new List<Vector2>() : null;
+            var rideObstacles = snakeRide ? new Collider[16] : null;
+            var seabed = snakeRide ? InScene<Seabed>().Single() : null;
+            int rideFrame = 0, resumeRideFrame = 0, lastFreshBiteFrame = 0;
+            float rideYaw = 0f, lastFeedbackTime = float.NegativeInfinity;
+            bool turningRide = false;
+            (bool Forward, Key Steering) rideKeys = (false, Key.None);
+            var dig = player.GetComponent<ExcavationTool>();
+            var commands = hand ? null : dig.Companions;
+            var growth = inventory.Content.FindGrowth(crab ? ExcavationToolKind.Shovel : ExcavationToolKind.Vacuum);
+            var upgrades = new List<UpgradeLevelSaveData> { new() { upgradeId = growth.id, level = level } };
+            if (growth.ownership != null)
+                upgrades.Add(new UpgradeLevelSaveData { upgradeId = growth.ownership.id, level = CreatureGrowthDefinition.OwnershipLevel });
+            SalvageWorld.Find(scene).Economy.Restore(new EconomySaveData { upgrades = upgrades.ToArray() });
+            RequireDigBalance(dig.CreatureLevel(growth) == level, "The requested creature level was not applied.");
+
+            Vector3 start = field ? FieldTarget(DigBalanceFieldRatePads[0])
+                : site.transform.position + new Vector3(9.0625f, 0f, 48.5625f);
+            AimAtSand(start);
+            CreatureCompanion actor = null;
+            if (hand)
+            {
+                RequireDigBalance(dig.SelectEquipmentSlot(slot) && dig.ActiveTool?.kind == growth.kind &&
+                    dig.HeldCreatureLevel(growth) == level, "The requested hand tool could not be equipped.");
+                sample.Interval = site.IntervalSeconds(dig.ActiveTool);
+            }
+            else
+            {
+                RequireDigBalance(commands.TryDeploy(growth, out string message), message);
+                actor = commands.Get(growth.kind);
+                if (ride)
+                {
+                    RequireDigBalance(commands.TryOrder(growth, CompanionOrder.Wait, out message), message);
+                    if (snakeRide)
+                        (start, rideYaw) = FindRideStart();
+                    Vector3 heading = snakeRide ? RideHeading(rideYaw) : Vector3.right;
+                    Vector3 seatAim = PlaceCompanion(start, heading) + Vector3.up * 1.1f;
+                    PlaceEye(seatAim - heading * 2.7f, seatAim);
+                    swim.enabled = true;
+                    RequireDigBalance(actor.TryMount(out message), message);
+                }
+                sample.Interval = growth.At(level).digInterval;
+            }
+
+            SedimentStock stock = hand ? dig.Stock : actor.Stock;
+            sample.CapacityGrams = stock.CapacityGrams;
+            site.Dug += RecordDig;
+            dig.RideDug += RecordRideDig;
+            try
+            {
+                RequireDigBalance(sample.CapacityGrams > 0, "The measured stock has no capacity.");
+                if (window != DigBalanceWindow.Fill)
+                    stock.CapacityGrams = long.MaxValue / 4;
+                if (field)
+                {
+                    do
+                    {
+                        OrderNextFieldDig();
+                        for (int frame = 0; actor.State == CompanionState.MovingToTarget && frame < DigBalanceFieldApproachFrames; frame++)
+                            yield return null;
+                        if (actor.State == CompanionState.Digging)
+                            break;
+                        SkipFieldPad(actor.Reason ?? "approach timed out");
+                    } while (fieldFill);
+                }
+                else
+                    yield return null;
+                if (hand)
+                    RequireDigBalance(dig.DisplaySite == site && dig.Target == ExcavationTarget.Diggable,
+                        $"The initial hand aim did not resolve to Large Dig sand ({dig.Target}).");
+                if (window == DigBalanceWindow.Fill)
+                {
+                    sample.FillStartGrams = stock.Grams;
+                    RequireDigBalance(stock.CapacityGrams == growth.At(level).CompanionCapacityGrams,
+                        $"The fill window must use the authored capacity, got {stock.CapacityGrams} g.");
+                }
+                RequireDigBalance(stock.Grams == 0 && site.State.RemovedGrams == 0, "The measurement must start with empty stock and fresh sand.");
+
+                long firstCommand = site.State.LastCommandId;
+                int rateFrames = DigBalanceRateSeconds * DigBalanceFps;
+                int fillSecondsLimit = snakeRide ? DigBalanceCrabRideFillLimitSeconds : DigBalanceFillLimitSeconds;
+                int limit = window switch
+                {
+                    DigBalanceWindow.Rate => rateFrames,
+                    DigBalanceWindow.Fill => fillSecondsLimit * DigBalanceFps,
+                    _ => shortPress ? Mathf.CeilToInt(2f * sample.Interval * DigBalanceFps) : DigBalanceFps
+                };
+                Vector3 lastRideSample = start;
+                int? fieldApproachFrame = null;
+                if (ride && !snakeRide && window != DigBalanceWindow.Stroke)
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+                if (!field)
+                    InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
+                for (int frame = 1; frame <= limit; frame++)
+                {
+                    if (hand && window == DigBalanceWindow.Rate)
+                        AimAtSand(start + Vector3.right * (2f * (frame - 1) / DigBalanceFps));
+                    if (snakeRide)
+                        SteerRideCourse(frame);
+                    yield return null;
+
+                    if (ride && (actor == null || !actor.IsRidden))
+                        throw new DigBalanceMeasurementException($"The ride ended at frame {frame}.");
+                    if (shortPress && !field && frame == 1)
+                        InputSystem.QueueStateEvent(mouse, new MouseState());
+                    // A field order repeats by itself. Its first contact is the one-stroke sample.
+                    if (shortPress && field && sample.SiteDigs > 0)
+                        break;
+                    if (window == DigBalanceWindow.Fill && (field ? actor.Reason == "Dolu" :
+                        !site.State.HasDigCapacity(stock) && inventory.LastMessage?.Contains("Dolu", StringComparison.Ordinal) == true))
+                    {
+                        sample.FillSeconds = frame / (double)DigBalanceFps;
+                        break;
+                    }
+                    if (field)
+                    {
+                        if (actor.State == CompanionState.Digging)
+                            fieldApproachFrame = null;
+                        else if (fieldApproachFrame is not int approachStart || actor.State != CompanionState.MovingToTarget ||
+                                 frame - approachStart >= DigBalanceFieldApproachFrames)
+                        {
+                            if (actor.State == CompanionState.Waiting && actor.Reason != "Çalışma alanı tamamlandı")
+                                SkipFieldPad(actor.Reason ?? "stopped before digging");
+                            else if (fieldApproachFrame.HasValue && actor.State == CompanionState.MovingToTarget)
+                                SkipFieldPad("approach timed out");
+                            // Both windows pay for a new order and approach after the first work point.
+                            if (window != DigBalanceWindow.Stroke && frame < limit)
+                            {
+                                OrderNextFieldDig();
+                                fieldApproachFrame = frame;
+                            }
+                        }
+                    }
+                    if (ride && !snakeRide && window == DigBalanceWindow.Rate && frame % DigBalanceFps == 0)
+                    {
+                        RequireDigBalance(actor.transform.position.x - lastRideSample.x > grid.Spacing,
+                            $"Forward input stopped reaching new sand at frame {frame}.");
+                        lastRideSample = actor.transform.position;
+                    }
+                    if (ride && !snakeRide && window == DigBalanceWindow.Fill && frame == rateFrames)
+                        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                }
+
+                sample.Ticks = site.State.LastCommandId - firstCommand;
+                sample.StockGrams = stock.Grams;
+                RequireDigBalance(sample.Ticks > 0 && sample.StockGrams > 0, "No sediment was collected from Large Dig.");
+                if (!ride || !shortPress)
+                    RequireDigBalance(sample.StockGrams == site.State.RemovedGrams, "Collected mass differs from the mass removed from Large Dig.");
+                if (shortPress && !ride)
+                    RequireDigBalance(sample.SiteDigs == 1, $"The one-stroke window recorded {sample.SiteDigs} contacts.");
+                if (snakeRide && window == DigBalanceWindow.Rate)
+                    RequireDigBalance(sample.FreshRideDigs > 0 && limit - lastFreshBiteFrame < DryRideFrames(),
+                        $"No fresh Large Dig bite in the last {dryStrikeLimit} strike intervals.");
+                if (window == DigBalanceWindow.Fill)
+                {
+                    RequireDigBalance(stock.CapacityGrams == sample.CapacityGrams, "The stock capacity changed during the fill window.");
+                    RequireDigBalance(sample.FillSeconds.HasValue, $"Filled {stock.Grams / (double)sample.Density:F1} L in {fillSecondsLimit} s without reaching capacity.");
+                }
+            }
+            finally
+            {
+                site.Dug -= RecordDig;
+                dig.RideDug -= RecordRideDig;
+                if (window != DigBalanceWindow.Fill)
+                    stock.CapacityGrams = sample.CapacityGrams;
+                InputSystem.QueueStateEvent(mouse, new MouseState());
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                if (field)
+                    commands.TryOrder(growth, CompanionOrder.Wait, out _);
+                if (ride && actor != null)
+                    actor.TryDismount(force: true);
+            }
+
+            IEnumerable<Vector2Int> FillPads()
+            {
+                const int inset = 5, spacing = 6;
+                for (int z = inset; z <= sizeZ - inset; z += spacing)
+                for (int x = inset; x <= sizeX - inset; x += spacing)
+                    yield return new Vector2Int(x, z);
+            }
+
+            Vector3 FieldTarget(Vector2Int pad)
+            {
+                float offset = grid.Spacing * 0.5f;
+                return site.transform.position + new Vector3(pad.x + offset, 0f, pad.y + offset);
+            }
+
+            void OrderNextFieldDig()
+            {
+                for (int attempt = 0; attempt < fieldPads.Length; attempt++)
+                {
+                    if (++fieldTargetIndex == fieldPads.Length && !repeatFieldPads)
+                        break;
+                    Vector3 target = FieldTarget(fieldPads[fieldTargetIndex % fieldPads.Length]);
+                    Vector3 local = site.ToLocal(target);
+                    float halfWidth = fieldFill && crab ? 1.25f : 3f;
+                    // The snail can repeat the same shallow work pads. TryOrder still previews the live cut on every visit.
+                    if (fieldTargetIndex < fieldPads.Length &&
+                        !HasFreshSand(local.x - halfWidth, local.x + halfWidth, local.z - halfWidth, local.z + halfWidth))
+                    {
+                        SkipFieldPad("no fresh sand under the work area");
+                        continue;
+                    }
+
+                    Vector3 heading = Vector3.right;
+                    if (fieldFill && crab)
+                    {
+                        heading = new[] { Vector3.right, Vector3.left, Vector3.forward, Vector3.back }.FirstOrDefault(ClearApproach);
+                        if (heading == Vector3.zero)
+                        {
+                            SkipFieldPad("no open approach");
+                            continue;
+                        }
+                    }
+
+                    PlaceCompanion(target - heading * 2.5f, heading);
+                    AimAtSand(target);
+                    if (commands.TryOrder(growth, CompanionOrder.Dig, out string message))
+                        return;
+                    SkipFieldPad(message);
+
+                    bool ClearApproach(Vector3 direction)
+                    {
+                        for (float distance = 1f; distance <= 2.5f; distance += 0.5f)
+                        {
+                            Vector3 step = local - direction * distance;
+                            if (!HasFreshSand(step.x - 0.5f, step.x + 0.5f, step.z - 0.5f, step.z + 0.5f))
+                                return false;
+                        }
+                        return true;
+                    }
+                }
+
+                throw new DigBalanceMeasurementException($"Ran out of fresh field pads after {sample.SkippedFieldPads} skips. {lastFieldFailure}");
+            }
+
+            void SkipFieldPad(string reason)
+            {
+                lastFieldFailure = $"Field target {fieldTargetIndex + 1} at {fieldPads[fieldTargetIndex % fieldPads.Length]}: {reason}.";
+                RequireDigBalance(fieldFill, lastFieldFailure);
+                sample.SkippedFieldPads++;
+            }
+
+            (Vector3 Start, float Yaw) FindRideStart()
+            {
+                Vector3 best = default;
+                float bearing = 0f;
+                int longest = 0;
+                for (int z = 6; z <= sizeZ - 6f; z += 6)
+                for (int x = 6; x <= sizeX - 6f; x += 6)
+                {
+                    Vector3 candidate = site.transform.position + new Vector3(x, 0f, z);
+                    if (!TryRideSand(candidate, edgeMargin + 0.75f, out candidate.y) || !RideBodyClear(candidate))
+                        continue;
+                    for (int yaw = 0; yaw < 360; yaw += 45)
+                    {
+                        int distance = SurveyRideLane(candidate, RideHeading(yaw), 64, out _);
+                        if (distance <= longest)
+                            continue;
+                        (best, bearing, longest) = (candidate, yaw, distance);
+                    }
+                }
+                RequireDigBalance(longest > 0, "No open Large Dig lane for the mounted crab.");
+                return (best, bearing);
+            }
+
+            void SteerRideCourse(int frame)
+            {
+                rideFrame = frame;
+                Vector3 position = actor.transform.position;
+                RequireDigBalance(InsideRideMargin(position, edgeMargin),
+                    $"The crab crossed the 5 m edge margin at frame {frame} ({site.ToLocal(position)}).");
+                RequireDigBalance(frame - lastFreshBiteFrame < 3 * DryRideFrames(),
+                    $"The crab found no fresh sand after trying to turn at {site.ToLocal(position)}. {actor.Stock.Grams} g collected.");
+                Vector3 forward = Vector3.ProjectOnPlane(actor.transform.forward, Vector3.up).normalized;
+                float yaw = Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg;
+                bool rejected = inventory.LastMessageTime != lastFeedbackTime &&
+                    inventory.LastMessage?.StartsWith("Yengeç · ", StringComparison.Ordinal) == true;
+                lastFeedbackTime = inventory.LastMessageTime;
+
+                if (!turningRide && frame >= resumeRideFrame &&
+                    (rejected || frame - Math.Max(lastFreshBiteFrame, resumeRideFrame) >= DryRideFrames() ||
+                     frame % 6 == 1 && SurveyRideLane(position, forward, 2, out _) < 2))
+                {
+                    float bestScore = float.NegativeInfinity;
+                    for (int turn = 45; turn < 360; turn += 15)
+                    {
+                        float candidate = yaw + turn;
+                        int distance = SurveyRideLane(position, RideHeading(candidate), 64, out int fresh);
+                        if (distance < 2)
+                            continue;
+                        // Prefer a long run over fresh sand, allowing for the time needed to turn right.
+                        float score = fresh + distance * 0.25f - turn / 24f;
+                        if (score <= bestScore)
+                            continue;
+                        (rideYaw, bestScore) = (candidate, score);
+                    }
+                    RequireDigBalance(!float.IsNegativeInfinity(bestScore),
+                        $"No open turn at {site.ToLocal(position)} on frame {frame} with {actor.Stock.Grams} g collected. {inventory.LastMessage}");
+                    turningRide = true;
+                    sample.RideTurns++;
+                }
+
+                float error = Mathf.DeltaAngle(yaw, rideYaw);
+                if (turningRide)
+                {
+                    if (Mathf.Abs(error) > 11f)
+                    {
+                        QueueRideKeys(false, Key.D);
+                        return;
+                    }
+                    // Release D before the target yaw so the mount's turn can brake in place.
+                    turningRide = false;
+                    resumeRideFrame = frame + Mathf.CeilToInt(0.25f * DigBalanceFps);
+                }
+                if (frame < resumeRideFrame)
+                    QueueRideKeys(false, Key.None);
+                else
+                    QueueRideKeys(true, Mathf.Abs(error) < 3f ? Key.None : error > 0f ? Key.D : Key.A);
+            }
+
+            int DryRideFrames() => Mathf.CeilToInt(dryStrikeLimit * sample.Interval * DigBalanceFps);
+
+            static Vector3 RideHeading(float yaw) => Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
+
+            int SurveyRideLane(Vector3 startFeet, Vector3 heading, int metres, out int freshMetres)
+            {
+                freshMetres = 0;
+                if (!site.TryGroundHeight(startFeet, out float previousY))
+                    return 0;
+                int checkedMetres = 0;
+                for (int distance = 1; distance <= metres; distance++)
+                {
+                    Vector3 feet = startFeet + heading * distance;
+                    Vector3 bite = feet + heading * clawReach;
+                    if (!TryRideSand(feet, edgeMargin + 0.75f, out feet.y) || Mathf.Abs(feet.y - previousY) > 0.42f ||
+                        !TryRideSand(bite, edgeMargin, out bite.y) || !RideBodyClear(feet))
+                        break;
+                    if (IsFreshRideBite(bite))
+                        freshMetres++;
+                    checkedMetres = distance;
+                    previousY = feet.y;
+                }
+                return checkedMetres;
+            }
+
+            bool InsideRideMargin(Vector3 point, float margin)
+            {
+                Vector3 local = site.ToLocal(point);
+                return local.x >= margin && local.x <= sizeX - margin && local.z >= margin && local.z <= sizeZ - margin;
+            }
+
+            bool TryRideSand(Vector3 point, float margin, out float y)
+            {
+                y = 0f;
+                if (!InsideRideMargin(point, margin) || !site.TryGroundHeight(point, out y))
+                    return false;
+                Vector3 local = site.ToLocal(point);
+                int x = Mathf.RoundToInt(local.x / grid.Spacing), z = Mathf.RoundToInt(local.z / grid.Spacing);
+                if (grid.HeightMm(x, z) <= grid.HardTopMm(x, z))
+                    return false;
+                var ray = new Ray(new Vector3(point.x, y + 3f, point.z), Vector3.down);
+                return Physics.Raycast(ray, out RaycastHit hit, 4f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
+                    ExcavationSite.OwnerOf(hit.collider) == site;
+            }
+
+            bool RideBodyClear(Vector3 feet)
+            {
+                int count = Physics.OverlapCapsuleNonAlloc(feet + Vector3.up * (crabRadius + 0.08f),
+                    feet + Vector3.up * (2.6f - crabRadius), crabRadius, rideObstacles,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < count; i++)
+                {
+                    var hit = rideObstacles[i];
+                    if (!seabed.IsGround(hit) && !hit.transform.IsChildOf(actor.transform) && !hit.transform.IsChildOf(player.transform))
+                        return false;
+                }
+                return count < rideObstacles.Length;
+            }
+
+            bool IsFreshRideBite(Vector3 point)
+            {
+                var position = new Vector2(point.x, point.z);
+                return !rideCuts.Any(cut => (position - cut).sqrMagnitude < 1f);
+            }
+
+            void QueueRideKeys(bool forward, Key steering)
+            {
+                if (rideKeys == (forward, steering))
+                    return;
+                rideKeys = (forward, steering);
+                Key[] keys = (forward, steering) switch
+                {
+                    (true, Key.None) => new[] { Key.W },
+                    (true, _) => new[] { Key.W, steering },
+                    (false, Key.None) => Array.Empty<Key>(),
+                    _ => new[] { steering }
+                };
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(keys));
+            }
+
+            Vector3 PlaceCompanion(Vector3 feet, Vector3 heading)
+            {
+                RequireDigBalance(site.TryGroundHeight(feet, out feet.y), $"The companion start is outside Large Dig at {feet}.");
+                feet.y += 0.025f;
+                actor.transform.SetPositionAndRotation(feet, Quaternion.LookRotation(heading));
+                return feet;
+            }
+
+            bool HasFreshSand(float minX, float maxX, float minZ, float maxZ)
+            {
+                for (int z = Mathf.CeilToInt(minZ / grid.Spacing); z <= Mathf.FloorToInt(maxZ / grid.Spacing); z++)
+                for (int x = Mathf.CeilToInt(minX / grid.Spacing); x <= Mathf.FloorToInt(maxX / grid.Spacing); x++)
+                    if (grid.HeightMm(x, z) != grid.BaseMm(x, z) || grid.HeightMm(x, z) <= grid.HardTopMm(x, z))
+                        return false;
+                return true;
+            }
+
+            void AimAtSand(Vector3 point)
+            {
+                if (!site.TryGroundHeight(point, out point.y))
+                    throw new DigBalanceMeasurementException($"The aim point is outside Large Dig at {point}.");
+                PlaceEye(point + new Vector3(-0.65f, 1.55f, 0f), point);
+            }
+
+            void RecordDig(DigOutcome outcome, Vector3 point)
+            {
+                if (sample.SiteDigs++ == 0)
+                {
+                    sample.FirstDigGrams = outcome.Grams;
+                    sample.FirstDigLitres = outcome.VolumeLitres;
+                }
+                sample.Litres += outcome.VolumeLitres;
+            }
+
+            void RecordRideDig(CreatureCompanion rider, DigOutcome outcome, Vector3 point, Vector3 normal)
+            {
+                if (rider != actor)
+                    return;
+                sample.RideDigs++;
+                if (snakeRide && outcome.CarriedGrams > 0 && site.Contains(point) && IsFreshRideBite(point))
+                {
+                    rideCuts.Add(new Vector2(point.x, point.z));
+                    lastFreshBiteFrame = rideFrame;
+                    sample.FreshRideDigs++;
+                }
+            }
+        }
+
         [UnityTest]
         public IEnumerator StarterCrabEarnsAndBuysLevelTwoThroughLargeDigAndTheBoat()
         {
@@ -1634,27 +2306,22 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(tool.ActiveTool, Is.SameAs(tool.Vacuum));
             Assert.That(site.TryGroundHeight(point, out float originalY), Is.True);
             carrier.GiveBalloon(250f);
-            AimAtSand();
-            yield return null;
-            Assert.That(tool.Target, Is.EqualTo(ExcavationTarget.Diggable));
-            Assert.That(tool.DisplaySite, Is.SameAs(site));
-            InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
-            for (int i = 0; i < 900 && CurrentDepth() < 2.7f; i++)
-            {
-                if (i % 15 == 0) AimAtSand();
-                yield return null;
-            }
-            Assert.That(CurrentDepth(), Is.InRange(2.7f, 2.75f));
+            const float shallowDepth = 2.7f, handCut = 0.02f;
+            var vacuum = tool.ActiveTool;
+            float depthPerTick = vacuum.ArcadeBrush(0f, 0f).Depth;
+            Vector3 shallowAim = point + Vector3.left * 0.2f;
+            // Fast-forward the bulk of the cut through the equipped vacuum's real brush and sediment ledger.
+            // Finish each stage through held input against the published collider.
+            int shallowTicks = Mathf.FloorToInt((shallowDepth - handCut) / depthPerTick);
+            for (int tick = 0; tick < shallowTicks; tick++)
+                site.Dig(shallowAim, vacuum);
+            yield return WaitForPublication();
+            Assert.That(CurrentDepth(), Is.LessThan(shallowDepth));
+            yield return FinishCut(shallowAim, () => CurrentDepth() >= shallowDepth);
             Assert.That(tool.ShowOverflowNotice, Is.True);
-            // Release at 2.7 m and let that cut publish, so Unavailable comes from the published shallow surface.
-            InputSystem.QueueStateEvent(mouse, new MouseState());
-            for (int i = 0; i < 120 && (i == 0 || site.HasPendingRebuilds); i++)
-                yield return null;
-            Assert.That(site.HasPendingRebuilds, Is.False, "The 2.7 m cut must publish before the gate is checked.");
-            Assert.That(CurrentDepth(), Is.InRange(2.7f, 2.75f));
+            Assert.That(CurrentDepth(), Is.InRange(shallowDepth, 2.75f));
             Assert.That(carrier.TryAttachBalloon(hoard, "front"), Is.EqualTo(SalvageResult.Unavailable),
                 "A published 2.7 m cut still leaves the hoard buried.");
-            InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
 
             // Put a solid obstruction inside the lift sweep and away from the vacuum's aim.
             var blocker = new GameObject("Hoard lift clearance blocker").AddComponent<BoxCollider>();
@@ -1662,15 +2329,31 @@ namespace Atlantis.Tests.PlayMode
             blocker.transform.position = new Vector3(point.x + loadBounds.extents.x * 0.75f, loadBounds.max.y + 0.75f, point.z);
             blocker.size = Vector3.one * 0.2f;
             Physics.SyncTransforms();
-            for (int i = 0; i < 350 && burial.ExposureFraction < 1f; i++)
+
+            using var authored = new SerializedObject(burial);
+            Bounds liftFootprint = authored.FindProperty("liftFootprint").boundsValue;
+            liftFootprint.center = burial.transform.TransformPoint(liftFootprint.center);
+            float clearanceY = liftFootprint.center.y;
+            // Four overlapping aims keep each corner of the footprint in the full-depth disc.
+            var sections = new List<Bounds>();
+            foreach (int z in new[] { -1, 1 })
+            foreach (int x in new[] { -1, 1 })
             {
-                if (i % 15 == 0) AimAtSand();
-                yield return null;
+                Vector3 offset = new(x * liftFootprint.extents.x * 0.5f, 0f, z * liftFootprint.extents.z * 0.5f);
+                sections.Add(new Bounds(liftFootprint.center + offset, liftFootprint.size * 0.5f));
             }
-            InputSystem.QueueStateEvent(mouse, new MouseState());
-            for (int i = 0; i < 120 && (i == 0 || site.HasPendingRebuilds); i++)
-                yield return null;
-            Assert.That(site.HasPendingRebuilds, Is.False, "The last excavation group must publish.");
+            int deepTicks = Mathf.CeilToInt(4f / depthPerTick) + 1;
+            foreach (Bounds section in sections)
+            {
+                for (int tick = 0; tick < deepTicks && site.ExposedFraction(section, clearanceY + handCut) < 1f; tick++)
+                    site.Dig(section.center, vacuum);
+                Assert.That(site.ExposedFraction(section, clearanceY + handCut), Is.EqualTo(1f));
+            }
+            yield return WaitForPublication();
+            Assert.That(burial.ExposureFraction, Is.LessThan(1f), "The equipped hold should clear the final layer.");
+            foreach (Bounds section in sections)
+                if (site.ExposedFraction(section, clearanceY) < 1f)
+                    yield return FinishCut(section.center, () => site.ExposedFraction(section, clearanceY) == 1f);
             Assert.That(burial.ExposureFraction, Is.EqualTo(1f));
             Assert.That(carrier.TryAttachBalloon(hoard, "front"), Is.EqualTo(SalvageResult.Unavailable),
                 "A solid obstruction still blocks the fully uncovered load.");
@@ -1706,12 +2389,30 @@ namespace Atlantis.Tests.PlayMode
                 return originalY - y;
             }
 
-            void AimAtSand()
+            IEnumerator FinishCut(Vector3 aim, Func<bool> finished)
             {
-                // Follow the cut as it deepens so the next tick stays within the equipped vacuum's reach.
-                Vector3 aim = point + Vector3.left * 0.2f;
-                site.TryGroundHeight(aim, out aim.y);
+                Assert.That(site.TryGroundHeight(aim, out aim.y), Is.True);
+                // The last few centimetres fit within reach without moving the aim during the hold.
                 PlaceEye(aim + new Vector3(0f, 2.1f, -0.4f), aim);
+                yield return null;
+                Assert.That(tool.Target, Is.EqualTo(ExcavationTarget.Diggable));
+                Assert.That(tool.DisplaySite, Is.SameAs(site));
+                long before = site.State.LastCommandId;
+                double deadline = Time.timeAsDouble + Mathf.CeilToInt(handCut / depthPerTick) * site.IntervalSeconds(vacuum) + 2d;
+                InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
+                while (!finished() && Time.timeAsDouble < deadline)
+                    yield return null;
+                InputSystem.QueueStateEvent(mouse, new MouseState());
+                yield return WaitForPublication();
+                Assert.That(site.State.LastCommandId, Is.GreaterThan(before));
+                Assert.That(finished(), Is.True, $"The vacuum did not finish the cut at {aim}.");
+            }
+
+            IEnumerator WaitForPublication()
+            {
+                for (int i = 0; i < 120 && (i == 0 || site.HasPendingRebuilds); i++)
+                    yield return null;
+                Assert.That(site.HasPendingRebuilds, Is.False, "The last excavation group must publish.");
             }
         }
 
@@ -1721,16 +2422,18 @@ namespace Atlantis.Tests.PlayMode
             yield return Load(Prototype);
             var site = RequireLargeDig();
             var tool = player.GetComponent<ExcavationTool>();
-            Check(tool.Shovel, new Vector3(-83f, 0f, 23f), 24);
-            Check(tool.Vacuum, new Vector3(-69f, 0f, 23f), 410);
+            Check(tool.Shovel, new Vector3(-83f, 0f, 23f));
+            Check(tool.Vacuum, new Vector3(-69f, 0f, 23f));
 
-            void Check(ExcavationToolDefinition definition, Vector3 point, int strokes)
+            void Check(ExcavationToolDefinition definition, Vector3 point)
             {
+                const float depth = 4f;
+                int strokes = Mathf.CeilToInt(depth / definition.ArcadeBrush(0f, 0f).Depth) + 1;
                 Assert.That(site.TryGroundHeight(point, out float original), Is.True);
                 for (int i = 0; i < strokes; i++)
                     site.Dig(point, definition);
                 Assert.That(site.TryGroundHeight(point, out float cut), Is.True);
-                Assert.That(original - cut, Is.EqualTo(4f).Within(0.001f));
+                Assert.That(original - cut, Is.EqualTo(depth).Within(0.001f));
             }
         }
 

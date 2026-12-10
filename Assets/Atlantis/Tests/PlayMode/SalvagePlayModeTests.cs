@@ -909,7 +909,9 @@ namespace Atlantis.Tests.PlayMode
             var ground = InScene<Seabed>().Single();
             var tool = player.GetComponent<ExcavationTool>();
             Vector3 center = new(-92f + Mathf.Min(0.30f, body.bounds.extents.x * 0.65f), 0f, -42f);
-            for (int i = 0; i < 150; i++)
+            const float centreCut = 0.18f;
+            int ticks = Mathf.CeilToInt(centreCut / tool.Vacuum.ArcadeBrush(0f, 0f).Depth);
+            for (int i = 0; i < ticks; i++)
                 DigWithBoatDeposit(tool.HomeSite, center, tool.Vacuum);
             tool.HomeSite.RebuildAll();
             Assert.That(ground.TryGetSeabedHeight(center, out float cutY), Is.True);

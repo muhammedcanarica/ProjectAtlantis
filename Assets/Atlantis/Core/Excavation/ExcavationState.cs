@@ -87,8 +87,38 @@ namespace Atlantis.Core
             set => capacityGrams = value;
         }
 #if UNITY_EDITOR || ATLANTIS_DEV
+        private const double DeveloperDigWindow = 5d;
+        private Queue<(double Time, double Litres)> developerDigs;
+        private double developerRecentLitres;
         internal bool DeveloperUnlimitedCapacity { get; set; }
         internal long NormalCapacityGrams => capacityGrams;
+        internal double DeveloperDugLitres { get; private set; }
+
+        // Public: ExcavationSite (Atlantis.Player) records digs; Core grants internals only to DevTools and tests.
+        public void RecordDeveloperDig(double now, double litres)
+        {
+            developerDigs ??= new Queue<(double, double)>();
+            developerDigs.Enqueue((now, litres));
+            developerRecentLitres += litres;
+            DeveloperDugLitres += litres;
+            TrimDeveloperDigs(now);
+        }
+
+        internal double DeveloperDigRate(double now)
+        {
+            TrimDeveloperDigs(now);
+            return developerRecentLitres / DeveloperDigWindow;
+        }
+
+        private void TrimDeveloperDigs(double now)
+        {
+            if (developerDigs == null)
+                return;
+            while (developerDigs.TryPeek(out var dig) && dig.Time <= now - DeveloperDigWindow)
+                developerRecentLitres -= developerDigs.Dequeue().Litres;
+            if (developerDigs.Count == 0)
+                developerRecentLitres = 0d;
+        }
 
         internal long DrainDeveloperCompanion(SedimentStock companion)
         {

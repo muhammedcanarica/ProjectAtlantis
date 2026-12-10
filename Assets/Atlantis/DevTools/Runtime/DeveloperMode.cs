@@ -84,6 +84,12 @@ namespace Atlantis.DevTools
                     Debug.LogException(error, this);
                     result = DevResult.Failed(error.Message);
                 }
+                if (result.Success && session is { IsMeasuringRide: true } measuring)
+                {
+                    while (session == measuring && measuring.IsMeasuringRide)
+                        yield return null;
+                    result = measuring.RideMeasurementResult ?? DevResult.Failed("scene changed during the dig measurement");
+                }
                 LogCommand(id, result);
                 allPassed &= result.Success;
             }
@@ -185,6 +191,7 @@ namespace Atlantis.DevTools
 
         private void Update()
         {
+            session?.UpdateRideMeasurement();
             if (Keyboard.current?.f10Key.wasPressedThisFrame != true)
                 return;
             if (session?.Input != null && session.Input.Menu == PlayerMenu.Developer)

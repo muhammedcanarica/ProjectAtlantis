@@ -252,6 +252,10 @@ namespace Atlantis.Tests.PlayMode
         // The review angles from ATL-D06.2.1; the game caps the look-down pitch at 85°.
         private static readonly float[] HoldPitches = { 0f, 45f, 67f, 85f };
         private static readonly int[] CreatureSlots = { 0, 1 };
+        private static readonly (int Slot, int Level, int Litres)[] LegacyCompanionCapacities =
+        {
+            (0, 4, 300), (0, 5, 1500), (1, 4, 600), (1, 5, 3000)
+        };
         private static readonly bool[] CrabLongFrameCases = { false, true };
         private static readonly Vector3 RideLedgeStart = new(-1f, EquipmentPlayground.FloorY + 0.025f, 0f);
         private readonly PlayModeInputSettings inputSettings = new();
@@ -706,6 +710,8 @@ namespace Atlantis.Tests.PlayMode
             AimAtStation(1);
             Assert.That(dig.Companions.TryOrder(growth, CompanionOrder.Follow, out string message), Is.True, message);
             var actor = dig.Companions.Get(growth.kind);
+            long primed = actor.Stock.CapacityGrams - 90_000L;
+            FillCompanionFromSand(Station(0).Patch.State, actor.Stock, primed);
             Assert.That(actor.State, Is.EqualTo(CompanionState.Following));
             Assert.That(dig.SelectEquipmentSlot(1), Is.False);
             Assert.That(dig.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Shovel));
@@ -726,7 +732,7 @@ namespace Atlantis.Tests.PlayMode
             long carried = actor.Stock.Grams;
             long removed = station.Patch.State.RemovedGrams;
             Assert.That(carried, Is.GreaterThan(0));
-            Assert.That(carried + dig.Stock.Grams + station.Patch.State.DispersedGrams, Is.EqualTo(removed));
+            Assert.That(carried - primed + dig.Stock.Grams, Is.EqualTo(removed));
             Assert.That(station.Patch.TryPublishedGroundHeight(new Ray(actor.transform.position + Vector3.up, Vector3.down),
                 out float ground), Is.True);
             Assert.That(actor.transform.position.y - ground, Is.InRange(0f, 0.06f));
@@ -1189,9 +1195,12 @@ namespace Atlantis.Tests.PlayMode
             AimAtPatch(pit, site, eyeDistance: 1.05f);
             Assert.That(site.TryGroundHeight(pit, out float original), Is.True);
             yield return null;
+            const float holeDepth = 0.23f;
+            float depthPerTick = dig.ActiveTool.ArcadeBrush(0f, 0f).Depth;
+            float deadline = Time.time + Mathf.Ceil(holeDepth / depthPerTick) * site.IntervalSeconds(dig.ActiveTool) + 1f;
             Use(true);
             float lowered = original;
-            for (int frame = 0; frame < 180 && original - lowered < 0.23f; frame++)
+            while (original - lowered < holeDepth && Time.time < deadline)
             {
                 yield return null;
                 Assert.That(site.TryGroundHeight(pit, out lowered), Is.True);
@@ -1200,7 +1209,7 @@ namespace Atlantis.Tests.PlayMode
             yield return null;
             site.RefreshPublishedWorld();
             Physics.SyncTransforms();
-            Assert.That(original - lowered, Is.GreaterThanOrEqualTo(0.23f));
+            Assert.That(original - lowered, Is.GreaterThanOrEqualTo(holeDepth));
             Assert.That(dig.Stock.Grams, Is.Positive);
             AimAtPatch(pit, site, eyeDistance: 1.05f);
 
@@ -1242,11 +1251,9 @@ namespace Atlantis.Tests.PlayMode
             // Prime with real sand in a different patch, keeping the original ledger and full-size capacity.
             var source = Station(0).Patch.State;
             long capacity = actor.Stock.CapacityGrams;
-            actor.Stock.CapacityGrams = capacity - 12_000;
-            var fill = new DigBrush(2f, 2f, 1.6f, 0.4f, mask: DigMask.Disc, falloffWidth: 0.1f);
-            Assert.That(source.Dig(source.NextCommandId, fill, actor.Stock).Result, Is.EqualTo(DigResult.Dug));
-            actor.Stock.CapacityGrams = capacity;
-            Assert.That(actor.Stock.Free, Is.InRange(12_000L, 12_016L));
+            long primed = capacity - 12_000L;
+            FillCompanionFromSand(source, actor.Stock, primed);
+            Assert.That(actor.Stock.Free, Is.EqualTo(12_000L));
 
             var workPatch = Station(1).Patch;
             var work = workPatch.State;
@@ -1268,11 +1275,11 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(actor.Reason, Is.EqualTo("Dolu"));
             Assert.That(actor.Stock.Free, Is.LessThan(16L));
             Assert.That(actor.Summary, Is.EqualTo($"Salyangoz · Dolu · {actor.FillText}"));
-            Assert.That(actor.FillText, Does.EndWith("/600 L"));
+            Assert.That(actor.FillText, Does.EndWith($"/{snail.At(4).companionCapacityLitres} L"));
             Assert.That(player.LastMessage, Is.EqualTo($"Salyangoz dolu · {actor.FillText}"));
             Assert.That(work.RemovedGrams, Is.Positive);
-            long workMass = actor.Stock.CaptureRegions().Single(region => region.regionId == work.RegionId).grams;
-            Assert.That(workMass + work.DispersedGrams, Is.EqualTo(work.RemovedGrams));
+            Assert.That(work.RemovedGrams, Is.EqualTo(actor.Stock.Grams - primed));
+            Assert.That(work.DispersedGrams, Is.Zero);
 
             long carried = actor.Stock.Grams;
             long total = source.RemovedGrams + work.RemovedGrams;
@@ -1288,6 +1295,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(sawStop, Is.True);
             Assert.That(visual.CurrentClip.name, Is.EqualTo("Idle"));
             Assert.That(work.LastCommandId, Is.EqualTo(lastDig));
+            Assert.That(work.RemovedGrams, Is.EqualTo(carried - primed));
             Assert.That(actor.Stock.Grams, Is.EqualTo(carried));
 
             const long transfer = 173_421;
@@ -1791,18 +1799,24 @@ namespace Atlantis.Tests.PlayMode
                     yield return null;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
             }
-            for (int i = 0; i < 75 && bites.Count < (slot == 0 ? 1 : 2); i++)
+            // Sample the moving intake after the mount has accelerated from its initial contact.
+            for (int i = 0; i < 75 && bites.Count < (slot == 0 ? 1 : 4); i++)
                 yield return null;
             Use(false);
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
             for (int i = 0; i < 30; i++)
                 yield return null;
             if (slot == 0)
+            {
                 Assert.That(bites.Count, Is.EqualTo(1));
+                Assert.That(actor.Stock.Grams, Is.LessThan(actor.Stock.CapacityGrams / 100),
+                    "One mounted level-five crab strike should use less than 1% of its stock.");
+            }
             else
             {
-                Assert.That(bites.Count, Is.GreaterThanOrEqualTo(2));
-                Assert.That(Vector3.Distance(bites[0], bites[1]), Is.GreaterThan(0.05f));
+                Assert.That(bites.Count, Is.GreaterThanOrEqualTo(4));
+                Vector3 travel = Vector3.ProjectOnPlane(bites[^1] - bites[^2], Vector3.up);
+                Assert.That(travel.magnitude, Is.GreaterThan(0.05f));
             }
             Assert.That(actor.Stock.Grams, Is.Positive);
             Assert.That(patch.State.RemovedGrams, Is.EqualTo(actor.Stock.Grams + patch.State.DispersedGrams));
@@ -1937,6 +1951,7 @@ namespace Atlantis.Tests.PlayMode
                 field.Stock.CapacityGrams = long.MaxValue / 4;
                 for (int i = 0; i < 300 && field.State != CompanionState.Digging; i++)
                     yield return null;
+                Assert.That(field.State, Is.EqualTo(CompanionState.Digging), field.Reason);
                 before = field.Stock.Grams;
                 for (int i = 0; i < frames; i++)
                     yield return null;
@@ -1959,6 +1974,8 @@ namespace Atlantis.Tests.PlayMode
                     $"L5fill={level5.companionCapacityLitres / Mathf.Max(ride, 0.001f):F0} s";
                 Debug.Log(report);
                 TestContext.WriteLine(report);
+                Assert.That(hand, Is.Positive);
+                Assert.That(fieldRate, Is.Positive);
                 Assert.That(ride, Is.Positive);
             }
             finally
@@ -2670,6 +2687,46 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator CompanionSaveAtTheOldCapacityLoadsIntoTheLargerStock(
+            [ValueSource(nameof(LegacyCompanionCapacities))] (int Slot, int Level, int Litres) legacy)
+        {
+            yield return Load(Playground);
+            Assert.That(saves.ResolvedSaveRoot, Is.EqualTo(Path.GetFullPath(root)));
+            var commands = player.GetComponent<ExcavationTool>().Companions;
+            CreatureCompanion actor;
+            if (legacy.Level == CreatureGrowthDefinition.RideLevel)
+                actor = DeployRide(legacy.Slot);
+            else
+            {
+                var growth = BuyMidSize(legacy.Slot);
+                Assert.That(commands.TryDeploy(growth, out string message), Is.True, message);
+                actor = commands.Get(growth.kind);
+            }
+
+            var track = actor.Growth;
+            long oldCapacity = legacy.Litres * 1000L;
+            actor.Stock.CapacityGrams = oldCapacity;
+            var source = Station(0).Patch.State;
+            FillCompanionFromSand(source, actor.Stock, oldCapacity);
+            Assert.That(actor.Stock.Free, Is.Zero);
+            long sequence = saves.SaveSequence;
+            saves.SaveOnExit();
+            Assert.That(saves.SaveSequence, Is.GreaterThan(sequence));
+            var saved = ReadSnapshot(saves).playerStates[0].companionSediment.Single();
+            Assert.That(saved.grams, Is.EqualTo(oldCapacity));
+
+            yield return Load(Playground);
+            Assert.That(saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            actor = player.GetComponent<ExcavationTool>().Companions.Get(track.kind);
+            Assert.That(actor, Is.Not.Null);
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Held));
+            Assert.That(actor.Stock.CapacityGrams, Is.EqualTo(track.At(legacy.Level).CompanionCapacityGrams));
+            Assert.That(actor.Stock.Free, Is.Positive);
+            Assert.That(actor.Stock.Grams, Is.EqualTo(oldCapacity));
+            Assert.That(actor.Stock.CaptureRegions().Single().regionId, Is.EqualTo(source.RegionId));
+        }
+
+        [UnityTest]
         public IEnumerator LegacyGrowthSaveWithoutCompanionBlockLoadsWithEmptyHeldCreatures()
         {
             yield return Load(Playground);
@@ -2773,22 +2830,31 @@ namespace Atlantis.Tests.PlayMode
                 Assert.That(dig.SelectEquipmentSlot(slot), Is.True);
                 AimAtStation(slot);
                 yield return WaitForClip(model, "Idle");
-                var times = new List<double>();
+                var state = station.Patch.State;
+                long firstCommand = state.LastCommandId;
+                int samples = slot == 0 ? 3 : 20;
+                var times = new List<(double Time, long Command)>();
                 ExcavationToolDefinition applied = null;
                 double volume = 0d;
                 float footprint = 0f;
+                Vector3 centre = default;
                 dig.Dug += Measure;
                 Use(true);
-                for (int frame = 0; frame < 100 && times.Count < 3; frame++)
+                for (int frame = 0; frame < 100 && state.LastCommandId - firstCommand < samples; frame++)
                     yield return null;
                 Use(false);
                 dig.Dug -= Measure;
 
+                Assert.That(state.LastCommandId - firstCommand, Is.EqualTo(samples));
                 Assert.That(times.Count, Is.GreaterThanOrEqualTo(3), $"Level {level}");
                 CreatureGrowthLevel stats = growth.At(level);
                 Assert.That(applied.ArcadeRadius, Is.EqualTo(baseline.ArcadeRadius * stats.width).Within(0.0001f));
                 float interval = baseline.ArcadeIntervalSeconds / (slot == 0 ? stats.speed : 1f);
-                Assert.That(times[2] - times[0], Is.EqualTo(interval * 2f).Within(Time.captureDeltaTime * 2f));
+                // Vacuum commands whose cut is still fractional may fall between two published terrain changes.
+                Assert.That(times[2].Time - times[0].Time,
+                    Is.EqualTo(interval * (times[2].Command - times[0].Command)).Within(Time.captureDeltaTime * 2f));
+                if (slot == 1)
+                    MeasureFootprint();
                 Assert.That(volume, Is.GreaterThan(previousVolume));
                 previousVolume = volume;
                 if (level == 1)
@@ -2801,17 +2867,25 @@ namespace Atlantis.Tests.PlayMode
                 {
                     if (outcome.Result != DigResult.Dug)
                         return;
-                    times.Add(Time.timeAsDouble);
-                    if (times.Count != 1)
-                        return;
-                    applied = definition;
-                    volume = outcome.VolumeLitres;
-                    var grid = station.Patch.State.Grid;
-                    Vector3 center = station.Patch.ToLocal(point);
+                    times.Add((Time.timeAsDouble, state.LastCommandId));
+                    if (slot == 1 || times.Count == 1)
+                        volume += outcome.VolumeLitres;
+                    if (times.Count == 1)
+                    {
+                        applied = definition;
+                        centre = station.Patch.ToLocal(point);
+                        if (slot == 0)
+                            MeasureFootprint();
+                    }
+                }
+
+                void MeasureFootprint()
+                {
+                    var grid = state.Grid;
                     for (int z = 0; z < grid.SamplesZ; z++)
                     for (int x = 0; x < grid.SamplesX; x++)
                         if (grid.HeightMm(x, z) < grid.BaseMm(x, z))
-                            footprint = Mathf.Max(footprint, Vector2.Distance(new Vector2(center.x, center.z),
+                            footprint = Mathf.Max(footprint, Vector2.Distance(new Vector2(centre.x, centre.z),
                                 new Vector2(x, z) * grid.Spacing));
                 }
             }
@@ -3194,16 +3268,36 @@ namespace Atlantis.Tests.PlayMode
 
             before = dig.Stock.Grams;
             Assert.That(dig.SelectEquipmentSlot(1), Is.True);
+            double pressedAt = Time.timeAsDouble;
+            double firstCredit = double.PositiveInfinity;
+            dig.Dug += RecordFirstSuctionCredit;
             Use(true);
             yield return WaitForClip(snail, "SuckStart", CheckVisibleGrips);
             Assert.That(dig.IsSuctionActive, Is.True);
+            // Allow one frame for queued input, then at most 0.1 seconds of suction.
+            double creditDeadline = pressedAt + Time.captureDeltaTime + 0.1d + 0.00001d;
+            while (double.IsPositiveInfinity(firstCredit) && Time.timeAsDouble < creditDeadline)
+            {
+                yield return null;
+                CheckVisibleGrips();
+            }
+            dig.Dug -= RecordFirstSuctionCredit;
+            Assert.That(firstCredit, Is.LessThanOrEqualTo(creditDeadline));
             Assert.That(dig.Stock.Grams, Is.GreaterThan(before));
+            // The first credited tick queues grains in Update. LateUpdate puts them in the particle system.
+            yield return null;
             Assert.That(SuctionParticles().particleCount, Is.Positive);
             Assert.That(carrier.Held, Is.SameAs(cargo));
             Use(false);
             yield return WaitForCarry();
             carrier.Release();
             yield return WaitForClip(snail, "Equip", CheckVisibleGrips);
+
+            void RecordFirstSuctionCredit(ExcavationToolDefinition definition, DigOutcome outcome, Vector3 _)
+            {
+                if (definition.kind == ExcavationToolKind.Vacuum && outcome.CarriedGrams > 0)
+                    firstCredit = Math.Min(firstCredit, Time.timeAsDouble);
+            }
 
             void CheckVisibleGrips()
             {
@@ -3268,7 +3362,7 @@ namespace Atlantis.Tests.PlayMode
             var patch = root.AddComponent<ExcavationSite>();
             var surface = new int[(side + 1) * (side + 1)];
             int middle = side / 2;
-            surface[middle * (side + 1) + middle] = 4; // One sample with 4 mm of sand above the floor.
+            surface[middle * (side + 1) + middle] = 1;
             var sand = AssetDatabase.LoadAssetAtPath<Material>("Assets/Atlantis/Content/Models/Materials/Visual_Sand.mat");
             patch.Configure("excavation.test.thin_suction", 1, 1, 1, spacingMm, 1000,
                 EquipmentPlayground.SedimentCapacity, sand, surface, new int[surface.Length]);
@@ -3279,13 +3373,21 @@ namespace Atlantis.Tests.PlayMode
             yield return null;
             Assert.That(dig.Target, Is.EqualTo(ExcavationTarget.Diggable));
 
+            long before = dig.Stock.Grams;
             Use(true);
             yield return WaitForClip(Creature("Tool_Snail"), "SuckStart");
-            Assert.That(patch.State.LastCommandId, Is.EqualTo(1));
+            int finalTick = Mathf.CeilToInt(0.5f / (dig.ActiveTool.ArcadeBrush(0f, 0f).Depth * 1000f));
+            double deadline = Time.timeAsDouble + finalTick * patch.IntervalSeconds(dig.ActiveTool);
+            while (patch.State.LastCommandId < finalTick && Time.timeAsDouble < deadline)
+                yield return null;
+            Assert.That(patch.State.LastCommandId, Is.EqualTo(finalTick));
+            Assert.That(patch.State.RemovedGrams, Is.Positive);
+            Assert.That(dig.Stock.Grams - before, Is.EqualTo(patch.State.RemovedGrams));
             Assert.That(dig.Target, Is.EqualTo(ExcavationTarget.Floor));
             Assert.That(dig.IsSuctionActive, Is.False);
             Assert.That(dig.IsVacuumRunning, Is.True);
             var stream = SuctionParticles();
+            yield return null;
             Assert.That(stream.particleCount, Is.Positive, "The last cut should still send grains into the visible mouth.");
             yield return new WaitForSeconds(0.55f);
             Assert.That(dig.IsVacuumRunning, Is.True);
@@ -3686,6 +3788,23 @@ namespace Atlantis.Tests.PlayMode
 
         private EquipmentPracticeStation Station(int slot) =>
             InScene<EquipmentPracticeStation>().Single(station => station.Slot == slot);
+
+        private static void FillCompanionFromSand(ExcavationState source, SedimentStock stock, long grams)
+        {
+            long capacity = stock.CapacityGrams;
+            stock.CapacityGrams = grams;
+            try
+            {
+                var fill = new DigBrush(2f, 2f, 1.6f, 0.4f, mask: DigMask.Disc, falloffWidth: 0.1f);
+                for (int cut = 0; cut < 3 && source.HasDigCapacity(stock); cut++)
+                    Assert.That(source.Dig(source.NextCommandId, fill, stock).Result, Is.EqualTo(DigResult.Dug));
+                Assert.That(stock.Grams, Is.EqualTo(grams));
+            }
+            finally
+            {
+                stock.CapacityGrams = capacity;
+            }
+        }
 
         private CreatureToolVisual Creature(string modelName) =>
             player.GetComponentsInChildren<CreatureToolVisual>(true).Single(model => model.name == modelName);

@@ -992,12 +992,23 @@ namespace Atlantis.Player
 #if UNITY_EDITOR || ATLANTIS_DEV
         internal bool DeveloperMount(out string message) => TryMount(out message, fromDeveloper: true);
 
+        internal double DeveloperAutoDriveUntil => useRideDemo ? 0d : developerRideUntil;
+
         internal void DeveloperAutoDrive(float seconds)
         {
             if (IsRidden)
             {
                 useRideDemo = false;
                 developerRideUntil = Time.timeAsDouble + seconds;
+            }
+        }
+
+        internal void CancelDeveloperAutoDrive(double until)
+        {
+            if (DeveloperAutoDriveUntil == until)
+            {
+                developerRideUntil = 0d;
+                rideStrike = rideSuctionHeld = RideSuctionActive = false;
             }
         }
 
