@@ -23,7 +23,7 @@ Project Atlantis artık öncelikli olarak **su altı kum kazma ve makine gelişt
 - §02 ve §04 kurtarma operasyonları (D04) korunur; kazının içinde doğrudan keşif olarak yer alır.
 - Mevcut isteğe bağlı crafting ve banka kodu kayıt uyumluluğu için korunur; yeni içerikte kullanılmaz.
 
-**ATL-D05 (kullanıcı kabulü 03.12.2026, 5 kriter 4/5):** Coral Gardens'ta 64×64 m, 4 m derin geniş kazı alanı. Kazılan kum yok olur; depo dolunca fazla kum atılır. Farklı derinliklerde buluntular, en derinde iki balonla kaldırılan hazine. Ölçek ve performans TDD §24.
+**ATL-D05 (kullanıcı kabulü 03.12.2026, 5 kriter 4/5):** Coral Gardens'ta 64×64 m, 4 m derin geniş kazı alanı. Kazılan kum yok olur; depo dolunca kazı durur ve kum kaybolmaz (kullanıcı kararı 10.12.2026, ATL-D06.3.1; önceki kural: fazla kum atılırdı). Farklı derinliklerde buluntular, en derinde iki balonla kaldırılan hazine. Ölçek ve performans TDD §24.
 
 ## 00.1 | v2.1 Biyolojik kazı (ATL-D06.0, 03.12.2026, kullanıcı kararı)
 Kazı ekipmanları **fantastik deniz canlılarıdır**. Bu bölüm §00 ile birlikte esastır; §05'teki makine/araç listesiyle çelişirse bu bölüm geçerlidir.
@@ -44,6 +44,8 @@ Kazı ekipmanları **fantastik deniz canlılarıdır**. Bu bölüm §00 ile birl
 **ATL-D06.2.1 Canlı tutuşu düzeltmesi (08.12.2026, kullanıcı kabul etti):** Sv 1–3 canlılar elde ekranın sağ alt tarafında, iki elle alttan ve yanlardan desteklenerek tutulur; nişan noktası hiçbir bakış açısında (0°–85°) canlı, kollar veya oyuncunun gövdesiyle kapanmaz. Kazıda kıskaç ve emiş ağzı gerçek kazı noktasına döner. **Sv 4 orta boy canlılar elde kullanılmaz:** satın alınınca elden çıkar, yalnız **G** ile sahaya konup komutla çalışır; "Eline al" komutu "Topla" oldu, toplanan canlının durumu "Yanında". Ayrıntı TDD §30.
 
 **ATL-D06.3 Binilebilir canlılar (08.12.2026, kullanıcı kabul etti):** Her iki canlıya beşinci, binilebilir dev aşama (Dev Binek Kazıcı 12.000, Dev Binek Emici 10.000; taslak) eklendi; boy yaklaşık 3,6–3,9 m. Sahadaki Sv 5 canlıya yaklaşıp **E** ile binilir ve inilir; binerken kamera üçüncü şahsa geçer, inince birinci şahsa döner. Oyuncu canlıyı **WASD** ile doğrudan sürer, **Space** ile önündeki en çok 1,5 m yüksek kenara sıçrar; iniş yeri ve yol önceden denetlenir, uygun kenar yoksa canlı yerinde kalır. Yengeç **sol tıkla** güçlü kıskaç vuruşuyla geniş ve derin kazar; salyangoz **basılı tutunca** sürekli emer ve hareket ederken geniş şeritler açar. Kapasite yengeç 1.500 L, salyangoz 3.000 L; tortu G menüsündeki **Tortuyu al** ile elle oyuncuya aktarılır (Sv 4'te E aktarımı sürer). Sv 4 komut sistemi Sv 5'te de çalışır; binilen canlıya verilen komut önce indirir. Binek kazısı yalnız binek üzerindeyken yapılan yeni basışla başlar (binmeden önce basılı tutulan tuş kazmaz). Açlık, enerji, bakım, hortum ve otomasyon yok. Ayrıntı TDD §31.
+
+**ATL-D06.3.1 Binek hareketi ve tortu dengesi (10.12.2026):** Sv 5 bineklerde W/S canlıyı kendi yönünde ileri ve geri hareket ettirir, A/D gövdeyi döndürür. Sv 4 yengeç ve salyangoz depoları sırasıyla 6.000 ve 7.200 L, Sv 5 depoları 16.000 ve 21.000 L oldu. Büyük Kazı alanında depo yeni bir kesiyi karşılayamadığında kazı durur. Ayrıntı TDD §32.
 
 **Çelişen eski maddeler (silinmedi):** §05 ekipman/araç listesi (scooter, mini denizaltı, iş makineleri) ve §00'daki "makine" ifadesi → büyük işleri canlılar yapar; gemi canlı kapasitesini taşır. GorselStil.md'deki "düşük poligon, düz renkli, Blender yok" kuralı canlılar için geçersizdir (aşağıdaki sanat yönü).
 

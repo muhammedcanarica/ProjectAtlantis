@@ -352,19 +352,9 @@ namespace Atlantis.DevTools.Tests
         public IEnumerator RideMeasurementRunsForTenSecondsAndReportsTheExcavatedVolume(
             [ValueSource(nameof(RideMeasurementFreeGrams))] long? freeGramsAtFull)
         {
-            var crab = Inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
             var measure = session.Commands.Single(command => command.AutomationId == "creatures.crab.ride.measure");
             Assert.That(session.CanRun(measure), Is.False);
-            Run("Büyük kazı alanına ışınlan");
-            Run("Binilebilir canlı oluştur", group: crab.id);
-            var actor = Tool.Companions.Get(crab.kind);
-            var site = UnityEngine.Object.FindObjectsByType<ExcavationSite>().Single(patch => patch.IsLargeDig);
-            Vector3 start = site.transform.position + new Vector3(9.0625f, 0f, 48.5625f);
-            Assert.That(site.TryGroundHeight(start, out start.y), Is.True);
-            start.y += 0.025f;
-            actor.transform.SetPositionAndRotation(start, Quaternion.LookRotation(Vector3.right));
-            input.GetComponent<PlayerVitals>().FreezeVitals = true;
-            Run("Bin", group: crab.id);
+            var (actor, site, start) = MountCrabForMeasurement();
 
             long capacity = actor.Stock.CapacityGrams;
             bool primed = false;
@@ -410,7 +400,57 @@ namespace Atlantis.DevTools.Tests
             else
                 Assert.That(session.Message, Does.Contain("Boştan doluma"));
             Assert.That(Inventory.LastMessage, Is.EqualTo(session.Message));
-            Assert.That(session.CreatureSummary(crab.id), Does.Contain("Son 5 sn"));
+            Assert.That(session.CreatureSummary(actor.Growth.id), Does.Contain("Son 5 sn"));
+        }
+
+        [UnityTest]
+        public IEnumerator RideMeasurementRecordsSaturationFromASuccessfulDigWithFreeGrams()
+        {
+            var (actor, site, _) = MountCrabForMeasurement();
+            var measure = session.Commands.Single(command => command.AutomationId == "creatures.crab.ride.measure");
+            long capacity = actor.Stock.CapacityGrams;
+            // One movable sample drops by one millimetre and contributes to six triangle corners.
+            long biteGrams = site.State.GramsForCornerSum(6);
+            actor.Stock.CapacityGrams = biteGrams + 1L;
+            Assert.That(site.State.HasDigCapacity(actor.Stock), Is.True);
+            Assert.That(input.TryOpenMenu(PlayerMenu.Developer), Is.True);
+            Assert.That(session.TryRun(measure), Is.True, session.Message);
+
+            for (int frame = 0; frame < 60 && actor.Stock.Grams == 0; frame++)
+            {
+                yield return null;
+                session.UpdateRideMeasurement();
+            }
+            Assert.That(actor.Stock.Grams, Is.EqualTo(biteGrams));
+            Assert.That(actor.Stock.Free, Is.EqualTo(1L));
+            Assert.That(site.State.HasDigCapacity(actor.Stock), Is.False);
+            Assert.That(Inventory.LastMessage, Does.StartWith("Yengeç · Dolu"));
+
+            // Restore capacity before the next bite so only the successful cut can register saturation.
+            actor.Stock.CapacityGrams = capacity;
+            for (int frame = 0; frame < 210 && session.IsMeasuringRide; frame++)
+            {
+                yield return null;
+                session.UpdateRideMeasurement();
+            }
+            Assert.That(session.RideMeasurementResult?.Success, Is.True, session.Message);
+            Assert.That(session.Message, Does.Contain("doygun"));
+        }
+
+        private (CreatureCompanion Actor, ExcavationSite Site, Vector3 Start) MountCrabForMeasurement()
+        {
+            var crab = Inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
+            Run("Büyük kazı alanına ışınlan");
+            Run("Binilebilir canlı oluştur", group: crab.id);
+            var actor = Tool.Companions.Get(crab.kind);
+            var site = UnityEngine.Object.FindObjectsByType<ExcavationSite>().Single(patch => patch.IsLargeDig);
+            Vector3 start = site.transform.position + new Vector3(9.0625f, 0f, 48.5625f);
+            Assert.That(site.TryGroundHeight(start, out start.y), Is.True);
+            start.y += 0.025f;
+            actor.transform.SetPositionAndRotation(start, Quaternion.LookRotation(Vector3.right));
+            input.GetComponent<PlayerVitals>().FreezeVitals = true;
+            Run("Bin", group: crab.id);
+            return (actor, site, start);
         }
 
         [UnityTest]

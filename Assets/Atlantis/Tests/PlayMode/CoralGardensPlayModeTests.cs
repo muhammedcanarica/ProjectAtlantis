@@ -1502,6 +1502,77 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(publishedAfter, Is.EqualTo(publishedBefore));
         }
 
+        [UnityTest]
+        public IEnumerator LargeDigMountedCrabCrossesNorthStripWhileDigging()
+        {
+            Time.captureDeltaTime = 1f / DigBalanceFps;
+            yield return Load(Prototype);
+            Assert.That(Saves.IsIsolatedSaveRoot && Saves.LoadResult == SaveLoadResult.Missing, Is.True);
+            FreezeForEquipment();
+
+            var site = RequireLargeDig();
+            var growth = inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
+            const int level = CreatureGrowthDefinition.RideLevel;
+            SalvageWorld.Find(scene).Economy.Restore(new EconomySaveData
+            {
+                upgrades = new[] { new UpgradeLevelSaveData { upgradeId = growth.id, level = level } }
+            });
+            Vector3 deploy = site.transform.position + new Vector3(9.0625f, 0f, 48.5625f);
+            Assert.That(site.TryGroundHeight(deploy, out deploy.y), Is.True);
+            PlaceEye(deploy + new Vector3(-0.65f, 1.55f, 0f), deploy);
+            var commands = player.GetComponent<ExcavationTool>().Companions;
+            Assert.That(commands.TryDeploy(growth, out string message), Is.True, message);
+            Assert.That(commands.TryOrder(growth, CompanionOrder.Wait, out message), Is.True, message);
+            var crab = commands.Get(growth.kind);
+
+            Vector3 start = site.transform.position + new Vector3(8f, 0f, 53f);
+            Assert.That(site.TryGroundHeight(start, out start.y), Is.True);
+            start.y += 0.025f;
+            crab.transform.SetPositionAndRotation(start, Quaternion.LookRotation(Vector3.right));
+            Vector3 seat = start + Vector3.up * 1.1f;
+            PlaceEye(seat - Vector3.right * 2.7f, seat);
+            swim.enabled = true;
+            Assert.That(crab.TryMount(out message), Is.True, message);
+            yield return null;
+
+            // Cross the x=20 m seam at the reported stall and the following x=24 m seam.
+            const float finishX = 24.1f;
+            InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+            for (int frame = 0; frame < 6 * DigBalanceFps && site.ToLocal(crab.transform.position).x < finishX; frame++)
+                yield return null;
+            InputSystem.QueueStateEvent(mouse, new MouseState());
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+
+            Vector3 finish = site.ToLocal(crab.transform.position);
+            if (finish.x < finishX)
+                Assert.Fail($"The mounted crab stopped at {finish:F3}. {DescribeRideStall(crab, growth.At(level).walkSpeed)}");
+            Assert.That(finish.z, Is.EqualTo(53f).Within(0.05f));
+            Assert.That(crab.IsRidden, Is.True);
+            Assert.That(crab.Stock.Grams, Is.GreaterThan(0));
+        }
+
+        private string DescribeRideStall(CreatureCompanion crab, float topSpeed)
+        {
+            // Recreate the first forward step from rest and report the ground and capsule hits independently.
+            Vector3 feet = crab.transform.position;
+            Vector3 heading = Vector3.ProjectOnPlane(crab.transform.forward, Vector3.up).normalized;
+            Vector3 next = feet + heading * (topSpeed / (0.45f * DigBalanceFps * DigBalanceFps));
+            const float probe = ExcavationSite.LargeDigDepthMm / 1000f + 0.42f;
+            var seabed = InScene<Seabed>().Single();
+            var landing = Physics.RaycastAll(next + Vector3.up * probe, Vector3.down, 120f + probe,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
+                .Where(hit => hit.normal.y > 0 && seabed.IsGround(hit.collider)).OrderBy(hit => hit.distance).FirstOrDefault();
+            if (landing.collider != null)
+                next.y = Mathf.Max(landing.point.y + 0.025f, feet.y - 5f / DigBalanceFps);
+            Vector3 movement = next - feet;
+            var hits = Physics.CapsuleCastAll(feet + Vector3.up * 1.33f, feet + Vector3.up * 1.35f, 1.25f,
+                movement.normalized, movement.magnitude, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            string contacts = string.Join(", ", hits.Select(hit =>
+                $"{hit.collider.name} d={hit.distance:F4} y={hit.point.y:F3} ny={hit.normal.y:F3}"));
+            return $"Landing: {landing.collider?.name ?? "none"} y={landing.point.y:F3} ny={landing.normal.y:F3}. Sweep: [{contacts}].";
+        }
+
         private ExcavationSite RequireLargeDig()
         {
             ExcavationSite site = InScene<ExcavationSite>().SingleOrDefault(candidate => candidate.RegionId == ExcavationSite.LargeDigRegionId);
@@ -1551,6 +1622,7 @@ namespace Atlantis.Tests.PlayMode
             public float Interval;
             public double? FillSeconds;
             public string Failure, FillStopReason;
+            public readonly List<string> BlockerNames = new();
         }
 
         private sealed class DigBalanceMeasurementException : Exception
@@ -1650,7 +1722,12 @@ namespace Atlantis.Tests.PlayMode
                     if (compareField)
                         fillDetails += " fillStatus=info";
                     if (crab && ride)
+                    {
                         fillDetails += $" skippedBlockedStrips={fill.SkippedBlockedStrips} rateSkippedBlockedStrips={rate.SkippedBlockedStrips}";
+                        string blockers = string.Join(", ", fill.BlockerNames.Concat(rate.BlockerNames).Distinct());
+                        if (blockers.Length > 0)
+                            fillDetails += $" blocker=\"{blockers.Replace("\\", "\\\\").Replace("\"", "\\\"")}\"";
+                    }
                     if (fillTarget is { } measuredTarget && fillTime is double checkedFill &&
                         (checkedFill < measuredTarget.Min || checkedFill > measuredTarget.Max))
                         rowFailures.Add(FormattableString.Invariant($"Fill {checkedFill:F3} s is outside {target}."));
@@ -1857,10 +1934,11 @@ namespace Atlantis.Tests.PlayMode
                         // Leave extra space at the north rim for the structures beside the excavation.
                         for (float z = origin.z + sizeZ - rideInset - 3f; z >= origin.z + rideInset; z -= stripSpacing)
                         {
-                            if (RideLegIsClear(new Vector3(rideWest, origin.y, z), new Vector3(rideEast, origin.y, z)))
+                            Collider blocker = FindRideBlocker(new Vector3(rideWest, origin.y, z), new Vector3(rideEast, origin.y, z));
+                            if (blocker == null)
                                 rideStrips.Add(z);
                             else
-                                sample.SkippedBlockedStrips++;
+                                RecordBlockedRideStrip(blocker);
                         }
                         RequireDigBalance(rideStrips.Count > 0, "No clear Large Dig strip for the mounted crab.");
                         start = new Vector3(rideWest, origin.y, rideStrips[0]);
@@ -2156,7 +2234,11 @@ namespace Atlantis.Tests.PlayMode
                 }
                 if (frame - lastRideProgressFrame >= 3 * DigBalanceFps)
                 {
-                    sample.SkippedBlockedStrips++;
+                    RequireDigBalance(!turningRide && rideKeys.Forward, $"The crab turn stalled toward {site.ToLocal(rideLegEnd)} at {local}.");
+                    Vector3 forward = Vector3.ProjectOnPlane(actor.transform.forward, Vector3.up).normalized;
+                    Collider blocker = FindRideBlocker(position + forward * 0.25f, position + forward * 1.25f);
+                    RequireDigBalance(blocker != null, $"The crab stalled on a clear path toward {site.ToLocal(rideLegEnd)} at {local}.");
+                    RecordBlockedRideStrip(blocker);
                     return AdvanceRideStrip(frame, blocked: true);
                 }
 
@@ -2206,7 +2288,7 @@ namespace Atlantis.Tests.PlayMode
                 if (++rideStripIndex >= rideStrips.Count)
                     return false;
                 Vector3 startOfStrip = new(rideLegEnd.x, origin.y, rideStrips[rideStripIndex]);
-                if (!blocked && RideLegIsClear(actor.transform.position, startOfStrip))
+                if (!blocked && FindRideBlocker(actor.transform.position, startOfStrip) == null)
                     BeginRideLeg(startOfStrip, 180f, frame, crossing: true);
                 else
                 {
@@ -2236,7 +2318,13 @@ namespace Atlantis.Tests.PlayMode
                 QueueRideKeys(false, Key.None);
             }
 
-            bool RideLegIsClear(Vector3 startOfLeg, Vector3 endOfLeg)
+            void RecordBlockedRideStrip(Collider blocker)
+            {
+                sample.SkippedBlockedStrips++;
+                sample.BlockerNames.Add(blocker.name);
+            }
+
+            Collider FindRideBlocker(Vector3 startOfLeg, Vector3 endOfLeg)
             {
                 // Match the mounted crab's body capsule and sample the support height along the leg.
                 const float radius = 1.25f, height = 2.6f;
@@ -2246,15 +2334,15 @@ namespace Atlantis.Tests.PlayMode
                 {
                     Vector3 feet = Vector3.Lerp(startOfLeg, endOfLeg, step / (float)steps);
                     if (!site.TryGroundHeight(feet, out feet.y))
-                        return false;
+                        throw new DigBalanceMeasurementException($"Ride clearance probe left Large Dig at {feet}.");
                     feet.y += 0.025f;
                     Vector3 low = feet + Vector3.up * (radius + 0.08f);
                     Vector3 high = feet + Vector3.up * (height - radius);
                     foreach (Collider hit in Physics.OverlapCapsule(low, high, radius, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
                         if (!seabed.IsGround(hit) && !hit.transform.IsChildOf(actor.transform) && !hit.transform.IsChildOf(player.transform))
-                            return false;
+                            return hit;
                 }
-                return true;
+                return null;
             }
 
             int DryRideFrames() => dryStrikeLimit * (Mathf.CeilToInt(sample.Interval * DigBalanceFps) + 1);

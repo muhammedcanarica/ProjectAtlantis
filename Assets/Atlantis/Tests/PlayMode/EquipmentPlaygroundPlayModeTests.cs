@@ -1864,10 +1864,15 @@ namespace Atlantis.Tests.PlayMode
             long otherBefore = other?.Stock.Grams ?? 0;
             int bites = 0;
             long creditedGrams = 0;
-            dig.RideDug += (rider, outcome, _, _) =>
+            Vector3 firstBite = default, creditedBite = default;
+            dig.RideDug += (rider, outcome, point, _) =>
             {
                 Assert.That(rider, Is.SameAs(actor));
+                if (bites == 0)
+                    firstBite = point;
                 bites++;
+                if (outcome.CarriedGrams > 0)
+                    creditedBite = point;
                 creditedGrams += outcome.CarriedGrams;
             };
 
@@ -1884,6 +1889,7 @@ namespace Atlantis.Tests.PlayMode
             {
                 for (int i = 0; i < 50 && bites == 0; i++)
                     yield return null;
+                Assert.That(bites, Is.Positive, "The snail must touch the sand while stationary.");
                 Vector3 start = actor.transform.position;
                 Vector3 forward = Vector3.ProjectOnPlane(actor.transform.forward, Vector3.up).normalized;
                 long creditedBeforeDrive = creditedGrams;
@@ -1893,6 +1899,8 @@ namespace Atlantis.Tests.PlayMode
                     yield return null;
                 Assert.That(creditedGrams, Is.GreaterThan(creditedBeforeDrive), "A contact while driving must collect sediment.");
                 Assert.That(actor.Stock.Grams, Is.EqualTo(creditedGrams));
+                Vector3 contactTravel = Vector3.ProjectOnPlane(creditedBite - firstBite, Vector3.up);
+                Assert.That(contactTravel.magnitude, Is.GreaterThan(0.05f), "The moving contact must reach a different point on the sand.");
                 Assert.That(Vector3.Dot(actor.transform.position - start, forward), Is.GreaterThan(0.05f),
                     "W must move the mount forward from its starting position.");
             }

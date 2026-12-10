@@ -809,7 +809,7 @@ namespace Atlantis.Player
             {
                 float desiredY = landing.point.y + FootClearance;
                 next.y = Mathf.Max(desiredY, start.y - descent);
-                if (desiredY - start.y <= RideStepHeight && !Blocked(start, next, landing.collider))
+                if (desiredY - start.y <= RideStepHeight && !Blocked(start, next, landing.collider, sharedExcavationSupport: true))
                 {
                     if (next.y <= desiredY + 0.005f)
                         PlaceOn(landing, heading);
@@ -830,7 +830,7 @@ namespace Atlantis.Player
             if (hasGround && IsRideSupport(ground) && ground.point.y + FootClearance <= start.y + RideStepHeight)
             {
                 next = new Vector3(start.x, Mathf.Max(ground.point.y + FootClearance, start.y - descent), start.z);
-                if (!Blocked(start, next, ground.collider))
+                if (!Blocked(start, next, ground.collider, sharedExcavationSupport: true))
                 {
                     if (next.y <= ground.point.y + FootClearance + 0.005f)
                         PlaceOn(ground, heading);
@@ -969,10 +969,11 @@ namespace Atlantis.Player
             DigOutcome result = patch.Dig(point, Tool, heading, Stock);
             if (result.Result == DigResult.Dug)
             {
+                bool saturated = !patch.State.HasDigCapacity(Stock);
                 rideFeedback = null;
                 RideSuctionActive = !crab;
                 owner.Tool.NotifyRideDig(this, result, point, hit.normal);
-                if (Stock.Free == 0)
+                if (saturated)
                 {
                     RideSuctionActive = false;
                     ReportRideFull();
@@ -1254,41 +1255,67 @@ namespace Atlantis.Player
 
         // strict: any contact blocks, ground included, except what the body already touches at the start.
         private bool Blocked(Vector3 start, Vector3 end, Collider rideSupport = null, bool ignoreGround = false,
-            bool strict = false)
+            bool strict = false, bool sharedExcavationSupport = false)
         {
+            const float capsuleClearance = 0.08f;
             Vector3 movement = end - start;
             float length = movement.magnitude;
             float radius = CollisionRadius;
-            Vector3 low = Vector3.up * (radius + 0.08f);
-            Vector3 high = Vector3.up * Mathf.Max(radius + 0.08f, CollisionHeight - radius);
-            int count = 0;
+            Vector3 low = Vector3.up * (radius + capsuleClearance);
+            Vector3 high = Vector3.up * Mathf.Max(radius + capsuleClearance, CollisionHeight - radius);
             if (length >= 0.001f)
             {
+                int count;
                 while ((count = Physics.CapsuleCastNonAlloc(start + low, start + high, radius, movement / length, hits, length,
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) == hits.Length)
                     Array.Resize(ref hits, hits.Length * 2);
+                ExcavationSite rideSite = sharedExcavationSupport && count > 0 ? ExcavationSite.OwnerOf(rideSupport) : null;
+                float stepTop = Mathf.Max(start.y, end.y) + RideStepHeight;
                 for (int i = 0; i < count; i++)
                 {
                     var hit = hits[i];
+                    bool initialContact = hit.distance <= 0.001f;
                     if (hit.collider.transform.IsChildOf(owner.transform) || ignoreGround && owner.IsGround(hit.collider) ||
-                        strict && hit.distance <= 0.001f)
+                        strict && initialContact)
                         continue;
                     // Ride ground probes already check the foot height and slope. The wide capsule can
                     // touch that same surface ahead of the feet, within the permitted step height.
-                    if (hit.collider == rideSupport &&
-                        (hit.distance <= 0.001f || hit.point.y <= Mathf.Max(start.y, end.y) + RideStepHeight))
+                    if (hit.collider == rideSupport && (initialContact || hit.point.y <= stepTop))
                         continue;
-                    if (strict || !owner.IsGround(hit.collider) || hit.normal.y < MinWalkableNormalY)
+                    if (strict || !owner.IsGround(hit.collider))
+                        return true;
+                    if (hit.normal.y >= MinWalkableNormalY)
+                        continue;
+                    // The feet can be on one chunk while the body touches another from the same site.
+                    if (rideSite == null || ExcavationSite.OwnerOf(hit.collider) != rideSite)
+                        return true;
+                    if (!initialContact)
+                    {
+                        if (hit.point.y > stepTop)
+                            return true;
+                        continue;
+                    }
+                    // Initial overlaps have no contact point. Check the same chunk above the allowed step.
+                    Vector3 raised = new(start.x, stepTop - capsuleClearance, start.z);
+                    int raisedCount = QueryCapsuleOverlaps(raised + low, raised + high, radius);
+                    if (Array.IndexOf(overlaps, hit.collider, 0, raisedCount) >= 0)
                         return true;
                 }
             }
-            while ((count = Physics.OverlapCapsuleNonAlloc(end + low, end + high, radius, overlaps,
-                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) == overlaps.Length)
-                Array.Resize(ref overlaps, overlaps.Length * 2);
-            for (int i = 0; i < count; i++)
+            int endCount = QueryCapsuleOverlaps(end + low, end + high, radius);
+            for (int i = 0; i < endCount; i++)
                 if (!overlaps[i].transform.IsChildOf(owner.transform) && (strict || !owner.IsGround(overlaps[i])))
                     return true;
             return false;
+        }
+
+        private int QueryCapsuleOverlaps(Vector3 low, Vector3 high, float radius)
+        {
+            int count;
+            while ((count = Physics.OverlapCapsuleNonAlloc(low, high, radius, overlaps,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) == overlaps.Length)
+                Array.Resize(ref overlaps, overlaps.Length * 2);
+            return count;
         }
 
         private void PlaceOn(RaycastHit ground, Vector3 heading)
