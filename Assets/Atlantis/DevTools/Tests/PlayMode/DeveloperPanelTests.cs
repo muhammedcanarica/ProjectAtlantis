@@ -759,6 +759,28 @@ namespace Atlantis.DevTools.Tests
         }
 
         [UnityTest]
+        public IEnumerator LargeDigCenterTeleportLandsAboveSandAndFacesForward()
+        {
+            var site = UnityEngine.Object.FindObjectsByType<ExcavationSite>().Single(patch => patch.IsLargeDig);
+            var look = input.GetComponent<FirstPersonLook>();
+            look.SetView(95f, 15f);
+            Assert.That(site.Contains(input.transform.position), Is.False);
+
+            DevCommand teleport = Command("Büyük kazı alanı ortasına ışınlan");
+            Assert.That(teleport.Category, Is.EqualTo(DevTab.World));
+            Assert.That(teleport.AutomationId, Is.EqualTo("world.teleport.largeDigCenter"));
+            Assert.That(session.CanRun(teleport), Is.True);
+            Assert.That(session.TryRun(teleport), Is.True, session.Message);
+
+            Vector3 destination = input.transform.position;
+            Assert.That(site.Contains(destination), Is.True);
+            Assert.That(site.TryGroundHeight(destination, out float ground), Is.True);
+            Assert.That(destination.y - ground, Is.EqualTo(2f).Within(0.01f));
+            Assert.That(Vector3.Angle(input.transform.forward, Vector3.forward), Is.LessThan(0.1f));
+            yield return null;
+        }
+
+        [UnityTest]
         public IEnumerator HoardTeleportButtonRequiresAnActiveUnrecoveredTarget()
         {
             var world = SalvageWorld.Find();

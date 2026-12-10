@@ -11,6 +11,20 @@ namespace Atlantis.DevTools
         private const string DefaultOutput = "Builds/ATL-DEV01/ProjectAtlantis.exe";
         private const string CompanionOutput = "Builds/ATL-D06.2.1/ProjectAtlantis.exe";
         private const string RideOutput = "Builds/ATL-D06.3/ProjectAtlantis.exe";
+        private const string RideMotionOutput = "Builds/ATL-D06.3.1/ProjectAtlantis.exe";
+        private const string RideMotionLauncher = @"@echo off
+setlocal
+rem Binek Hareket Testi - ATL-D06.3.1
+rem W/S ileri-geri, A/D don, Shift hizli, Sol tik kazi/emis, Space kenara sicra, E bin/in, G komut, F10 gelistirici paneli
+pushd ""%~dp0"" || exit /b 1
+if not exist ""%~dp0ProjectAtlantis.exe"" (
+    echo ProjectAtlantis.exe bulunamadi. Once ATL-D06.3.1 gelistirici build'ini alin.
+    popd
+    exit /b 1
+)
+start """" ""%~dp0ProjectAtlantis.exe"" -atlantisSaveRoot ""%~dp0BinekHareketKayit""
+popd
+";
         private const string RideLauncher = @"@echo off
 setlocal
 rem Binilebilir Canli Testi - ATL-D06.3
@@ -57,6 +71,14 @@ popd
             BuildWindows64(RideOutput, "ATL-D06.3");
             string launcher = Path.Combine(Path.GetDirectoryName(RideOutput), "Binilebilir_Canli_Testi.cmd");
             File.WriteAllText(launcher, RideLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+        }
+
+        [MenuItem("Atlantis/Build Developer Build (D06.3.1)")]
+        public static void BuildWindows64D0631()
+        {
+            BuildWindows64(RideMotionOutput, "ATL-D06.3.1");
+            string launcher = Path.Combine(Path.GetDirectoryName(RideMotionOutput), "Binek_Hareket_Testi.cmd");
+            File.WriteAllText(launcher, RideMotionLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
         }
 
         private static void BuildWindows64(string output, string task)

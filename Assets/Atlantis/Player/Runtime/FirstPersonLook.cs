@@ -22,6 +22,7 @@ namespace Atlantis.Player
 
         public float Pitch { get; private set; }
         public bool AppliedLook { get; private set; }
+        internal bool ReceivedLookInput { get; private set; }
         private bool mounted;
 
         public void SetView(float yaw, float pitch) =>
@@ -45,6 +46,7 @@ namespace Atlantis.Player
 
         private void Update()
         {
+            ReceivedLookInput = LookInput.sqrMagnitude > 0f || AnalogInput.sqrMagnitude > 0f;
             Vector2 delta = LookInput * Sensitivity + AnalogInput * (gamepadDegreesPerSecond * Time.deltaTime);
             LookInput = Vector2.zero;
             AnalogInput = Vector2.zero;

@@ -9,8 +9,10 @@ namespace Atlantis.Player
         bool SupportsCompanion { get; }
         bool FinishingCompanionSuction { get; }
         Transform CompanionToolSocket { get; }
-        bool PoseCompanionWork(float progress, double started, bool contact, Vector3 target, float deltaTime);
+        bool PoseCompanionWork(float progress, double started, bool contact, Vector3 target, float deltaTime,
+            (float forwardDistance, float yawDegrees)? rideMotion = null);
         void PoseCompanionMotion(float distance, bool swimming, float deltaTime);
+        void PoseRideMotion(float forwardDistance, float yawDegrees, float deltaTime);
     }
 
     // The player's visual layer reports its seated proportions; gameplay never reads character bones directly.
@@ -51,7 +53,13 @@ namespace Atlantis.Player
         private const float HopReach = 0.64f;
         private const float HopLift = 0.16f;
         private const float HopSeconds = 0.18f;
-        private const float RideTurnSpeed = 240f;
+        private const float RideCrabTurnSpeed = 95f;
+        private const float RideSnailTurnSpeed = 75f;
+        private const float RideTurnAcceleration = 400f;
+        private const float RideAccelerationTime = 0.45f;
+        private const float RideBrakeTime = 0.25f;
+        private const float RideSprintMultiplier = 1.3f;
+        private const float RideReverseMultiplier = 0.55f;
         private const float RideStepHeight = 0.42f;
         private const float RideGroundProbeHeight = ExcavationSite.LargeDigDepthMm / 1000f + RideStepHeight;
         private const float RideClimbHeight = 1.5f;
@@ -59,6 +67,8 @@ namespace Atlantis.Player
         private const float RideClimbSpeed = 5f;
         private const float RideClimbClearance = 0.12f;
         private const float CameraRadius = 0.3f;
+        private const float RideCameraCenterSpeed = 90f;
+        private const double RideCameraCenterDelay = 1d;
         // Used only when the player has no IRiderVisual (tests, headless rigs).
         private const float FallbackSeatedEyeHeight = 0.45f;
         private const string CannotDismount = "Burada inilemez";
@@ -103,10 +113,12 @@ namespace Atlantis.Player
         private FirstPersonLook riderLook;
         private Camera riderCamera;
         private IRiderVisual riderVisual;
-        private Vector3 preRidePosition, savedCameraPosition, cameraVelocity, lastCameraPosition;
+        private Vector3 preRidePosition, savedCameraPosition, cameraVelocity, lastCameraPosition, lastCameraFocus;
         private Quaternion savedCameraRotation;
         private int savedCameraMask;
         private float savedPitch;
+        private float rideSpeed, rideYawSpeed, rideFacingYaw, rideCameraYawChange;
+        private double rideMoveTimeWithoutLook;
         private bool rideStrike, rideSuctionHeld, rideCameraReady;
         private string rideFeedback;
 #if UNITY_EDITOR || ATLANTIS_DEV
@@ -309,23 +321,26 @@ namespace Atlantis.Player
             double now = Time.timeAsDouble;
             posedWork = false;
             Vector3 previous = transform.position;
-            bool swimming = hopping;
+            bool wasHopping = hopping;
             AnimatePlacement(now);
             if (IsRidden)
-                UpdateRide(now);
+                UpdateRide(now, previous, wasHopping);
             else if (hopping)
                 AdvanceHop(now);
             else
                 UpdateGroundOrder(now);
 
-            if (!IsHeld && !posedWork)
+            if (!IsHeld && !IsRidden && !posedWork)
             {
                 Vector3 travelled = transform.position - previous;
                 float distance = Flat(travelled).sqrMagnitude > 0.000001f ? travelled.magnitude : 0f;
-                visual.PoseCompanionMotion(distance, swimming || IsShortSwimming, Time.deltaTime);
+                visual.PoseCompanionMotion(distance, wasHopping || IsShortSwimming, Time.deltaTime);
             }
             if (IsRidden)
+            {
+                UpdateRiderLook();
                 SyncRiderToSeat();
+            }
             if (ring != null && ring.enabled && site != null && now >= nextMarkerUpdate)
             {
                 ProjectRing();
@@ -449,6 +464,9 @@ namespace Atlantis.Player
             savedPitch = look.Pitch;
             cameraVelocity = Vector3.zero;
             rideCameraReady = false;
+            rideSpeed = rideYawSpeed = rideCameraYawChange = 0f;
+            rideFacingYaw = transform.eulerAngles.y;
+            rideMoveTimeWithoutLook = 0d;
             rideStrike = rideSuctionHeld = false;
             rideFeedback = null;
             hopping = false;
@@ -605,12 +623,48 @@ namespace Atlantis.Player
                 riderLook.transform.position = seat.position;
         }
 
+        // Apply the mount's turn before the seated character reads the player and creature bearings.
+        private void UpdateRiderLook()
+        {
+            float facing = transform.eulerAngles.y;
+            float yawChange = Mathf.DeltaAngle(rideFacingYaw, facing);
+            rideFacingYaw = facing;
+            float yaw = riderLook.transform.eulerAngles.y + yawChange;
+            if (riderLook.ReceivedLookInput)
+                rideMoveTimeWithoutLook = 0d;
+            else if (rideSpeed != 0f || rideYawSpeed != 0f)
+            {
+                float deltaTime = Time.deltaTime;
+                rideMoveTimeWithoutLook = Math.Min(rideMoveTimeWithoutLook + deltaTime, RideCameraCenterDelay);
+                if (rideMoveTimeWithoutLook >= RideCameraCenterDelay)
+                {
+                    float centered = Mathf.MoveTowardsAngle(yaw, facing, RideCameraCenterSpeed * deltaTime);
+                    yawChange += Mathf.DeltaAngle(yaw, centered);
+                    yaw = centered;
+                }
+            }
+            if (yawChange != 0f)
+            {
+                riderLook.SetView(yaw, riderLook.Pitch);
+                rideCameraYawChange += yawChange;
+            }
+        }
+
         private void UpdateRiderView()
         {
             if (riderLook == null || riderCamera == null || seat == null)
                 return;
             SyncRiderToSeat();
             Vector3 focus = seat.position + Vector3.up * (riderVisual?.SeatedEyeHeight ?? FallbackSeatedEyeHeight);
+            // Carry the damped camera arm with the mount's yaw so the arm smoothing does not lag its turn.
+            if (rideCameraReady && rideCameraYawChange != 0f)
+            {
+                Quaternion turn = Quaternion.AngleAxis(rideCameraYawChange, Vector3.up);
+                lastCameraPosition = focus + turn * (lastCameraPosition - lastCameraFocus);
+                cameraVelocity = turn * cameraVelocity;
+            }
+            lastCameraFocus = focus;
+            rideCameraYawChange = 0f;
             Quaternion orbit = Quaternion.Euler(riderLook.Pitch, riderLook.transform.eulerAngles.y, 0f);
             Vector3 desired = focus + orbit * (Vector3.back * 6.5f) + Vector3.up * 1.1f;
             Vector3 visible = ShortenCameraArm(focus, desired);
@@ -643,7 +697,7 @@ namespace Atlantis.Player
             return focus + direction * length;
         }
 
-        private void UpdateRide(double now)
+        private void UpdateRide(double now, Vector3 previous, bool wasHopping)
         {
             if (rideInput == null || !rideInput.isActiveAndEnabled || riderLook == null)
             {
@@ -651,6 +705,8 @@ namespace Atlantis.Player
                 return;
             }
             bool enabledInput = !rideInput.HasMenu && !rideInput.WheelCapturesInput;
+            if (!enabledInput)
+                rideSpeed = rideYawSpeed = 0f;
             Vector2 move = enabledInput ? rideInput.MoveInput : Vector2.zero;
             bool climb = enabledInput && rideInput.AscendPressed;
             bool sprint = enabledInput && riderSwim.SprintInput;
@@ -688,41 +744,65 @@ namespace Atlantis.Player
                 }
             }
 #endif
-            Vector3 direction = riderLook.transform.rotation * new Vector3(move.x, 0f, move.y);
-            Drive(direction, climb, sprint, now);
-            if (enabledInput && IsRidden)
-                TickRideDig(now, pressed, held);
+            float previousYaw = transform.eulerAngles.y;
+            Drive(move, climb, sprint, now);
+            if (!IsRidden)
+                return;
+
+            bool swimming = wasHopping || IsShortSwimming;
+            Vector3 travelled = transform.position - previous;
+            // Measure progress along the surface bearing independently of the vertical step correction.
+            Vector3 groundForward = Flat(transform.forward);
+            float forwardDistance = Vector3.Dot(travelled, groundForward) / groundForward.sqrMagnitude;
+            float yawDegrees = Mathf.DeltaAngle(previousYaw, transform.eulerAngles.y);
+            if (enabledInput)
+                TickRideDig(now, pressed, held, swimming ? null : (forwardDistance, yawDegrees));
             else
                 rideStrike = rideSuctionHeld = RideSuctionActive = false;
+            if (!IsRidden || posedWork)
+                return;
+            if (swimming)
+                visual.PoseCompanionMotion(0f, true, Time.deltaTime);
+            else
+                visual.PoseRideMotion(forwardDistance, yawDegrees, Time.deltaTime);
         }
 
-        private void Drive(Vector3 direction, bool climb, bool sprint, double now)
+        private void Drive(Vector2 move, bool climb, bool sprint, double now)
         {
             // climb is the frame Space went down; a press during a hop is dropped, not queued.
             if (hopping)
             {
+                rideSpeed = rideYawSpeed = 0f;
                 AdvanceHop(now);
                 return;
             }
 
+            float dt = Mathf.Min(Time.deltaTime, 0.06f);
+            float throttle = Mathf.Clamp(move.y, -1f, 1f);
+            float rotation = Mathf.Clamp(move.x, -1f, 1f);
+            float turnSpeed = Growth.kind == ExcavationToolKind.Shovel ? RideCrabTurnSpeed : RideSnailTurnSpeed;
+            rideYawSpeed = Mathf.MoveTowards(rideYawSpeed, rotation * turnSpeed, RideTurnAcceleration * dt);
+            if (rideYawSpeed != 0f)
+                transform.Rotate(Vector3.up, rideYawSpeed * dt, Space.World);
+
+            float multiplier = throttle < 0f ? RideReverseMultiplier : sprint ? RideSprintMultiplier : 1f;
+            float targetSpeed = throttle * stats.walkSpeed * multiplier;
+            if (rideSpeed * targetSpeed < 0f)
+                targetSpeed = 0f;
+            float rampTime = Mathf.Abs(targetSpeed) > Mathf.Abs(rideSpeed) ? RideAccelerationTime : RideBrakeTime;
+            rideSpeed = Mathf.MoveTowards(rideSpeed, targetSpeed, stats.walkSpeed * dt / rampTime);
+
             Vector3 start = transform.position;
             Vector3 heading = Flat(transform.forward).normalized;
-            float dt = Mathf.Min(Time.deltaTime, 0.06f);
-            float magnitude = Mathf.Clamp01(direction.magnitude);
-            if (magnitude > 0.01f)
-                heading = Vector3.RotateTowards(heading, direction.normalized, RideTurnSpeed * Mathf.Deg2Rad * dt, 0f);
 
             bool hasGround = TryRideGround(start, out var ground);
             bool grounded = hasGround && IsRideSupport(ground) &&
                 Mathf.Abs(start.y - ground.point.y - FootClearance) <= 0.08f;
-            if (grounded && climb)
-            {
-                Vector3 toward = magnitude > 0.01f ? Flat(direction).normalized : heading;
-                if (TryStartLedgeHop(toward, now))
-                    return;
-            }
+            // Space can launch from rest. A reverse command or reverse motion cannot launch a forward hop.
+            if (grounded && climb && throttle >= 0f && rideSpeed >= 0f && TryStartLedgeHop(heading, now))
+                return;
 
-            float step = stats.walkSpeed * (sprint ? 1.3f : 1f) * magnitude * dt;
+            float step = rideSpeed * dt;
             Vector3 next = start + heading * step;
             float descent = dt * 5f;
             if (InsideBoundary(next, CollisionRadius) && TryRideGround(next, out var landing) && IsRideSupport(landing))
@@ -741,10 +821,11 @@ namespace Atlantis.Player
                     return;
                 }
             }
-            if (grounded && step > 0f && InsideBoundary(start + heading * HopReach, CollisionRadius) &&
+            if (grounded && throttle > 0f && step > 0f && InsideBoundary(start + heading * HopReach, CollisionRadius) &&
                 TryStartHop(heading, HopReach, now))
                 return;
 
+            rideSpeed = 0f;
             // Settle vertically if horizontal movement is blocked or the previous bite removed ground.
             // Never rise more than a step: the tall ground probe can see an overhang above the creature.
             if (hasGround && IsRideSupport(ground) && ground.point.y + FootClearance <= start.y + RideStepHeight)
@@ -823,7 +904,8 @@ namespace Atlantis.Player
             return true;
         }
 
-        private void TickRideDig(double now, bool pressed, bool held)
+        private void TickRideDig(double now, bool pressed, bool held,
+            (float forwardDistance, float yawDegrees)? rideMotion)
         {
             bool crab = Tool.mode == ExcavationToolMode.Press;
             if (!crab)
@@ -856,7 +938,7 @@ namespace Atlantis.Player
             if (TryGround(ahead + Vector3.up * 1.1f, 4f, out var surface))
                 work = surface.point;
             posedWork = true;
-            bool ready = visual.PoseCompanionWork(stroke, strikeStart, bite, work, Time.deltaTime);
+            bool ready = visual.PoseCompanionWork(stroke, strikeStart, bite, work, Time.deltaTime, rideMotion);
             RideSuctionActive = false;
             if (!ready || (!crab && now < nextTick))
             {
@@ -1188,7 +1270,10 @@ namespace Atlantis.Player
         private void PlaceOn(RaycastHit ground, Vector3 heading)
         {
             Vector3 normal = Vector3.RotateTowards(Vector3.up, ground.normal, 30f * Mathf.Deg2Rad, 0f);
-            Vector3 forward = Vector3.ProjectOnPlane(Flat(heading).normalized, normal);
+            Vector3 horizontal = Flat(heading).normalized;
+            // Adjust pitch to the support plane while keeping the steering bearing on a cross-slope.
+            Vector3 forward = IsRidden ? horizontal - Vector3.up * (Vector3.Dot(horizontal, normal) / normal.y)
+                : Vector3.ProjectOnPlane(horizontal, normal);
             if (forward.sqrMagnitude < 0.0001f)
                 forward = Vector3.ProjectOnPlane(Vector3.forward, normal);
             transform.SetPositionAndRotation(ground.point + Vector3.up * FootClearance, Quaternion.LookRotation(forward, normal));

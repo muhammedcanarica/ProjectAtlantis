@@ -1400,7 +1400,7 @@ namespace Atlantis.Tests.PlayMode
 
             Vector3 mountStart = actor.transform.position;
             InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
-            for (int frame = 0; frame < 6; frame++)
+            for (int frame = 0; frame < 8; frame++)
             {
                 yield return null;
                 Assert.That(Vector3.Distance(seat.position, player.transform.position), Is.LessThan(0.02f));
@@ -1494,7 +1494,7 @@ namespace Atlantis.Tests.PlayMode
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
             yield return null;
             InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < 8; i++)
                 yield return null;
             Assert.That(actor.transform.position.z - start.z, Is.GreaterThan(0.35f));
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
@@ -1509,30 +1509,31 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator RideFollowsCameraYawStopsAtWallsAndReturnsToCheckpoint([ValueSource(nameof(RideSpecies))] int slot)
+        public IEnumerator RideFollowsItsOwnHeadingStopsAtWallsAndReturnsToCheckpoint(
+            [ValueSource(nameof(RideSpecies))] int slot)
         {
+            Time.captureDeltaTime = 1f / 60f;
             yield return Load(Playground);
-            var actor = DeployRide(slot);
-            PositionForMount(actor);
-            Assert.That(actor.TryMount(out string message), Is.True, message);
+            var actor = MountRideOnFlatFloor(slot);
             var look = player.GetComponent<FirstPersonLook>();
-            look.SetView(0f, 12f);
+            look.SetView(90f, 12f);
             Vector3 start = actor.transform.position;
             var wall = AddRideTestWall(start + new Vector3(0f, 1.2f, 3.1f), new Vector3(7f, 4f, 0.2f), Quaternion.identity);
             Physics.SyncTransforms();
-            InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
-            for (int i = 0; i < 42; i++)
-                yield return null;
+            yield return RideInputForFrames(24, Key.W);
+            Assert.That(Mathf.DeltaAngle(look.transform.eulerAngles.y, 90f), Is.EqualTo(0f).Within(0.5f));
+            Assert.That(actor.transform.position.z - start.z, Is.GreaterThan(0.6f));
+            yield return RideInputForFrames(60, Key.W);
             Assert.That(actor.transform.position.z - start.z, Is.InRange(1.1f, 2.2f));
             Assert.That(actor.transform.position.y, Is.EqualTo(start.y).Within(0.08f));
+            Assert.That(actor.transform.position.x, Is.EqualTo(start.x).Within(0.02f));
+            Assert.That(Vector3.Angle(actor.transform.forward, Vector3.forward), Is.LessThan(1f));
             UnityEngine.Object.Destroy(wall);
 
-            look.SetView(90f, 12f);
-            for (int i = 0; i < 25; i++)
-                yield return null;
+            Vector3 stopped = actor.transform.position;
+            yield return RideInputForFrames(32, Key.W);
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-            Assert.That(Vector3.Dot(actor.transform.forward, Vector3.right), Is.GreaterThan(0.95f));
-            Assert.That(actor.transform.position.x - start.x, Is.GreaterThan(0.65f));
+            Assert.That(actor.transform.position.z - stopped.z, Is.GreaterThan(0.65f));
 
             var vitals = player.GetComponent<PlayerVitals>();
             vitals.ReturnToCheckpoint();
@@ -1540,6 +1541,213 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(player.transform.position, Is.EqualTo(vitals.CheckpointPosition));
             Assert.That(player.GetComponent<CharacterController>().enabled, Is.True);
             Assert.That(player.GetComponent<PlayerInteractor>().Override, Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator RideBrakesThroughAForwardToReverseChangeWithoutTurning(
+            [ValueSource(nameof(RideSpecies))] int slot)
+        {
+            Time.captureDeltaTime = 1f / 60f;
+            yield return Load(Playground);
+            var actor = MountRideOnFlatFloor(slot);
+            float speed = actor.Growth.At(CreatureGrowthDefinition.RideLevel).walkSpeed;
+            float yaw = actor.transform.eulerAngles.y;
+
+            yield return RideInputForFrames(42, Key.W, Key.LeftShift);
+            float beforeSprintFrame = actor.transform.position.z;
+            yield return null;
+            float switchPoint = actor.transform.position.z;
+            float sprintStep = switchPoint - beforeSprintFrame;
+            Assert.That(sprintStep, Is.EqualTo(speed * 1.3f / 60f).Within(0.002f));
+
+            yield return RideInputForFrames(1, Key.S, Key.LeftShift);
+            Assert.That(actor.transform.position.z - switchPoint, Is.InRange(0.01f, sprintStep - 0.001f));
+            yield return RideInputForFrames(64, Key.S, Key.LeftShift);
+            float beforeReverseFrame = actor.transform.position.z;
+            yield return null;
+            Assert.That(actor.transform.position.z, Is.LessThan(switchPoint - 0.45f));
+            Assert.That(beforeReverseFrame - actor.transform.position.z, Is.EqualTo(speed * 0.55f / 60f).Within(0.002f));
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(yaw, actor.transform.eulerAngles.y)), Is.LessThan(1f));
+
+            yield return RideInputForFrames(30);
+            Vector3 stopped = actor.transform.position;
+            yield return RideInputForFrames(6);
+            Assert.That(Vector3.Distance(actor.transform.position, stopped), Is.LessThan(0.005f));
+        }
+
+        [UnityTest]
+        public IEnumerator RideSteersInPlaceAndFollowsAnArc([ValueSource(nameof(RideSpecies))] int slot)
+        {
+            Time.captureDeltaTime = 1f / 60f;
+            yield return Load(Playground);
+            var actor = MountRideOnFlatFloor(slot);
+            Vector3 start = actor.transform.position;
+            float startYaw = actor.transform.eulerAngles.y;
+
+            yield return RideInputForFrames(36, Key.D);
+            float rightYaw = actor.transform.eulerAngles.y;
+            Assert.That(Mathf.DeltaAngle(startYaw, rightYaw), Is.InRange(30f, 55f));
+            Assert.That(Vector3.Distance(actor.transform.position, start), Is.LessThan(0.02f));
+
+            yield return RideInputForFrames(60, Key.A);
+            Assert.That(Mathf.DeltaAngle(rightYaw, actor.transform.eulerAngles.y), Is.LessThan(-30f));
+            Assert.That(Vector3.Distance(actor.transform.position, start), Is.LessThan(0.02f));
+            yield return RideInputForFrames(30);
+
+            Vector3 forward = actor.transform.forward, right = actor.transform.right;
+            float arcStartYaw = actor.transform.eulerAngles.y;
+            yield return RideInputForFrames(48, Key.W, Key.A);
+            Vector3 travel = actor.transform.position - start;
+            Assert.That(Mathf.DeltaAngle(arcStartYaw, actor.transform.eulerAngles.y), Is.LessThan(-40f));
+            Assert.That(Vector3.Dot(travel, forward), Is.GreaterThan(0.6f));
+            Assert.That(Vector3.Dot(travel, right), Is.LessThan(-0.25f));
+        }
+
+        [UnityTest]
+        public IEnumerator RideCameraCarriesTheMouseOffsetThenRecenters()
+        {
+            Time.captureDeltaTime = 1f / 60f;
+            yield return Load(Playground);
+            var actor = MountRideOnFlatFloor(0);
+            var look = player.GetComponent<FirstPersonLook>();
+            var camera = player.GetComponentInChildren<Camera>();
+            var rider = player.GetComponent<AtlanteanPlayerVisual>().Character;
+            look.SetView(0f, 12f);
+            look.Sensitivity = 0.1f;
+            InputSystem.QueueDeltaStateEvent(mouse.delta, new Vector2(350f, 0f));
+            yield return RideInputForFrames(120);
+            float initialYaw = actor.transform.eulerAngles.y;
+            float cameraYaw = camera.transform.eulerAngles.y;
+            float Offset() => Mathf.DeltaAngle(actor.transform.eulerAngles.y, look.transform.eulerAngles.y);
+            Assert.That(Mathf.DeltaAngle(0f, initialYaw), Is.EqualTo(0f).Within(0.5f));
+            Assert.That(Offset(), Is.EqualTo(35f).Within(0.5f));
+
+            yield return RideInputForFrames(54, Key.D);
+            Assert.That(Offset(), Is.EqualTo(35f).Within(0.5f), "Two seconds at rest do not count toward recentering.");
+
+            float pitchBefore = look.Pitch;
+            InputSystem.QueueDeltaStateEvent(mouse.delta, new Vector2(0f, -10f));
+            yield return RideInputForFrames(10, Key.D);
+            Assert.That(look.Pitch, Is.EqualTo(pitchBefore + 1f).Within(0.05f));
+            float yawChange = Mathf.DeltaAngle(initialYaw, actor.transform.eulerAngles.y);
+            Assert.That(yawChange, Is.EqualTo(90f).Within(4f));
+            float cameraYawChange = Mathf.DeltaAngle(cameraYaw, camera.transform.eulerAngles.y);
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(yawChange, cameraYawChange)), Is.LessThan(20f));
+            Assert.That(Offset(), Is.EqualTo(35f).Within(0.5f), "Pitch input resets the recenter delay.");
+            Assert.That(Vector3.Angle(actor.transform.forward, rider.transform.forward), Is.LessThan(0.5f));
+
+            // Allow about 0.25 s for steering to brake, then another 0.5 s for the camera arm to settle.
+            yield return RideInputForFrames(45);
+            yawChange = Mathf.DeltaAngle(initialYaw, actor.transform.eulerAngles.y);
+            cameraYawChange = Mathf.DeltaAngle(cameraYaw, camera.transform.eulerAngles.y);
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(yawChange, cameraYawChange)), Is.LessThanOrEqualTo(3f));
+
+            yield return RideInputForFrames(120);
+            yield return RideInputForFrames(24, Key.D);
+            Assert.That(Offset(), Is.EqualTo(35f).Within(0.5f));
+            yield return RideInputForFrames(18, Key.D);
+            Assert.That(Offset(), Is.InRange(18f, 31f), "Steering resumes the countdown from before the stop.");
+            yield return RideInputForFrames(24, Key.D);
+            Assert.That(Offset(), Is.EqualTo(0f).Within(0.5f));
+        }
+
+        private static readonly Key[] RideCrabGaits = { Key.W, Key.S, Key.D };
+
+        [UnityTest]
+        public IEnumerator RideCrabKeepsItsFacingAndPlantsItsPads([ValueSource(nameof(RideCrabGaits))] Key key)
+        {
+            Time.captureDeltaTime = 1f / 60f;
+            yield return Load(Playground);
+            var actor = MountRideOnFlatFloor(0);
+            var visual = actor.GetComponentInChildren<CreatureToolVisual>();
+            var prefab = actor.Growth.At(CreatureGrowthDefinition.RideLevel).prefab.GetComponent<CreatureToolVisual>();
+            Quaternion restFacing = prefab.Rig.transform.parent.localRotation;
+            Transform[] bones = visual.Rig.GetComponentsInChildren<Transform>();
+            var pads = Enumerable.Range(1, 3).SelectMany(number => new[] { "R", "L" }
+                .Select(side => bones.Single(bone => bone.name == $"Leg{number}.Foot.{side}"))).ToArray();
+            var support = new int[pads.Length];
+            var anchors = new Vector3[pads.Length];
+            var previousPhases = Enumerable.Repeat(1f, pads.Length).ToArray();
+            yield return RideInputForFrames(16);
+
+            const float stance = 17f / 30f;
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(key));
+            for (int frame = 0; frame < 78; frame++)
+            {
+                yield return null;
+                Assert.That(Quaternion.Angle(visual.Rig.transform.parent.rotation, actor.transform.rotation * restFacing),
+                    Is.LessThan(0.05f));
+                for (int i = 0; i < pads.Length; i++)
+                {
+                    float phase = visual.RideFootPhase(i);
+                    Vector3 pad = pads[i].position;
+                    if (phase > previousPhases[i] && phase <= stance)
+                    {
+                        Assert.That(Vector3.Distance(pad, anchors[i]), Is.LessThan(0.02f), $"{key} {pads[i].name}");
+                        support[i]++;
+                    }
+                    else
+                        anchors[i] = pad;
+                    previousPhases[i] = phase;
+                }
+            }
+            Assert.That(support, Is.All.GreaterThan(8));
+        }
+
+        [UnityTest]
+        public IEnumerator RideSnailReversesItsGlideAndKeepsTheFootWaveDuringSuction()
+        {
+            Time.captureDeltaTime = 1f / 60f;
+            yield return Load(Playground);
+            var actor = MountRideOnFlatFloor(1);
+            var visual = actor.GetComponentInChildren<CreatureToolVisual>();
+            Transform[] bones = visual.Rig.GetComponentsInChildren<Transform>();
+            var foot = bones.Single(bone => bone.name == "Foot.01");
+            var mouth = bones.Single(bone => bone.name == "Mouth");
+            yield return RideInputForFrames(16);
+            Vector3 closedMouth = mouth.localScale;
+
+            float GlideAngle() => 360f * visual.CurrentClipTime / visual.WalkClip.length;
+            yield return RideInputForFrames(5, Key.S);
+            Assert.That(visual.CurrentClip, Is.SameAs(visual.WalkClip));
+            float phase = GlideAngle();
+            for (int frame = 0; frame < 20; frame++)
+            {
+                yield return null;
+                Assert.That(Mathf.DeltaAngle(phase, GlideAngle()), Is.LessThan(0f));
+                phase = GlideAngle();
+            }
+            yield return RideInputForFrames(30);
+
+            yield return RideInputForFrames(8, Key.D);
+            Assert.That(visual.CurrentClip, Is.SameAs(visual.WalkClip));
+            phase = GlideAngle();
+            yield return null;
+            Assert.That(Mathf.DeltaAngle(phase, GlideAngle()), Is.GreaterThan(0f));
+            yield return RideInputForFrames(30);
+
+            Use(true);
+            yield return RideInputForFrames(43, Key.W);
+            Assert.That(visual.CurrentClip.name, Is.EqualTo("SuckLoop"));
+            Assert.That(Vector3.Distance(mouth.localScale, closedMouth), Is.GreaterThan(0.1f));
+            Vector3 footScale = foot.localScale;
+            float wave = 0f;
+            for (int frame = 0; frame < 16; frame++)
+            {
+                yield return null;
+                Assert.That(visual.CurrentClip.name, Is.EqualTo("SuckLoop"));
+                wave = Mathf.Max(wave, Vector3.Distance(foot.localScale, footScale));
+            }
+            Assert.That(wave, Is.GreaterThan(0.05f));
+
+            Vector3 mouthBeforeRelease = mouth.localScale;
+            Use(false);
+            yield return null;
+            Assert.That(visual.CurrentClip.name, Is.EqualTo("SuckStop"));
+            Assert.That(Vector3.Distance(mouth.localScale, mouthBeforeRelease), Is.LessThan(0.01f));
+            for (int frame = 0; frame < 60 && visual.CurrentClip != visual.WalkClip; frame++)
+                yield return null;
+            Assert.That(visual.CurrentClip, Is.SameAs(visual.WalkClip));
         }
 
         [UnityTest]
@@ -2012,10 +2220,16 @@ namespace Atlantis.Tests.PlayMode
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
             yield return null;
 
-            // Space held through the G menu is not a new press when the menu closes; a real press then hops.
-            var reader = player.GetComponent<PlayerInputReader>();
             actor.transform.SetPositionAndRotation(start, Quaternion.Euler(0f, 90f, 0f));
             look.SetView(90f, 12f);
+            Physics.SyncTransforms();
+            yield return RideInputForFrames(2, Key.S, Key.Space);
+            Assert.That(actor.IsShortSwimming, Is.False, "Reverse cannot launch a ledge hop.");
+            yield return RideInputForFrames(16);
+
+            // Space held through the G menu is not a new press when the menu closes; a real press then hops.
+            var reader = player.GetComponent<PlayerInputReader>();
+            actor.transform.position = start;
             Physics.SyncTransforms();
             yield return null;
             InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space, Key.G));
@@ -2319,10 +2533,10 @@ namespace Atlantis.Tests.PlayMode
                 Assert.That(settled.y, Is.EqualTo(start.y).Within(0.08f));
                 Assert.That(settled.z, Is.LessThan(0f));
                 Assert.That(actor.IsShortSwimming, Is.False);
-                look.SetView(90f, 12f);
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
-                for (int i = 0; i < 24; i++)
-                    yield return null;
+                yield return RideInputForFrames(29, Key.D);
+                yield return RideInputForFrames(8);
+                Assert.That(actor.transform.eulerAngles.y, Is.EqualTo(90f).Within(4f));
+                yield return RideInputForFrames(24, Key.W);
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
                 Assert.That(actor.transform.position.x - settled.x, Is.GreaterThan(0.7f));
             }
@@ -3513,6 +3727,23 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(commands.TryDeploy(growth, out string message), Is.True, message);
             Assert.That(commands.TryOrder(growth, CompanionOrder.Wait, out message), Is.True, message);
             return commands.Get(growth.kind);
+        }
+
+        private CreatureCompanion MountRideOnFlatFloor(int slot)
+        {
+            var actor = DeployRide(slot);
+            Vector3 start = new(0f, EquipmentPlayground.FloorY - 1.4f + 0.025f, 0f);
+            actor.transform.SetPositionAndRotation(start, Quaternion.identity);
+            PositionForMount(actor);
+            Assert.That(actor.TryMount(out string message), Is.True, message);
+            return actor;
+        }
+
+        private IEnumerator RideInputForFrames(int frames, params Key[] keys)
+        {
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState(keys));
+            for (int frame = 0; frame < frames; frame++)
+                yield return null;
         }
 
         private void PositionForMount(CreatureCompanion actor)

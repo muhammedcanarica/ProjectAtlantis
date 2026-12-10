@@ -35,6 +35,48 @@ namespace Atlantis.DevTools
                 DevResult.Failed("Büyük kazı alanı bu sahnede yok");
         }
 
+        private DevResult TeleportLargeDigCenter()
+        {
+            ExcavationSite site = LargeDig;
+            ExcavationGrid grid = site?.State?.Grid;
+            if (grid == null)
+                return DevResult.Failed("Büyük kazı alanı bu sahnede yok");
+
+            var center = new Vector2Int(grid.CellsX / 2, grid.CellsZ / 2);
+            int radius = Mathf.CeilToInt(3f / grid.Spacing);
+            Vector2Int nearest = default;
+            int nearestDistance = int.MaxValue;
+            for (int z = radius; z <= grid.CellsZ - radius; z++)
+            for (int x = radius; x <= grid.CellsX - radius; x++)
+            {
+                var sample = new Vector2Int(x, z);
+                int distance = (sample - center).sqrMagnitude;
+                if (distance >= nearestDistance || !HasOpenSand(grid, sample, radius))
+                    continue;
+                nearest = sample;
+                nearestDistance = distance;
+            }
+            if (nearestDistance == int.MaxValue)
+                return DevResult.Failed("Açık kumda güvenli varış noktası bulunamadı");
+
+            Vector3 destination = site.transform.position + new Vector3(nearest.x, 0f, nearest.y) * grid.Spacing;
+            DevResult moved = TeleportAbove(site, destination, 2f);
+            if (moved.Success && Input.TryGetComponent(out FirstPersonLook look))
+                look.SetView(0f, look.Pitch);
+            return moved;
+        }
+
+        private static bool HasOpenSand(ExcavationGrid grid, Vector2Int sample, int radius)
+        {
+            // The scene builder pins sand at its base height under kelp and solid structures.
+            for (int z = -radius; z <= radius; z++)
+            for (int x = -radius; x <= radius; x++)
+                if (x * x + z * z <= radius * radius &&
+                    grid.BaseMm(sample.x + x, sample.y + z) <= grid.FloorMm(sample.x + x, sample.y + z))
+                    return false;
+            return true;
+        }
+
         private string DeepHoardUnavailableReason()
         {
             SalvageRecord record = world != null ? world.Authority.Get(DeepHoard) : null;
