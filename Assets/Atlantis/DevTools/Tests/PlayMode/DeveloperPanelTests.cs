@@ -259,6 +259,7 @@ namespace Atlantis.DevTools.Tests
                 session.TryRun(session.Commands.Single(command => command.AutomationId == prefix + action));
             Assert.That(RideCommand("mount"), Is.False);
             Assert.That(RideCommand("autoDrive"), Is.False);
+            Assert.That(RideCommand("demo"), Is.False);
             Run("Büyük kazı alanına ışınlan");
             Run("Sv 4", group: crab.id);
             Run("Sahaya bırak", group: crab.id);
@@ -282,6 +283,7 @@ namespace Atlantis.DevTools.Tests
             Assert.That(input.GetComponent<PlayerSwimController>().enabled, Is.False);
             Assert.That(RideCommand("autoDrive"), Is.True, session.Message);
             yield return null;
+            Assert.That(RideCommand("demo"), Is.True, session.Message);
             Assert.That(RideCommand("dismount"), Is.True, session.Message);
             Assert.That(input.GetComponent<CharacterController>().enabled, Is.True);
 
@@ -339,6 +341,47 @@ namespace Atlantis.DevTools.Tests
             Assert.That(restored.Stock.Grams, Is.EqualTo(1_500_000));
             Assert.That(input.GetComponent<CharacterController>().enabled, Is.True);
             Assert.That(input.GetComponent<PlayerInteractor>().Override, Is.Null);
+        }
+
+        [UnityTest]
+        public IEnumerator RideDemoMovesAndStopsDuringFirstPause()
+        {
+            float originalDelta = Time.captureDeltaTime;
+            Time.captureDeltaTime = 1f / 60f;
+            try
+            {
+                var crab = Inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
+                Run("Büyük kazı alanına ışınlan");
+                input.GetComponent<FirstPersonLook>().SetView(0f, 0f);
+                Run("Binilebilir canlı oluştur", group: crab.id);
+                DevCommand demo = Command("26 sn hareket gösterisi", crab.id);
+                Assert.That(session.CanRun(demo), Is.False);
+                Run("Bin", group: crab.id);
+                var actor = Tool.Companions.Get(crab.kind);
+                Vector3 start = actor.transform.position;
+                Assert.That(input.TryOpenMenu(PlayerMenu.Developer), Is.True);
+                Assert.That(session.TryRun(demo), Is.True, session.Message);
+                Assert.That(input.HasMenu, Is.False);
+
+                for (int frame = 0; frame < 90; frame++)
+                    yield return null;
+                Vector3 forwardTravel = actor.transform.position - start;
+                Assert.That(Vector3.ProjectOnPlane(forwardTravel, Vector3.up).magnitude, Is.GreaterThan(0.5f),
+                    "The mount should move during the first 1.5 seconds.");
+
+                for (int frame = 90; frame < 210; frame++)
+                    yield return null;
+                Vector3 paused = actor.transform.position;
+                yield return null;
+                Assert.That(actor.IsRidden, Is.True);
+                Vector3 pauseTravel = actor.transform.position - paused;
+                Assert.That(Vector3.ProjectOnPlane(pauseTravel, Vector3.up).magnitude, Is.LessThan(0.001f),
+                    "The mount should hold its horizontal position at 3.5 seconds.");
+            }
+            finally
+            {
+                Time.captureDeltaTime = originalDelta;
+            }
         }
 
         [UnityTest]
@@ -779,10 +822,12 @@ namespace Atlantis.DevTools.Tests
                 const string ride = "creatures.snail.ride.";
                 Assert.That(startup.RunAutomation(ride + "mount").Success, Is.False);
                 Assert.That(startup.RunAutomation(ride + "autoDrive").Success, Is.False);
+                Assert.That(startup.RunAutomation(ride + "demo").Success, Is.False);
                 Assert.That(startup.RunAutomation("world.teleport.largeDig").Success, Is.True);
                 Assert.That(startup.RunAutomation(ride + "spawn").Success, Is.True, startup.Message);
                 Assert.That(startup.RunAutomation(ride + "mount").Success, Is.True, startup.Message);
                 Assert.That(startup.RunAutomation(ride + "autoDrive").Success, Is.True, startup.Message);
+                Assert.That(startup.RunAutomation(ride + "demo").Success, Is.True, startup.Message);
                 Assert.That(startup.RunAutomation(ride + "dismount").Success, Is.True, startup.Message);
                 Assert.That(Save.SaveDeveloperWorld(), Is.False);
                 bool resetStarted = false;

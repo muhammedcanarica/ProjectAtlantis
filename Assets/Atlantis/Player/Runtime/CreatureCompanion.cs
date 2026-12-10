@@ -110,7 +110,9 @@ namespace Atlantis.Player
         private bool rideStrike, rideSuctionHeld, rideCameraReady;
         private string rideFeedback;
 #if UNITY_EDITOR || ATLANTIS_DEV
-        private double autoDriveUntil;
+        private const double RideDemoDuration = 26d;
+        private double developerRideUntil;
+        private bool useRideDemo;
 #endif
 
         public CreatureGrowthDefinition Growth { get; private set; }
@@ -517,7 +519,7 @@ namespace Atlantis.Player
                 riderSwim.enabled = true;
             RideSuctionActive = false;
 #if UNITY_EDITOR || ATLANTIS_DEV
-            autoDriveUntil = 0d;
+            developerRideUntil = 0d;
 #endif
             if (owner != null)
             {
@@ -651,13 +653,34 @@ namespace Atlantis.Player
             bool enabledInput = !rideInput.HasMenu && !rideInput.WheelCapturesInput;
             Vector2 move = enabledInput ? rideInput.MoveInput : Vector2.zero;
             bool climb = enabledInput && rideInput.AscendPressed;
+            bool sprint = enabledInput && riderSwim.SprintInput;
             bool held = enabledInput && rideInput.IsUseToolHeld;
             bool pressed = enabledInput && rideInput.RideToolPressed;
 #if UNITY_EDITOR || ATLANTIS_DEV
-            if (enabledInput && now < autoDriveUntil)
+            if (enabledInput && now < developerRideUntil)
             {
                 if (move != Vector2.zero || climb || held || pressed)
-                    autoDriveUntil = 0d;
+                    developerRideUntil = 0d;
+                else if (useRideDemo)
+                {
+                    double elapsed = now - (developerRideUntil - RideDemoDuration);
+                    // WASD uses 2DVector(mode=1) (Digital), so each diagonal component is still ±1.
+                    move = elapsed switch
+                    {
+                        < 3d => Vector2.up,
+                        < 4d => Vector2.zero,
+                        < 7d => Vector2.down,
+                        < 8d => Vector2.zero,
+                        < 10d => Vector2.left,
+                        < 12d => Vector2.right,
+                        < 17d => new Vector2(-1f, 1f),
+                        < 18d => Vector2.zero,
+                        < 23d => Vector2.up,
+                        _ => new Vector2(1f, -1f)
+                    };
+                    pressed = held = elapsed >= 20d && elapsed < 23d;
+                    sprint = false;
+                }
                 else
                 {
                     move = Vector2.up;
@@ -666,7 +689,7 @@ namespace Atlantis.Player
             }
 #endif
             Vector3 direction = riderLook.transform.rotation * new Vector3(move.x, 0f, move.y);
-            Drive(direction, climb, enabledInput && riderSwim.SprintInput, now);
+            Drive(direction, climb, sprint, now);
             if (enabledInput && IsRidden)
                 TickRideDig(now, pressed, held);
             else
@@ -890,7 +913,19 @@ namespace Atlantis.Player
         internal void DeveloperAutoDrive(float seconds)
         {
             if (IsRidden)
-                autoDriveUntil = Time.timeAsDouble + seconds;
+            {
+                useRideDemo = false;
+                developerRideUntil = Time.timeAsDouble + seconds;
+            }
+        }
+
+        internal void DeveloperRideDemo()
+        {
+            if (IsRidden)
+            {
+                useRideDemo = true;
+                developerRideUntil = Time.timeAsDouble + RideDemoDuration;
+            }
         }
 #endif
 

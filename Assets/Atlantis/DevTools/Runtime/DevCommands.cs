@@ -342,6 +342,15 @@ namespace Atlantis.DevTools
                 Input.CloseMenu(PlayerMenu.Developer);
                 return DevResult.Ok("12 saniye ileri sürüş ve kazı");
             }, () => Actor() is { IsRidden: true }, saves: false, automationId: prefix + ".autoDrive").Group = growth.id;
+            RegisterResult(DevTab.Creatures, "26 sn hareket gösterisi", () =>
+            {
+                var actor = Actor();
+                if (actor is not { IsRidden: true })
+                    return DevResult.Failed("Önce canlıya bin");
+                actor.DeveloperRideDemo();
+                Input.CloseMenu(PlayerMenu.Developer);
+                return DevResult.Ok("26 saniye hareket gösterisi");
+            }, () => Actor() is { IsRidden: true }, saves: false, automationId: prefix + ".demo").Group = growth.id;
         }
 
         internal string CreatureSummary(string group)
