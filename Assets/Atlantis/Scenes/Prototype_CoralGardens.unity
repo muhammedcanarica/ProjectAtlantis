@@ -10615,6 +10615,8 @@ MonoBehaviour:
   defaultCharacter: 0
   male: {fileID: 650075668074421686, guid: ac36edee54d586448bd90bdb91033dea, type: 3}
   female: {fileID: 2997823376755196874, guid: 6c7352fdf7db6474ca7126faf9148bcf, type: 3}
+  nerisi: {fileID: 5333637977119979558, guid: a802c3d9b9aead14ba6bfbe13374b3ff, type: 3}
+  reefKeeper: {fileID: 4442636652052785167, guid: 84a01c96ddc301145857be733278cd57, type: 3}
   firstPersonCamera: {fileID: 228119769}
   equipmentVisual: {fileID: 1242483131}
 --- !u!114 &228119778

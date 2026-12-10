@@ -6,6 +6,9 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
+    path: Assets/Atlantis/Scenes/CharacterSelection.unity
+    guid: 88deeeeb42f79f4489743fe73b88a1ed
+  - enabled: 1
     path: Assets/Atlantis/Scenes/Prototype_CoralGardens.unity
     guid: 26cc6031e613470f80b4daca6f019ebb
   - enabled: 1

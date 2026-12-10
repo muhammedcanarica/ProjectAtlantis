@@ -255,9 +255,12 @@ namespace Atlantis.Player.Editor
                 Tool("Gear_GroundScanner", Vector3.zero), Tool("Gear_Magnet", Vector3.zero),
                 Tool("Gear_Cutter", Vector3.zero), Tool("Gear_Winch", Vector3.zero));
             camera.cullingMask &= ~LayerMask.GetMask(Atlantis.Presentation.AtlanteanPlayerVisual.HeadLayer);
-            player.AddComponent<Atlantis.Presentation.AtlanteanPlayerVisual>().Configure(
+            var playerVisual = player.AddComponent<Atlantis.Presentation.AtlanteanPlayerVisual>();
+            playerVisual.Configure(
                 AtlanteanCharacterSetup.Load(AtlanteanCharacterSetup.MalePrefab),
                 AtlanteanCharacterSetup.Load(AtlanteanCharacterSetup.FemalePrefab), camera, viewModel);
+            playerVisual.ConfigureNerisi(AtlanteanCharacterSetup.Load(NerisiSetup.Prefab),
+                AtlanteanCharacterSetup.Load(NerisiSetup.ReefPrefab));
             const string materials = "Assets/Atlantis/Content/Models/Materials/";
             player.AddComponent<Atlantis.Presentation.EquipmentEffects>().Configure(viewModel,
                 Load<Material>(materials + "Fx_EquipmentGlow.mat"), Load<Material>(materials + "Visual_Rope.mat"));

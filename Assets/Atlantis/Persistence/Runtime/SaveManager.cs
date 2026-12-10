@@ -278,6 +278,72 @@ namespace Atlantis.Persistence
             }
         }
 
+        private static string CharacterPreferencePath()
+        {
+            string testRoot = null;
+#if UNITY_EDITOR
+            testRoot = TestSaveRoot;
+#endif
+            string root = ResolveSaveRoot(Environment.GetCommandLineArgs(),
+                Path.Combine(Application.persistentDataPath, "saves"), DefaultWorldId, testRoot);
+            return root != null ? Path.Combine(root, "character-selection.txt") : null;
+        }
+
+        public static string ReadCharacterPreference()
+        {
+            try
+            {
+                string path = CharacterPreferencePath();
+                return path != null && File.Exists(path) && new FileInfo(path).Length < 96
+                    ? File.ReadAllText(path).Trim() : null;
+            }
+            catch (Exception error) when (IsSaveError(error))
+            {
+                Debug.LogWarning($"[SaveManager] Character selection could not be read: {error.Message}");
+                return null;
+            }
+        }
+
+        public static void WriteCharacterPreference(string id)
+        {
+            string temp = null;
+            try
+            {
+                string path = CharacterPreferencePath();
+                if (path == null)
+                    return;
+
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                File.WriteAllText(temp, id);
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
+                // Rename on the same volume without copying the replaced file's ACL metadata.
+                const uint replaceExisting = 1;
+                const uint writeThrough = 8;
+                if (!MoveFileExW(temp, path, replaceExisting | writeThrough))
+                    throw new IOException($"Character selection rename failed (Win32 error {Marshal.GetLastWin32Error()}).");
+#else
+                if (File.Exists(path))
+                    File.Replace(temp, path, null);
+                else
+                    File.Move(temp, path);
+#endif
+            }
+            catch (Exception error) when (IsSaveError(error))
+            {
+                Debug.LogWarning($"[SaveManager] Character selection could not be written: {error.Message}");
+                try
+                {
+                    if (temp != null)
+                        File.Delete(temp);
+                }
+                catch (Exception cleanupError) when (IsSaveError(cleanupError))
+                {
+                    Debug.LogWarning($"[SaveManager] Character selection temporary file: {cleanupError.Message}");
+                }
+            }
+        }
+
         private static bool IsWithin(string path, string directory) =>
             path.Equals(directory, StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith(directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
@@ -302,6 +368,9 @@ namespace Atlantis.Persistence
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
         private const uint FileFlagBackupSemantics = 0x02000000;
         private const uint VolumeNameNt = 0x2;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        private static extern bool MoveFileExW(string source, string destination, uint flags);
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
         private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share, IntPtr security,

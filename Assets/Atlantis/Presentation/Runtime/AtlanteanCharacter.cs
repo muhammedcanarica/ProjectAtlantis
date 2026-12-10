@@ -35,7 +35,6 @@ namespace Atlantis.Presentation
         [SerializeField] private GameObject bubble;
         [SerializeField] private Transform[] accessorySockets;
         [SerializeField] private float eyeOffset, waveDuration;
-        // Hips height above the sitting surface in bind-pose metres; each character prefab sets its own.
         [SerializeField, Min(0f)] private float seatClearance = 0.09f;
 
         private Arm left, right;
@@ -46,13 +45,16 @@ namespace Atlantis.Presentation
         private float waveEnds = float.NegativeInfinity;
 
         public Animator Rig => rig;
+        public NerisiMotion Nerisi { get; private set; }
         public Transform ChestAnchor => chestAnchor;
         public Transform LeftGrip => leftGrip;
         public Transform RightGrip => rightGrip;
         public GameObject Bubble => bubble;
         public float EyeOffset => eyeOffset;
         public float SeatClearance => seatClearance;
-        internal bool IsWaving => Time.time < waveEnds;
+        internal float BindEyeHeight { get; private set; } = AtlanteanPlayerVisual.EyeHeight;
+        internal float EyesAboveHips { get; private set; } = 0.36f;
+        internal bool IsWaving => Nerisi != null ? Nerisi.IsSocial : Time.time < waveEnds;
 
         public void Configure(Animator animator, Transform anchor, Transform leftHandGrip, Transform rightHandGrip,
             GameObject oxygenBubble, Transform[] sockets, float eyeForwardOffset, float waveSeconds)
@@ -71,6 +73,34 @@ namespace Atlantis.Presentation
 
         private void Awake()
         {
+            Nerisi = GetComponent<NerisiMotion>();
+            if (Nerisi != null)
+            {
+                BindEyeHeight = Nerisi.EyeHeight;
+                EyesAboveHips = BindEyeHeight - transform.InverseTransformPoint(Nerisi.Hips.position).y;
+                var l = Nerisi.Fingers(false);
+                var r = Nerisi.Fingers(true);
+                left = new Arm(leftGrip, l.Middle, l.Thumb, l.Index, l.Outer, false, true);
+                right = new Arm(rightGrip, r.Middle, r.Thumb, r.Index, r.Outer, true, true);
+                return;
+            }
+            if (rig != null && rig.isHuman)
+            {
+                Transform leftEye = rig.GetBoneTransform(HumanBodyBones.LeftEye);
+                Transform rightEye = rig.GetBoneTransform(HumanBodyBones.RightEye);
+                Vector3? eyes = leftEye != null && rightEye != null
+                    ? (leftEye.position + rightEye.position) * 0.5f : (leftEye != null ? leftEye : rightEye)?.position;
+                if (eyes is Vector3 bindEyes)
+                {
+                    float eyeHeight = transform.InverseTransformPoint(bindEyes).y;
+                    if (eyeHeight > 0f)
+                        BindEyeHeight = eyeHeight;
+                }
+                Transform hips = rig.GetBoneTransform(HumanBodyBones.Hips);
+                Vector3? focus = eyes ?? rig.GetBoneTransform(HumanBodyBones.Head)?.position;
+                if (hips != null && focus is Vector3 point)
+                    EyesAboveHips = transform.InverseTransformPoint(point).y - transform.InverseTransformPoint(hips.position).y;
+            }
             left = new Arm(leftGrip, Finger(HumanBodyBones.LeftMiddleProximal), Finger(HumanBodyBones.LeftThumbProximal),
                 Finger(HumanBodyBones.LeftIndexProximal), Finger(HumanBodyBones.LeftLittleProximal), false);
             right = new Arm(rightGrip, Finger(HumanBodyBones.RightMiddleProximal), Finger(HumanBodyBones.RightThumbProximal),
@@ -89,8 +119,13 @@ namespace Atlantis.Presentation
             }
         }
 
-        public void SetArms(Arms pose, float stroke = 0f)
+        public void SetArms(Arms pose, float stroke = 0f, bool allowRelease = true)
         {
+            if (Nerisi != null)
+            {
+                Nerisi.PoseEquipment(pose, stroke, allowRelease);
+                return;
+            }
             if (pose == Arms.DigCrab)
                 rig.SetFloat(StrokeTimeHash, stroke);
             float weight = rig.GetLayerWeight(ArmsLayer);
@@ -108,6 +143,11 @@ namespace Atlantis.Presentation
 
         public void PlayWave()
         {
+            if (Nerisi != null)
+            {
+                Nerisi.PlaySocial(NerisiClip.Wave, waveDuration);
+                return;
+            }
             waveEnds = Time.time + waveDuration;
             if (arms == Arms.Wave)
                 rig.Play(ArmStates[(int)Arms.Wave], ArmsLayer, 0f);
@@ -144,19 +184,59 @@ namespace Atlantis.Presentation
             root.position = anchor - root.TransformVector(tool.HoldCenter) + Vector3.up * lift;
 
             float handWidth = Mathf.Max(left.HandWidth, right.HandWidth);
-            tool.SetGripSpacing(0.55f * handWidth, HandOutset * handWidth);
-            // A positive roll about the body axis turns up toward -x, so the left palm takes the negative tilt.
-            Vector3 leftPalm = Quaternion.AngleAxis(-PalmTilt, root.forward) * root.up;
-            Vector3 rightPalm = Quaternion.AngleAxis(PalmTilt, root.forward) * root.up;
+            // Nerisi's broad pads need a little more separation while keeping the same authored tool axis.
+            tool.SetGripSpacing((Nerisi != null ? 0.62f : 0.55f) * handWidth, HandOutset * handWidth);
+            // A positive roll turns up toward -x. The broad Nerisi palm cups the underside at a shallower angle.
+            bool nerisi = Nerisi != null;
+            float palmTilt = nerisi ? 27f : PalmTilt;
+            float splay = snail ? 0.30f : 0.17f;
+            Vector3 leftPalm = Quaternion.AngleAxis(-palmTilt, root.forward) * root.up;
+            Vector3 rightPalm = Quaternion.AngleAxis(palmTilt, root.forward) * root.up;
+            Quaternion leftWrist = Quaternion.identity, rightWrist = Quaternion.identity;
 
             Transform tip = tool.EffectSocket;
             if (hasTarget && strikeReach > 0f)
                 root.position += Vector3.ClampMagnitude(target - tip.position, StrikeLunge) * strikeReach;
-            // Keep both palms on the supports: translate the creature toward the shoulders until both arms reach.
-            for (int i = 0; i < 6; i++)
+            if (nerisi)
             {
-                root.position += left.ReachCorrection(tool.LeftGrip.position);
-                root.position += right.ReachCorrection(tool.RightGrip.position);
+                FitPalms();
+                if (hasTarget)
+                {
+                    // Reach correction shifts the prop relative to very close targets. Refit the model's bearing.
+                    for (int pass = 0; pass < 2; pass++)
+                    {
+                        Vector3 bearing = Vector3.ProjectOnPlane(target - root.position, Vector3.up);
+                        if (bearing.sqrMagnitude <= 0.04f)
+                            break;
+                        Vector3 center = root.TransformPoint(tool.HoldCenter);
+                        root.rotation = Quaternion.LookRotation(bearing) *
+                            Quaternion.Euler(Mathf.Clamp(pitch, MinBodyPitch, MaxBodyPitch), 0, 0);
+                        tool.SetModelFacing(root.rotation);
+                        root.position += center - root.TransformPoint(tool.HoldCenter);
+                        FitPalms();
+                    }
+                }
+            }
+            else
+            {
+                for (int pass = 0; pass < 6; pass++)
+                {
+                    root.position += left.ReachCorrection(tool.LeftGrip.position);
+                    root.position += right.ReachCorrection(tool.RightGrip.position);
+                }
+            }
+
+            void FitPalms()
+            {
+                leftPalm = Quaternion.AngleAxis(-palmTilt, root.forward) * root.up;
+                rightPalm = Quaternion.AngleAxis(palmTilt, root.forward) * root.up;
+                leftWrist = left.OrientPalm(root.forward - root.right * splay, leftPalm);
+                rightWrist = right.OrientPalm(root.forward + root.right * splay, rightPalm);
+                for (int pass = 0; pass < 6; pass++)
+                {
+                    root.position += left.ReachCorrection(tool.LeftGrip.position, leftWrist);
+                    root.position += right.ReachCorrection(tool.RightGrip.position, rightWrist);
+                }
             }
 
             // The claw arm carries both jaws; the snail's funnel pivots on its own joint.
@@ -173,10 +253,90 @@ namespace Atlantis.Presentation
                         (snail ? MaxSnailAim : MaxCrabAim) * share) * joint.rotation;
             }
 
+            if (nerisi && !snail)
+            {
+                Vector3 center = root.TransformPoint(tool.HoldCenter);
+                float shellRadius = tool.HoldSpan * 0.34f;
+                for (int pass = 0; pass < 3; pass++)
+                {
+                    Vector3 start = tip.position;
+                    Vector3 eyeToTip = start - view.position;
+                    Vector3 line = eyeToTip.normalized;
+                    float centerDepth = Vector3.Dot(center - view.position, line);
+                    Vector3 shellToRay = view.position + line * centerDepth - center;
+                    if (centerDepth > camera.nearClipPlane && centerDepth < eyeToTip.magnitude &&
+                        shellToRay.sqrMagnitude < shellRadius * shellRadius)
+                    {
+                        Vector3 away = shellToRay.sqrMagnitude > 0.000001f ? shellToRay.normalized : view.up;
+                        start += away * (shellRadius - shellToRay.magnitude + 0.010f);
+                    }
+                    Vector3 screen = camera.WorldToViewportPoint(start);
+                    screen.z = Mathf.Max(screen.z, camera.nearClipPlane + 0.06f);
+                    screen.x = Mathf.Clamp(screen.x, 0.044f, 0.956f);
+                    screen.y = Mathf.Clamp(screen.y, 0.038f, strikeReach > 0.8f ? 0.57f : 0.95f);
+                    Vector3 visible = camera.ViewportToWorldPoint(screen);
+                    if ((visible - tip.position).sqrMagnitude < 0.000004f)
+                        break;
+                    Vector3 goalDirection = visible - joint.position;
+                    if (hasTarget && strikeReach > 0.74f)
+                    {
+                        Vector3 aim = target - joint.position;
+                        goalDirection = Vector3.RotateTowards(aim, goalDirection, 27f * Mathf.Deg2Rad, Mathf.Infinity);
+                    }
+                    Quaternion correction = Quaternion.FromToRotation(tip.position - joint.position, goalDirection);
+                    joint.rotation = Quaternion.RotateTowards(Quaternion.identity, correction, 30f) * joint.rotation;
+                }
+
+                // A short-arm wind-up can put the entire claw joint above the view. Tip the shell toward
+                // the sand around its support center, then refit both palms and keep the working end in view.
+                Vector3 tipScreen = camera.WorldToViewportPoint(tip.position);
+                if (tipScreen.z > camera.nearClipPlane && tipScreen.y > 0.95f)
+                {
+                    if (strikeReach < 0.74f)
+                    {
+                        float tilt = Mathf.Clamp((tipScreen.y - 0.88f) * 94f, 0f, 26f);
+                        root.rotation = Quaternion.AngleAxis(tilt, view.right) * root.rotation;
+                        tool.SetModelFacing(root.rotation);
+                        root.position += center - root.TransformPoint(tool.HoldCenter);
+                        FitPalms();
+                    }
+                    tipScreen = camera.WorldToViewportPoint(tip.position);
+                    Vector3 lower = camera.ViewportToWorldPoint(new Vector3(
+                        Mathf.Clamp(tipScreen.x, 0.05f, 0.95f), 0.82f, Mathf.Max(tipScreen.z, 0.12f)));
+                    if (strikeReach < 0.74f)
+                        joint.rotation = Quaternion.FromToRotation(tip.position - joint.position, lower - joint.position) * joint.rotation;
+                    if (camera.WorldToViewportPoint(tip.position).y > 0.95f)
+                    {
+                        root.position += Vector3.ClampMagnitude(lower - tip.position, 0.22f);
+                        FitPalms();
+                    }
+
+                    // A small recovery lean keeps the grip intact when neither wrist can reach any farther.
+                    // The Animator restores the authored hips on the next sample.
+                    tipScreen = camera.WorldToViewportPoint(tip.position);
+                    if (tipScreen.z > camera.nearClipPlane && tipScreen.y > 0.95f && strikeReach < 0.74f)
+                    {
+                        Vector3 framed = camera.ViewportToWorldPoint(new Vector3(tipScreen.x, 0.91f, tipScreen.z));
+                        Vector3 lean = Vector3.ClampMagnitude(framed - tip.position, 0.06f);
+                        Vector3 heldPosition = root.position;
+                        Nerisi.Hips.position += lean;
+                        root.position = heldPosition + lean;
+                    }
+                }
+            }
+
             // Elbows hang down and out so the forearms meet only at the cupped hands.
             Vector3 leftPole = -transform.up - 0.7f * transform.right, rightPole = -transform.up + 0.7f * transform.right;
-            left.Solve(tool.LeftGrip.position, leftPole, leftPalm, MaxForearmRoll);
-            right.Solve(tool.RightGrip.position, rightPole, rightPalm, MaxForearmRoll);
+            if (nerisi)
+            {
+                left.SolveOnce(tool.LeftGrip.position, leftWrist, leftPole);
+                right.SolveOnce(tool.RightGrip.position, rightWrist, rightPole);
+            }
+            else
+            {
+                left.Solve(tool.LeftGrip.position, leftPole, leftPalm, MaxForearmRoll);
+                right.Solve(tool.RightGrip.position, rightPole, rightPalm, MaxForearmRoll);
+            }
         }
 
         private struct Arm
@@ -184,8 +344,10 @@ namespace Atlantis.Presentation
             private readonly Transform upper, forearm, hand, index, little;
             private readonly Vector3 gripOffset;
             private readonly Vector3 palmAxis;
+            private readonly Vector3 fingersAxis;
 
-            public Arm(Transform grip, Transform middle, Transform thumb, Transform indexFinger, Transform littleFinger, bool rightSide)
+            public Arm(Transform grip, Transform middle, Transform thumb, Transform indexFinger, Transform littleFinger,
+                bool rightSide, bool padInGrip = false)
             {
                 hand = grip.parent;
                 forearm = hand.parent;
@@ -194,13 +356,16 @@ namespace Atlantis.Presentation
                 index = indexFinger;
                 little = littleFinger;
                 palmAxis = Vector3.zero;
+                fingersAxis = Vector3.forward;
                 if (middle == null || thumb == null)
                     return;
                 // Finger and thumb roots are rigid children of the hand, so the palm axes hold in any animated pose.
                 Vector3 fingers = hand.InverseTransformPoint(middle.position).normalized;
+                fingersAxis = fingers;
                 Vector3 thumbSide = hand.InverseTransformPoint(thumb.position).normalized;
                 // In the humanoid T-pose palms face down with thumbs forward, which fixes the cross-product sign per side.
-                Vector3 palm = Vector3.Cross(fingers, thumbSide) * (rightSide ? 1f : -1f);
+                Vector3 palm = padInGrip ? Vector3.ProjectOnPlane(gripOffset, fingers) :
+                    Vector3.Cross(fingers, thumbSide) * (rightSide ? 1f : -1f);
                 palmAxis = palm.normalized;
             }
 
@@ -210,6 +375,15 @@ namespace Atlantis.Presentation
             private float MaxReach => UpperLength + LowerLength - 0.002f;
             private Vector3 WristOffset(Quaternion wrist) => wrist * Vector3.Scale(hand.lossyScale, gripOffset);
             public float HandWidth => index != null && little != null ? 1.3f * Vector3.Distance(index.position, little.position) : 0.08f;
+
+            public Quaternion OrientPalm(Vector3 fingerGoal, Vector3 palmGoal) =>
+                Quaternion.LookRotation(fingerGoal, palmGoal) * Quaternion.Inverse(Quaternion.LookRotation(fingersAxis, palmAxis));
+
+            public Vector3 ReachCorrection(Vector3 grip, Quaternion wrist)
+            {
+                Vector3 step = grip - WristOffset(wrist) - Shoulder;
+                return Vector3.ClampMagnitude(step, MaxReach) - step;
+            }
 
             // Predict reach with a straight wrist: clip poses such as Equip bend the hand far off the forearm.
             public Vector3 ReachCorrection(Vector3 grip)
@@ -238,7 +412,7 @@ namespace Atlantis.Presentation
                 return Quaternion.AngleAxis(Mathf.Clamp(Vector3.SignedAngle(palm, goal, axis), -maxRoll, maxRoll), axis) * wrist;
             }
 
-            private void SolveOnce(Vector3 grip, Quaternion wrist, Vector3 pole)
+            public void SolveOnce(Vector3 grip, Quaternion wrist, Vector3 pole)
             {
                 Vector3 start = Shoulder;
                 Vector3 delta = grip - WristOffset(wrist) - start;

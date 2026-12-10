@@ -5,6 +5,9 @@
         "Atlantis.Player",
         "Atlantis.Creatures",
         "Unity.RenderPipelines.Core.Runtime",
-        "Unity.RenderPipelines.Universal.Runtime"
+        "Unity.RenderPipelines.Universal.Runtime",
+        "Atlantis.Persistence",
+        "Unity.InputSystem",
+        "UnityEngine.UI"
     ]
 }

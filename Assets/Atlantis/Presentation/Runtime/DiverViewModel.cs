@@ -110,7 +110,30 @@ namespace Atlantis.Presentation
             winch = winchModel;
         }
 
-        internal void AttachCharacter(AtlanteanCharacter body) => character = body;
+        internal void AttachCharacter(AtlanteanCharacter body)
+        {
+            if (character == body)
+                return;
+            if (character != null)
+            {
+                character.RestoreToolPose();
+                Transform anchor = body != null ? body.ChestAnchor : transform;
+                Move(crab);
+                Move(snail);
+                foreach (CreatureModels models in creatureModels)
+                    if (models != null)
+                        foreach (CreatureToolVisual level in models.Levels)
+                            Move(level);
+
+                void Move(CreatureToolVisual creature)
+                {
+                    if (creature != null && creature.transform.parent != anchor)
+                        creature.transform.SetParent(anchor, true);
+                }
+            }
+            character = body;
+            preparedFrame = -1;
+        }
 
         private void Awake()
         {
@@ -323,7 +346,7 @@ namespace Atlantis.Presentation
         {
             preparedFrame = Time.frameCount;
             SelectTool(Time.time);
-            if (!hidden && character.IsWaving)
+            if ((!hidden && character.IsWaving) || character.Nerisi?.IsPreviewing == true)
             {
                 character.SetArms(AtlanteanCharacter.Arms.Wave);
                 return;
@@ -337,13 +360,14 @@ namespace Atlantis.Presentation
                     snail.Equipping ? AtlanteanCharacter.Arms.Equip : AtlanteanCharacter.Arms.HoldSnail;
             else
                 pose = !hidden && carrier?.Held != null ? AtlanteanCharacter.Arms.Carry : AtlanteanCharacter.Arms.Free;
-            character.SetArms(pose, CrabContact ? ExcavationTool.ShovelBiteProgress : CrabProgress);
+            character.SetArms(pose, CrabContact ? ExcavationTool.ShovelBiteProgress : CrabProgress, !hidden && !wheelOpen);
         }
 
-        private float CrabProgress => showExcavation ? excavation.ShovelProgress :
-            Mathf.Clamp01(ExcavationTool.ShovelBiteProgress + digAge / 0.75f);
+        private NerisiClip? Preview => character?.Nerisi?.PreviewClip;
+        private float CrabProgress => Preview == NerisiClip.CrabDig ? character.Nerisi.PreviewPhase :
+            showExcavation ? excavation.ShovelProgress : Mathf.Clamp01(ExcavationTool.ShovelBiteProgress + digAge / 0.75f);
 
-        private bool SuctionRunning => showExcavation ? excavation.IsVacuumRunning : digAge < 0.6f;
+        private bool SuctionRunning => Preview == NerisiClip.SnailSuction || (showExcavation ? excavation.IsVacuumRunning : digAge < 0.6f);
 
         private void SelectTool(float now)
         {
@@ -402,7 +426,14 @@ namespace Atlantis.Presentation
                 };
             if (wheelOpen && ((crab != null && tool == shovel) || (snail != null && tool == pump)))
                 tool = null;
-            if (character != null && character.IsWaving)
+            if (Preview.HasValue && excavation?.IsMounted != true && vitals?.Vitals?.IsDead != true)
+                tool = Preview.Value switch
+                {
+                    NerisiClip.CrabHold or NerisiClip.CrabDig or NerisiClip.Equip => shovel,
+                    NerisiClip.SnailHold or NerisiClip.SnailSuction => pump,
+                    _ => null
+                };
+            else if (character != null && character.IsWaving)
                 tool = null;
             ShowTool(tool);
         }
