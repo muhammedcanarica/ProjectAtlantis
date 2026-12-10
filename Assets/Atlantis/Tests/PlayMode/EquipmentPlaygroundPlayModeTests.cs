@@ -1759,8 +1759,11 @@ namespace Atlantis.Tests.PlayMode
             var foot = bones.Single(bone => bone.name == "Foot.01");
             var feet = bones.Where(bone => bone.name.StartsWith("Foot.", StringComparison.Ordinal)).ToArray();
             var mouth = bones.Single(bone => bone.name == "Mouth");
+            var neck = bones.Single(bone => bone.name == "Spine.02");
+            var shell = bones.Single(bone => bone.name == "Shell");
             yield return RideInputForFrames(16);
             Vector3 closedMouth = mouth.localScale;
+            Quaternion restNeck = neck.localRotation, restShell = shell.localRotation;
             Vector3[] FootScales() => feet.Select(bone => bone.localScale).ToArray();
             Vector3[] restScales = FootScales();
 
@@ -1822,6 +1825,8 @@ namespace Atlantis.Tests.PlayMode
                 Assert.That(Vector3.Distance(mouth.localScale, closedMouth), Is.GreaterThan(0.1f));
             }
             Assert.That(FootScales().Zip(restScales, Vector3.Distance).Max(), Is.LessThan(0.01f));
+            Assert.That(Quaternion.Angle(neck.localRotation, restNeck), Is.GreaterThan(1f), "Stationary suction bends the neck.");
+            Assert.That(Quaternion.Angle(shell.localRotation, restShell), Is.GreaterThan(3f), "Stationary suction tilts the shell beyond idle sway.");
 
             yield return RideInputForFrames(8, Key.W);
             Vector3 mouthBeforeRelease = mouth.localScale;
@@ -1857,44 +1862,49 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(actor.TryMount(out string message), Is.True, message);
             player.GetComponent<FirstPersonLook>().SetView(0f, 12f);
             long otherBefore = other?.Stock.Grams ?? 0;
-            var bites = new List<Vector3>();
-            dig.RideDug += (rider, _, point, _) =>
+            int bites = 0;
+            long creditedGrams = 0;
+            dig.RideDug += (rider, outcome, _, _) =>
             {
                 Assert.That(rider, Is.SameAs(actor));
-                bites.Add(point);
+                bites++;
+                creditedGrams += outcome.CarriedGrams;
             };
 
             Use(true);
             yield return null;
-            Assert.That(bites, Is.Empty, "Digging waits for the animation contact.");
+            Assert.That(bites, Is.Zero, "Digging waits for the animation contact.");
             if (slot == 0)
+            {
                 Use(false);
+                for (float until = Time.time + 3f; Time.time < until && bites == 0;)
+                    yield return null;
+            }
             else
             {
-                for (int i = 0; i < 50 && bites.Count == 0; i++)
+                for (int i = 0; i < 50 && bites == 0; i++)
                     yield return null;
+                Vector3 start = actor.transform.position;
+                Vector3 forward = Vector3.ProjectOnPlane(actor.transform.forward, Vector3.up).normalized;
+                long creditedBeforeDrive = creditedGrams;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+                // The level-five intake ticks every 0.4 s and can reach one moving contact on this 4 m patch.
+                for (float until = Time.time + 3f; Time.time < until && creditedGrams == creditedBeforeDrive;)
+                    yield return null;
+                Assert.That(creditedGrams, Is.GreaterThan(creditedBeforeDrive), "A contact while driving must collect sediment.");
+                Assert.That(actor.Stock.Grams, Is.EqualTo(creditedGrams));
+                Assert.That(Vector3.Dot(actor.transform.position - start, forward), Is.GreaterThan(0.05f),
+                    "W must move the mount forward from its starting position.");
             }
-            int movingFrom = bites.Count;
-            // Sample the moving intake after W. The level-five snail ticks every 0.4 s and its work point is ~1.7 m
-            // ahead, so the 4 m practice patch leaves room for one contact while driving.
-            for (float until = Time.time + 3f; Time.time < until && bites.Count < (slot == 0 ? 1 : movingFrom + 1);)
-                yield return null;
             Use(false);
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
             for (int i = 0; i < 30; i++)
                 yield return null;
             if (slot == 0)
             {
-                Assert.That(bites.Count, Is.EqualTo(1));
+                Assert.That(bites, Is.EqualTo(1));
                 Assert.That(actor.Stock.Grams, Is.LessThan(actor.Stock.CapacityGrams / 100),
                     "One mounted level-five crab strike should use less than 1% of its stock.");
-            }
-            else
-            {
-                Assert.That(bites.Count - movingFrom, Is.GreaterThanOrEqualTo(1), "A contact while driving.");
-                Vector3 travel = Vector3.ProjectOnPlane(bites[^1] - bites[^2], Vector3.up);
-                Assert.That(travel.magnitude, Is.GreaterThan(0.05f));
             }
             Assert.That(actor.Stock.Grams, Is.Positive);
             Assert.That(patch.State.RemovedGrams, Is.EqualTo(actor.Stock.Grams + patch.State.DispersedGrams));

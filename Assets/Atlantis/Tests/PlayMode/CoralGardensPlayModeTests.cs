@@ -1517,6 +1517,8 @@ namespace Atlantis.Tests.PlayMode
         private const int DigBalanceFillLimitSeconds = 300;
         private const int DigBalanceCrabRideFillLimitSeconds = 330;
         private const int DigBalanceFieldApproachFrames = 4 * DigBalanceFps;
+        private const int DigBalanceMinPartialStrips = 3;
+        private const double DigBalanceMinPartialFraction = 0.4d;
         private const double DigBalanceMinFieldRateRatio = 0.95d;
         // Three 48 m hand passes at the same pace as the short rate sample.
         private const int DigBalanceHandLaneSeconds = 24;
@@ -1544,7 +1546,7 @@ namespace Atlantis.Tests.PlayMode
         {
             public long CapacityGrams, StockGrams, Ticks, FirstDigGrams;
             public long? FillStartGrams;
-            public int SiteDigs, RideDigs, Density, SkippedFieldPads, RideTurns, RideStrips, FreshRideDigs;
+            public int SiteDigs, RideDigs, Density, SkippedFieldPads, SkippedBlockedStrips, RideTurns, FillStrips, FreshRideDigs;
             public double Litres, FirstDigLitres, FillElapsedSeconds;
             public float Interval;
             public double? FillSeconds;
@@ -1625,7 +1627,11 @@ namespace Atlantis.Tests.PlayMode
                     string fillDetails = $" fillMeasured=unavailable fillMeasuredS=- fillStartGrams={fill.FillStartGrams?.ToString() ?? "-"}";
                     double? fillTime = null;
                     if (fill.Failure is string fillFailure)
+                    {
+                        if (fill.FillStartGrams.HasValue)
+                            fillDetails += FormattableString.Invariant($" fillElapsedS={fill.FillElapsedSeconds:F3} fillCollectedL={fill.StockGrams / (double)fill.Density:F3}");
                         fillDetails += $" fillStop=\"{fillFailure}\"";
+                    }
                     else if (fill.FillSeconds is double seconds)
                     {
                         fillTime = seconds;
@@ -1641,6 +1647,10 @@ namespace Atlantis.Tests.PlayMode
                         fillDetails = FormattableString.Invariant($" fillMeasured=partial fillMeasuredS=- fillStartGrams={fill.FillStartGrams} fillElapsedS={fill.FillElapsedSeconds:F3} fillCollectedL={fill.StockGrams / (double)fill.Density:F3} fillRateLps={fillRate:F3} fillRemainingEstS={remaining:F3} fillTotalEstS={fillTime:F3}") +
                             $" fillStop=\"{fillStopReason}\"";
                     }
+                    if (compareField)
+                        fillDetails += " fillStatus=info";
+                    if (crab && ride)
+                        fillDetails += $" skippedBlockedStrips={fill.SkippedBlockedStrips} rateSkippedBlockedStrips={rate.SkippedBlockedStrips}";
                     if (fillTarget is { } measuredTarget && fillTime is double checkedFill &&
                         (checkedFill < measuredTarget.Min || checkedFill > measuredTarget.Max))
                         rowFailures.Add(FormattableString.Invariant($"Fill {checkedFill:F3} s is outside {target}."));
@@ -1691,8 +1701,10 @@ namespace Atlantis.Tests.PlayMode
                         fillDetails;
                     if (digMode == DigBalanceMode.Field)
                         line += $" fillSkippedPads={fill.SkippedFieldPads}";
+                    if (level == CreatureGrowthDefinition.RideLevel && (digMode == DigBalanceMode.Field || crab && ride))
+                        line += $" fillStrips={fill.FillStrips}";
                     if (crab && ride)
-                        line += $" rateFreshBites={rate.FreshRideDigs} fillFreshBites={fill.FreshRideDigs} fillStrips={fill.RideStrips} fillTurns={fill.RideTurns}";
+                        line += $" rateFreshBites={rate.FreshRideDigs} fillFreshBites={fill.FreshRideDigs} fillTurns={fill.RideTurns}";
                     if (!crab && stroke.Failure == null)
                         line += FormattableString.Invariant($" perSecondL={stroke.Litres:F3} strokeTicks={stroke.Ticks}");
                     if (crab && ride && stroke.Failure == null)
@@ -1780,27 +1792,31 @@ namespace Atlantis.Tests.PlayMode
             bool ride = mode == DigBalanceMode.Ride;
             bool field = mode == DigBalanceMode.Field;
             bool fieldFill = field && window == DigBalanceWindow.Fill;
-            bool repeatFieldPads = fieldFill && !crab;
+            bool strictFieldFill = fieldFill && level == CreatureGrowthDefinition.RideLevel;
+            bool wideFieldFill = fieldFill && (crab || strictFieldFill);
+            bool repeatFieldPads = fieldFill && !wideFieldFill;
             bool snakeRide = crab && ride && window != DigBalanceWindow.Stroke;
-            bool allowPartialFill = window == DigBalanceWindow.Fill &&
-                (snakeRide || (field && level == CreatureGrowthDefinition.RideLevel));
             bool shortPress = crab && window == DigBalanceWindow.Stroke;
             if (!field && !snakeRide)
                 RequireDigBalance(HasFreshSand(6f, 59f, 44f, 53f), "The original tool lane must have fresh sand.");
             float sizeX = grid.CellsX * grid.Spacing, sizeZ = grid.CellsZ * grid.Spacing;
-            var fieldPads = fieldFill && crab ? FillPads().ToArray() : DigBalanceFieldRatePads;
+            var fieldPads = wideFieldFill ? FillPads().ToArray() : DigBalanceFieldRatePads;
             int fieldTargetIndex = -1;
+            int? fieldStripZ = null;
+            long fieldStripStartGrams = 0, fieldPadStartGrams = 0;
             string lastFieldFailure = null;
-            const float edgeMargin = 5f, crabRadius = 1.25f, clawReach = 1.9f;
-            const int dryStrikeLimit = 3;
+            const float edgeMargin = 5f, rideInset = 8f, stripSpacing = 2.25f;
+            const int dryStrikeLimit = 4;
             var rideCuts = snakeRide ? new List<Vector2>() : null;
-            var rideObstacles = snakeRide ? new Collider[16] : null;
+            var rideStrips = snakeRide ? new List<float>() : null;
             var seabed = snakeRide ? InScene<Seabed>().Single() : null;
-            int rideFrame = 0, resumeRideFrame = 0, lastFreshBiteFrame = 0;
-            float rideYaw = 0f, lastFeedbackTime = float.NegativeInfinity;
-            float? nextStripYaw = null;
-            Vector3 stripEnd = default;
-            bool turningRide = false;
+            Vector3 origin = site.transform.position;
+            float rideWest = origin.x + rideInset, rideEast = origin.x + sizeX - rideInset;
+            int rideStripIndex = 0;
+            int rideFrame = 0, resumeRideFrame = 1, lastFreshBiteFrame = 0, lastRideProgressFrame = 0;
+            float rideYaw = 90f, closestToLegEnd = float.PositiveInfinity;
+            Vector3 rideLegEnd = default;
+            bool turningRide = false, crossingRideStrip = false;
             (bool Forward, Key Steering) rideKeys = (false, Key.None);
             var dig = player.GetComponent<ExcavationTool>();
             var commands = hand ? null : dig.Companions;
@@ -1837,8 +1853,18 @@ namespace Atlantis.Tests.PlayMode
                     RequireDigBalance(commands.TryOrder(growth, CompanionOrder.Wait, out message), message);
                     if (snakeRide)
                     {
-                        (start, rideYaw) = FindRideStart();
-                        sample.RideStrips = 1;
+                        Physics.SyncTransforms();
+                        // Leave extra space at the north rim for the structures beside the excavation.
+                        for (float z = origin.z + sizeZ - rideInset - 3f; z >= origin.z + rideInset; z -= stripSpacing)
+                        {
+                            if (RideLegIsClear(new Vector3(rideWest, origin.y, z), new Vector3(rideEast, origin.y, z)))
+                                rideStrips.Add(z);
+                            else
+                                sample.SkippedBlockedStrips++;
+                        }
+                        RequireDigBalance(rideStrips.Count > 0, "No clear Large Dig strip for the mounted crab.");
+                        start = new Vector3(rideWest, origin.y, rideStrips[0]);
+                        rideLegEnd = new Vector3(rideEast, origin.y, rideStrips[0]);
                     }
                     Vector3 heading = snakeRide ? RideHeading(rideYaw) : Vector3.right;
                     Vector3 seatAim = PlaceCompanion(start, heading) + Vector3.up * 1.1f;
@@ -1853,6 +1879,7 @@ namespace Atlantis.Tests.PlayMode
             sample.CapacityGrams = stock.CapacityGrams;
             site.Dug += RecordDig;
             dig.RideDug += RecordRideDig;
+            int measuredFrames = 0;
             try
             {
                 long expectedCapacity = hand ? (long)DigBalanceBags[level - 1].Litres * sample.Density :
@@ -1870,7 +1897,7 @@ namespace Atlantis.Tests.PlayMode
                             yield return null;
                         if (actor.State == CompanionState.Digging)
                             break;
-                        SkipFieldPad(actor.Reason ?? "approach timed out");
+                        SkipFieldPad(actor.Reason ?? "approach timed out", routeFailure: true);
                     } while (fieldFill);
                 }
                 else
@@ -1898,7 +1925,7 @@ namespace Atlantis.Tests.PlayMode
                     InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
                 if (!field)
                     InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Left));
-                int measuredFrames = 0;
+                string exhaustedFillRoute = null;
                 for (int frame = 1; frame <= limit; frame++)
                 {
                     if (hand && window != DigBalanceWindow.Stroke)
@@ -1910,10 +1937,10 @@ namespace Atlantis.Tests.PlayMode
                             distance = 2f * DigBalanceHandLaneSeconds - distance;
                         AimAtSand(start + new Vector3(distance, 0f, DigBalanceHandLaneOffsets[lane]));
                     }
-                    if (snakeRide && !SteerRideCourse(frame, out string routeFailure))
+                    if (snakeRide && !SteerRideCourse(frame))
                     {
-                        RequireDigBalance(allowPartialFill, routeFailure);
-                        sample.FillStopReason = routeFailure;
+                        RequireDigBalance(window == DigBalanceWindow.Fill, "The crab exhausted the test route before the rate sample ended.");
+                        exhaustedFillRoute = "The crab exhausted the planned test strips.";
                         break;
                     }
                     yield return null;
@@ -1948,16 +1975,19 @@ namespace Atlantis.Tests.PlayMode
                                  frame - approachStart >= DigBalanceFieldApproachFrames)
                         {
                             if (actor.State == CompanionState.Waiting && actor.Reason != "Çalışma alanı tamamlandı")
-                                SkipFieldPad(actor.Reason ?? "stopped before digging");
+                                SkipFieldPad(actor.Reason ?? "stopped before digging", routeFailure: true);
                             else if (fieldApproachFrame.HasValue && actor.State == CompanionState.MovingToTarget)
-                                SkipFieldPad("approach timed out");
+                                SkipFieldPad("approach timed out", routeFailure: true);
+                            else if (strictFieldFill)
+                                RequireDigBalance(stock.Grams > fieldPadStartGrams,
+                                    $"Field pad {fieldPads[fieldTargetIndex]} yielded no sediment.");
                             // Both windows pay for a new order and approach after the first work point.
                             if (window != DigBalanceWindow.Stroke && frame < limit)
                             {
                                 if (!TryOrderNextFieldDig(out string failure))
                                 {
-                                    RequireDigBalance(allowPartialFill, failure);
-                                    sample.FillStopReason = failure;
+                                    RequireDigBalance(strictFieldFill, failure);
+                                    exhaustedFillRoute = failure;
                                     break;
                                 }
                                 fieldApproachFrame = frame;
@@ -1986,13 +2016,16 @@ namespace Atlantis.Tests.PlayMode
                         $"No fresh Large Dig bite in the last {dryStrikeLimit} strike intervals.");
                 if (window == DigBalanceWindow.Fill)
                 {
-                    sample.FillElapsedSeconds = measuredFrames / (double)DigBalanceFps;
                     RequireDigBalance(stock.CapacityGrams == sample.CapacityGrams, "The stock capacity changed during the fill window.");
                     if (!sample.FillSeconds.HasValue)
                     {
-                        sample.FillStopReason ??= $"Reached the {fillSecondsLimit} s measurement limit.";
-                        RequireDigBalance(allowPartialFill,
-                            $"Filled {stock.Grams / (double)sample.Density:F1} L in {fillSecondsLimit} s without reaching capacity.");
+                        RequireDigBalance(exhaustedFillRoute != null,
+                            $"Reached the {fillSecondsLimit} s limit with {stock.Grams / (double)sample.Density:F1} L without filling or exhausting the test route.");
+                        double collectedFraction = sample.StockGrams / (double)sample.CapacityGrams;
+                        RequireDigBalance(collectedFraction >= DigBalanceMinPartialFraction && sample.FillStrips >= DigBalanceMinPartialStrips,
+                            $"{exhaustedFillRoute} Collected {collectedFraction:P1} and completed {sample.FillStrips} productive strips. " +
+                            $"A partial requires at least {DigBalanceMinPartialFraction:P0} and {DigBalanceMinPartialStrips} strips.");
+                        sample.FillStopReason = exhaustedFillRoute;
                     }
                 }
             }
@@ -2000,7 +2033,12 @@ namespace Atlantis.Tests.PlayMode
             {
                 site.Dug -= RecordDig;
                 dig.RideDug -= RecordRideDig;
-                if (window != DigBalanceWindow.Fill)
+                if (window == DigBalanceWindow.Fill)
+                {
+                    sample.FillElapsedSeconds = measuredFrames / (double)DigBalanceFps;
+                    sample.StockGrams = stock.Grams;
+                }
+                else
                     stock.CapacityGrams = sample.CapacityGrams;
                 InputSystem.QueueStateEvent(mouse, new MouseState());
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
@@ -2026,11 +2064,16 @@ namespace Atlantis.Tests.PlayMode
 
             bool TryOrderNextFieldDig(out string failure)
             {
-                for (int attempt = 0; attempt < fieldPads.Length; attempt++)
+                int lastIndex = repeatFieldPads ? fieldTargetIndex + fieldPads.Length : fieldPads.Length - 1;
+                while (fieldTargetIndex < lastIndex)
                 {
-                    if (++fieldTargetIndex == fieldPads.Length && !repeatFieldPads)
-                        break;
-                    Vector3 target = FieldTarget(fieldPads[fieldTargetIndex % fieldPads.Length]);
+                    Vector2Int pad = fieldPads[++fieldTargetIndex % fieldPads.Length];
+                    if (strictFieldFill && pad.y != fieldStripZ)
+                    {
+                        CompleteFieldStrip();
+                        fieldStripZ = pad.y;
+                    }
+                    Vector3 target = FieldTarget(pad);
                     Vector3 local = site.ToLocal(target);
                     float halfWidth = fieldFill && crab ? 1.25f : 3f;
                     // The snail can repeat the same shallow work pads. TryOrder still previews the live cut on every visit.
@@ -2042,7 +2085,7 @@ namespace Atlantis.Tests.PlayMode
                     }
 
                     Vector3 heading = Vector3.right;
-                    if (fieldFill && crab)
+                    if (wideFieldFill)
                     {
                         heading = new[] { Vector3.right, Vector3.left, Vector3.forward, Vector3.back }.FirstOrDefault(ClearApproach);
                         if (heading == Vector3.zero)
@@ -2056,10 +2099,11 @@ namespace Atlantis.Tests.PlayMode
                     AimAtSand(target);
                     if (commands.TryOrder(growth, CompanionOrder.Dig, out string message))
                     {
+                        fieldPadStartGrams = stock.Grams;
                         failure = null;
                         return true;
                     }
-                    SkipFieldPad(message);
+                    SkipFieldPad(message, routeFailure: true);
 
                     bool ClearApproach(Vector3 direction)
                     {
@@ -2073,93 +2117,66 @@ namespace Atlantis.Tests.PlayMode
                     }
                 }
 
-                failure = $"Ran out of fresh field pads after {sample.SkippedFieldPads} skips. {lastFieldFailure}";
+                if (strictFieldFill)
+                    CompleteFieldStrip();
+                failure = $"The field route exhausted its planned pads after {sample.SkippedFieldPads} skips. {lastFieldFailure}";
                 return false;
             }
 
-            void SkipFieldPad(string reason)
+            void CompleteFieldStrip()
+            {
+                if (stock.Grams > fieldStripStartGrams)
+                    sample.FillStrips++;
+                fieldStripStartGrams = stock.Grams;
+            }
+
+            void SkipFieldPad(string reason, bool routeFailure = false)
             {
                 lastFieldFailure = $"Field target {fieldTargetIndex + 1} at {fieldPads[fieldTargetIndex % fieldPads.Length]}: {reason}.";
-                RequireDigBalance(fieldFill, lastFieldFailure);
+                RequireDigBalance(fieldFill && !(strictFieldFill && routeFailure), lastFieldFailure);
                 sample.SkippedFieldPads++;
             }
 
-            (Vector3 Start, float Yaw) FindRideStart()
-            {
-                Vector3 best = default;
-                float bearing = 0f;
-                int longest = 0;
-                for (int z = 6; z <= sizeZ - 6f; z += 6)
-                for (int x = 6; x <= sizeX - 6f; x += 6)
-                {
-                    Vector3 candidate = site.transform.position + new Vector3(x, 0f, z);
-                    if (!TryRideSand(candidate, edgeMargin + 0.75f, out candidate.y) || !RideBodyClear(candidate))
-                        continue;
-                    for (int yaw = 0; yaw < 360; yaw += window == DigBalanceWindow.Fill ? 90 : 45)
-                    {
-                        int distance = SurveyRideLane(candidate, RideHeading(yaw), 64, out _);
-                        if (distance <= longest)
-                            continue;
-                        (best, bearing, longest) = (candidate, yaw, distance);
-                    }
-                }
-                RequireDigBalance(longest > 0, "No open Large Dig lane for the mounted crab.");
-                return (best, bearing);
-            }
-
-            bool SteerRideCourse(int frame, out string failure)
+            bool SteerRideCourse(int frame)
             {
                 rideFrame = frame;
                 Vector3 position = actor.transform.position;
-                if (!InsideRideMargin(position, edgeMargin))
+                Vector3 local = site.ToLocal(position);
+                RequireDigBalance(local.x >= edgeMargin && local.x <= sizeX - edgeMargin &&
+                    local.z >= edgeMargin && local.z <= sizeZ - edgeMargin,
+                    $"The crab reached the {edgeMargin:0} m edge margin at {local}.");
+                Vector3 heading = RideHeading(rideYaw);
+                Vector3 toEnd = rideLegEnd - position;
+                float remaining = Vector3.Dot(toEnd, heading);
+                bool advanced = remaining < closestToLegEnd - 0.25f;
+                if (advanced)
                 {
-                    failure = $"The crab reached the {edgeMargin:0} m edge margin at {site.ToLocal(position)}.";
-                    return false;
+                    closestToLegEnd = remaining;
+                    lastRideProgressFrame = frame;
                 }
-                if (frame - lastFreshBiteFrame >= 3 * DryRideFrames())
+                if (frame - lastRideProgressFrame >= 3 * DigBalanceFps)
                 {
-                    failure = $"No fresh crab bite after trying to turn at {site.ToLocal(position)}.";
-                    return false;
-                }
-                failure = null;
-                Vector3 forward = Vector3.ProjectOnPlane(actor.transform.forward, Vector3.up).normalized;
-                float yaw = Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg;
-                bool rejected = inventory.LastMessageTime != lastFeedbackTime &&
-                    inventory.LastMessage?.StartsWith("Yengeç · ", StringComparison.Ordinal) == true;
-                lastFeedbackTime = inventory.LastMessageTime;
-
-                if (!turningRide && frame >= resumeRideFrame)
-                {
-                    if (nextStripYaw is float nextYaw)
-                    {
-                        // Allow for braking before the end of the cross-lane connector.
-                        bool arrived = Vector3.Dot(stripEnd - position, RideHeading(rideYaw)) <= 0.5f;
-                        if (arrived || frame % 6 == 1 && SurveyRideLane(position, forward, 1, out _) < 1)
-                        {
-                            nextStripYaw = null;
-                            if (arrived)
-                                sample.RideStrips++;
-                            StartTurn(nextYaw);
-                        }
-                    }
-                    else if (rejected || frame - Math.Max(lastFreshBiteFrame, resumeRideFrame) >= DryRideFrames() ||
-                             frame % 6 == 1 && SurveyRideLane(position, forward, 3, out _) < 3)
-                    {
-                        if (window == DigBalanceWindow.Fill && TryNextRideStrip(position, out float crossYaw))
-                            StartTurn(crossYaw);
-                        else if (FindOpenRideHeading(position, yaw) is float openYaw)
-                            StartTurn(openYaw);
-                        else
-                        {
-                            failure = $"No open turn toward fresh sand at {site.ToLocal(position)}.";
-                            return false;
-                        }
-                    }
+                    sample.SkippedBlockedStrips++;
+                    return AdvanceRideStrip(frame, blocked: true);
                 }
 
-                float error = Mathf.DeltaAngle(yaw, rideYaw);
+                // Brake before the waypoint, then turn in place to a perpendicular connector or the next strip.
+                if (!turningRide && frame >= resumeRideFrame && remaining <= 0.55f)
+                {
+                    if (crossingRideStrip)
+                    {
+                        BeginRideStrip(rideLegEnd, frame);
+                        return true;
+                    }
+                    RequireDigBalance(lastFreshBiteFrame >= resumeRideFrame, $"No fresh crab bite along the strip ending at {local}.");
+                    sample.FillStrips++;
+                    return AdvanceRideStrip(frame);
+                }
+
+                float yaw = Bearing(actor.transform.forward);
                 if (turningRide)
                 {
+                    float error = Mathf.DeltaAngle(yaw, rideYaw);
                     if (Mathf.Abs(error) > 11f)
                     {
                         QueueRideKeys(false, error > 0f ? Key.D : Key.A);
@@ -2170,122 +2187,81 @@ namespace Atlantis.Tests.PlayMode
                     resumeRideFrame = frame + Mathf.CeilToInt(0.25f * DigBalanceFps);
                 }
                 if (frame < resumeRideFrame)
+                {
                     QueueRideKeys(false, Key.None);
-                else
-                    QueueRideKeys(true, Mathf.Abs(error) < 3f ? Key.None : error > 0f ? Key.D : Key.A);
+                    return true;
+                }
+                // A stationary block is handled by the progress watchdog. A moving strip must keep yielding fresh sand.
+                RequireDigBalance(!advanced || crossingRideStrip || frame - Math.Max(lastFreshBiteFrame, resumeRideFrame) < DryRideFrames(),
+                    $"No fresh crab bite after {dryStrikeLimit} strike intervals at {local}.");
+                // Aim along the strip with a lateral correction so small steering errors do not accumulate.
+                Vector3 lookAhead = heading * 6f + Vector3.ProjectOnPlane(toEnd, heading);
+                float correction = Mathf.DeltaAngle(yaw, Bearing(lookAhead));
+                QueueRideKeys(true, Mathf.Abs(correction) < 3f ? Key.None : correction > 0f ? Key.D : Key.A);
                 return true;
             }
 
-            void StartTurn(float targetYaw)
+            bool AdvanceRideStrip(int frame, bool blocked = false)
             {
-                rideYaw = targetYaw;
+                if (++rideStripIndex >= rideStrips.Count)
+                    return false;
+                Vector3 startOfStrip = new(rideLegEnd.x, origin.y, rideStrips[rideStripIndex]);
+                if (!blocked && RideLegIsClear(actor.transform.position, startOfStrip))
+                    BeginRideLeg(startOfStrip, 180f, frame, crossing: true);
+                else
+                {
+                    // Relocate only between strips when an obstacle prevents driving the connector.
+                    PlaceCompanion(startOfStrip, RideHeading(Bearing(actor.transform.forward)));
+                    BeginRideStrip(startOfStrip, frame);
+                }
+                return true;
+            }
+
+            void BeginRideStrip(Vector3 startOfStrip, int frame)
+            {
+                bool atEast = startOfStrip.x == rideEast;
+                startOfStrip.x = atEast ? rideWest : rideEast;
+                BeginRideLeg(startOfStrip, atEast ? 270f : 90f, frame, crossing: false);
+            }
+
+            void BeginRideLeg(Vector3 end, float yaw, int frame, bool crossing)
+            {
+                rideLegEnd = end;
+                rideYaw = yaw;
+                crossingRideStrip = crossing;
                 turningRide = true;
                 sample.RideTurns++;
+                closestToLegEnd = float.PositiveInfinity;
+                lastRideProgressFrame = frame;
+                QueueRideKeys(false, Key.None);
             }
 
-            bool TryNextRideStrip(Vector3 position, out float crossYaw)
+            bool RideLegIsClear(Vector3 startOfLeg, Vector3 endOfLeg)
             {
-                crossYaw = 0f;
-                float bestScore = float.NegativeInfinity;
-                float returnYaw = rideYaw + 180f;
-                // The bite is about 1.3 m wide. Survey parallel strips at least 2 m apart and their connectors.
-                for (int side = -1; side <= 1; side += 2)
+                // Match the mounted crab's body capsule and sample the support height along the leg.
+                const float radius = 1.25f, height = 2.6f;
+                float distance = Vector3.ProjectOnPlane(endOfLeg - startOfLeg, Vector3.up).magnitude;
+                int steps = Mathf.Max(1, Mathf.CeilToInt(distance / 0.5f));
+                for (int step = 0; step <= steps; step++)
                 {
-                    float candidateYaw = rideYaw + side * 90f;
-                    Vector3 heading = RideHeading(candidateYaw);
-                    int clearDistance = SurveyRideLane(position, heading, 12, out _);
-                    for (int offset = 2; offset <= clearDistance; offset += 2)
-                    {
-                        Vector3 candidate = position + heading * offset;
-                        int distance = SurveyRideLane(candidate, RideHeading(returnYaw), 64, out int fresh);
-                        float score = fresh + distance * 0.25f - offset * 0.5f;
-                        if (fresh < 3 || score <= bestScore)
-                            continue;
-                        bestScore = score;
-                        crossYaw = candidateYaw;
-                        stripEnd = candidate;
-                    }
+                    Vector3 feet = Vector3.Lerp(startOfLeg, endOfLeg, step / (float)steps);
+                    if (!site.TryGroundHeight(feet, out feet.y))
+                        return false;
+                    feet.y += 0.025f;
+                    Vector3 low = feet + Vector3.up * (radius + 0.08f);
+                    Vector3 high = feet + Vector3.up * (height - radius);
+                    foreach (Collider hit in Physics.OverlapCapsule(low, high, radius, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                        if (!seabed.IsGround(hit) && !hit.transform.IsChildOf(actor.transform) && !hit.transform.IsChildOf(player.transform))
+                            return false;
                 }
-                if (float.IsNegativeInfinity(bestScore))
-                    return false;
-                nextStripYaw = returnYaw;
                 return true;
             }
 
-            float? FindOpenRideHeading(Vector3 position, float yaw)
-            {
-                float? bestYaw = null;
-                float bestScore = float.NegativeInfinity;
-                for (int turn = 45; turn <= 315; turn += 15)
-                {
-                    float candidate = yaw + turn;
-                    int distance = SurveyRideLane(position, RideHeading(candidate), 64, out int fresh);
-                    float score = fresh + distance * 0.25f - Mathf.Min(turn, 360 - turn) / 24f;
-                    if (distance < 2 || fresh == 0 || score <= bestScore)
-                        continue;
-                    (bestYaw, bestScore) = (candidate, score);
-                }
-                return bestYaw;
-            }
-
-            int DryRideFrames() => Mathf.CeilToInt(dryStrikeLimit * sample.Interval * DigBalanceFps);
+            int DryRideFrames() => dryStrikeLimit * (Mathf.CeilToInt(sample.Interval * DigBalanceFps) + 1);
 
             static Vector3 RideHeading(float yaw) => Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
 
-            int SurveyRideLane(Vector3 startFeet, Vector3 heading, int metres, out int freshMetres)
-            {
-                freshMetres = 0;
-                if (!site.TryGroundHeight(startFeet, out float previousY))
-                    return 0;
-                int checkedMetres = 0;
-                for (int distance = 1; distance <= metres; distance++)
-                {
-                    Vector3 feet = startFeet + heading * distance;
-                    Vector3 bite = feet + heading * clawReach;
-                    if (!TryRideSand(feet, edgeMargin + 0.75f, out feet.y) || Mathf.Abs(feet.y - previousY) > 0.42f ||
-                        !TryRideSand(bite, edgeMargin, out bite.y) || !RideBodyClear(feet))
-                        break;
-                    if (IsFreshRideBite(bite))
-                        freshMetres++;
-                    checkedMetres = distance;
-                    previousY = feet.y;
-                }
-                return checkedMetres;
-            }
-
-            bool InsideRideMargin(Vector3 point, float margin)
-            {
-                Vector3 local = site.ToLocal(point);
-                return local.x >= margin && local.x <= sizeX - margin && local.z >= margin && local.z <= sizeZ - margin;
-            }
-
-            bool TryRideSand(Vector3 point, float margin, out float y)
-            {
-                y = 0f;
-                if (!InsideRideMargin(point, margin) || !site.TryGroundHeight(point, out y))
-                    return false;
-                Vector3 local = site.ToLocal(point);
-                int x = Mathf.RoundToInt(local.x / grid.Spacing), z = Mathf.RoundToInt(local.z / grid.Spacing);
-                if (grid.HeightMm(x, z) <= grid.HardTopMm(x, z))
-                    return false;
-                var ray = new Ray(new Vector3(point.x, y + 3f, point.z), Vector3.down);
-                return Physics.Raycast(ray, out RaycastHit hit, 4f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
-                    ExcavationSite.OwnerOf(hit.collider) == site;
-            }
-
-            bool RideBodyClear(Vector3 feet)
-            {
-                int count = Physics.OverlapCapsuleNonAlloc(feet + Vector3.up * (crabRadius + 0.08f),
-                    feet + Vector3.up * (2.6f - crabRadius), crabRadius, rideObstacles,
-                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-                for (int i = 0; i < count; i++)
-                {
-                    var hit = rideObstacles[i];
-                    if (!seabed.IsGround(hit) && !hit.transform.IsChildOf(actor.transform) && !hit.transform.IsChildOf(player.transform))
-                        return false;
-                }
-                return count < rideObstacles.Length;
-            }
+            static float Bearing(Vector3 direction) => Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
 
             bool IsFreshRideBite(Vector3 point)
             {
@@ -2350,8 +2326,11 @@ namespace Atlantis.Tests.PlayMode
                 if (snakeRide && outcome.CarriedGrams > 0 && site.Contains(point) && IsFreshRideBite(point))
                 {
                     rideCuts.Add(new Vector2(point.x, point.z));
-                    lastFreshBiteFrame = rideFrame;
-                    sample.FreshRideDigs++;
+                    if (!turningRide && !crossingRideStrip && rideFrame >= resumeRideFrame)
+                    {
+                        lastFreshBiteFrame = rideFrame;
+                        sample.FreshRideDigs++;
+                    }
                 }
             }
         }

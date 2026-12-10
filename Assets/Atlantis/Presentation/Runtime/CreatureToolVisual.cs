@@ -34,7 +34,7 @@ namespace Atlantis.Presentation
         private AnimationPlayableOutput output;
         private AnimationMixerPlayable releaseMixer, rideBaseMixer;
         private AnimationLayerMixerPlayable rideSuctionMixer;
-        private AnimationClipPlayable rideGlide, rideRest;
+        private AnimationClipPlayable rideGlide, rideRest, rideSuctionGlide;
         private AnimationClipPlayable[] poses;
         private Transform modelOrientation;
         private Quaternion modelRestRotation;
@@ -393,7 +393,7 @@ namespace Atlantis.Presentation
                 for (Transform part = bone; part != root; part = part.parent)
                     path = path.Length == 0 ? part.name : part.name + "/" + path;
                 mask.SetTransformPath(i, path);
-                mask.SetTransformActive(i, bone == snailHead || bone.IsChildOf(snailHead));
+                mask.SetTransformActive(i, bone != snailHead && !bone.IsChildOf(snailHead));
             }
             rideGlide = AnimationClipPlayable.Create(graph, walk);
             rideGlide.SetSpeed(0d);
@@ -402,8 +402,10 @@ namespace Atlantis.Presentation
             rideBaseMixer = AnimationMixerPlayable.Create(graph, 2);
             rideBaseMixer.ConnectInput(0, rideRest, 0, 1f);
             rideBaseMixer.ConnectInput(1, rideGlide, 0, 0f);
+            rideSuctionGlide = AnimationClipPlayable.Create(graph, walk);
+            rideSuctionGlide.SetSpeed(0d);
             rideSuctionMixer = AnimationLayerMixerPlayable.Create(graph, 2);
-            rideSuctionMixer.ConnectInput(0, rideBaseMixer, 0, 1f);
+            rideSuctionMixer.ConnectInput(1, rideSuctionGlide, 0, 0f);
             rideSuctionMixer.SetLayerMaskFromAvatarMask(1, mask);
             Destroy(mask);
         }
@@ -424,15 +426,18 @@ namespace Atlantis.Presentation
             if (moving)
             {
                 gaitPhase = Mathf.Repeat(gaitPhase + distance / SnailStride, 1f);
-                rideGlide.SetTime(gaitPhase * walk.length);
+                float glideTime = gaitPhase * walk.length;
+                rideGlide.SetTime(glideTime);
+                rideSuctionGlide.SetTime(glideTime);
             }
-            // Hold the last moving sample while the body settles. The head keeps its suction layer.
+            // The glide overlays the body while moving and fades into the full suction pose at rest.
             rideGlideWeight = moving ? 1f : Mathf.MoveTowards(rideGlideWeight, 0f, deltaTime / RideSnailRestBlend);
             float glideWeight = Mathf.SmoothStep(0f, 1f, rideGlideWeight);
             rideRestTime = Mathf.Repeat(rideRestTime + deltaTime, idle.length);
             rideRest.SetTime(rideRestTime);
             rideBaseMixer.SetInputWeight(0, 1f - glideWeight);
             rideBaseMixer.SetInputWeight(1, glideWeight);
+            rideSuctionMixer.SetInputWeight(1, glideWeight);
             if (sucking || FinishingSuction)
                 PoseSnail(sucking, deltaTime, riding: true);
             else
@@ -646,8 +651,8 @@ namespace Atlantis.Presentation
 
         private void DisconnectRideSuctionSource()
         {
-            if (rideSuctionMixer.IsValid() && rideSuctionMixer.GetInput(1).IsValid())
-                graph.Disconnect(rideSuctionMixer, 1);
+            if (rideSuctionMixer.IsValid() && rideSuctionMixer.GetInput(0).IsValid())
+                graph.Disconnect(rideSuctionMixer, 0);
         }
 
         private void DisconnectReleaseSource()
@@ -664,10 +669,10 @@ namespace Atlantis.Presentation
             Playable source = next == Pose.Stop ? releaseMixer : poses[(int)next];
             if (riding && next is (Pose.Start or Pose.Loop or Pose.Stop))
             {
-                if (!rideSuctionMixer.GetInput(1).Equals(source))
+                if (!rideSuctionMixer.GetInput(0).Equals(source))
                 {
                     DisconnectRideSuctionSource();
-                    rideSuctionMixer.ConnectInput(1, source, 0, 1f);
+                    rideSuctionMixer.ConnectInput(0, source, 0, 1f);
                 }
                 source = rideSuctionMixer;
             }

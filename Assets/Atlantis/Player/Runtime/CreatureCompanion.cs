@@ -917,7 +917,7 @@ namespace Atlantis.Player
             }
             if (Stock.Free == 0 && !(crab && rideStrike && contact && now < strikeStart + stats.digInterval))
             {
-                ReportRideWork($"Dolu · {FillText}");
+                ReportRideFull();
                 rideStrike = RideSuctionActive = false;
                 return;
             }
@@ -959,7 +959,10 @@ namespace Atlantis.Player
             ExcavationTarget target = owner.Tool.DescribeCompanionGround(hit, Tool, Stock, out var patch, out var point, heading);
             if (target != ExcavationTarget.Diggable)
             {
-                ReportRideWork(target == ExcavationTarget.Full ? $"Dolu · {FillText}" : owner.Tool.TargetHint(target));
+                if (target == ExcavationTarget.Full)
+                    ReportRideFull();
+                else
+                    ReportRideWork(owner.Tool.TargetHint(target));
                 return;
             }
 
@@ -972,12 +975,21 @@ namespace Atlantis.Player
                 if (Stock.Free == 0)
                 {
                     RideSuctionActive = false;
-                    ReportRideWork($"Dolu · {FillText}");
+                    ReportRideFull();
                 }
             }
+            else if (result.Result == DigResult.Full)
+                ReportRideFull();
             else
-                ReportRideWork(result.Result == DigResult.Full ? $"Dolu · {FillText}" :
-                    owner.Tool.TargetHint(ExcavationTool.Describe(result.Result)));
+                ReportRideWork(owner.Tool.TargetHint(ExcavationTool.Describe(result.Result)));
+        }
+
+        private void ReportRideFull()
+        {
+#if UNITY_EDITOR || ATLANTIS_DEV
+            DeveloperRideSaturated = true;
+#endif
+            ReportRideWork($"Dolu · {FillText}");
         }
 
         private void ReportRideWork(string message)
@@ -992,12 +1004,14 @@ namespace Atlantis.Player
         internal bool DeveloperMount(out string message) => TryMount(out message, fromDeveloper: true);
 
         internal double DeveloperAutoDriveUntil => useRideDemo ? 0d : developerRideUntil;
+        internal bool DeveloperRideSaturated { get; private set; }
 
         internal void DeveloperAutoDrive(float seconds)
         {
             if (IsRidden)
             {
                 useRideDemo = false;
+                DeveloperRideSaturated = false;
                 developerRideUntil = Time.timeAsDouble + seconds;
             }
         }

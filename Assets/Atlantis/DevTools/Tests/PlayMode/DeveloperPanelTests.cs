@@ -346,11 +346,11 @@ namespace Atlantis.DevTools.Tests
             Assert.That(input.GetComponent<PlayerInteractor>().Override, Is.Null);
         }
 
-        private static readonly bool[] RideMeasurementSaturation = { false, true };
+        private static readonly long?[] RideMeasurementFreeGrams = { null, 0L, 1L };
 
         [UnityTest]
         public IEnumerator RideMeasurementRunsForTenSecondsAndReportsTheExcavatedVolume(
-            [ValueSource(nameof(RideMeasurementSaturation))] bool saturates)
+            [ValueSource(nameof(RideMeasurementFreeGrams))] long? freeGramsAtFull)
         {
             var crab = Inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
             var measure = session.Commands.Single(command => command.AutomationId == "creatures.crab.ride.measure");
@@ -367,8 +367,7 @@ namespace Atlantis.DevTools.Tests
             Run("Bin", group: crab.id);
 
             long capacity = actor.Stock.CapacityGrams;
-            if (saturates)
-                actor.Stock.CapacityGrams = 30_000;
+            bool primed = false;
             bool filled = false;
             double litres = 0d;
             Tool.RideDug += (rider, outcome, _, _) => { if (rider == actor) litres += outcome.VolumeLitres; };
@@ -381,8 +380,17 @@ namespace Atlantis.DevTools.Tests
             {
                 yield return null;
                 session.UpdateRideMeasurement();
-                if (saturates && !filled && actor.Stock.Free == 0)
+                if (freeGramsAtFull is not long free || filled)
+                    continue;
+                if (!primed && litres > 0d)
                 {
+                    actor.Stock.CapacityGrams = actor.Stock.Grams + free;
+                    Assert.That(site.State.HasDigCapacity(actor.Stock), Is.False);
+                    primed = true;
+                }
+                else if (primed && Inventory.LastMessage?.StartsWith("Yengeç · Dolu", StringComparison.Ordinal) == true)
+                {
+                    Assert.That(actor.Stock.Free, Is.EqualTo(free));
                     filled = true;
                     // Supply more free space after sampling the full stock to check that saturation stays recorded.
                     actor.Stock.CapacityGrams = capacity;
@@ -394,10 +402,10 @@ namespace Atlantis.DevTools.Tests
             Assert.That(litres, Is.Positive);
             Assert.That(actor.transform.position.x - start.x, Is.GreaterThan(0.5f));
             Assert.That(session.RideMeasurementResult?.Success, Is.True, session.Message);
-            Assert.That(filled, Is.EqualTo(saturates));
+            Assert.That(filled, Is.EqualTo(freeGramsAtFull.HasValue));
             Assert.That(actor.Stock.Free, Is.Positive);
             Assert.That(session.Message, Does.Contain($"{litres / 10d:0.0} L/sn"));
-            if (saturates)
+            if (freeGramsAtFull.HasValue)
                 Assert.That(session.Message, Does.Contain("doygun").And.Not.Contain("Boştan doluma").And.Not.Contain("Kalan"));
             else
                 Assert.That(session.Message, Does.Contain("Boştan doluma"));

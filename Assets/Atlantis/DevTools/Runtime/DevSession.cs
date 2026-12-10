@@ -122,7 +122,7 @@ namespace Atlantis.DevTools
                 actor.DeveloperAutoDriveUntil != sample.EndsAt;
             if (!cancelled)
             {
-                sample.Saturated |= actor.Stock.Free == 0;
+                sample.Saturated |= actor.DeveloperRideSaturated || actor.Stock.Free == 0;
                 if (Time.timeAsDouble < sample.EndsAt)
                 {
                     rideMeasurement = sample;
