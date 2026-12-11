@@ -64,10 +64,12 @@ namespace Atlantis.Presentation
             audio.transform.SetParent(transform, false);
             speaker = audio.AddComponent<AudioSource>();
             speaker.playOnAwake = false;
+            speaker.outputAudioMixerGroup = MusicManager.GroupFor(AudioChannel.SFX);
             var impactAudio = new GameObject("Crab Contact Audio");
             impactAudio.transform.SetParent(audio.transform, false);
             crabContactAudio = impactAudio.AddComponent<AudioSource>();
             crabContactAudio.playOnAwake = false;
+            crabContactAudio.outputAudioMixerGroup = MusicManager.GroupFor(AudioChannel.SFX);
             crabContactAudio.spatialBlend = 0.75f;
             crabContactAudio.dopplerLevel = 0f;
             crabContactAudio.minDistance = 2f;
@@ -148,6 +150,7 @@ namespace Atlantis.Presentation
         {
             AudioSource source = audio.AddComponent<AudioSource>();
             source.playOnAwake = false;
+            source.outputAudioMixerGroup = MusicManager.GroupFor(AudioChannel.SFX);
             source.clip = clip;
             source.loop = true;
             source.volume = 0f;

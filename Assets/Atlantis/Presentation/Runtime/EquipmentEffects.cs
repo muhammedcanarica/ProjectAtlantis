@@ -94,8 +94,10 @@ namespace Atlantis.Presentation
 
             speaker = effects.AddComponent<AudioSource>();
             speaker.playOnAwake = false;
+            speaker.outputAudioMixerGroup = MusicManager.GroupFor(AudioChannel.SFX);
             cutterLoop = effects.AddComponent<AudioSource>();
             cutterLoop.playOnAwake = false;
+            cutterLoop.outputAudioMixerGroup = MusicManager.GroupFor(AudioChannel.SFX);
             cutterLoop.loop = true;
             cutterLoop.clip = ProceduralAudio.Cutter;
             cutterLoop.volume = 0.46f;

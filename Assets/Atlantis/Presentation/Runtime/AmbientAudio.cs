@@ -91,6 +91,7 @@ namespace Atlantis.Presentation
         {
             var source = host.AddComponent<AudioSource>();
             source.playOnAwake = false;
+            source.outputAudioMixerGroup = MusicManager.GroupFor(AudioChannel.Ambience);
             source.spatialBlend = 0f;
             source.loop = true;
             source.volume = 0f;

@@ -460,7 +460,7 @@ namespace Atlantis.Presentation
         {
             ExcavationSite profileSite = input.ProfileSite;
             string saveWarning = profileSite != null ? input.ProfileSwitchSaveWarning : null;
-            float height = profileSite == null ? 370f : saveWarning == null ? 422f : 484f;
+            float height = (profileSite == null ? 370f : saveWarning == null ? 422f : 484f) + MusicRowsHeight;
             GUILayout.BeginArea(HudStyle.Centered(460f, height), HudStyle.Panel);
             GUILayout.Label("Duraklatıldı", label);
             for (int row = 0; row < PauseOptions.Length; row++)
@@ -473,6 +473,7 @@ namespace Atlantis.Presentation
                     input.SelectPauseOption(row);
                 }
             }
+            DrawMusicVolume();
             if (profileSite != null)
             {
                 DigProfileChoice other = DigProfileArgument.Next(profileSite.ProfileChoice);
@@ -494,6 +495,30 @@ namespace Atlantis.Presentation
             if (Time.unscaledTime - inventory.LastMessageTime < 3f)
                 GUILayout.Label(inventory.LastMessage ?? "", label);
             GUILayout.EndArea();
+        }
+
+#if UNITY_EDITOR || ATLANTIS_DEV
+        private const float MusicRowsHeight = 92f;
+#else
+        private const float MusicRowsHeight = 62f;
+#endif
+
+        private void DrawMusicVolume()
+        {
+            float music = MusicManager.GetVolume(AudioChannel.Music);
+            GUILayout.Label($"Müzik sesi: %{Mathf.RoundToInt(music * 100f)}", label);
+            float changed = GUILayout.HorizontalSlider(music, 0f, 1f);
+            if (!Mathf.Approximately(changed, music))
+            {
+                input.NotePointerInput();
+                MusicManager.SetVolume(AudioChannel.Music, changed);
+            }
+#if UNITY_EDITOR || ATLANTIS_DEV
+            MusicManager manager = MusicManager.Instance;
+            if (manager != null)
+                GUILayout.Label($"Müzik: {manager.Category} · " +
+                    (manager.InSilence ? "sessiz aralık" : manager.CurrentClip != null ? manager.CurrentClip.name : "—"), label);
+#endif
         }
 
         private void SelectPauseOption(int row)

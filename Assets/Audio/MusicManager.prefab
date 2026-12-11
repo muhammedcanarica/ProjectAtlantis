@@ -1,0 +1,67 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &671452911815389309
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 6184254620295394954}
+  - component: {fileID: 4738767216530378864}
+  m_Layer: 0
+  m_Name: MusicManager
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &6184254620295394954
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 671452911815389309}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &4738767216530378864
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 671452911815389309}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6bc9db874d0e5d2469c4318de34edf98, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Atlantis.Presentation::Atlantis.Presentation.MusicManager
+  mixer: {fileID: 24100000, guid: 31c89624acf12b14ca7c78849f88f070, type: 2}
+  musicGroup: {fileID: -4492021824223533940, guid: 31c89624acf12b14ca7c78849f88f070, type: 2}
+  sfxGroup: {fileID: -3328169494369778192, guid: 31c89624acf12b14ca7c78849f88f070, type: 2}
+  ambienceGroup: {fileID: -5241314890997779781, guid: 31c89624acf12b14ca7c78849f88f070, type: 2}
+  surfaceTracks:
+  - {fileID: 8300000, guid: baaa60e645aca1d46b64955ed1b28015, type: 3}
+  underwaterTracks:
+  - {fileID: 8300000, guid: 72ce663dac95a1e4ea91b21dd66a96f0, type: 3}
+  ancientRuinsTracks:
+  - {fileID: 8300000, guid: fb3fe21ad4df6314e85007279b0eb6c2, type: 3}
+  crossfadeSeconds: 8
+  musicLevel: 0.55
+  startCategory: 0
+  silenceBetweenTracks: 1
+  silenceSeconds: {x: 30, y: 60}
+  environment:
+    enterDepth: 0.6
+    exitHeight: 0.25
+    settleSeconds: 2.5
+  underwaterLowPass: 0
+  underwaterCutoff: 2500

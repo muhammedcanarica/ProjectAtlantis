@@ -46,6 +46,7 @@ namespace Atlantis.Player.Editor
                 };
                 BuildInterface(root.transform, menu, stages);
 
+                MusicSetup.AddToScene(scene);
                 if (!EditorSceneManager.SaveScene(scene, ScenePath))
                     throw new BuildFailedException("Could not save the ART05 scene.");
                 EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) }

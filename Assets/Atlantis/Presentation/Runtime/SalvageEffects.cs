@@ -43,6 +43,7 @@ namespace Atlantis.Presentation
             audio.transform.SetParent(transform, false);
             speaker = audio.AddComponent<AudioSource>();
             speaker.playOnAwake = false;
+            speaker.outputAudioMixerGroup = MusicManager.GroupFor(AudioChannel.SFX);
             speaker.spatialBlend = 0f;
             block = new MaterialPropertyBlock();
             sand = Pool("Fx Sand", sandMaterial, new Color(0.72f, 0.65f, 0.5f, 0.8f), 0.6f, 1.4f, -0.15f, 0.08f, 0.22f);

@@ -140,6 +140,7 @@ namespace Atlantis.Player.Editor
                 legacy.GetArrayElementAtIndex(2).vector3Value = TraversalBuilder.LagoonRefillPosition;
                 serializedSave.ApplyModifiedPropertiesWithoutUndo();
 
+                MusicSetup.AddToScene(scene);
                 if (!EditorSceneManager.SaveScene(scene, ScenePath))
                     throw new InvalidOperationException($"Could not save {ScenePath}.");
             }

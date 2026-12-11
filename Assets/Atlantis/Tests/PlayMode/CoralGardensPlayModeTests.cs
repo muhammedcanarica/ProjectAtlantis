@@ -2845,6 +2845,46 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator MusicFollowsTheDiverAndMarksTheRuins()
+        {
+            if (MusicManager.Instance != null)
+                UnityEngine.Object.Destroy(MusicManager.Instance.gameObject);
+            yield return null;
+            yield return Load(Prototype);
+            yield return null;
+            try
+            {
+                MusicManager music = MusicManager.Instance;
+                Assert.That(music, Is.Not.Null);
+                Assert.That(music.gameObject.scene.name, Is.EqualTo("DontDestroyOnLoad"));
+                Assert.That(UnityEngine.Object.FindObjectsByType<MusicManager>().Length, Is.EqualTo(1));
+                Transform eye = vitals.GetComponentInChildren<Camera>().transform;
+                // The diver starts in the water beside the boat with the eyes under the surface.
+                Assert.That(eye.position.y, Is.LessThan(-0.6f));
+                Assert.That(music.Category, Is.EqualTo(MusicCategory.Underwater));
+                Assert.That(music.IsUnderwater, Is.True);
+                Assert.That(music.CurrentClip, Is.Not.Null);
+                Assert.That(MusicManager.GroupFor(AudioChannel.Ambience), Is.Not.Null);
+                Assert.That(MusicZone.At(new Vector3(-80f, -20f, 60f)), Is.EqualTo(MusicCategory.AncientRuins));
+                Assert.That(MusicZone.At(new Vector3(-80f, 1f, 60f)), Is.EqualTo(MusicCategory.Surface));
+                Terrain terrain = InScene<Terrain>().Single();
+                foreach (Vector2 xz in new[] { new Vector2(-80f, 60f), new Vector2(-100f, 40f), new Vector2(-60f, 80f) })
+                {
+                    var ground = new Vector3(xz.x, 0f, xz.y);
+                    ground.y = terrain.SampleHeight(ground) + terrain.transform.position.y;
+                    Assert.That(MusicZone.At(ground + Vector3.up * 1.6f), Is.EqualTo(MusicCategory.AncientRuins),
+                        $"A diver on the ruin floor at {xz} hears the ruins.");
+                }
+                Assert.That(MusicZone.At(vitals.CheckpointPosition), Is.EqualTo(MusicCategory.Surface));
+            }
+            finally
+            {
+                if (MusicManager.Instance != null)
+                    UnityEngine.Object.Destroy(MusicManager.Instance.gameObject);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator GeneratedSceneStartsAtBoatWithAtmosphereAndStableContent()
         {
             yield return Load(Prototype);

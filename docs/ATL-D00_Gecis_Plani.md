@@ -13,6 +13,7 @@ Bu belge yalnız analiz ve plandır. D00'da oynanış kodu, sahne, prefab ve ass
 | Kod analizi | 124 C# dosyası, 8 asmdef, 44 ScriptableObject asset'i, 5 sahne incelendi. Sınıflandırma §04'te. |
 | D01 kararı | Önerilen zemin: **chunk tabanlı özel mesh heightfield**. D01'in ilk adımı, bunu küçük bir Unity Terrain ile aynı girdilerle ölçer ve seçimi bu veriye bağlar (§06). |
 | Büyük içerik | D01–D03 kullanıcı eğlence testi geçene kadar yeni bölge, araç ve gemi içeriği üretilmez. |
+| ATL-A01 dinamik müzik (11.12.2026) | MusicManager (Surface / Underwater / AncientRuins, 8 sn crossfade, 30–60 sn sessizlik), Master/Music/SFX/Ambience mixer, duraklatma menüsünde müzik sesi; kullanıcının Suno parçaları. TDD §33. Build `Builds/ATL-A01/Muzik_Testi.cmd`. Kullanıcı elle kabulü bekliyor, push yok. |
 
 ## 02 | V02 kullanıcı değerlendirmesi
 

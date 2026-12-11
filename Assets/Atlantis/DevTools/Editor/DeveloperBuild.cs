@@ -13,6 +13,21 @@ namespace Atlantis.DevTools
         private const string RideOutput = "Builds/ATL-D06.3/ProjectAtlantis.exe";
         private const string RideMotionOutput = "Builds/ATL-D06.3.1/ProjectAtlantis.exe";
         private const string IntegrationOutput = "Builds/ATL-INT01/ProjectAtlantis.exe";
+        private const string MusicOutput = "Builds/ATL-A01/ProjectAtlantis.exe";
+        private const string MusicLauncher = @"@echo off
+setlocal
+rem Muzik Testi - ATL-A01 (dinamik arka plan muzigi)
+rem Yuzey: tekne ve su ustu. Dal: su alti. Antik kalintilar (-80, 60): ozel muzik. Gecis 8 sn crossfade.
+rem Esc: duraklat menusu, Muzik sesi kaydiricisi ve calan kategori/parca. F10: gelistirici paneli.
+pushd ""%~dp0"" || exit /b 1
+if not exist ""%~dp0ProjectAtlantis.exe"" (
+    echo ProjectAtlantis.exe bulunamadi. Once ATL-A01 gelistirici build'ini alin.
+    popd
+    exit /b 1
+)
+start """" ""%~dp0ProjectAtlantis.exe"" -atlantisSaveRoot ""%~dp0MuzikKayit""
+popd
+";
         private const string IntegrationLauncher = @"@echo off
 setlocal
 rem Entegrasyon Testi - ATL-INT01 (ART05 karakter secimi + D06.3.1 binek ve kazi dengesi)
@@ -101,6 +116,14 @@ popd
             BuildWindows64(IntegrationOutput, "ATL-INT01");
             string launcher = Path.Combine(Path.GetDirectoryName(IntegrationOutput), "Atlantis_Entegrasyon_Testi.cmd");
             File.WriteAllText(launcher, IntegrationLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+        }
+
+        [MenuItem("Atlantis/Build Developer Build (A01 Music)")]
+        public static void BuildWindows64A01()
+        {
+            BuildWindows64(MusicOutput, "ATL-A01");
+            string launcher = Path.Combine(Path.GetDirectoryName(MusicOutput), "Muzik_Testi.cmd");
+            File.WriteAllText(launcher, MusicLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
         }
 
         private static void BuildWindows64(string output, string task)
