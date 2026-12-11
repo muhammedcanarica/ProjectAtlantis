@@ -809,7 +809,7 @@ Açık riskler: reviewer-c45003 P2 (kabul edilen risk) — nadir bir geometride 
 **Kapanış ölçümü (6000.6.5f1).** Büyük Kazı raporundaki 12 satır kendi hedeflerini karşıladı. Sıfırdan dolum süresi yengeç bineğinde 211,9 sn, salyangoz bineğinde 184,8 sn ölçüldü. Sv 5 saha dolum rotalarında yengeç bir hedefe ulaşamadı, salyangoz yaklaşma süresini aştı. Saha karşılaştırmasının ayrı vuruş ve debi örnekleri geçti. Son başarılı kesiden sonra depo yeni bir kesiyi karşılayamazsa, artık boş gram kalsa bile binek aynı karede doygunluk bildirir. [ATL-INT01 devir notu](ATL-D06.3.1_Entegrasyon_Notlari.md).
 
 ## 33 | ATL-A01: dinamik arka plan müziği (10.12.2026)
-Durum: uygulandı, commit edildi; kullanıcı elle kabul testi bekliyor, push edilmedi. Uygulama ve inceleme Claude (kullanıcı isteğiyle Codex kullanılmadı); bağımsız Codex incelemesi yapılmadı.
+Durum: uygulandı, commit edildi (`a442da0`); kullanıcı kabul etti ve push edildi (`ba3a284..a442da0`, 11.12.2026). Uygulama ve inceleme Claude (kullanıcı isteğiyle Codex kullanılmadı); bağımsız Codex incelemesi yapılmadı.
 
 **Varlıklar.** `Assets/Audio/Music/`: `Where the Ocean Sleeps.wav` (Surface), `Beneath the Blue.wav` (Underwater), `Echoes of a Forgotten World.wav` (AncientRuins); kaynak: kullanıcının Suno ile ürettiği parçalar (`AtlantisMusics.zip`, 10.12.2026), 48 kHz 16 bit stereo, 3–3,5 dk. Kullanım hakkı kullanıcının Suno hesabının koşullarına bağlıdır (ticari kullanım için ücretli plan gerekir); son onay kullanıcıda. Import: Streaming, Vorbis %80, stereo, Preserve Sample Rate. `MusicImport` (AssetPostprocessor) bu klasöre yeni eklenen dosyalara aynı ayarı ilk importta uygular; sonraki Inspector değişiklikleri korunur.
 
