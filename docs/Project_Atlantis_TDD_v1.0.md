@@ -816,7 +816,7 @@ Durum: uygulandı, commit edildi (`a442da0`); kullanıcı kabul etti ve push edi
 Açık: elle dinleme kabulü (geçiş hissi, ses seviyesi 0,55, ruins kutusunun sınırları); gamepad ile müzik sesi ayarı yok; `DiverInstruments` ve karakter seçimi sesleri mixer'a yönlenmiyor; low-pass varsayılan kapalı; Suno kullanım hakkı kullanıcı onayında.
 
 ## 34 | ATL-C01: v2 sadeleştirme — teslimde para, eski sistemler kapalı (12.12.2026)
-Durum: uygulandı, kullanıcı kabulü bekliyor. Kaynak: GDD v2.0 §00, kullanıcı kararı 12.12.2026.
+Durum: kullanıcı elle kabul testi başarılı (12.12.2026), push edildi. Kaynak: GDD v2.0 §00, kullanıcı kararı 12.12.2026.
 
 Kapsam: kum teslim edilince doğrudan ortak bakiyeye para (§05); eleme ve eski satış akışı aktif oyunda kapalı; mekanik ekipman mağazadan, HUD'dan ve ekipman seçiminden gizli; oksijen, basınç ve ölüm aktif oyunda kapalı; hazine, kurtarma, ipucu ve crafting görevleri ana oynanıştan çıkar; yeni başlangıç görevleri. Eski sistemler fiziksel olarak silinmez, kayıt uyumu korunur. Balina ve yeni canlı bu görevde yok.
 
@@ -842,6 +842,6 @@ Kapsam: kum teslim edilince doğrudan ortak bakiyeye para (§05); eleme ve eski 
 | Build smoke (Coral Gardens, 12 sn, 2 tur, A01 ile aynı koşul) | 0 istisna; C01 377/398 FPS, %1 low 219/243, p99 4,0/3,5 ms ↔ A01 342/314 FPS, %1 low 129/117, p99 6,4/5,8 ms |
 | Kayıt smoke (build, izole kayıt, 2 açılış) | 0 istisna, şema 7 kayıt yazıldı; yükleme içeriği build'de doğrulanmadı (teslim + yeniden yükleme PlayMode testinde PASS) |
 
-Süreç: Codex Developer (gpt-6.2-sol) uygulamayı yazdı; iki derleme hatası, iki test hatası ve vakum hedefinin işaretlenmesi Claude tarafından düzeltildi. Codex Reviewer turu "workspace is out of credits" hatasıyla yarıda kaldı; inceleme Claude tarafından yapıldı. Kullanıcı elle kabul testi bekleniyor.
+Süreç: Codex Developer (gpt-6.2-sol) uygulamayı yazdı; iki derleme hatası, iki test hatası ve vakum hedefinin işaretlenmesi Claude tarafından düzeltildi. Codex Reviewer turu "workspace is out of credits" hatasıyla yarıda kaldı; inceleme Claude tarafından yapıldı. Kullanıcı elle kabul testi 12.12.2026 başarılı.
 
 Açık: kum litre fiyatı ve canlı fiyatları taslak; geliştirici komutlarıyla yapılan satın almalar komut sonrası otomatik kapanışta kayda yazılmıyor (önceden de böyle, C01 dışı); eğitim alanı sahnesi v2'de boş görünür (yalnız geliştirici/sahne argümanıyla açılır); canlı depoları hâlâ elle oyuncuya aktarılır (C02).
