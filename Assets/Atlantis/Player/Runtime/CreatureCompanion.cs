@@ -53,8 +53,6 @@ namespace Atlantis.Player
         private const float HopReach = 0.64f;
         private const float HopLift = 0.16f;
         private const float HopSeconds = 0.18f;
-        private const float RideCrabTurnSpeed = 95f;
-        private const float RideSnailTurnSpeed = 75f;
         private const float RideTurnAcceleration = 400f;
         private const float RideAccelerationTime = 0.45f;
         private const float RideBrakeTime = 0.25f;
@@ -84,6 +82,16 @@ namespace Atlantis.Player
         private RaycastHit[] hits = new RaycastHit[16];
 
         private CreatureCompanionCommands owner;
+        private FleetCreature creature;
+        private CreatureDigArea workArea;
+        private (CompanionState Phase, Vector3 Position, float Yaw)? suspendedArea;
+        private CompanionState? retryPhase;
+        private double retryAt, nextGroundCheck;
+        private int claimedCell = -1;
+        private double nextClaim;
+        private Vector3 burrowTarget;
+        private GameObject sandMound;
+        private BoatSedimentProcessor deliveryBoat;
         private CapsuleCollider interaction;
         private CreatureGrowthLevel stats;
         private GameObject model;
@@ -128,6 +136,18 @@ namespace Atlantis.Player
 #endif
 
         public CreatureGrowthDefinition Growth { get; private set; }
+        public string CreatureId => creature.Id;
+        public string DisplayName => creature.DisplayName(Growth.displayName);
+        public int Level => creature.ResolveLevel(owner.Tool.Economy);
+        public string AreaId => workArea?.Grid.Id;
+        public string AreaName => workArea?.Name;
+        internal (CompanionState Phase, Vector3 Position, float Yaw) SavePose =>
+            suspendedArea ?? (retryPhase ?? State, transform.position, transform.eulerAngles.y);
+        public int ClaimedCell => claimedCell;
+        internal bool IsIdleForArea => IsHeld ||
+            State == CompanionState.Waiting && (workArea == null || workArea.Grid.IsComplete);
+        public bool IsBurrowing => State is CompanionState.BurrowingToCell or CompanionState.GoingToDelivery or
+            CompanionState.ReturningToArea;
         public SedimentStock Stock { get; private set; }
         public CompanionState State { get; private set; }
         public string Reason { get; private set; }
@@ -142,19 +162,24 @@ namespace Atlantis.Player
         // The balance report only skips a stalled strip for an obstacle hit by the actual drive sweep.
         public Collider LastRideSweepBlocker { get; private set; }
 #endif
-        internal string WorkVerb => Growth.kind == ExcavationToolKind.Shovel ? "kaz" : "emiş";
-        internal bool HasWorldVisual => stats.prefab != null &&
+        internal string WorkVerb => Growth.workVerb;
+        internal bool HasWorldVisual => stats?.prefab != null &&
             stats.prefab.GetComponentInChildren<ICreatureCompanionVisual>() is { SupportsCompanion: true };
         public bool IsShortSwimming => !IsHeld && (hopping || Time.timeAsDouble < swimUntil);
-        private float CollisionRadius => IsRideable ? Growth.kind == ExcavationToolKind.Shovel ? 1.25f : 1.05f : BodyRadius;
+        private float CollisionRadius => IsRideable ? Growth.rideBodyRadius : BodyRadius;
         private float CollisionHeight => IsRideable ? 2.6f : BodyHeight;
-        private string Species => Growth.kind == ExcavationToolKind.Shovel ? "Yengeç" : "Salyangoz";
-        public string FillText => $"{Stock.Grams / 1000f:0.#}/{stats.companionCapacityLitres} L";
-        public string Status => State switch
+        private string Species => creature.IsPrimary && !string.IsNullOrEmpty(Growth.shortName) ? Growth.shortName : DisplayName;
+        public string FillText => $"{Stock.Grams / 1000f:0.#}/{Stock.CapacityGrams / 1000f:0.#} L";
+        public string Status => suspendedArea.HasValue ? "Alan askıda" : State switch
         {
             CompanionState.Following => "Takip ediyor",
             CompanionState.MovingToTarget => "Hedefe gidiyor",
             CompanionState.Digging => "Kazıyor",
+            CompanionState.Assigned => "Hücre bekliyor",
+            CompanionState.BurrowingToCell => "Hücreye gidiyor",
+            CompanionState.GoingToDelivery => "Teslime gidiyor",
+            CompanionState.Delivering => "Teslim ediyor",
+            CompanionState.ReturningToArea => "Alana dönüyor",
             CompanionState.Returning => "Geri geliyor",
             CompanionState.Ridden => "Biniliyor",
             CompanionState.Waiting => Reason ?? "Bekliyor",
@@ -163,9 +188,10 @@ namespace Atlantis.Player
         };
         public string Summary => $"{Species} · {Status} · {FillText}";
 
-        internal void Initialize(CreatureCompanionCommands commands, CreatureGrowthDefinition growth)
+        internal void Initialize(CreatureCompanionCommands commands, CreatureGrowthDefinition growth, FleetCreature identity)
         {
             owner = commands;
+            creature = identity;
             Growth = growth;
             Stock = new SedimentStock(0, allowsOverflow: false);
             interaction = gameObject.AddComponent<CapsuleCollider>();
@@ -176,12 +202,15 @@ namespace Atlantis.Player
 
         internal void RefreshLevel()
         {
-            int level = Mathf.Max(CreatureGrowthDefinition.CommandLevel, owner.Tool.CreatureLevel(Growth));
-            var next = Growth.At(level);
+            var next = Growth.At(Mathf.Max(CreatureGrowthDefinition.CommandLevel, Level));
             if (next == null || stats == next)
                 return;
+            var (previous, position, yaw) = SavePose;
+            var assignment = workArea;
             if (!IsHeld)
                 Hold();
+            else
+                DetachArea();
             if (model != null)
                 Destroy(model);
             model = null;
@@ -195,6 +224,10 @@ namespace Atlantis.Player
             interaction.radius = CollisionRadius + 0.12f;
             interaction.height = Mathf.Max(interaction.radius * 2f, BodyHeight + 0.2f);
             interaction.center = Vector3.up * (interaction.height * 0.5f - 0.1f);
+            if (assignment != null && Level >= CreatureGrowthDefinition.CommandLevel)
+                RestoreArea(assignment, position, yaw, previous);
+            else if (!creature.IsPrimary && previous != CompanionState.Held)
+                RestoreField(position, yaw, previous);
         }
 
         internal bool TryPlace()
@@ -202,7 +235,7 @@ namespace Atlantis.Player
             Transform player = owner.transform;
             Vector3 forward = Flat(player.forward).normalized;
             Vector3 side = Vector3.Cross(Vector3.up, forward);
-            if (Growth.kind == ExcavationToolKind.Shovel)
+            if (Growth.deployOnLeft)
                 side = -side;
 
             foreach (Vector2 offset in PlacementOffsets)
@@ -214,24 +247,8 @@ namespace Atlantis.Player
                     IsRideable && !InsideBoundary(point, CollisionRadius))
                     continue;
 
-                if (model == null)
-                {
-                    if (!HasWorldVisual)
-                        return false;
-                    // The field rigs are authored with their sole at Y=0.
-                    model = Instantiate(stats.prefab, transform);
-                    visual = model.GetComponentInChildren<ICreatureCompanionVisual>();
-                    modelScale = model.transform.localScale;
-                    foreach (Collider collider in model.GetComponentsInChildren<Collider>(true))
-                        collider.enabled = false;
-                    if (IsRideable)
-                        foreach (Transform bone in model.GetComponentsInChildren<Transform>(true))
-                            if (bone.name == "Seat")
-                            {
-                                seat = bone;
-                                break;
-                            }
-                }
+                if (!EnsureModel())
+                    return false;
                 hopping = false;
                 swimUntil = 0d;
                 PlaceOn(ground, player.forward);
@@ -242,10 +259,71 @@ namespace Atlantis.Player
             return false;
         }
 
+        internal void RestoreField(Vector3 position, float yaw, CompanionState state)
+        {
+            bool settledRideable = IsRideable && (state is CompanionState.Ridden or CompanionState.Waiting);
+            if (!TryRideGround(position, out var ground) ||
+                // Digging can steepen the cut under a creature; the live ground update keeps it there, so reload must too.
+                !(settledRideable ? IsRideSupport(ground) :
+                    ground.normal.y >= MinWalkableNormalY || ExcavationSite.OwnerOf(ground.collider) != null) ||
+                IsRideable && !InsideBoundary(position, CollisionRadius) || !EnsureModel())
+                return;
+
+            PlaceOn(ground, Quaternion.Euler(0f, yaw, 0f) * Vector3.forward, preserveBearing: true);
+            placedAt = Time.timeAsDouble - PlacementSeconds;
+            model.transform.localScale = modelScale;
+            ChangeState(state is CompanionState.Following or CompanionState.Returning ? state : CompanionState.Waiting);
+        }
+
+        internal bool TryGetManualDig(out ExcavationSite digSite, out Vector3 target)
+        {
+            digSite = site;
+            target = orderPoint;
+            return workArea == null && digSite != null && (State is CompanionState.MovingToTarget or CompanionState.Digging);
+        }
+
+        internal void RestoreManualDig(ExcavationSite digSite, Vector3 target, CompanionState phase)
+        {
+            if (IsHeld || Tool == null || digSite == null || !digSite.isActiveAndEnabled ||
+                !digSite.TryGroundHeight(target, out target.y) ||
+                phase is not (CompanionState.MovingToTarget or CompanionState.Digging))
+                return;
+
+            Issue(CompanionOrder.Dig, digSite, target, inRange: false);
+            if (phase == CompanionState.Digging && Flat(target - transform.position).sqrMagnitude <= DigArrival * DigArrival)
+                ChangeState(CompanionState.Digging);
+        }
+
+        private bool EnsureModel()
+        {
+            if (model != null)
+                return true;
+            if (!HasWorldVisual)
+                return false;
+
+            // The field rigs are authored with their sole at Y=0.
+            model = Instantiate(stats.prefab, transform);
+            visual = model.GetComponentInChildren<ICreatureCompanionVisual>();
+            modelScale = model.transform.localScale;
+            foreach (Collider collider in model.GetComponentsInChildren<Collider>(true))
+                collider.enabled = false;
+            if (IsRideable)
+                foreach (Transform bone in model.GetComponentsInChildren<Transform>(true))
+                    if (bone.name == "Seat")
+                    {
+                        seat = bone;
+                        break;
+                    }
+            return true;
+        }
+
         internal bool Issue(CompanionOrder order, ExcavationSite digSite, Vector3 target, bool inRange)
         {
+            if (order == CompanionOrder.Assign)
+                return false;
             if (!CompanionOrders.TryResolve(State, order, inRange, out var next))
                 return false;
+            DetachArea();
             pickupOnArrival = order == CompanionOrder.PickUp && !inRange;
             site = digSite;
             if (order == CompanionOrder.Dig)
@@ -264,6 +342,8 @@ namespace Atlantis.Player
 
         internal void CancelPracticeDig(ExcavationSite patch)
         {
+            if (workArea?.Site == patch)
+                CancelArea();
             if (site == patch && State is CompanionState.MovingToTarget or CompanionState.Digging)
             {
                 site = null;
@@ -276,6 +356,7 @@ namespace Atlantis.Player
             if (IsRidden)
                 TryDismount(force: true);
             pickupOnArrival = false;
+            DetachArea();
             site = null;
             ChangeState(CompanionState.Held);
         }
@@ -283,12 +364,281 @@ namespace Atlantis.Player
         // Mid-size creatures are carried, never held, so picking one up does not equip a hand tool.
         private void PickUp() => Hold();
 
-        private void ChangeState(CompanionState next, string reason = null)
+        internal bool AssignArea(CreatureDigArea area, bool atArea = false)
+        {
+            if (!CompanionOrders.TryResolve(State, CompanionOrder.Assign, false, out _) || Tool == null)
+                return false;
+            if (workArea == area && State != CompanionState.Waiting)
+                return true;
+            if (IsHeld)
+            {
+                if (atArea || !TryPlace())
+                    PlaceInArea(area, transform.eulerAngles.y);
+                else
+                    ChangeState(CompanionState.Waiting);
+                if (IsHeld)
+                    return false;
+            }
+            AttachArea(area);
+            return true;
+        }
+
+        internal void RestoreArea(CreatureDigArea area, Vector3 position, float yaw, CompanionState phase)
+        {
+            if (GameplayRules.LegacySystems || !area.IsAvailable)
+            {
+                if (IsHeld)
+                    RestoreField(position, yaw, CompanionState.Waiting);
+                SetArea(area);
+                SuspendArea((phase, position, yaw));
+                return;
+            }
+
+            // A saved mound can be partway down a steep wall that the walking placement rules reject.
+            if (phase is CompanionState.BurrowingToCell or CompanionState.GoingToDelivery or
+                CompanionState.Delivering or CompanionState.ReturningToArea)
+            {
+                if (!EnsureModel())
+                {
+                    SetArea(area);
+                    SuspendArea((phase, position, yaw));
+                    return;
+                }
+                transform.SetPositionAndRotation(position, Quaternion.Euler(0f, yaw, 0f));
+                placedAt = Time.timeAsDouble - PlacementSeconds;
+            }
+            else
+            {
+                RestoreField(position, yaw, CompanionState.Waiting);
+                if (IsHeld)
+                    PlaceInArea(area, yaw);
+                if (IsHeld)
+                {
+                    SetArea(area);
+                    SuspendArea((phase, position, yaw));
+                    return;
+                }
+            }
+            AttachArea(area);
+            if ((phase is CompanionState.GoingToDelivery or CompanionState.Delivering) && Stock.Grams > 0)
+                StartDelivery();
+            else if (phase == CompanionState.ReturningToArea)
+                BeginBurrow(area.Centre, CompanionState.ReturningToArea);
+        }
+
+        private void PlaceInArea(CreatureDigArea area, float yaw)
+        {
+            RestoreField(area.Centre, yaw, CompanionState.Waiting);
+            if (IsHeld)
+                RestoreField(area.CellCentre(0), yaw, CompanionState.Waiting);
+        }
+
+        private void AttachArea(CreatureDigArea area)
+        {
+            SetArea(area);
+            nextClaim = 0d;
+            hopping = false;
+            ChangeState(CompanionState.Assigned);
+        }
+
+        private void SetArea(CreatureDigArea area)
+        {
+            DetachArea();
+            workArea = area;
+            workArea.Workers++;
+            site = area.Site;
+        }
+
+        private void SuspendArea((CompanionState Phase, Vector3 Position, float Yaw) pose)
+        {
+            ReleaseCell();
+            suspendedArea = pose;
+            retryPhase = null;
+            retryAt = Time.timeAsDouble + 1d;
+            hopping = false;
+            ChangeState(IsHeld ? CompanionState.Held : CompanionState.Waiting);
+        }
+
+        internal void CancelArea()
+        {
+            if (workArea == null)
+                return;
+            DetachArea();
+            site = null;
+            hopping = false;
+            if (!IsHeld)
+                ChangeState(CompanionState.Waiting);
+        }
+
+        private void DetachArea()
+        {
+            if (workArea == null)
+                return;
+            ReleaseCell();
+            workArea.Workers--;
+            workArea = null;
+            deliveryBoat = null;
+            suspendedArea = null;
+            retryPhase = null;
+            hopping = false;
+        }
+
+        private void ReleaseCell(bool done = false)
+        {
+            if (workArea.Grid.Release(CreatureId, claimedCell, done))
+                owner.AreaCompleted(workArea);
+            claimedCell = -1;
+        }
+
+        private void FinishCell()
+        {
+            ReleaseCell(done: true);
+            if (workArea.Grid.IsComplete)
+                ChangeState(CompanionState.Waiting, "Alan tamamlandı", report: false);
+            else
+                ChangeState(CompanionState.Assigned);
+        }
+
+        private void ClaimWork(double now)
+        {
+            if (workArea.Grid.IsComplete)
+            {
+                if (Mathf.Abs(transform.position.x - workArea.Grid.X) > workArea.Grid.SizeX * 0.5f ||
+                    Mathf.Abs(transform.position.z - workArea.Grid.Z) > workArea.Grid.SizeZ * 0.5f)
+                    BeginBurrow(workArea.Centre, CompanionState.ReturningToArea);
+                else
+                    ChangeState(CompanionState.Waiting, "Alan tamamlandı", report: false);
+                return;
+            }
+            if (!site.State.HasDigCapacity(Stock))
+            {
+                StartDelivery();
+                return;
+            }
+            if (now < nextClaim)
+                return;
+            claimedCell = workArea.Grid.ClaimNearest(CreatureId, transform.position.x, transform.position.z);
+            if (claimedCell < 0)
+            {
+                nextClaim = now + 0.3d;
+                return;
+            }
+            workPoint = workArea.CellCentre(claimedCell);
+            workTicks = 0;
+            ChangeState(CompanionState.MovingToTarget);
+        }
+
+        private void StartDelivery()
+        {
+            ReleaseCell();
+            if (Stock.Grams == 0)
+            {
+                BeginBurrow(workArea.Centre, CompanionState.ReturningToArea);
+                return;
+            }
+            if (owner.TrySelectDeliveryTarget(transform.position, out deliveryBoat, out Vector3 point))
+            {
+                BeginBurrow(point, CompanionState.GoingToDelivery);
+                return;
+            }
+            ScheduleAreaRetry(CompanionState.GoingToDelivery, "Teslim kabuğu hazır değil");
+        }
+
+        private void DeliverAndReturn()
+        {
+            if (deliveryBoat == null || !deliveryBoat.TryGetDeliveryPoint(out var point) ||
+                Flat(point - transform.position).sqrMagnitude > 0.25f)
+            {
+                ScheduleAreaRetry(CompanionState.GoingToDelivery, "Teslim kabuğu hazır değil");
+                return;
+            }
+
+            long moved = deliveryBoat.DeliverCompanion(Stock);
+            if (moved == 0 && Stock.Grams > 0)
+                ScheduleAreaRetry(CompanionState.GoingToDelivery, "Teslim bekleniyor");
+            else
+                BeginBurrow(workArea.Centre, CompanionState.ReturningToArea);
+        }
+
+        private void BeginBurrow(Vector3 destination, CompanionState phase)
+        {
+            retryPhase = null;
+            burrowTarget = destination;
+            hopping = false;
+            if (sandMound == null)
+            {
+                sandMound = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                sandMound.name = "Kum izi";
+                sandMound.transform.SetParent(transform, worldPositionStays: false);
+                sandMound.transform.localScale = new Vector3(0.85f, 0.18f, 0.65f);
+                var collider = sandMound.GetComponent<Collider>();
+                collider.enabled = false;
+                Destroy(collider);
+                var colour = new Color(0.80f, 0.68f, 0.43f);
+                var properties = new MaterialPropertyBlock();
+                properties.SetColor("_BaseColor", colour);
+                properties.SetColor("_Color", colour);
+                sandMound.GetComponent<Renderer>().SetPropertyBlock(properties);
+            }
+            ChangeState(phase);
+        }
+
+        private void UpdateBurrow()
+        {
+            Vector3 position = transform.position;
+            Vector3 motion = Flat(burrowTarget - position);
+            float distance = motion.magnitude;
+            float step = stats.walkSpeed * Time.deltaTime;
+            bool arrives = distance <= step;
+            Vector3 next = arrives ? burrowTarget : position + motion * (step / distance);
+            Vector3 probe = new(next.x, Mathf.Max(position.y, burrowTarget.y) + 8f, next.z);
+            bool grounded = TryGround(probe, 160f, out var ground, expandBuffer: false);
+            if (grounded)
+                next.y = ground.point.y + FootClearance;
+            else
+                next.y = position.y;
+            transform.position = next;
+            if (!arrives)
+                return;
+            if (!grounded)
+            {
+                ScheduleAreaRetry(State == CompanionState.BurrowingToCell ? CompanionState.Assigned : State, "Zemin bekleniyor");
+                return;
+            }
+            PlaceOn(ground, distance > 0.01f ? motion : transform.forward);
+            ChangeState(State switch
+            {
+                CompanionState.GoingToDelivery => CompanionState.Delivering,
+                CompanionState.ReturningToArea => CompanionState.Assigned,
+                _ => CompanionState.Digging
+            });
+        }
+
+        private void ScheduleAreaRetry(CompanionState phase, string reason)
+        {
+            ReleaseCell();
+            retryPhase = phase;
+            retryAt = Time.timeAsDouble + 1d;
+            ChangeState(CompanionState.Waiting, reason, report: false);
+        }
+
+        private void AbortRoute()
+        {
+            if (workArea != null && claimedCell >= 0 && State == CompanionState.MovingToTarget)
+                BeginBurrow(workPoint, CompanionState.BurrowingToCell);
+            else if (workArea != null && claimedCell >= 0)
+                ScheduleAreaRetry(CompanionState.Assigned, "Zemin bekleniyor");
+            else
+                ChangeState(CompanionState.Waiting, Unreachable);
+        }
+
+        private void ChangeState(CompanionState next, string reason = null, bool report = true)
         {
             CompanionState previous = State;
             State = next;
             Reason = reason;
             double now = Time.timeAsDouble;
+            nextGroundCheck = 0d;
             route.Reset(now);
             deadline = now + RouteTimeLimit;
             detourSign = 1;
@@ -296,33 +646,60 @@ namespace Atlantis.Player
             followCheckAt = now;
             followStalls = 0;
             strikeStart = nextTick = now;
+            if (workArea != null && next == CompanionState.Digging)
+                idleSince = now;
             swimUntil = 0d;
             contact = false;
             if (ring != null)
-                beacon.enabled = ring.enabled = next is CompanionState.MovingToTarget or CompanionState.Digging;
+                beacon.enabled = ring.enabled = workArea == null &&
+                    (next is CompanionState.MovingToTarget or CompanionState.Digging);
             if (next == CompanionState.Returning)
                 hasRecallGround = false;
             if (IsHeld)
                 hopping = false;
             if (model != null)
-                model.SetActive(!IsHeld);
-            interaction.enabled = !IsHeld;
-            if ((previous == CompanionState.Held) != IsHeld && owner != null && owner.Tool != null)
+                model.SetActive(!IsHeld && !IsBurrowing);
+            if (sandMound != null)
+                sandMound.SetActive(IsBurrowing);
+            interaction.enabled = !IsHeld && !IsBurrowing;
+            if (creature.IsPrimary && (previous == CompanionState.Held) != IsHeld && owner != null && owner.Tool != null)
                 owner.Tool.CompanionAvailabilityChanged(Growth.kind, IsHeld);
-            if (reason != null)
+            if (reason != null && report)
                 owner.Report(reason == "Dolu" ? $"{Species} dolu · {FillText}" : $"{Species} · {reason}");
 #if UNITY_EDITOR || ATLANTIS_DEV
-            if (previous != next)
-                Debug.Log($"[CreatureCompanion] {Growth.id}: {previous} -> {next} {reason}", this);
+            if (previous != next && workArea == null)
+                Debug.Log($"[CreatureCompanion] {CreatureId}: {previous} -> {next} {reason}", this);
 #endif
         }
 
         private void Update()
         {
-            if (IsHeld || Time.deltaTime <= 0f)
+            if (Time.deltaTime <= 0f)
                 return;
-
             double now = Time.timeAsDouble;
+            if (workArea != null)
+            {
+                if (GameplayRules.LegacySystems || !workArea.IsAvailable)
+                {
+                    if (!suspendedArea.HasValue)
+                        SuspendArea(SavePose);
+                    return;
+                }
+                if (suspendedArea is { } pose)
+                {
+                    if (now >= retryAt)
+                        RestoreArea(workArea, pose.Position, pose.Yaw, pose.Phase);
+                    return;
+                }
+            }
+            if (IsHeld)
+                return;
+            if (IsBurrowing)
+            {
+                UpdateBurrow();
+                return;
+            }
+
             posedWork = false;
             Vector3 previous = transform.position;
             bool wasHopping = hopping;
@@ -334,7 +711,7 @@ namespace Atlantis.Player
             else
                 UpdateGroundOrder(now);
 
-            if (!IsHeld && !IsRidden && !posedWork)
+            if (!IsHeld && !IsRidden && !IsBurrowing && !posedWork)
             {
                 Vector3 travelled = transform.position - previous;
                 float distance = Flat(travelled).sqrMagnitude > 0.000001f ? travelled.magnitude : 0f;
@@ -354,13 +731,48 @@ namespace Atlantis.Player
 
         private void UpdateGroundOrder(double now)
         {
-            // Published excavation colliders can change between any two steps, including while waiting.
+            if (retryPhase is CompanionState phase)
+            {
+                if (now >= retryAt)
+                {
+                    if (phase == CompanionState.ReturningToArea)
+                        BeginBurrow(workArea.Centre, phase);
+                    else if (phase == CompanionState.Assigned)
+                    {
+                        retryPhase = null;
+                        ChangeState(phase);
+                    }
+                    else
+                        StartDelivery();
+                }
+                return;
+            }
+            if (State == CompanionState.Assigned)
+            {
+                ClaimWork(now);
+                return;
+            }
+            if (State == CompanionState.Delivering)
+            {
+                DeliverAndReturn();
+                return;
+            }
+            // Settled creatures still follow ground changes without one physics query per frame.
+            if (State == CompanionState.Waiting && !GameplayRules.LegacySystems)
+            {
+                if (now < nextGroundCheck)
+                    return;
+                nextGroundCheck = now + 0.25d;
+            }
             Vector3 facing = State == CompanionState.Digging && Flat(workPoint - transform.position).sqrMagnitude > 0.01f
                 ? workPoint - transform.position : transform.forward;
             if (TryGround(transform.position + Vector3.up * MaxStep, 120f, out var ground))
                 PlaceOn(ground, facing);
             else if (State != CompanionState.Waiting)
-                ChangeState(CompanionState.Waiting, Unreachable);
+            {
+                AbortRoute();
+                return;
+            }
 
             if (State != CompanionState.Digging && visual.FinishingCompanionSuction)
                 return;
@@ -395,7 +807,7 @@ namespace Atlantis.Player
                     UpdateRecall(now);
                     break;
                 case CompanionState.MovingToTarget:
-                    if (MoveTo(workPoint, now, Growth.kind == ExcavationToolKind.Shovel ? 0.48f : 0.34f))
+                    if (MoveTo(workPoint, now, DigArrival))
                         ChangeState(CompanionState.Digging);
                     break;
                 case CompanionState.Digging:
@@ -406,13 +818,15 @@ namespace Atlantis.Player
             }
         }
 
+        private float DigArrival => Growth.kind == ExcavationToolKind.Shovel ? 0.48f : 0.34f;
+
         public bool TryMount(out string message) => TryMount(out message, fromDeveloper: false);
 
         private bool TryMount(out string message, bool fromDeveloper)
         {
             message = "Canlı şu anda binmeye hazır değil";
             // A hop in progress owns the creature's position until it lands or returns.
-            if (!IsRideable || IsRidden || hopping || !isActiveAndEnabled || owner.Mounted != null ||
+            if (!IsRideable || IsRidden || IsBurrowing || hopping || !isActiveAndEnabled || owner.Mounted != null ||
                 (IsHeld && !fromDeveloper))
                 return false;
 
@@ -436,7 +850,7 @@ namespace Atlantis.Player
                 return false;
 
             bool placed = IsHeld;
-            if (placed && !owner.TryDeploy(Growth, out string placementMessage))
+            if (placed && !owner.TryDeploy(CreatureId, out string placementMessage))
             {
                 message = placementMessage;
                 return false;
@@ -486,7 +900,11 @@ namespace Atlantis.Player
             riderLook.SetMountedView(true, Mathf.Max(12f, savedPitch));
             riderCamera.cullingMask |= LayerMask.GetMask(FirstPersonLook.CharacterHeadLayer);
             owner.Tool.ResetAfterMountChange();
+            bool wasAssigned = workArea != null;
+            DetachArea();
             ChangeState(CompanionState.Ridden);
+            if (wasAssigned)
+                player.GetComponent<PlayerInventory>()?.RequestSave();
             UpdateRiderView();
             message = Summary;
             return true;
@@ -787,7 +1205,7 @@ namespace Atlantis.Player
             float dt = Mathf.Min(Time.deltaTime, 0.06f);
             float throttle = Mathf.Clamp(move.y, -1f, 1f);
             float rotation = Mathf.Clamp(move.x, -1f, 1f);
-            float turnSpeed = Growth.kind == ExcavationToolKind.Shovel ? RideCrabTurnSpeed : RideSnailTurnSpeed;
+            float turnSpeed = Growth.rideTurnSpeed;
             rideYawSpeed = Mathf.MoveTowards(rideYawSpeed, rotation * turnSpeed, RideTurnAcceleration * dt);
             if (rideYawSpeed != 0f)
                 transform.Rotate(Vector3.up, rideYawSpeed * dt, Space.World);
@@ -1110,7 +1528,7 @@ namespace Atlantis.Player
             RouteStatus progress = route.Update(distance, now);
             if (progress == RouteStatus.Abort || now >= deadline)
             {
-                ChangeState(CompanionState.Waiting, Unreachable);
+                AbortRoute();
                 return false;
             }
             if (progress == RouteStatus.Reorient)
@@ -1199,7 +1617,7 @@ namespace Atlantis.Player
                 }
                 transform.position = hopStart;
                 if (!IsRidden)
-                    ChangeState(CompanionState.Waiting, Unreachable);
+                    AbortRoute();
             }
             else if (progress >= 1f)
             {
@@ -1231,11 +1649,11 @@ namespace Atlantis.Player
             return Vector3.MoveTowards(hopOver, end, distance - rise - across);
         }
 
-        private bool TryGround(Vector3 origin, float length, out RaycastHit ground)
+        private bool TryGround(Vector3 origin, float length, out RaycastHit ground, bool expandBuffer = true)
         {
             int count;
             while ((count = Physics.RaycastNonAlloc(origin, Vector3.down, hits, length,
-                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) == hits.Length)
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) == hits.Length && expandBuffer)
                 Array.Resize(ref hits, hits.Length * 2);
 
             ground = default;
@@ -1343,12 +1761,12 @@ namespace Atlantis.Player
             return count;
         }
 
-        private void PlaceOn(RaycastHit ground, Vector3 heading)
+        private void PlaceOn(RaycastHit ground, Vector3 heading, bool preserveBearing = false)
         {
             Vector3 normal = Vector3.RotateTowards(Vector3.up, ground.normal, 30f * Mathf.Deg2Rad, 0f);
             Vector3 horizontal = Flat(heading).normalized;
             // Adjust pitch to the support plane while keeping the steering bearing on a cross-slope.
-            Vector3 forward = IsRidden ? horizontal - Vector3.up * (Vector3.Dot(horizontal, normal) / normal.y)
+            Vector3 forward = IsRidden || preserveBearing ? horizontal - Vector3.up * (Vector3.Dot(horizontal, normal) / normal.y)
                 : Vector3.ProjectOnPlane(horizontal, normal);
             if (forward.sqrMagnitude < 0.0001f)
                 forward = Vector3.ProjectOnPlane(Vector3.forward, normal);
@@ -1364,12 +1782,20 @@ namespace Atlantis.Player
             }
             if (site.IsLocked)
             {
-                ChangeState(CompanionState.Waiting, owner.Tool.TargetHint(ExcavationTarget.Locked));
+                if (workArea != null)
+                    FinishCell();
+                else
+                    ChangeState(CompanionState.Waiting, owner.Tool.TargetHint(ExcavationTarget.Locked));
                 return;
             }
             if (!site.State.HasDigCapacity(Stock))
             {
-                ChangeState(CompanionState.Waiting, "Dolu");
+                StopAtFullStock();
+                return;
+            }
+            if (workArea != null && now - idleSince >= MaxIdleSeconds)
+            {
+                FinishCell();
                 return;
             }
 
@@ -1396,7 +1822,9 @@ namespace Atlantis.Player
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) &&
                 hit.collider.GetComponentInParent<ExcavationRock>() != null)
             {
-                if (!AdvanceWorkPoint())
+                if (workArea != null)
+                    FinishCell();
+                else if (!AdvanceWorkPoint())
                     ChangeState(CompanionState.Waiting, owner.Tool.TargetHint(ExcavationTarget.HardLayer));
                 return;
             }
@@ -1409,7 +1837,7 @@ namespace Atlantis.Player
                 if (result.ChangedSamples > 0)
                 {
                     workTicks++;
-                    idleSince = double.NaN;
+                    idleSince = workArea != null ? now : double.NaN;
                 }
                 // Fractional ticks can report Dug without changing the grid; bound the wait in time, not attempts.
                 else if (double.IsNaN(idleSince))
@@ -1421,12 +1849,20 @@ namespace Atlantis.Player
                     return;
                 }
                 if (!site.State.HasDigCapacity(Stock))
-                    ChangeState(CompanionState.Waiting, "Dolu");
+                    StopAtFullStock();
                 else if (!crab && workTicks >= 3)
                     AdvanceWorkPoint();
                 return;
             }
 
+            if (workArea != null)
+            {
+                if (result.Result == DigResult.Full)
+                    StartDelivery();
+                else if (result.Result is DigResult.NothingToDig or DigResult.Locked or DigResult.HardLayer or DigResult.Protected)
+                    FinishCell();
+                return;
+            }
             if (result.Result == DigResult.NothingToDig && AdvanceWorkPoint())
                 return;
             string reason = result.Result switch
@@ -1440,8 +1876,18 @@ namespace Atlantis.Player
             ChangeState(CompanionState.Waiting, reason);
         }
 
+        private void StopAtFullStock()
+        {
+            if (workArea != null)
+                StartDelivery();
+            else
+                ChangeState(CompanionState.Waiting, "Dolu");
+        }
+
         private bool AdvanceWorkPoint()
         {
+            if (workArea != null)
+                return false;
             while (sample < WorkPoints - 1)
             {
                 Vector3 offset = Quaternion.AngleAxis(sample++ * 90f, Vector3.up) * Vector3.forward;
@@ -1476,8 +1922,7 @@ namespace Atlantis.Player
                 if (shader == null)
                     return;
                 markerMaterial = new Material(shader);
-                markerMaterial.color = Growth.kind == ExcavationToolKind.Shovel
-                    ? new Color(1f, 0.47f, 0.14f) : new Color(0.23f, 1f, 0.83f);
+                markerMaterial.color = Growth.workMarkerColor;
                 ring = MarkerLine("Çalışma alanı", 0.075f, 32);
                 ring.loop = true;
                 beacon = MarkerLine("Kazı hedefi", 0.10f, 5);
@@ -1523,12 +1968,12 @@ namespace Atlantis.Player
                 ? ground.point + Vector3.up * 0.07f : point + Vector3.up * 0.07f;
         }
 
-        public string GetPrompt(PlayerInventory inventory) => State == CompanionState.Held ? null :
+        public string GetPrompt(PlayerInventory inventory) => IsHeld || IsBurrowing ? null :
             IsRidden ? "İn" : IsRideable ? $"Bin · {Species}" : $"{Species} tortusunu al · {FillText}";
 
         public void Interact(PlayerInventory inventory)
         {
-            if (IsHeld || inventory == null || inventory.gameObject != owner.gameObject)
+            if (IsHeld || IsBurrowing || inventory == null || inventory.gameObject != owner.gameObject)
                 return;
             if (IsRidden)
                 TryDismount();
@@ -1556,10 +2001,20 @@ namespace Atlantis.Player
         {
             if (IsRidden)
                 TryDismount(force: true);
+            if (workArea != null && claimedCell >= 0)
+            {
+                ReleaseCell();
+                hopping = false;
+                nextClaim = 0d;
+                ChangeState(CompanionState.Assigned);
+            }
         }
 
         private void OnDestroy()
         {
+            DetachArea();
+            if (owner != null && creature != null)
+                owner.Unregister(this);
             if (markerMaterial != null)
                 Destroy(markerMaterial);
             if (Tool != null)

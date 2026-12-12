@@ -54,6 +54,7 @@ namespace Atlantis.Persistence
         private ExcavationSaveData[] absentRegions = Array.Empty<ExcavationSaveData>();
         private SedimentSaveData loadedSediment;
         private CompanionSedimentSaveData[] loadedCompanionSediment;
+        private FleetSaveData loadedFleet;
         private bool pending;
         private bool reportSuccess;
         private int attemptedFrame = -1;
@@ -875,6 +876,14 @@ namespace Atlantis.Persistence
                     .Where(item => item.Definition != null && item.Definition.methods == SalvageTransport.Inventory)
                     .Select(item => item.SalvageId)),
                 UpgradeMaxLevels = content.UpgradeMaxLevels(),
+                FleetSpeciesMaxLevels = (content.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>())
+                    .Where(growth => growth != null).ToDictionary(growth => growth.id, growth => growth.MaxLevel),
+                IsDigAreaValid = area =>
+                    (Array.Find(excavationSites, site => site != null && site.isActiveAndEnabled && site.RegionId == area.regionId)
+                        ?.ContainsRectangle(area.x, area.z, area.sizeX, area.sizeZ) ?? true) &&
+                    (sedimentProcessor != null ? sedimentProcessor.AllowsAreaSize(area.sizeX, area.sizeZ) :
+                        area.sizeX >= DigArea.DefaultMinSize && area.sizeX <= DigArea.DefaultMaxSize &&
+                        area.sizeZ >= DigArea.DefaultMinSize && area.sizeZ <= DigArea.DefaultMaxSize),
                 GrowthOwnershipRequirements = (content.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>())
                     .Where(growth => growth != null && growth.ownership != null)
                     .ToDictionary(growth => growth.id, growth => (growth.ownership.id, CreatureGrowthDefinition.OwnershipLevel)),
@@ -956,6 +965,7 @@ namespace Atlantis.Persistence
         private SaveData Capture()
         {
             InventoryState state = inventory.State;
+            var companions = excavationTool?.ExistingCompanions;
             var regions = excavationSites.Select(site => site.Capture(shared: true))
                 .Concat(absentRegions).OrderBy(region => region.regionId, StringComparer.Ordinal).ToArray();
             return new SaveData
@@ -968,6 +978,7 @@ namespace Atlantis.Persistence
                 tutorial = exploration.Tutorial.ToSaveData(),
                 recoveredSalvage = salvageWorld?.RecoveredIds() ?? Array.Empty<string>(),
                 economy = salvageWorld?.CaptureEconomy(),
+                fleet = companions != null ? companions.CaptureFleet() : loadedFleet,
                 expedition = salvageWorld?.Expedition.ToSaveData(),
                 salvagePositions = salvageWorld?.CapturePositions() ?? Array.Empty<SalvagePositionSaveData>(),
                 goals = salvageWorld?.Goals.ToSaveData() ?? Array.Empty<string>(),
@@ -982,8 +993,7 @@ namespace Atlantis.Persistence
                     {
                         stablePlayerId = LocalPlayerId,
                         selectedTool = excavationTool?.SelectedToolForSave,
-                        companionSediment = excavationTool != null
-                            ? excavationTool.ExistingCompanions?.CaptureSediment() : loadedCompanionSediment,
+                        companionSediment = companions != null ? companions.CaptureSediment() : loadedCompanionSediment,
                         sediment = new SedimentSaveData
                         {
                             carriedGrams = sedimentStock?.Grams ?? loadedSediment?.carriedGrams ?? 0,
@@ -1057,11 +1067,13 @@ namespace Atlantis.Persistence
                     salvageWorld.Goals.Mark("buy_snail");
             }
             loadedCompanionSediment = player.companionSediment;
-            if (excavationTool != null && (loadedCompanionSediment?.Length > 0 || excavationTool.ExistingCompanions != null))
-                excavationTool.Companions.RestoreSediment(loadedCompanionSediment);
-            excavationTool?.RestoreSelectedTool(player.selectedTool);
+            loadedFleet = save.fleet;
             Vector3 checkpoint = ResolveCheckpoint(player.checkpoint);
             vitals.RestoreCheckpoint(checkpoint, player.oxygenCapacity, player.safeDepth);
+            if (excavationTool != null && (loadedFleet != null || loadedCompanionSediment?.Length > 0 ||
+                excavationTool.ExistingCompanions != null))
+                excavationTool.Companions.RestoreFleet(loadedFleet, loadedCompanionSediment, excavationSites);
+            excavationTool?.RestoreSelectedTool(player.selectedTool);
             if (!checkpoint.Equals(ToVector(player.checkpoint)))
                 RequestSave();
             exploration.RestoreTutorial(save.tutorial);

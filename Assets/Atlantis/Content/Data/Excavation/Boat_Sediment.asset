@@ -19,5 +19,9 @@ MonoBehaviour:
   playerLitres: 600
   storeLitres: 4800
   pricePerLitre: 1
+  minDigAreaSize: 4
+  maxDigAreaSize: 32
+  defaultDigAreaSize: 10
+  digAreaCellSpacing: 1.5
   sieveSeconds: 24
   sluiceSeconds: 12

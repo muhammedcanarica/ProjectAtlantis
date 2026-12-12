@@ -426,6 +426,10 @@ namespace Atlantis.Player
             return local.x >= 0f && local.z >= 0f && local.x <= sizeX && local.z <= sizeZ;
         }
 
+        public bool ContainsRectangle(float x, float z, float sizeX, float sizeZ) =>
+            Contains(new Vector3(x - sizeX * 0.5f, 0f, z - sizeZ * 0.5f)) &&
+            Contains(new Vector3(x + sizeX * 0.5f, 0f, z + sizeZ * 0.5f));
+
         private bool Overlaps(Bounds footprint)
         {
             Vector3 min = ToLocal(footprint.min), max = ToLocal(footprint.max);

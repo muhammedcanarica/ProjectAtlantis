@@ -785,7 +785,7 @@ namespace Atlantis.Player
         }
 
         internal ExcavationTarget DescribeCompanionAim(ExcavationToolDefinition definition, SedimentStock destination,
-            out ExcavationSite owner, out Vector3 point)
+            out ExcavationSite owner, out Vector3 point, bool areaPlacement = false)
         {
             owner = null;
             point = default;
@@ -793,7 +793,8 @@ namespace Atlantis.Player
                     Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
                 return ExcavationTarget.Outside;
             // Companions walk to the target, so their orders use a command range instead of the hand tool's reach.
-            ExcavationTarget target = DescribeAim(hit, definition, out _, out owner, out point, destination, groundProbe: true);
+            ExcavationTarget target = DescribeAim(hit, definition, out _, out owner, out point, destination,
+                groundProbe: true, areaPlacement: areaPlacement);
             return target != ExcavationTarget.Outside && hit.distance > CompanionCommandRange ? ExcavationTarget.TooFar : target;
         }
 
@@ -805,7 +806,7 @@ namespace Atlantis.Player
 
         private ExcavationTarget DescribeAim(RaycastHit hit, ExcavationToolDefinition definition,
             out ExcavationRock rock, out ExcavationSite owner, out Vector3 point, SedimentStock destination = null,
-            bool groundProbe = false, Vector3? heading = null)
+            bool groundProbe = false, Vector3? heading = null, bool areaPlacement = false)
         {
             owner = null;
             point = hit.point;
@@ -828,6 +829,8 @@ namespace Atlantis.Player
                 return ExcavationTarget.Outside;
 
             owner = hitSite;
+            if (areaPlacement)
+                return ExcavationTarget.Diggable;
             float reach = definition.Reach(owner.UsesArcadeMasks);
             if (!groundProbe && hit.distance > reach)
                 return ExcavationTarget.TooFar;

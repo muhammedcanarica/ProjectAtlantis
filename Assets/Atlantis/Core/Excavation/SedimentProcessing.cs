@@ -122,7 +122,7 @@ namespace Atlantis.Core
         }
 
         public (long MovedGrams, long PaidLitres, long Earned) Deliver(SedimentStock stock, int density,
-            int pricePerLitre, OperationEconomy economy)
+            int pricePerLitre, OperationEconomy economy, SedimentStock ledger = null)
         {
             long moved = Deposit(stock);
             if (GameplayRules.LegacySystems || density <= 0 || pricePerLitre <= 0 || economy == null)
@@ -144,9 +144,29 @@ namespace Atlantis.Core
             }
             RawGrams -= paidGrams;
             // Keep paid sand in the existing save mass ledger, without advancing the sieve's yield cursor.
-            stock.RecordDeposit(paidGrams);
+            (ledger ?? stock).RecordDeposit(paidGrams);
             long earned = litres * pricePerLitre;
             economy.CreditIncome(earned);
+            return (moved, litres, earned);
+        }
+
+        public (long MovedGrams, long PaidLitres, long Earned) DeliverCreatureStock(SedimentStock stock,
+            SedimentStock ledger, int density, int pricePerLitre, OperationEconomy economy)
+        {
+            if (GameplayRules.LegacySystems || stock == null || ledger == null || density <= 0 ||
+                pricePerLitre <= 0 || economy == null)
+                return default;
+
+            long moved = 0, litres = 0, earned = 0;
+            while (stock.Grams > 0)
+            {
+                var payment = Deliver(stock, density, pricePerLitre, economy, ledger);
+                moved += payment.MovedGrams;
+                litres += payment.PaidLitres;
+                earned += payment.Earned;
+                if (payment.MovedGrams == 0 && payment.PaidLitres == 0)
+                    break;
+            }
             return (moved, litres, earned);
         }
 

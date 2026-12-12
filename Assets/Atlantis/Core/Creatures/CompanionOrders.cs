@@ -1,13 +1,18 @@
 namespace Atlantis.Core
 {
-    public enum CompanionState { Held, Following, MovingToTarget, Digging, Waiting, Returning, Ridden }
-    public enum CompanionOrder { Follow, Dig, Wait, Recall, PickUp }
+    // Values through Ridden are persisted by ATL-C02 A.
+    public enum CompanionState
+    {
+        Held, Following, MovingToTarget, Digging, Waiting, Returning, Ridden,
+        Assigned, BurrowingToCell, GoingToDelivery, Delivering, ReturningToArea
+    }
+    public enum CompanionOrder { Follow, Dig, Wait, Recall, PickUp, Assign }
 
     public static class CompanionCapacity
     {
-        // D07: gemi kapasitesine bağlanacak.
-        public static int Current => 2;
-        public static bool CanDeploy(int active) => active < Current;
+        // C04 will connect deployment capacity to the boat.
+        public static int Current => int.MaxValue;
+        public static bool CanDeploy(int active) => true;
     }
 
     public static class CompanionOrders
@@ -26,14 +31,18 @@ namespace Atlantis.Core
             {
                 CompanionOrder.Follow => CompanionState.Following,
                 CompanionOrder.Dig => CompanionState.MovingToTarget,
+                CompanionOrder.Assign => CompanionState.Assigned,
                 CompanionOrder.Wait when state != CompanionState.Held => CompanionState.Waiting,
                 CompanionOrder.Recall when state != CompanionState.Held => CompanionState.Returning,
                 CompanionOrder.PickUp when state != CompanionState.Held =>
                     inPickupRange ? CompanionState.Held : CompanionState.Returning,
                 _ => state
             };
-            return order is CompanionOrder.Follow or CompanionOrder.Dig ||
+            return order is CompanionOrder.Follow or CompanionOrder.Dig or CompanionOrder.Assign ||
                 state != CompanionState.Held && order is CompanionOrder.Wait or CompanionOrder.Recall or CompanionOrder.PickUp;
         }
+
+        public static bool IsAreaPhase(CompanionState state) =>
+            (int)state >= (int)CompanionState.Assigned && (int)state <= (int)CompanionState.ReturningToArea;
     }
 }

@@ -73,6 +73,19 @@ namespace Atlantis.Core
             return true;
         }
 
+        internal EconomyResult TrySpendForCreature(int price, Action apply)
+        {
+            if (price < 0)
+                return EconomyResult.InvalidAmount;
+            if (Balance < price)
+                return EconomyResult.InsufficientFunds;
+
+            apply();
+            Balance -= price;
+            Changed?.Invoke();
+            return EconomyResult.Success;
+        }
+
 #if UNITY_EDITOR || ATLANTIS_DEV
         internal bool AdjustDeveloperBalance(int amount) => CreditIncome(amount);
 

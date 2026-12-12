@@ -127,7 +127,16 @@ namespace Atlantis.Player
         {
             if (creatureGrowth != null)
                 foreach (CreatureGrowthDefinition growth in creatureGrowth)
-                    if (growth != null && growth.kind == kind)
+                    if (growth != null && growth.role == Atlantis.Core.CreatureRole.Digger && growth.kind == kind)
+                        return growth;
+            return null;
+        }
+
+        public CreatureGrowthDefinition FindGrowth(string speciesId)
+        {
+            if (creatureGrowth != null)
+                foreach (CreatureGrowthDefinition growth in creatureGrowth)
+                    if (growth != null && growth.id == speciesId)
                         return growth;
             return null;
         }

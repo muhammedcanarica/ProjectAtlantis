@@ -847,7 +847,7 @@ Süreç: Codex Developer (gpt-6.2-sol) uygulamayı yazdı; iki derleme hatası, 
 Açık: kum litre fiyatı ve canlı fiyatları taslak; geliştirici komutlarıyla yapılan satın almalar komut sonrası otomatik kapanışta kayda yazılmıyor (önceden de böyle, C01 dışı); eğitim alanı sahnesi v2'de boş görünür (yalnız geliştirici/sahne argümanıyla açılır); canlı depoları hâlâ elle oyuncuya aktarılır (C02).
 
 ## 35 | ATL-C02: canlı filosu ve kazı otomasyonu (12.12.2026)
-Durum: uygulanıyor. Kaynak: kullanıcı görevi 12.12.2026, GDD v2.0 §04 ve §06.
+Durum: uygulandı, kullanıcı kabulü bekliyor. Kaynak: kullanıcı görevi 12.12.2026, GDD v2.0 §04 ve §06.
 
 **Tür ve alet.** `CreatureGrowthDefinition` türdür. Yeni alan `role` (`Digger`, ileride `Hauler`); `kind` (kazı aleti) yalnız kazıcıda anlamlıdır. Tür adı, fiil ve dönüş hızı gibi yengeç/salyangoz koşulları türe/role göre okunur; balina `kind` gerektirmeden eklenebilir. Yeni veri: `fleetPrice` (ek canlı fiyatı, taslak). Ek canlılar `CreatureGrowthDefinition.CommandLevel` (Sv 4) ile başlar.
 
@@ -866,3 +866,20 @@ Durum: uygulanıyor. Kaynak: kullanıcı görevi 12.12.2026, GDD v2.0 §04 ve §
 **Kayıt.** İsteğe bağlı yeni alan (`fleet`): canlılar (kimlik, tür, numara, ek canlı seviyesi, konum ve yön, görev, alan kimliği) ve alanlar (kimlik, bölge, merkez, boyut). Canlı depoları mevcut `companionSediment` listesinde canlı kimliğiyle tutulur (kütle doğrulaması zaten sayıyor). Eski kayıtta `fleet` yoksa ana canlılar ekonomi seviyesinden ve eski depolardan kurulur. Şema 7 kalır.
 
 **Testler.** Kimlik tekliği, satın alma/geliştirme tek ücret, hücre talebi tekliği ve alan tamamlanması, büyük depo teslim döngüsü ve kütle defteri (EditMode); tek canlı tam döngü (kaz → teslim → para → dönüş), görev iptali, toplu görev, kayıt ve yeniden yükleme, eski kayıt, 1/5/10/25/50 canlı stres ve kare süresi (PlayMode); mevcut regresyon. Canlı sayıları stres içindir, oyun sınırı değildir.
+
+**Uygulama (12.12.2026).** Core: `CreatureFleet` (`FleetCreature`, `CreatureRole`), `DigArea` (hücre talebi, tamamlanma), `SedimentProcessing.DeliverCreatureStock`, `OperationEconomy.TrySpendForCreature`, `SaveData.fleet` (canlılar, alanlar, manuel kazı hedefi), `SaveValidator`. Oynanış: `CreatureCompanion` (otomasyon evreleri, gömülerek gitme, teslim yeniden denemesi, devre dışıda hücreyi bırakma, kayıttan geri yükleme), `CreatureCompanionCommands` (kimlikle filo, yönetim ekranı, alan yerleşimi, toplu komutlar, `CaptureFleet`), `CreatureDigArea` (çizgi gösterimi), `BoatSedimentProcessor` (çalışma anında teslim kabuğu, canlı teslimi), `BoatTerminal` (ek canlı satın alma, teklif kimliğiyle seçim), `PlayerInputReader` + `AtlantisControls` (kumanda LB+Y filo menüsü, D-pad alan boyutu, A/B onay/iptal), `DevCommands` (`creatures.crab.add`, `creatures.snail.add`, `fleet.stress.N`), `DeveloperBuild` (C02 build). Veri: `fleetPrice` yengeç 6.000, salyangoz 5.000 (taslak); alan boyutu 4–32 m, varsayılan 10 m; hücre aralığı alandaki en dar kazı fırçasından. Sahne ve prefab dosyası değişmedi.
+
+**Claude kararları.** Canlı teslimleri her seferinde kayıt istemez: bekleyen istek en çok 5 sn'de bir tek kayda birleşir (`FleetSaveInterval`); tek anlık görüntü bakiye, artık, defter ve depoları birlikte yazar. Bu değişiklik 50 canlıda p99 kare süresini 112 ms'den 7 ms'ye indirdi. Kazının dikleştirdiği zeminde kaydedilen canlı yüklemede yerinde kalır (canlı zemin güncellemesiyle aynı kural).
+
+| Kontrol | Sonuç |
+|---|---|
+| EditMode | 464/465 PASS (1 açık atlama) |
+| PlayMode | 459/460 PASS: 454 batchmode + 5 `Cursor.lockState` testi pencereli, 1 açık atlama; son düzeltmeden sonra canlı fikstürleri 262/262 (imleç testi pencereli) |
+| PlayMode stres (0,1 sn adım, 54 sn simülasyon; her canlı en az bir teslim) | 1: ort. 1,76 ms, p99 5,4 ms · 5: 1,84 / 5,3 · 10: 1,88 / 3,7 · 25: 2,13 / 7,2 · 50: 2,39 / 11,5; teslim 1/5/10/25/50, kütle korunumu ve tek ödeme PASS |
+| Build | Windows x64 `Builds/ATL-C02/Canli_Filosu_Testi.cmd` PASS |
+| Build performansı (Coral Gardens, 1600×900, 20 sn, `fleet.stress.N`) | 0: 356 FPS, p99 3,7 ms · 1: 313 / 4,7 · 5: 277 / 5,9 · 10: 238 / 6,7 · 25: 185 / 7,9 · 50: 136 FPS, %1 low 92, p99 9,9 ms; 0 istisna |
+
+Süreç: Codex Developer (gpt-6.2-sol) bölüm A, bölüm B ve iki inceleme düzeltme turunu yazdı (4/4 tur). Codex Reviewer üç tur yaptı (ilk inceleme 11 bulgu, yeniden inceleme 7, son kontrol 3). Claude derleme/test hatalarını (CreatureRole ad alanı, boş companion dizisi doğrulaması, iki yükleme testi beklentisi, stres testindeki LogAssert), kayıt birleştirmeyi ve eğimde geri yüklemeyi düzeltti. Codex Desktop yapılandırmayı bir kez daha desteklenmeyen modele çevirdi; düzeltildi.
+
+Bilinen sorunlar: (1) Yükleme anında devre dışı olan, sonra etkinleşen gemi işlemcisine yapılan canlı teslimi kayda yazılamayabilir (kayıt kurulumu ilk işlemciye bağlı); oyunda gemi hiç devre dışı kalmadığı için ulaşılmıyor. (2) Çapraz eğimde park edilmiş binek yüklemeden sonra yönünü hafifçe eğime göre çevirebilir (görsel). (3) Teslim kabuğu ilkel şekillerden geçici görsel. (4) Gömülerek gitme düz çizgidir, görsel izi basittir. (5) Kesin fiyat ve kapasite dengesi yapılmadı.
+

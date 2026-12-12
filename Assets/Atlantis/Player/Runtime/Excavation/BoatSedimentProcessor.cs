@@ -17,13 +17,24 @@ namespace Atlantis.Player
         private SedimentBatchSaveData savedManual, savedSluice;
         private bool requirePersistence;
         private OperationEconomy economy;
+        private const double FleetSaveInterval = 5d;
+        private bool fleetSavePending;
+        private double nextFleetSave;
+        private Transform deliveryShell;
+        private Renderer deliveryLabel;
+        private Transform labelView;
 
         public SedimentProcessing State { get; private set; }
         public bool ProbeRunning { get; set; }
         public int Density => definition.defaultRegion.profile.DensityKgPerM3;
+        public int PricePerLitre => definition.pricePerLitre;
+        internal BoatSedimentDefinition Definition => definition;
         public EquipmentUpgradeDefinition Equipment => definition.equipment;
         public bool HasSluice => SalvageWorld.Find(gameObject.scene)?.Economy.Level(Equipment.id) >= 2;
         public string Format(long grams) => $"{SedimentDepositZone.Litres(grams, Density)} L";
+        public bool AllowsAreaSize(float x, float z) =>
+            x >= definition.minDigAreaSize && x <= definition.maxDigAreaSize &&
+            z >= definition.minDigAreaSize && z <= definition.maxDigAreaSize;
 
         public void Configure(BoatSedimentDefinition settings, ExcavationSite site, PlayerInventory owner)
         {
@@ -49,6 +60,113 @@ namespace Atlantis.Player
         {
             if (economy != null)
                 economy.Changed -= ApplyCarryCapacity;
+        }
+
+        private void Start()
+        {
+            if (!GameplayRules.LegacySystems)
+                TryGetDeliveryPoint(out _);
+        }
+
+        public bool TryGetDeliveryPoint(out Vector3 position)
+        {
+            position = default;
+            if (GameplayRules.LegacySystems || !isActiveAndEnabled)
+                return false;
+            if (deliveryShell == null)
+            {
+                var boundary = player != null ? player.GetComponent<WorldBoundary>() : null;
+                var boatRefill = GetComponentInChildren<RefillZone>();
+                if (boatRefill == null || !FindGround(boatRefill.transform.position, boundary, out position))
+                {
+                    var zone = GetComponentInChildren<SedimentDepositZone>();
+                    if (zone == null || !FindGround(zone.transform.position, boundary, out position))
+                        return false;
+                }
+                CreateDeliveryShell(position);
+            }
+            position = deliveryShell.position;
+            return true;
+        }
+
+        private bool FindGround(Vector3 origin, WorldBoundary boundary, out Vector3 point)
+        {
+            float nearest = float.PositiveInfinity;
+            point = default;
+            foreach (var hit in Physics.RaycastAll(origin + Vector3.up * 6f, Vector3.down, 170f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+            {
+                if (hit.distance >= nearest || hit.collider.gameObject.scene != gameObject.scene ||
+                    !(boundary != null ? boundary.IsSeabed(hit.collider) :
+                        hit.collider is TerrainCollider || ExcavationSite.OwnerOf(hit.collider) != null))
+                    continue;
+                nearest = hit.distance;
+                point = hit.point;
+            }
+            return float.IsFinite(nearest);
+        }
+
+        private void CreateDeliveryShell(Vector3 position)
+        {
+            deliveryShell = new GameObject("Canlı teslim kabuğu").transform;
+            deliveryShell.SetParent(transform, worldPositionStays: true);
+            deliveryShell.SetPositionAndRotation(position, Quaternion.identity);
+            AddShellHalf(new Vector3(0f, 0.13f, 0f), 0f);
+            AddShellHalf(new Vector3(0f, 0.48f, -0.6f), -52f);
+
+            var text = new GameObject("Teslim etiketi").AddComponent<TextMesh>();
+            text.transform.SetParent(deliveryShell, worldPositionStays: false);
+            text.transform.localPosition = Vector3.up * 1.25f;
+            text.anchor = TextAnchor.MiddleCenter;
+            text.text = "Canlı teslim kabuğu";
+            text.fontSize = 44;
+            text.characterSize = 0.055f;
+            deliveryLabel = text.GetComponent<Renderer>();
+            deliveryLabel.enabled = false;
+        }
+
+        private void AddShellHalf(Vector3 offset, float pitch)
+        {
+            GameObject half = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            half.transform.SetParent(deliveryShell, worldPositionStays: false);
+            half.transform.localPosition = offset;
+            half.transform.localRotation = Quaternion.Euler(pitch, 0f, 0f);
+            half.transform.localScale = new Vector3(2.2f, 0.23f, 1.65f);
+            var collider = half.GetComponent<Collider>();
+            collider.enabled = false;
+            Destroy(collider);
+            var colour = new Color(0.95f, 0.61f, 0.39f);
+            var properties = new MaterialPropertyBlock();
+            properties.SetColor("_BaseColor", colour);
+            properties.SetColor("_Color", colour);
+            half.GetComponent<Renderer>().SetPropertyBlock(properties);
+        }
+
+        private void LateUpdate()
+        {
+            if (deliveryLabel == null)
+                return;
+            if (labelView == null && Camera.main is Camera camera)
+                labelView = camera.transform;
+            if (labelView == null)
+                return;
+            Vector3 direction = deliveryLabel.transform.position - labelView.position;
+            deliveryLabel.enabled = direction.sqrMagnitude < 16f * 16f;
+            direction.y = 0f;
+            if (deliveryLabel.enabled && direction.sqrMagnitude > 0.0001f)
+                deliveryLabel.transform.rotation = Quaternion.LookRotation(direction);
+        }
+
+        internal long DeliverCompanion(SedimentStock stock)
+        {
+            var result = State.DeliverCreatureStock(stock, home.Stock, Density, definition.pricePerLitre, economy);
+            if (result.MovedGrams > 0 || result.Earned > 0)
+            {
+                SalvageWorld.Find(gameObject.scene)?.Goals.Mark("deliver");
+                // A whole fleet delivering would write the world every few frames; batch them (one snapshot keeps it consistent).
+                fleetSavePending = true;
+            }
+            return result.MovedGrams;
         }
 
         private void ApplyCarryCapacity()
@@ -140,6 +258,12 @@ namespace Atlantis.Player
             // Only scaled game time advances it, and a saved partial batch resumes on load.
             if (State.Tick(Time.deltaTime))
                 player.RequestSave();
+            if (fleetSavePending && Time.unscaledTimeAsDouble >= nextFleetSave)
+            {
+                fleetSavePending = false;
+                nextFleetSave = Time.unscaledTimeAsDouble + FleetSaveInterval;
+                player.RequestSave();
+            }
         }
     }
 }

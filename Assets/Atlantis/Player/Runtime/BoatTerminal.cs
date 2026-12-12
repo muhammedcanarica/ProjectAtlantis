@@ -24,13 +24,16 @@ namespace Atlantis.Player
         private PlayerInventory activeInventory;
         private PlayerInteractor interactor;
         private PlayerInputReader reader;
+        private OperationEconomy menuEconomy;
+        private bool refreshOffers;
         private Vector2 scroll;
 
         private readonly struct Row
         {
-            public Row(string title, string detail, string button, Func<string> action,
+            public Row(string id, string title, string detail, string button, Func<string> action,
                 Texture2D currentIcon = null, Texture2D nextIcon = null)
             {
+                Id = id;
                 Title = title;
                 Detail = detail;
                 Button = button;
@@ -39,6 +42,7 @@ namespace Atlantis.Player
                 NextIcon = nextIcon;
             }
 
+            public string Id { get; }
             public string Title { get; }
             public string Detail { get; }
             public string Button { get; }
@@ -71,6 +75,12 @@ namespace Atlantis.Player
             Rebuild();
             if (!reader.TryOpenMenu(PlayerMenu.Terminal, rows.Count, SelectRow, ClearMenu))
                 ClearMenu();
+            else if (kind == BoatTerminalKind.Shop)
+            {
+                menuEconomy = SalvageWorld.Find(gameObject.scene)?.Economy;
+                if (menuEconomy != null)
+                    menuEconomy.Changed += InvalidateOffers;
+            }
             scroll = Vector2.zero;
         }
 
@@ -171,14 +181,14 @@ namespace Atlantis.Player
         public EconomyResult BuyGrowth(PlayerInventory actor, CreatureGrowthDefinition growth, int targetLevel)
         {
             if (!TryEconomy(actor, out OperationEconomy economy, out GameContent content) ||
-                kind != BoatTerminalKind.Shop || growth == null || content.FindGrowth(growth.kind) != growth)
+                kind != BoatTerminalKind.Shop || growth == null || content.FindGrowth(growth.id) != growth)
                 return EconomyResult.UnknownItem;
 
             int previous = economy.Level(growth.id);
             CreatureGrowthLevel level = growth.At(targetLevel);
             EconomyResult result = growth.TryPurchase(economy, targetLevel);
             SalvageWorld world = SalvageWorld.Find(gameObject.scene);
-            if (!GameplayRules.LegacySystems && growth.kind == ExcavationToolKind.Shovel && result == EconomyResult.Success)
+            if (!GameplayRules.LegacySystems && growth.id == "creature.crab" && result == EconomyResult.Success)
                 world?.Goals.Mark("upgrade_crab");
             MarkUpgradeGoal(world, result);
             Report(actor, result switch
@@ -195,6 +205,23 @@ namespace Atlantis.Player
                 actor.GetComponent<ExcavationTool>()?.NotifyCreatureGrowth(growth, previous, targetLevel);
                 CreatureGrowthPurchased?.Invoke(growth, previous, targetLevel);
             }
+            return result;
+        }
+
+        public EconomyResult BuyFleetCreature(PlayerInventory actor, CreatureGrowthDefinition growth, int number)
+        {
+            if (!TryEconomy(actor, out _, out GameContent content) || kind != BoatTerminalKind.Shop ||
+                growth == null || content.FindGrowth(growth.id) != growth || !actor.TryGetComponent(out ExcavationTool excavation))
+                return EconomyResult.UnknownItem;
+
+            var result = excavation.Companions.TryBuyExtra(growth, number);
+            Report(actor, result switch
+            {
+                EconomyResult.Success => $"Satın alındı: {growth.displayName} {number} · Sv {CreatureGrowthDefinition.CommandLevel}",
+                EconomyResult.InsufficientFunds => $"Yetersiz para · {growth.fleetPrice} gerekli",
+                EconomyResult.MissingRequirement => $"Önce {growth.displayName} satın al",
+                _ => "Satın alma reddedildi"
+            }, result);
             return result;
         }
 
@@ -251,17 +278,36 @@ namespace Atlantis.Player
             if (result == EconomyResult.Success)
                 actor.RequestSave();
             if (actor == activeInventory)
-            {
-                Rebuild();
-                reader?.SetMenuRows(rows.Count);
-            }
+                RebuildKeepingSelection();
         }
 
         private void Update()
         {
             if (!ReferenceEquals(activeInventory, null) && !CanUse(activeInventory))
                 Close();
+            else
+                RefreshOffers();
         }
+
+        private void InvalidateOffers() => refreshOffers = true;
+
+        private void RefreshOffers()
+        {
+            if (!refreshOffers)
+                return;
+            RebuildKeepingSelection();
+        }
+
+        private void RebuildKeepingSelection()
+        {
+            string selectedId = reader != null ? RowId(reader.SelectedRow) : null;
+            Rebuild();
+            int selected = FindRow(selectedId);
+            reader?.SetMenuRows(rows.Count, selected >= 0 ? selected : rows.Count - 1);
+        }
+
+        private string RowId(int index) => index >= 0 && index < rows.Count ? rows[index].Id : null;
+        private int FindRow(string id) => id == null ? -1 : rows.FindIndex(row => row.Id == id);
 
         private void OnDisable() => Close();
 
@@ -269,6 +315,10 @@ namespace Atlantis.Player
 
         private void ClearMenu()
         {
+            if (menuEconomy != null)
+                menuEconomy.Changed -= InvalidateOffers;
+            menuEconomy = null;
+            refreshOffers = false;
             activeInventory = null;
             interactor = null;
             reader = null;
@@ -276,17 +326,19 @@ namespace Atlantis.Player
 
         private void SelectRow(int row)
         {
-            if (activeInventory == null || row < 0 || row >= rows.Count)
+            string selectedId = RowId(row);
+            RefreshOffers();
+            int selected = FindRow(selectedId);
+            if (activeInventory == null || selected < 0)
                 return;
-            if (rows[row].Action == null)
-                return;
-            string close = rows[row].Action();
+            string close = rows[selected].Action?.Invoke();
             if (close == "close")
                 Close();
         }
 
         private void Rebuild()
         {
+            refreshOffers = false;
             rows.Clear();
             hasCreatureRows = false;
             OperationEconomy economy = SalvageWorld.Find(gameObject.scene)?.Economy;
@@ -298,7 +350,7 @@ namespace Atlantis.Player
                 else
                     BuildShop(economy, content);
             }
-            rows.Add(new Row("", "", "Kapat", () => "close"));
+            rows.Add(new Row("close", "", "", "Kapat", () => "close"));
         }
 
         private void BuildSales(OperationEconomy economy, GameContent content)
@@ -310,8 +362,8 @@ namespace Atlantis.Player
                 string id = entry.Id;
                 string name = Name(content, entry);
                 rows.Add(entry.IsSellable
-                    ? new Row(name, $"Kargo · değer {entry.Value}", "Sat", () => { Sell(actor, id); return null; })
-                    : new Row(name, "Hikâye eşyası — satılamaz, kayıtta saklanır", null, null));
+                    ? new Row("cargo:" + id, name, $"Kargo · değer {entry.Value}", "Sat", () => { Sell(actor, id); return null; })
+                    : new Row("cargo:" + id, name, "Hikâye eşyası — satılamaz, kayıtta saklanır", null, null));
             }
 
             foreach (var item in SellableBagItems(actor, content))
@@ -327,12 +379,12 @@ namespace Atlantis.Player
                     hasSellable = true;
                     detail += $" · Satış {amount} × {price} = {(long)amount * price}";
                 }
-                rows.Add(new Row(name, detail, reserved > 0 ? "Fazlayı sat" : "Hepsini sat",
+                rows.Add(new Row("item:" + itemId, name, detail, reserved > 0 ? "Fazlayı sat" : "Hepsini sat",
                     amount > 0 ? () => { SellItem(actor, itemId); return null; } : null));
             }
 
             if (hasSellable)
-                rows.Add(new Row("Tümünü sat", $"Kargo {economy.SellableValue} + satılabilir çanta ve banka stoğu", "Tümünü sat",
+                rows.Add(new Row("sell-all", "Tümünü sat", $"Kargo {economy.SellableValue} + satılabilir çanta ve banka stoğu", "Tümünü sat",
                     () => { SellAll(actor); return null; }));
         }
 
@@ -346,6 +398,16 @@ namespace Atlantis.Player
                 if (growth == null || growth.At(1) == null)
                     continue;
                 AddCreatureRow(economy, actor, excavation, growth);
+                if (!GameplayRules.LegacySystems && excavation != null && growth.IsOwned(economy) && growth.HasFleetOffer)
+                {
+                    int number = excavation.ExistingCompanions?.NextFleetNumber(growth) ?? 2;
+                    bool affordable = number > 0 && economy.Balance >= growth.fleetPrice;
+                    rows.Add(new Row("fleet:" + growth.id, $"Yeni {growth.displayName}",
+                        $"Sv {CreatureGrowthDefinition.CommandLevel} · {growth.fleetPrice}",
+                        affordable ? "Satın al" : "Yetersiz para",
+                        affordable ? () => { BuyFleetCreature(actor, growth, number); return null; } : null,
+                        nextIcon: GrowthIcon(growth, CreatureGrowthDefinition.CommandLevel)));
+                }
                 hasCreatureRows = true;
                 if (growth.ownership != null)
                     creatureOwnership.Add(growth.ownership);
@@ -367,14 +429,14 @@ namespace Atlantis.Player
                     detail += $" · {upgrade.Format(upgrade.At(current).value)}";
                 if (next == null)
                 {
-                    rows.Add(new Row(upgrade.displayName, detail, null, null));
+                    rows.Add(new Row(upgrade.id, upgrade.displayName, detail, null, null));
                     continue;
                 }
 
                 detail += $"\nSonraki: {upgrade.Format(next.value)} · {next.price}";
                 bool affordable = economy.Balance >= next.price;
                 EquipmentUpgradeDefinition captured = upgrade;
-                rows.Add(new Row(upgrade.displayName, detail, affordable ? "Satın al" : "Yetersiz para",
+                rows.Add(new Row(upgrade.id, upgrade.displayName, detail, affordable ? "Satın al" : "Yetersiz para",
                     affordable ? () => { Buy(actor, captured); return null; } : null));
             }
         }
@@ -382,7 +444,7 @@ namespace Atlantis.Player
         private void AddCreatureRow(OperationEconomy economy, PlayerInventory actor, ExcavationTool excavation,
             CreatureGrowthDefinition growth)
         {
-            float baseWidth = excavation != null ? excavation.CreatureBaseWidth(growth.kind) : 0f;
+            float baseWidth = excavation != null && growth.role == CreatureRole.Digger ? excavation.CreatureBaseWidth(growth.kind) : 0f;
             if (!growth.IsOwned(economy))
             {
                 EquipmentUpgradeDefinition ownership = growth.ownership;
@@ -392,7 +454,7 @@ namespace Atlantis.Player
                 int price = unlock.price;
                 bool affordable = economy.Balance >= price;
                 string offer = $"Kilitli · Sahip değilsin\n{GrowthSummary(growth, 1, baseWidth)} · {price}";
-                rows.Add(new Row(growth.displayName, offer, affordable ? "Satın al" : "Yetersiz para",
+                rows.Add(new Row(growth.id, growth.displayName, offer, affordable ? "Satın al" : "Yetersiz para",
                     affordable ? () => { Buy(actor, ownership); return null; } : null, nextIcon: growth.At(1).icon));
                 return;
             }
@@ -402,13 +464,13 @@ namespace Atlantis.Player
             string detail = $"Sahip · {GrowthSummary(growth, current, baseWidth)}";
             if (growth.At(next) is not CreatureGrowthLevel level)
             {
-                rows.Add(new Row(growth.displayName, detail + "\nEn yüksek seviye", null, null, GrowthIcon(growth, current)));
+                rows.Add(new Row(growth.id, growth.displayName, detail + "\nEn yüksek seviye", null, null, GrowthIcon(growth, current)));
                 return;
             }
 
             detail += $"\nSonraki gelişim · {GrowthSummary(growth, next, baseWidth)} · {level.price}";
             bool canGrow = economy.Balance >= level.price;
-            rows.Add(new Row(growth.displayName, detail, canGrow ? "Geliştir" : "Yetersiz para",
+            rows.Add(new Row(growth.id, growth.displayName, detail, canGrow ? "Geliştir" : "Yetersiz para",
                 canGrow ? () => { BuyGrowth(actor, growth, next); return null; } : null, GrowthIcon(growth, current), GrowthIcon(growth, next)));
         }
 

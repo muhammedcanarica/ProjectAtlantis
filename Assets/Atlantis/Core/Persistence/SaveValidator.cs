@@ -41,6 +41,8 @@ namespace Atlantis.Core
         public Func<SedimentProcessingSaveData, bool, bool> IsSedimentProcessingValid { get; set; }
         public bool AllowDeveloperSedimentSupply { get; set; }
         public IReadOnlyDictionary<(string id, int level), long> CompanionCapacities { get; set; }
+        public IReadOnlyDictionary<string, int> FleetSpeciesMaxLevels { get; set; }
+        public Func<DigAreaSaveData, bool> IsDigAreaValid { get; set; }
 
         public IReadOnlyList<string> Validate(SaveData save)
         {
@@ -100,10 +102,14 @@ namespace Atlantis.Core
             if (!ValidEconomy(save.economy))
                 errors.Add("Invalid economy");
 
+            bool fleetValid = ValidFleet(save.fleet, save.economy);
+            if (!fleetValid)
+                errors.Add("Invalid creature fleet");
+
             if (!ExcavationState.IsEmpty(save.excavation) ||
                 !SedimentSaveData.Balances(save.excavationRegions, player?.sediment, save.sedimentProcessing,
                     AllowDeveloperSedimentSupply, player?.companionSediment) ||
-                !ValidCompanions(player?.companionSediment, save.economy) ||
+                (fleetValid && !ValidCompanions(player?.companionSediment, save.economy, save.fleet)) ||
                 !ValidProcessing(save) ||
                 (IsExcavationValid != null && save.excavationRegions != null &&
                     save.excavationRegions.Any(region => !IsExcavationValid(region))))
@@ -180,13 +186,76 @@ namespace Atlantis.Core
             });
         }
 
-        // A missing block is an older save; a present one must only reference known content.
-        private bool ValidCompanions(CompanionSedimentSaveData[] companions, EconomySaveData economy) =>
-            companions == null || (Unique(companions.Select(companion => companion?.creatureId)) &&
-                companions.All(companion => companion.grams > 0 &&
-                    economy?.upgrades?.Any(level => level != null && level.upgradeId == companion.creatureId &&
-                        CompanionCapacities?.TryGetValue((level.upgradeId, level.level), out long capacity) == true &&
-                        companion.grams <= capacity) == true));
+        private static int SavedLevel(EconomySaveData economy, string id) =>
+            economy?.upgrades?.FirstOrDefault(level => level?.upgradeId == id)?.level ?? 1;
+
+        private bool OwnsSpecies(EconomySaveData economy, string speciesId) =>
+            GrowthOwnershipRequirements == null || !GrowthOwnershipRequirements.TryGetValue(speciesId, out var requirement) ||
+            SavedLevel(economy, requirement.Id) >= requirement.Level;
+
+        private bool ValidFleet(FleetSaveData fleet, EconomySaveData economy)
+        {
+            if (fleet == null)
+                return true;
+            var areas = fleet.areas ?? Array.Empty<DigAreaSaveData>();
+            if (!Unique(areas.Select(area => area?.id)) || areas.Any(area => area.number < 1 ||
+                area.id != DigArea.MakeId(area.number) || string.IsNullOrWhiteSpace(area.regionId) ||
+                !float.IsFinite(area.x) || !float.IsFinite(area.z) ||
+                !float.IsFinite(area.sizeX) || !float.IsFinite(area.sizeZ) || area.sizeX <= 0f || area.sizeZ <= 0f ||
+                IsDigAreaValid?.Invoke(area) == false))
+                return false;
+            var areaIds = new HashSet<string>(areas.Select(area => area.id), StringComparer.Ordinal);
+            return fleet.creatures != null && Unique(fleet.creatures.Select(creature => creature?.id)) &&
+                fleet.creatures.All(creature =>
+                {
+                    if (string.IsNullOrWhiteSpace(creature.speciesId) || FleetSpeciesMaxLevels == null ||
+                        !FleetSpeciesMaxLevels.TryGetValue(creature.speciesId, out int max) ||
+                        !OwnsSpecies(economy, creature.speciesId) ||
+                        creature.number < 1 || creature.id != FleetCreature.MakeId(creature.speciesId, creature.number) ||
+                        creature.number > 1 && FleetSpeciesMaxLevels.ContainsKey(creature.id) ||
+                        creature.state < (int)CompanionState.Held || creature.state > (int)CompanionState.ReturningToArea ||
+                        !float.IsFinite(creature.yaw) || creature.position?.IsFinite == false)
+                        return false;
+
+                    bool field = creature.state != (int)CompanionState.Held;
+                    var phase = (CompanionState)creature.state;
+                    bool areaPhase = CompanionOrders.IsAreaPhase(phase);
+                    bool hasArea = !string.IsNullOrEmpty(creature.areaId) && areaIds.Contains(creature.areaId);
+                    if ((areaPhase && !hasArea) || (hasArea && !areaPhase &&
+                        phase is not (CompanionState.MovingToTarget or CompanionState.Digging or CompanionState.Waiting)) ||
+                        (areas.Length > 0 && !string.IsNullOrEmpty(creature.areaId) && !hasArea))
+                        return false;
+                    if (!string.IsNullOrEmpty(creature.digRegionId) &&
+                        (string.IsNullOrWhiteSpace(creature.digRegionId) || !string.IsNullOrEmpty(creature.areaId) ||
+                            phase is not (CompanionState.MovingToTarget or CompanionState.Digging) ||
+                            creature.digTarget?.IsFinite != true))
+                        return false;
+                    int level = creature.number == 1 ? SavedLevel(economy, creature.speciesId) : creature.level;
+                    return level >= 1 && level <= max &&
+                        (creature.number == 1 ? creature.level == 0 : level >= CompanionOrders.MinimumLevel) &&
+                        (!field || level >= CompanionOrders.MinimumLevel && creature.position != null);
+                });
+        }
+
+        private bool ValidCompanions(CompanionSedimentSaveData[] companions, EconomySaveData economy, FleetSaveData fleet)
+        {
+            // JsonUtility reads a missing block as an empty array: nothing to check.
+            if (companions == null || companions.Length == 0)
+                return true;
+            if (!Unique(companions.Select(companion => companion?.creatureId)) || CompanionCapacities == null)
+                return false;
+
+            var extras = fleet?.creatures.Where(creature => creature.number > 1).ToDictionary(creature => creature.id);
+            return companions.All(companion =>
+            {
+                FleetCreatureSaveData extra = null;
+                extras?.TryGetValue(companion.creatureId, out extra);
+                string speciesId = extra?.speciesId ?? companion.creatureId;
+                int level = extra?.level ?? SavedLevel(economy, speciesId);
+                return companion.grams > 0 && OwnsSpecies(economy, speciesId) &&
+                    CompanionCapacities.TryGetValue((speciesId, level), out long capacity) && companion.grams <= capacity;
+            });
+        }
 
         private bool ValidEconomy(EconomySaveData economy)
         {

@@ -453,6 +453,39 @@
                     "isPartOfComposite": false
                 },
                 {
+                    "name": "Fleet",
+                    "id": "f30d0e45-5200-4902-9e1e-2de9efc905b2",
+                    "path": "ButtonWithOneModifier",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "",
+                    "action": "CreatureCommands",
+                    "isComposite": true,
+                    "isPartOfComposite": false
+                },
+                {
+                    "name": "modifier",
+                    "id": "b495fe81-f3de-4a66-9880-a0ef5fa519c4",
+                    "path": "<Gamepad>/leftShoulder",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "",
+                    "action": "CreatureCommands",
+                    "isComposite": false,
+                    "isPartOfComposite": true
+                },
+                {
+                    "name": "button",
+                    "id": "5171db34-8894-4ecb-bd70-719a6d931642",
+                    "path": "<Gamepad>/buttonNorth",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "",
+                    "action": "CreatureCommands",
+                    "isComposite": false,
+                    "isPartOfComposite": true
+                },
+                {
                     "name": "",
                     "id": "dacb33be-f104-442b-9f5b-826cf47aa5a3",
                     "path": "<Mouse>/rightButton",

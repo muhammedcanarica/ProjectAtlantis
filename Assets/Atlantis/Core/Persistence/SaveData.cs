@@ -67,6 +67,8 @@ namespace Atlantis.Core
         // Optional: absent before P3. Shared balance, boat cargo, team upgrades and salvage spawn points.
         [DataMember]
         public EconomySaveData economy;
+        [DataMember(EmitDefaultValue = false)]
+        public FleetSaveData fleet;
         // Optional: absent before P5. Shared points of interest, Atlantis clues and digs.
         [DataMember]
         public ExpeditionSaveData expedition;
@@ -167,6 +169,53 @@ namespace Atlantis.Core
                     return null;
             }
         }
+    }
+
+    [Serializable, DataContract]
+    public sealed class FleetSaveData
+    {
+        [DataMember(IsRequired = true)]
+        public FleetCreatureSaveData[] creatures;
+        [DataMember(EmitDefaultValue = false)]
+        public DigAreaSaveData[] areas;
+    }
+
+    [Serializable, DataContract]
+    public sealed class DigAreaSaveData
+    {
+        [DataMember(IsRequired = true)] public string id;
+        [DataMember(IsRequired = true)] public int number;
+        [DataMember(IsRequired = true)] public string regionId;
+        [DataMember(IsRequired = true)] public float x;
+        [DataMember(IsRequired = true)] public float z;
+        [DataMember(IsRequired = true)] public float sizeX;
+        [DataMember(IsRequired = true)] public float sizeZ;
+        [DataMember(EmitDefaultValue = false)] public bool completionNotified;
+    }
+
+    [Serializable, DataContract]
+    public sealed class FleetCreatureSaveData
+    {
+        [DataMember(IsRequired = true)]
+        public string id;
+        [DataMember(IsRequired = true)]
+        public string speciesId;
+        [DataMember(IsRequired = true)]
+        public int number;
+        [DataMember(EmitDefaultValue = false)]
+        public int level;
+        [DataMember(EmitDefaultValue = false)]
+        public SavePosition position;
+        [DataMember(EmitDefaultValue = false)]
+        public float yaw;
+        [DataMember(EmitDefaultValue = false)]
+        public int state;
+        [DataMember(EmitDefaultValue = false)]
+        public string areaId;
+        [DataMember(EmitDefaultValue = false)]
+        public string digRegionId;
+        [DataMember(EmitDefaultValue = false)]
+        public SavePosition digTarget;
     }
 
     [Serializable, DataContract]

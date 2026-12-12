@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Atlantis.Core;
@@ -82,9 +83,11 @@ namespace Atlantis.Tests.EditMode
         [Test]
         public void CompanionCommandsCoverEveryStateAndBothPickupRanges()
         {
-            var fromHeld = new CompanionState?[] { CompanionState.Following, CompanionState.MovingToTarget, null, null, null };
+            // ATL-C02 allows an area assignment for held and deployed creatures, excluding riders.
+            var fromHeld = new CompanionState?[] { CompanionState.Following, CompanionState.MovingToTarget, null, null, null,
+                CompanionState.Assigned };
             var deployed = new CompanionState?[] { CompanionState.Following, CompanionState.MovingToTarget,
-                CompanionState.Waiting, CompanionState.Returning, CompanionState.Held };
+                CompanionState.Waiting, CompanionState.Returning, CompanionState.Held, CompanionState.Assigned };
             foreach (CompanionState state in Enum.GetValues(typeof(CompanionState)))
             foreach (CompanionOrder order in Enum.GetValues(typeof(CompanionOrder)))
             foreach (bool inRange in new[] { true, false })
@@ -98,9 +101,121 @@ namespace Atlantis.Tests.EditMode
                 Assert.That(next, Is.EqualTo(expected ?? state));
             }
 
-            Assert.That(CompanionCapacity.Current, Is.EqualTo(2));
-            Assert.That(CompanionCapacity.CanDeploy(0) && CompanionCapacity.CanDeploy(1), Is.True);
-            Assert.That(CompanionCapacity.CanDeploy(2), Is.False);
+            // ATL-C02 removes the deployment limit until boat capacity is introduced.
+            Assert.That(CompanionCapacity.CanDeploy(50), Is.True);
+        }
+
+        [Test]
+        public void DigAreaClaimsAreUniqueAndCancellationReopensTheNearestCell()
+        {
+            var area = new DigArea(new DigAreaSaveData { sizeX = 12f, sizeZ = 12f }, DigArea.DefaultSpacing);
+            var (x, z) = area.CentreOf(13);
+            Assert.That(area.ClaimNearest("first", x, z), Is.EqualTo(13));
+            Assert.That(area.ClaimNearest("first", -20f, -20f), Is.EqualTo(13));
+            var claims = new HashSet<int> { 13 };
+            for (int i = 1; i < 50; i++)
+                Assert.That(claims.Add(area.ClaimNearest($"creature.{i}", x, z)), Is.True);
+            Assert.That(area.ClaimCount, Is.EqualTo(50));
+            area.Release("different creature", 13);
+            Assert.That(area.ClaimCount, Is.EqualTo(50));
+            area.Release("first", 13);
+            Assert.That(area.ClaimNearest("replacement", x, z), Is.EqualTo(13));
+        }
+
+        [Test]
+        public void AdjacentCrabCellsLowerTheSandBetweenTheirCentres()
+        {
+            var tool = AssetDatabase.LoadAssetAtPath<ExcavationToolDefinition>(
+                "Assets/Atlantis/Content/Data/Excavation/Tool_Shovel.asset");
+            var stats = LoadContent().FindGrowth(ExcavationToolKind.Shovel).At(CreatureGrowthDefinition.CommandLevel);
+            var authored = tool.ArcadeBrush(0f, 0f);
+            int width = 2 * ExcavationGrid.ChunkCells + 1;
+            var grid = new ExcavationGrid(2, 2, 125, new int[width * width],
+                Enumerable.Repeat(-4000, width * width).ToArray());
+            var site = new ExcavationState("area-coverage", 3, grid, 1000, "C", 0);
+            var stock = new SedimentStock(20_000_000);
+            var area = new DigArea(new DigAreaSaveData { x = 2f, z = 2f, sizeX = 3f, sizeZ = 3f },
+                DigArea.CoveringSpacing(CrabBrush(0f, 0f)));
+            var (firstX, firstZ) = area.CentreOf(0);
+            var (secondX, _) = area.CentreOf(1);
+            float spacing = secondX - firstX;
+            int columns = Mathf.RoundToInt(area.SizeX / spacing);
+            Assert.That(area.Overlaps(2.5f, 2f, 3f, 3f), Is.True);
+            Assert.That(area.Overlaps(5f, 2f, 3f, 3f), Is.False);
+            for (int cell = 0; cell < area.CellCount; cell++)
+            {
+                var (x, z) = area.CentreOf(cell);
+                site.Dig(site.NextCommandId, CrabBrush(x, z), stock);
+            }
+            for (int row = 0; row < columns - 1; row++)
+                for (int column = 0; column < columns - 1; column++)
+                    Assert.That(grid.SampleHeight(firstX + (column + 0.5f) * spacing,
+                        firstZ + (row + 0.5f) * spacing), Is.LessThan(0f));
+
+            DigBrush CrabBrush(float x, float z) => new(x, z, authored.Radius * stats.width,
+                authored.Depth * stats.power, mask: authored.Mask, aspect: authored.Aspect,
+                falloffWidth: authored.FalloffWidth * stats.width);
+        }
+
+        [Test]
+        public void DigAreaCompletesOnlyAfterEveryCellAndClampsSizes()
+        {
+            Assert.That(DigArea.ClampSize(1f, 4f, 32f), Is.EqualTo(4f));
+            Assert.That(DigArea.ClampSize(10f, 4f, 32f), Is.EqualTo(10f));
+            Assert.That(DigArea.ClampSize(50f, 4f, 32f), Is.EqualTo(32f));
+            var area = new DigArea(new DigAreaSaveData { sizeX = 4f, sizeZ = 6f }, DigArea.DefaultSpacing);
+            for (int i = 0; i < area.CellCount; i++)
+            {
+                int claimed = area.ClaimNearest("digger", 0f, 0f);
+                Assert.That(claimed, Is.GreaterThanOrEqualTo(0));
+                Assert.That(area.Release("digger", claimed, done: true), Is.EqualTo(i == area.CellCount - 1));
+            }
+            Assert.That(area.IsComplete, Is.True);
+            Assert.That(area.ClaimNearest("late", 0f, 0f), Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void FleetNumbersContinuePerSpeciesAfterRestore()
+        {
+            var economy = new OperationEconomy();
+            var fleet = new CreatureFleet();
+            Assert.That(fleet.TryBuy(economy, "creature.crab", 2, 0), Is.EqualTo(EconomyResult.Success));
+            Assert.That(fleet.TryBuy(economy, "creature.crab", 3, 0), Is.EqualTo(EconomyResult.Success));
+            Assert.That(fleet.TryBuy(economy, "creature.snail", 2, 0), Is.EqualTo(EconomyResult.Success));
+            Assert.That(fleet.Extras.Select(creature => creature.Id), Is.EquivalentTo(
+                new[] { "creature.crab.2", "creature.crab.3", "creature.snail.2" }));
+
+            fleet.Restore(new[] { new FleetCreatureSaveData { speciesId = "creature.crab", number = 3, level = 4 } });
+            Assert.That(fleet.NextNumber("creature.crab"), Is.EqualTo(4));
+            Assert.That(fleet.TryBuy(economy, "creature.crab", 2, 0), Is.EqualTo(EconomyResult.AlreadyOwned));
+        }
+
+        [Test]
+        public void FleetChargesOnceAndResolvesEachCreatureLevel()
+        {
+            const string crab = "creature.crab";
+            var economy = new OperationEconomy();
+            economy.Restore(new EconomySaveData { balance = 14_000 });
+            var fleet = new CreatureFleet();
+            int changes = 0;
+            economy.Changed += () =>
+            {
+                changes++;
+                Assert.That(fleet.Get(crab + ".2"), Is.Not.Null, "Observers must see the paid-for creature.");
+            };
+
+            Assert.That(fleet.TryBuy(economy, crab, 2, 6_000), Is.EqualTo(EconomyResult.Success));
+            Assert.That(fleet.TryBuy(economy, crab, 2, 6_000), Is.EqualTo(EconomyResult.AlreadyOwned));
+            Assert.That(fleet.TryBuy(economy, crab, 3, 9_000), Is.EqualTo(EconomyResult.InsufficientFunds));
+            Assert.That(fleet.TryUpgrade(economy, crab + ".2", 5, 5, 9_000), Is.EqualTo(EconomyResult.InsufficientFunds));
+            Assert.That(fleet.Get(crab + ".2").ResolveLevel(economy), Is.EqualTo(4));
+            Assert.That(fleet.TryUpgrade(economy, crab + ".2", 5, 5, 8_000), Is.EqualTo(EconomyResult.Success));
+            Assert.That(fleet.TryUpgrade(economy, crab + ".2", 5, 5, 8_000), Is.EqualTo(EconomyResult.AlreadyOwned));
+            Assert.That((economy.Balance, changes), Is.EqualTo((0L, 2)));
+
+            Assert.That(economy.TryPurchase(crab, 2, 5, 0), Is.EqualTo(EconomyResult.Success));
+            Assert.That(FleetCreature.Primary(crab).ResolveLevel(economy), Is.EqualTo(2));
+            Assert.That(fleet.Get(crab + ".2").ResolveLevel(economy), Is.EqualTo(5));
         }
 
         [Test]

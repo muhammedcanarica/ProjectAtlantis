@@ -26,6 +26,7 @@ namespace Atlantis.Tests.PlayMode
     {
         private const string Prototype = "Assets/Atlantis/Scenes/Prototype_CoralGardens.unity";
         private const string Playground = "Assets/Atlantis/Scenes/Equipment_Playground.unity";
+        private static readonly int[] FleetStressCounts = { 1, 5, 10, 25, 50 };
         private static readonly int[] GrowthCreatureSlots = { 0, 1 };
         private const string Traversal = "Assets/Atlantis/Scenes/Test_Traversal.unity";
         private const string WorldId = "world.prototype_coral_gardens";
@@ -111,6 +112,630 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator V2AssignedCrabResumesDeliveryAfterReloadAndReturnsToDigAgain()
+        {
+            GameplayRules.LegacySystems = false;
+            Time.captureDeltaTime = 0.1f;
+            yield return Load(Prototype);
+            var site = RequireLargeDig();
+            var dig = vitals.GetComponent<ExcavationTool>();
+            var commands = dig.Companions;
+            var economy = SalvageWorld.Find(scene).Economy;
+            var growth = inventory.Content.FindGrowth("creature.crab");
+            var boat = InScene<BoatSedimentProcessor>().Single();
+            Assert.That(boat.TryGetDeliveryPoint(out Vector3 shell), Is.True);
+            Assert.That(shell.y, Is.LessThan(-2f));
+
+            economy.CreditIncome(growth.fleetPrice * 2L);
+            string first = FleetCreature.MakeId(growth.id, 2), second = FleetCreature.MakeId(growth.id, 3);
+            Assert.That(commands.TryBuyExtra(growth, 2), Is.EqualTo(EconomyResult.Success));
+            Assert.That(commands.TryBuyExtra(growth, 3), Is.EqualTo(EconomyResult.Success));
+            Vector3 centre = site.transform.position + new Vector3(9.0625f, 0f, 48.5625f);
+            PlaceForFleet(site, centre);
+            boat.gameObject.SetActive(false);
+            Assert.That(commands.TryCreateArea(site, centre, Vector2.one * 6f, out string area), Is.True);
+            Assert.That(commands.TryCreateArea(site, centre, Vector2.one * 6f, out _), Is.False);
+            Assert.That(commands.TryAssignArea(first, area, out string message), Is.True, message);
+            Assert.That(commands.TryAssignArea(second, area, out message), Is.True, message);
+            var actor = commands.Get(first);
+            var other = commands.Get(second);
+            const long testCapacity = 4_750;
+            actor.Stock.CapacityGrams = testCapacity;
+
+            yield return FleetWait(() => actor.ClaimedCell >= 0 && other.ClaimedCell >= 0, 5d, "two simultaneous cell claims");
+            Assert.That(actor.ClaimedCell, Is.Not.EqualTo(other.ClaimedCell));
+            Assert.That(commands.TryCancelArea(second), Is.True);
+            Assert.That(other.ClaimedCell, Is.EqualTo(-1));
+            Assert.That(other.AreaId, Is.Null);
+            actor.enabled = false;
+            Assert.That(actor.ClaimedCell, Is.EqualTo(-1));
+            Assert.That(actor.AreaId, Is.EqualTo(area));
+            actor.enabled = true;
+            yield return FleetWait(() => actor.ClaimedCell >= 0, 5d, "re-enabled creature claims again");
+
+            yield return FleetWait(() => actor.State == CompanionState.Waiting && actor.Reason == "Teslim kabuğu hazır değil",
+                35d, "waiting for the unavailable shell");
+            Assert.That(actor.ClaimedCell, Is.EqualTo(-1));
+            boat.gameObject.SetActive(true);
+            yield return FleetWait(() => actor.State == CompanionState.GoingToDelivery, 5d, "retry and outbound burrow");
+            long firstLoad = actor.Stock.Grams;
+            Assert.That(firstLoad, Is.GreaterThanOrEqualTo(boat.Density));
+            Assert.That(actor.IsBurrowing, Is.True);
+            for (int i = 0; i < 10; i++)
+                yield return null;
+            Assert.That(actor.State, Is.EqualTo(CompanionState.GoingToDelivery));
+            var outboundPosition = actor.transform.position;
+            Saves.SaveOnExit();
+
+            yield return Load(Prototype);
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            site = RequireLargeDig();
+            dig = vitals.GetComponent<ExcavationTool>();
+            commands = dig.Companions;
+            actor = commands.Get(first);
+            boat = InScene<BoatSedimentProcessor>().Single();
+            economy = SalvageWorld.Find(scene).Economy;
+            var restoredArea = commands.CaptureFleet().areas.Single();
+            Assert.That(restoredArea.id, Is.EqualTo(area));
+            Assert.That(restoredArea.regionId, Is.EqualTo(site.RegionId));
+            Assert.That((restoredArea.x, restoredArea.z, restoredArea.sizeX, restoredArea.sizeZ),
+                Is.EqualTo((centre.x, centre.z, 6f, 6f)));
+            Assert.That(actor, Is.Not.Null);
+            Assert.That(actor.AreaId, Is.EqualTo(area));
+            Assert.That(actor.State, Is.EqualTo(CompanionState.GoingToDelivery));
+            Assert.That(actor.IsBurrowing, Is.True);
+            Assert.That(actor.Stock.Grams, Is.EqualTo(firstLoad));
+            Assert.That(Vector2.Distance(new Vector2(actor.transform.position.x, actor.transform.position.z),
+                new Vector2(outboundPosition.x, outboundPosition.z)), Is.LessThan(2f));
+            actor.Stock.CapacityGrams = testCapacity;
+            FreezeForEquipment();
+
+            boat.enabled = false;
+            yield return FleetWait(() => actor.State == CompanionState.Waiting && actor.Reason == "Teslim kabuğu hazır değil",
+                50d, "shell unavailable when the creature arrived");
+            Assert.That(economy.Balance, Is.Zero);
+            Assert.That(actor.Stock.Grams, Is.EqualTo(firstLoad));
+            boat.enabled = true;
+            yield return FleetWait(() => actor.State == CompanionState.ReturningToArea, 50d, "delivery and return");
+            Assert.That(economy.Balance, Is.EqualTo(firstLoad / boat.Density * boat.PricePerLitre));
+            Assert.That(boat.State.RawGrams, Is.EqualTo(firstLoad % boat.Density));
+            Assert.That(actor.Stock.DepositedGrams, Is.Zero);
+            AssertFleetMass(dig, boat, economy);
+
+            yield return FleetWait(() => actor.Stock.Grams > 0 && site.Contains(actor.transform.position), 55d,
+                "return to Large Dig and new excavation");
+            Assert.That(commands.TryCancelArea(first), Is.True);
+            Assert.That(actor.ClaimedCell, Is.EqualTo(-1));
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Waiting));
+            long carried = actor.Stock.Grams;
+            for (int i = 0; i < 20; i++)
+                yield return null;
+            Assert.That(actor.Stock.Grams, Is.EqualTo(carried));
+            AssertFleetMass(dig, boat, economy);
+        }
+
+        private static readonly bool[] MissingFleetSiteCases = { true, false };
+
+        [UnityTest]
+        public IEnumerator FleetSuspensionPreservesAssignmentsAndStock(
+            [ValueSource(nameof(MissingFleetSiteCases))] bool missingSite)
+        {
+            GameplayRules.LegacySystems = false;
+            Time.captureDeltaTime = 0.1f;
+            yield return Load(Prototype);
+            var site = RequireLargeDig();
+            var commands = vitals.GetComponent<ExcavationTool>().Companions;
+            var growth = inventory.Content.FindGrowth("creature.crab");
+            SalvageWorld.Find(scene).Economy.CreditIncome(growth.fleetPrice);
+            string id = FleetCreature.MakeId(growth.id, 2);
+            Assert.That(commands.TryBuyExtra(growth, 2), Is.EqualTo(EconomyResult.Success));
+            var centre = site.transform.position + new Vector3(9.0625f, 0f, 48.5625f);
+            PlaceForFleet(site, centre);
+            Assert.That(commands.TryCreateArea(site, centre, Vector2.one * 6f, out string area), Is.True);
+            Assert.That(commands.TryAssignArea(id, area, out var message), Is.True, message);
+            var actor = commands.Get(id);
+            LoadFleetSand(site, actor, 8f, 51f, 2_750);
+            long grams = actor.Stock.Grams;
+            Saves.SaveOnExit();
+
+            GameplayRules.LegacySystems = !missingSite;
+            yield return Load(Prototype, missingSite ? DisableLargeDig : null);
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            commands = vitals.GetComponent<ExcavationTool>().Companions;
+            actor = commands.Get(id);
+            for (int frame = 0; frame < 30; frame++)
+                yield return null;
+            Assert.That(actor.AreaId, Is.EqualTo(area));
+            Assert.That(actor.ClaimedCell, Is.EqualTo(-1));
+            Assert.That(actor.Stock.Grams, Is.EqualTo(grams));
+            Assert.That(commands.CaptureFleet().areas.Single().number, Is.EqualTo(1));
+            Saves.SaveOnExit();
+
+            GameplayRules.LegacySystems = false;
+            yield return Load(Prototype);
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            commands = vitals.GetComponent<ExcavationTool>().Companions;
+            actor = commands.Get(id);
+            Assert.That(actor.AreaId, Is.EqualTo(area));
+            yield return FleetWait(() => actor.ClaimedCell >= 0, 5d, "reactivated assignment");
+            site = RequireLargeDig();
+            Assert.That(commands.TryCreateArea(site, centre + Vector3.right * 8f, Vector2.one * 6f, out var next), Is.True);
+            Assert.That(next, Is.EqualTo("area.2"));
+
+            static void DisableLargeDig(Scene loaded)
+            {
+                var large = loaded.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<ExcavationSite>(true))
+                    .Single(candidate => candidate.IsLargeDig);
+                large.gameObject.SetActive(false);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator DestroyedFleetActorReleasesItsClaimAndPreservesCarriedSand()
+        {
+            GameplayRules.LegacySystems = false;
+            yield return Load(Prototype);
+            var site = RequireLargeDig();
+            var commands = vitals.GetComponent<ExcavationTool>().Companions;
+            var growth = inventory.Content.FindGrowth("creature.crab");
+            SalvageWorld.Find(scene).Economy.CreditIncome(growth.fleetPrice);
+            Assert.That(commands.TryBuyExtra(growth, 2), Is.EqualTo(EconomyResult.Success));
+            string id = FleetCreature.MakeId(growth.id, 2);
+            var centre = site.transform.position + new Vector3(9.0625f, 0f, 48.5625f);
+            PlaceForFleet(site, centre);
+            Assert.That(commands.TryCreateArea(site, centre, Vector2.one * 6f, out string area), Is.True);
+            Assert.That(commands.TryAssignArea(id, area, out var message), Is.True, message);
+            var actor = commands.Get(id);
+            yield return FleetWait(() => actor.ClaimedCell >= 0, 5d, "initial cell claim");
+            int claim = actor.ClaimedCell;
+            LoadFleetSand(site, actor, 8f, 51f, 2_750);
+            long grams = actor.Stock.Grams;
+            UnityEngine.Object.Destroy(actor.gameObject);
+            yield return null;
+
+            Assert.That(commands.Get(id), Is.Null);
+            Assert.That(commands.CaptureFleet().creatures.Single(saved => saved.id == id).state,
+                Is.EqualTo((int)CompanionState.Held));
+            Assert.That(commands.CaptureSediment().Single(saved => saved.creatureId == id).grams, Is.EqualTo(grams));
+            Assert.That(commands.TryDeploy(id, out message), Is.True, message);
+            actor = commands.Get(id);
+            Assert.That(actor.Stock.Grams, Is.EqualTo(grams));
+            Assert.That(commands.TryAssignArea(id, area, out message), Is.True, message);
+            yield return FleetWait(() => actor.ClaimedCell >= 0, 5d, "renewed cell claim");
+            Assert.That(actor.ClaimedCell, Is.EqualTo(claim));
+        }
+
+        [UnityTest]
+        public IEnumerator V2FleetDeliveryThrottleWritesOneTrailingSnapshotAndReloadsItsLedger()
+        {
+            GameplayRules.LegacySystems = false;
+            yield return Load(Prototype);
+            var site = RequireLargeDig();
+            var dig = vitals.GetComponent<ExcavationTool>();
+            var commands = dig.Companions;
+            var boat = InScene<BoatSedimentProcessor>().Single();
+            var growth = inventory.Content.FindGrowth("creature.crab");
+            var economy = SalvageWorld.Find(scene).Economy;
+            var centre = site.transform.position + new Vector3(9.0625f, 0f, 48.5625f);
+            PlaceForFleet(site, centre);
+            economy.CreditIncome(3L * growth.fleetPrice);
+            var actors = new CreatureCompanion[3];
+            for (int i = 0; i < actors.Length; i++)
+            {
+                int number = i + 2;
+                string id = FleetCreature.MakeId(growth.id, number);
+                Assert.That(commands.TryBuyExtra(growth, number), Is.EqualTo(EconomyResult.Success));
+                Assert.That(commands.TryDeploy(id, out string message), Is.True, message);
+                Assert.That(commands.TryOrder(id, CompanionOrder.Wait, out message), Is.True, message);
+                actors[i] = commands.Get(id);
+                LoadFleetSand(site, actors[i], 8f + 2f * i, 51f, 2_750 + i * 400);
+            }
+            yield return null;
+
+            // Use the processor entry point directly so two deliveries share exactly the same save window.
+            var deliver = typeof(BoatSedimentProcessor).GetMethod("DeliverCompanion", PrivateInstance);
+            Assert.That(deliver, Is.Not.Null);
+            long total = actors.Sum(actor => actor.Stock.Grams);
+            long baseline = Saves.SaveSequence;
+            Deliver(actors[0]);
+            yield return WaitForAutomaticSave(baseline);
+            long first = Saves.SaveSequence;
+
+            Deliver(actors[1]);
+            Deliver(actors[2]);
+            yield return null;
+            Assert.That(Saves.SaveSequence, Is.EqualTo(first), "Deliveries inside the window must be coalesced.");
+            yield return WaitForAutomaticSave(first);
+            Assert.That(Saves.SaveSequence, Is.EqualTo(first + 1));
+
+            var snapshot = SaveData.ParseJson(File.ReadAllText(Path.Combine(saveRoot, WorldId, SaveFileStore.MainFile)));
+            Assert.That(snapshot.economy.balance, Is.EqualTo(total / boat.Density * boat.PricePerLitre));
+            Assert.That(snapshot.playerStates[0].sediment.depositedGrams, Is.EqualTo(total - total % boat.Density));
+            Assert.That(snapshot.playerStates[0].companionSediment ?? Array.Empty<CompanionSedimentSaveData>(), Is.Empty);
+            Assert.That(snapshot.sedimentProcessing?.regions?.Sum(region => region.rawGrams) ?? 0,
+                Is.EqualTo(total % boat.Density));
+
+            yield return Load(Prototype);
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            dig = vitals.GetComponent<ExcavationTool>();
+            boat = InScene<BoatSedimentProcessor>().Single();
+            economy = SalvageWorld.Find(scene).Economy;
+            Assert.That(boat.State.RawGrams, Is.EqualTo(total % boat.Density));
+            Assert.That(economy.Balance, Is.EqualTo(snapshot.economy.balance));
+            Assert.That(dig.Stock.DepositedGrams, Is.EqualTo(snapshot.playerStates[0].sediment.depositedGrams));
+            Assert.That(dig.Companions.CaptureSediment(), Is.Null);
+            AssertFleetMass(dig, boat, economy);
+
+            void Deliver(CreatureCompanion actor)
+            {
+                long grams = actor.Stock.Grams;
+                Assert.That((long)deliver.Invoke(boat, new object[] { actor.Stock }), Is.EqualTo(grams));
+                Assert.That(actor.Stock.Grams, Is.Zero);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator OpenFleetOfferBecomesPurchasableWhenTheBalanceIncreases()
+        {
+            GameplayRules.LegacySystems = false;
+            yield return Load(Prototype);
+            var shop = InScene<BoatTerminal>().Single(terminal => terminal.Kind == BoatTerminalKind.Shop);
+            var crab = inventory.Content.FindGrowth("creature.crab");
+            var economy = SalvageWorld.Find(scene).Economy;
+            economy.CreditIncome(crab.fleetPrice - 1);
+            yield return AimAt(shop.GetComponent<Collider>(), shop);
+            shop.Interact(inventory);
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.Terminal));
+            Assert.That(FleetOfferAction(), Is.Null);
+            economy.CreditIncome(1);
+            yield return null;
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.Terminal));
+            Assert.That(FleetOfferAction(), Is.Not.Null);
+
+            var snail = inventory.Content.FindGrowth("creature.snail");
+            var carry = inventory.Content.FindUpgrade(UpgradeStat.SedimentCarry);
+            economy.CreditIncome(carry.At(2).price + snail.fleetPrice);
+            yield return null;
+            object[] rows = ShopRows();
+            int carryIndex = Array.FindIndex(rows, row => ReadRow(row, "Id") as string == carry.id);
+            Assert.That(carryIndex, Is.GreaterThanOrEqualTo(0));
+            reader.SetMenuRows(rows.Length, carryIndex);
+            Assert.That(economy.TryPurchase(snail.ownership.id, 2, snail.ownership.MaxLevel, 0), Is.EqualTo(EconomyResult.Success));
+            // Submit before the open terminal has processed the pending refresh in Update.
+            typeof(BoatTerminal).GetMethod("SelectRow", PrivateInstance).Invoke(shop, new object[] { carryIndex });
+            Assert.That(economy.Level(carry.id), Is.EqualTo(2));
+            Assert.That(vitals.GetComponent<ExcavationTool>().Companions.NextFleetNumber(snail), Is.EqualTo(2));
+            Assert.That(reader.SelectedRow, Is.EqualTo(carryIndex + 1));
+            Assert.That(ReadRow(ShopRows()[reader.SelectedRow], "Id"), Is.EqualTo(carry.id));
+
+            object FleetOfferAction()
+            {
+                object offer = ShopRows().Single(row => Equals(ReadRow(row, "Title"), $"Yeni {crab.displayName}"));
+                return ReadRow(offer, "Action");
+            }
+
+            object[] ShopRows() => ((IEnumerable)typeof(BoatTerminal).GetField("rows", PrivateInstance).GetValue(shop))
+                .Cast<object>().ToArray();
+            static object ReadRow(object row, string property) => row.GetType().GetProperty(property).GetValue(row);
+        }
+
+        [UnityTest]
+        public IEnumerator FleetGamepadCanPlaceResizeAssignAndRecallInBulk()
+        {
+            GameplayRules.LegacySystems = false;
+            yield return Load(Prototype);
+            var pad = inputSettings.AddDevice<Gamepad>();
+            actions.devices = new InputDevice[] { pad };
+            try
+            {
+                var site = RequireLargeDig();
+                PlaceForFleet(site, site.transform.position + new Vector3(9.0625f, 0f, 48.5625f));
+                var commands = vitals.GetComponent<ExcavationTool>().Companions;
+                var growth = inventory.Content.FindGrowth("creature.crab");
+                var economy = SalvageWorld.Find(scene).Economy;
+                var snail = inventory.Content.FindGrowth("creature.snail");
+                Assert.That(economy.TryPurchase(snail.ownership.id, 2, snail.ownership.MaxLevel, 0), Is.EqualTo(EconomyResult.Success));
+                economy.CreditIncome(2L * growth.fleetPrice);
+                Assert.That(commands.TryBuyExtra(growth, 2), Is.EqualTo(EconomyResult.Success));
+                Assert.That(commands.TryBuyExtra(growth, 3), Is.EqualTo(EconomyResult.Success));
+
+                yield return OpenFleet();
+                for (int i = 0; i < 6; i++)
+                    yield return PressPad(GamepadButton.DpadDown);
+                yield return PressPad(GamepadButton.South);
+                Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.None));
+                Assert.That(commands.IsPlacingArea, Is.True);
+                InputSystem.QueueStateEvent(pad, new GamepadState { leftStick = Vector2.up });
+                yield return null;
+                yield return PressPad(GamepadButton.DpadUp);
+                yield return PressPad(GamepadButton.DpadUp);
+                var shrink = new GamepadState().WithButton(GamepadButton.DpadDown);
+                InputSystem.QueueStateEvent(pad, shrink);
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.DpadDown)
+                    .WithButton(GamepadButton.South));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, shrink);
+                yield return null;
+                Assert.That(commands.IsPlacingArea, Is.False);
+                Assert.That(reader.IsEquipmentWheelOpen, Is.False, "Placement Down must be released before the wheel can open.");
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                var area = commands.CaptureFleet().areas.Single();
+                Assert.That(area.sizeX, Is.EqualTo(11f), "The stick moves the diver; only the D-pad resizes.");
+
+                yield return OpenFleet();
+                for (int i = 0; i < 5; i++)
+                    yield return PressPad(GamepadButton.DpadUp);
+                Assert.That(reader.SelectedRow, Is.EqualTo(8));
+                yield return PressPad(GamepadButton.South);
+                var first = commands.Get(FleetCreature.MakeId(growth.id, 2));
+                var second = commands.Get(FleetCreature.MakeId(growth.id, 3));
+                Assert.That(first.AreaId, Is.EqualTo(area.id));
+                Assert.That(second.AreaId, Is.EqualTo(area.id));
+                yield return PressPad(GamepadButton.DpadDown);
+                yield return PressPad(GamepadButton.South);
+                Assert.That(first.AreaId, Is.Null);
+                Assert.That(second.AreaId, Is.Null);
+                Assert.That(first.ClaimedCell, Is.EqualTo(-1));
+                Assert.That(second.ClaimedCell, Is.EqualTo(-1));
+            }
+            finally
+            {
+                actions.devices = new InputDevice[] { keyboard, mouse };
+                InputSystem.RemoveDevice(pad);
+            }
+
+            IEnumerator OpenFleet()
+            {
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.LeftShoulder));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.LeftShoulder)
+                    .WithButton(GamepadButton.North));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.CreatureCommands));
+            }
+
+            IEnumerator PressPad(GamepadButton button)
+            {
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(button));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+            }
+        }
+
+        private static readonly CompanionState[] ManualDigSavePhases = { CompanionState.MovingToTarget, CompanionState.Digging };
+
+        [UnityTest]
+        public IEnumerator ManualDigResumesAtTheSavedTarget([ValueSource(nameof(ManualDigSavePhases))] CompanionState phase)
+        {
+            GameplayRules.LegacySystems = false;
+            Time.captureDeltaTime = 0.1f;
+            yield return Load(Prototype);
+            var site = RequireLargeDig();
+            var commands = vitals.GetComponent<ExcavationTool>().Companions;
+            var growth = inventory.Content.FindGrowth("creature.crab");
+            SalvageWorld.Find(scene).Economy.CreditIncome(growth.fleetPrice);
+            Assert.That(commands.TryBuyExtra(growth, 2), Is.EqualTo(EconomyResult.Success));
+            string id = FleetCreature.MakeId(growth.id, 2);
+            PlaceForFleet(site, site.transform.position + new Vector3(9.0625f, 0f, 48.5625f));
+            Assert.That(commands.TryOrder(id, CompanionOrder.Dig, out var message), Is.True, message);
+            var actor = commands.Get(id);
+            yield return FleetWait(() => actor.State == phase, 15d, "manual dig phase before save");
+            var order = commands.CaptureFleet().creatures.Single(entry => entry.id == id);
+            Assert.That(order.digRegionId, Is.EqualTo(site.RegionId));
+            Assert.That(order.digTarget, Is.Not.Null);
+            Saves.SaveOnExit();
+
+            yield return Load(Prototype);
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            site = RequireLargeDig();
+            commands = vitals.GetComponent<ExcavationTool>().Companions;
+            actor = commands.Get(id);
+            var resumed = commands.CaptureFleet().creatures.Single(entry => entry.id == id);
+            Assert.That(resumed.digRegionId, Is.EqualTo(order.digRegionId));
+            Assert.That(resumed.digTarget.x, Is.EqualTo(order.digTarget.x).Within(0.001f));
+            Assert.That(resumed.digTarget.z, Is.EqualTo(order.digTarget.z).Within(0.001f));
+            Assert.That(actor.State, Is.EqualTo(CompanionState.MovingToTarget).Or.EqualTo(CompanionState.Digging));
+            long removed = site.State.RemovedGrams;
+            yield return FleetWait(() => site.State.RemovedGrams > removed, 15d, "restored manual dig removes sand");
+        }
+
+        [UnityTest]
+        public IEnumerator RideableCreatureRestoresOnSteepExcavationSupportAcrossTwoLoads()
+        {
+            GameplayRules.LegacySystems = false;
+            ExcavationSite ramp = null;
+            yield return Load(Prototype, AddSteepPatch);
+            var growth = inventory.Content.FindGrowth("creature.crab");
+            SalvageWorld.Find(scene).Economy.Restore(new EconomySaveData
+            {
+                upgrades = new[] { new UpgradeLevelSaveData { upgradeId = growth.id, level = CreatureGrowthDefinition.RideLevel } }
+            });
+            Assert.That(vitals.GetComponent<ExcavationTool>().Companions.CaptureFleet(), Is.Not.Null);
+            var centre = ramp.transform.position + new Vector3(2.0625f, 0f, 2.0625f);
+            Assert.That(ramp.TryGroundHeight(centre, out centre.y), Is.True);
+            var hit = Physics.RaycastAll(centre + Vector3.up, Vector3.down, 2f)
+                .Single(candidate => ExcavationSite.OwnerOf(candidate.collider) == ramp);
+            Assert.That(hit.normal.y, Is.LessThan(0.67f), "The fixture must be too steep for ordinary walking.");
+
+            Saves.SaveOnExit();
+            string path = Path.Combine(saveRoot, WorldId, SaveFileStore.MainFile);
+            var snapshot = SaveData.ParseJson(File.ReadAllText(path));
+            var creature = snapshot.fleet.creatures.Single(entry => entry.id == growth.id);
+            creature.state = (int)CompanionState.Ridden;
+            creature.position = new SavePosition { x = centre.x, y = hit.point.y + 0.025f, z = centre.z };
+            File.WriteAllText(path, JsonUtility.ToJson(snapshot));
+
+            for (int reload = 0; reload < 2; reload++)
+            {
+                yield return Load(Prototype, AddSteepPatch);
+                Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+                var commands = vitals.GetComponent<ExcavationTool>().Companions;
+                var actor = commands.Get(growth.id);
+                Assert.That(actor, Is.Not.Null);
+                Assert.That(actor.State, Is.EqualTo(CompanionState.Waiting), $"reload {reload + 1}");
+                Assert.That(commands.Mounted, Is.Null);
+                Assert.That(Vector3.Distance(actor.transform.position, hit.point + Vector3.up * 0.025f), Is.LessThan(0.08f));
+                Saves.SaveOnExit();
+            }
+
+            void AddSteepPatch(Scene loaded)
+            {
+                var roots = loaded.GetRootGameObjects();
+                var home = roots.SelectMany(root => root.GetComponentsInChildren<ExcavationTool>()).Single().HomeSite;
+                var terrain = roots.SelectMany(root => root.GetComponentsInChildren<Terrain>()).Single();
+                var seabed = roots.SelectMany(root => root.GetComponentsInChildren<Seabed>()).Single();
+                var origin = new Vector3(-70f, 0f, -42f);
+                Assert.That(seabed.TryGetSeabedHeight(origin, out origin.y), Is.True);
+                origin.y += 0.55f;
+                var patchObject = new GameObject("Steep saved ride support");
+                patchObject.SetActive(false);
+                SceneManager.MoveGameObjectToScene(patchObject, loaded);
+                patchObject.transform.position = origin;
+                ramp = patchObject.AddComponent<ExcavationSite>();
+                const int side = ExcavationGrid.ChunkCells + 1;
+                var heights = Enumerable.Range(0, side * side).Select(i => i % side * 250).ToArray();
+                ramp.Configure("excavation.test.steep-save", 1, 1, 1, 125, 1000, home.Stock.CapacityGrams,
+                    null, heights, heights.Select(height => height - 1000).ToArray());
+                ramp.ConfigureOcean(terrain, home.Profile, default, new Rect(origin.x, origin.z, 4f, 4f));
+                patchObject.SetActive(true);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator V2FleetStressSharesNoCellsAndConservesPaidMass([ValueSource(nameof(FleetStressCounts))] int count)
+        {
+            GameplayRules.LegacySystems = false;
+            Time.captureDeltaTime = 0.1f;
+            yield return Load(Prototype);
+            var site = RequireLargeDig();
+            var dig = vitals.GetComponent<ExcavationTool>();
+            var commands = dig.Companions;
+            var economy = SalvageWorld.Find(scene).Economy;
+            var growth = inventory.Content.FindGrowth("creature.crab");
+            var boat = InScene<BoatSedimentProcessor>().Single();
+            Assert.That(boat.TryGetDeliveryPoint(out Vector3 shell), Is.True);
+            var grid = site.State.Grid;
+            Vector3 centre = site.transform.position +
+                new Vector3(grid.CellsX * 0.5f, 0f, grid.CellsZ * 0.5f) * grid.Spacing;
+            PlaceForFleet(site, centre);
+            Assert.That(commands.TryCreateArea(site, centre, Vector2.one * commands.MaxDigAreaSize, out string area), Is.True);
+            economy.CreditIncome(count * (long)growth.fleetPrice);
+            var actors = new CreatureCompanion[count];
+            for (int i = 0; i < count; i++)
+            {
+                int number = i + 2;
+                string id = FleetCreature.MakeId(growth.id, number);
+                Assert.That(commands.TryBuyExtra(growth, number), Is.EqualTo(EconomyResult.Success));
+                Assert.That(commands.TryAssignArea(id, area, out string message), Is.True, message);
+                actors[i] = commands.Get(id);
+                // A small stock exercises the whole route during this fixed-duration stress sample.
+                actors[i].Stock.CapacityGrams = 2_750;
+            }
+            Assert.That(economy.Balance, Is.Zero);
+            var cells = new HashSet<int>();
+            var timing = new List<double>();
+            var previousStates = new CompanionState[actors.Length];
+            var claimed = new bool[count];
+            var returned = new bool[count];
+            var deliveries = new int[count];
+            var previousGrams = new long[count];
+            int delivered = 0;
+            int completed = 0;
+            float distance = Vector2.Distance(new Vector2(centre.x, centre.z), new Vector2(shell.x, shell.z));
+            double roundTrip = 2d * distance / growth.At(CreatureGrowthDefinition.CommandLevel).walkSpeed;
+            double end = Time.timeAsDouble + Math.Max(60d, roundTrip + 25d);
+            while (Time.timeAsDouble < end && completed < count)
+            {
+                double frameStart = Time.realtimeSinceStartupAsDouble;
+                yield return null;
+                timing.Add((Time.realtimeSinceStartupAsDouble - frameStart) * 1_000d);
+                cells.Clear();
+                for (int i = 0; i < actors.Length; i++)
+                {
+                    var actor = actors[i];
+                    if (actor.ClaimedCell >= 0)
+                    {
+                        Assert.That(cells.Add(actor.ClaimedCell), Is.True, actor.CreatureId);
+                        claimed[i] = true;
+                    }
+                    if (previousStates[i] == CompanionState.Delivering && actor.State == CompanionState.ReturningToArea &&
+                        actor.Stock.Grams < previousGrams[i])
+                    {
+                        deliveries[i]++;
+                        delivered++;
+                    }
+                    if (!returned[i] && deliveries[i] > 0 && previousStates[i] == CompanionState.ReturningToArea &&
+                        actor.State == CompanionState.Assigned)
+                    {
+                        returned[i] = true;
+                        completed++;
+                    }
+                    previousStates[i] = actor.State;
+                    previousGrams[i] = actor.Stock.Grams;
+                }
+            }
+            string[] stalled = Enumerable.Range(0, count).Where(i => !claimed[i] || !returned[i] || deliveries[i] == 0)
+                .Select(i => $"{actors[i].CreatureId} (claim={claimed[i]}, deliveries={deliveries[i]}, return={returned[i]}, " +
+                    $"state={actors[i].State}, sand={actors[i].Stock.Grams}g)").ToArray();
+            Assert.That(stalled, Is.Empty, "Fleet did not finish a claim/delivery/return cycle: " + string.Join(", ", stalled));
+            Assert.That(dig.Stock.DepositedGrams, Is.Positive);
+            AssertFleetMass(dig, boat, economy);
+            // Errors and exceptions already fail the test; editor builds log every creature state change.
+            timing.Sort();
+            int p99 = Mathf.CeilToInt(timing.Count * 0.99f) - 1;
+            Debug.Log(FormattableString.Invariant($"[FleetStress] creatures={count} frames={timing.Count} avgMs={timing.Average():F2} p99Ms={timing[p99]:F2} maxMs={timing[timing.Count - 1]:F2} delivered={delivered} paid={economy.Balance}"));
+        }
+
+        private void PlaceForFleet(ExcavationSite site, Vector3 centre)
+        {
+            FreezeForEquipment();
+            Assert.That(site.TryGroundHeight(centre, out centre.y), Is.True);
+            PlaceEye(centre + new Vector3(-0.65f, 1.55f, 0f), centre);
+        }
+
+        private static IEnumerator FleetWait(Func<bool> reached, double seconds, string step)
+        {
+            double end = Time.timeAsDouble + seconds;
+            while (!reached() && Time.timeAsDouble < end)
+                yield return null;
+            Assert.That(reached(), Is.True, step);
+        }
+
+        private IEnumerator WaitForAutomaticSave(long sequence)
+        {
+            double timeout = Time.realtimeSinceStartupAsDouble + 9d;
+            while (Saves.SaveSequence <= sequence && Time.realtimeSinceStartupAsDouble < timeout)
+                yield return null;
+            Assert.That(Saves.SaveSequence, Is.GreaterThan(sequence), "The fleet must automatically save its delivery.");
+        }
+
+        private static void LoadFleetSand(ExcavationSite site, CreatureCompanion actor, float x, float z, long capacity)
+        {
+            long original = actor.Stock.CapacityGrams;
+            actor.Stock.CapacityGrams = capacity;
+            var cut = new DigBrush(x, z, 0.8f, 0.15f, targetGrams: capacity, mask: DigMask.Disc, falloffWidth: 0.1f);
+            Assert.That(site.State.Dig(site.State.NextCommandId, cut, actor.Stock).Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(actor.Stock.Grams, Is.Positive);
+            actor.Stock.CapacityGrams = original;
+        }
+
+        private void AssertFleetMass(ExcavationTool dig, BoatSedimentProcessor boat, OperationEconomy economy)
+        {
+            long removed = InScene<ExcavationSite>().Sum(site => site.State.RemovedGrams);
+            long dispersed = InScene<ExcavationSite>().Sum(site => site.State.DispersedGrams);
+            long inCreatures = InScene<CreatureCompanion>().Sum(actor => actor.Stock.Grams);
+            Assert.That(removed, Is.EqualTo(dispersed + inCreatures + dig.Stock.Grams + dig.Stock.DepositedGrams +
+                boat.State.RawGrams + boat.State.InProcessGrams + boat.State.ProcessedGrams));
+            Assert.That(dig.Stock.DepositedGrams, Is.EqualTo(economy.Balance / boat.PricePerLitre * boat.Density));
+            Assert.That(InScene<CreatureCompanion>().Sum(actor => actor.Stock.DepositedGrams), Is.Zero);
+        }
+
+        [UnityTest]
         public IEnumerator V2ShopAndEquipmentSelectionOnlyOfferCreaturesAndSandCapacity()
         {
             GameplayRules.LegacySystems = false;
@@ -131,7 +756,8 @@ namespace Atlantis.Tests.PlayMode
             var titles = rows.Cast<object>()
                 .Select(row => (string)row.GetType().GetProperty("Title").GetValue(row))
                 .Where(title => !string.IsNullOrEmpty(title));
-            Assert.That(titles, Is.EquivalentTo(new[] { crab.displayName, snail.displayName, carry.displayName }));
+            // ATL-C02 adds an extra creature offer for each owned species.
+            Assert.That(titles, Is.EquivalentTo(new[] { crab.displayName, snail.displayName, carry.displayName, $"Yeni {crab.displayName}" }));
             reader.CloseMenu(PlayerMenu.Terminal);
             Assert.That(shop.Buy(inventory, inventory.Content.FindUpgrade(UpgradeStat.DetectorRange)),
                 Is.EqualTo(EconomyResult.UnknownItem));
@@ -163,6 +789,97 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(world.Goals.IsDone("dig_snail"), Is.True);
             yield return Tap(Key.R);
             Assert.That(dig.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Shovel));
+        }
+
+        [UnityTest]
+        public IEnumerator V2FleetCreaturesKeepIndependentOrdersLevelsPositionsAndStocksOnReload()
+        {
+            GameplayRules.LegacySystems = false;
+            yield return Load(Prototype);
+            var dig = vitals.GetComponent<ExcavationTool>();
+            var commands = dig.Companions;
+            var growth = inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
+            var snail = inventory.Content.FindGrowth(ExcavationToolKind.Vacuum);
+            var economy = SalvageWorld.Find(scene).Economy;
+            int upgradePrice = growth.At(CreatureGrowthDefinition.RideLevel).price;
+            economy.CreditIncome(2L * growth.fleetPrice + upgradePrice);
+            var shop = InScene<BoatTerminal>().Single(terminal => terminal.Kind == BoatTerminalKind.Shop);
+            yield return AimAt(shop.GetComponent<Collider>(), shop);
+            Assert.That(shop.BuyFleetCreature(inventory, snail, 2), Is.EqualTo(EconomyResult.MissingRequirement));
+            Assert.That(shop.BuyFleetCreature(inventory, growth, 2), Is.EqualTo(EconomyResult.Success));
+            Assert.That(shop.BuyFleetCreature(inventory, growth, 2), Is.EqualTo(EconomyResult.AlreadyOwned));
+            Assert.That(shop.BuyFleetCreature(inventory, growth, 3), Is.EqualTo(EconomyResult.Success));
+            Assert.That(economy.Balance, Is.EqualTo(upgradePrice));
+            Assert.That(dig.ActiveTool.kind, Is.EqualTo(growth.kind));
+            Assert.That(dig.CreatureLevel(growth), Is.EqualTo(1));
+
+            FreezeForEquipment();
+            var site = RequireLargeDig();
+            string secondId = growth.id + ".2", thirdId = growth.id + ".3";
+            Vector3 secondTarget = AimAtSand(9.0625f, 48.5625f);
+            Assert.That(commands.TryDeploy(secondId, out string message), Is.True, message);
+            Assert.That(commands.TryOrder(secondId, CompanionOrder.Dig, out message), Is.True, message);
+            var second = commands.Get(secondId);
+            Assert.That(second.State, Is.EqualTo(CompanionState.MovingToTarget));
+
+            Vector3 thirdTarget = AimAtSand(16f, 48.5625f);
+            Assert.That(commands.TryDeploy(thirdId, out message), Is.True, message);
+            Assert.That(commands.TryOrder(thirdId, CompanionOrder.Wait, out message), Is.True, message);
+            var third = commands.Get(thirdId);
+            Assert.That(third.State, Is.EqualTo(CompanionState.Waiting));
+            Assert.That(second.State, Is.EqualTo(CompanionState.MovingToTarget));
+            Assert.That(commands.TryOrder(secondId, CompanionOrder.Wait, out message), Is.True, message);
+            Assert.That(commands.TryUpgrade(secondId, CreatureGrowthDefinition.RideLevel), Is.EqualTo(EconomyResult.Success));
+            Assert.That(second.IsRideable, Is.True);
+            Assert.That(second.State, Is.EqualTo(CompanionState.Waiting));
+            Assert.That(third.Level, Is.EqualTo(CreatureGrowthDefinition.CommandLevel));
+            Assert.That(commands.Get(growth.kind), Is.Null);
+            Assert.That(economy.Balance, Is.Zero);
+
+            AddSand(second, secondTarget);
+            AddSand(third, thirdTarget);
+            var secondPosition = second.transform.position;
+            var thirdPosition = third.transform.position;
+            long secondGrams = second.Stock.Grams, thirdGrams = third.Stock.Grams;
+            Assert.That(Vector3.Distance(secondPosition, thirdPosition), Is.GreaterThan(3f));
+            Saves.SaveOnExit();
+
+            yield return Load(Prototype);
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            dig = vitals.GetComponent<ExcavationTool>();
+            commands = dig.Companions;
+            second = commands.Get(secondId);
+            third = commands.Get(thirdId);
+            AssertRestored(second, secondId, 5, secondPosition, secondGrams);
+            AssertRestored(third, thirdId, 4, thirdPosition, thirdGrams);
+            Assert.That(commands.NextFleetNumber(growth), Is.EqualTo(4));
+            Assert.That(dig.CreatureLevel(growth), Is.EqualTo(1));
+
+            Vector3 AimAtSand(float x, float z)
+            {
+                Vector3 point = site.transform.position + new Vector3(x, 0f, z);
+                Assert.That(site.TryGroundHeight(point, out point.y), Is.True);
+                PlaceEye(point + new Vector3(-0.65f, 1.55f, 0f), point);
+                return point;
+            }
+
+            void AddSand(CreatureCompanion actor, Vector3 near)
+            {
+                Vector3 local = site.ToLocal(near) + 2f * Vector3.forward;
+                var brush = new DigBrush(local.x, local.z, 1f, 0.18f, mask: DigMask.Disc, falloffWidth: 0.1f);
+                Assert.That(site.State.Dig(site.State.NextCommandId, brush, actor.Stock).Result, Is.EqualTo(DigResult.Dug));
+                Assert.That(actor.Stock.Grams, Is.Positive);
+            }
+
+            static void AssertRestored(CreatureCompanion actor, string id, int level, Vector3 position, long grams)
+            {
+                Assert.That(actor, Is.Not.Null, id);
+                Assert.That(actor.CreatureId, Is.EqualTo(id));
+                Assert.That(actor.Level, Is.EqualTo(level));
+                Assert.That(actor.Stock.Grams, Is.EqualTo(grams));
+                Assert.That(actor.State, Is.EqualTo(CompanionState.Waiting));
+                Assert.That(Vector3.Distance(actor.transform.position, position), Is.LessThan(0.15f));
+            }
         }
 
         [UnityTest]

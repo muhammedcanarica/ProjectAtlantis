@@ -14,6 +14,14 @@ MonoBehaviour:
   m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.CreatureGrowthDefinition
   id: creature.snail
   displayName: Emici Salyangoz
+  shortName: Salyangoz
+  role: 0
+  fleetPrice: 5000
+  workVerb: "emi\u015F"
+  rideTurnSpeed: 75
+  rideBodyRadius: 1.05
+  deployOnLeft: 0
+  workMarkerColor: {r: 0.23, g: 1, b: 0.83, a: 1}
   kind: 1
   ownership: {fileID: 11400000, guid: 317b8b263ebd42498df727d27986375e, type: 2}
   levels:

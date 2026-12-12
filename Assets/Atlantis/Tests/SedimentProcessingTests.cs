@@ -45,6 +45,28 @@ namespace Atlantis.Tests.EditMode
         }
 
         [Test]
+        public void CreatureDeliveryCyclesThroughSmallBoatStoreAndRecordsOnlyTheHomeLedger()
+        {
+            GameplayRules.LegacySystems = false;
+            var boat = new SedimentProcessing(3_000, 7);
+            var creature = Carried(10_750);
+            var home = Carried(250);
+            var economy = new OperationEconomy();
+
+            Assert.That(boat.DeliverCreatureStock(creature, home, 1_000, 3, economy), Is.EqualTo((10_750L, 10L, 30L)));
+            Assert.That(creature.Grams, Is.Zero);
+            Assert.That(creature.DepositedGrams, Is.Zero);
+            Assert.That(home.Grams, Is.EqualTo(250));
+            Assert.That(home.DepositedGrams, Is.EqualTo(10_000));
+            Assert.That(boat.RawGrams, Is.EqualTo(750));
+            Assert.That(boat.DeliverCreatureStock(creature, home, 1_000, 3, economy), Is.EqualTo((0L, 0L, 0L)));
+            Assert.That(economy.Balance, Is.EqualTo(30));
+            Assert.That(boat.Deliver(home, 1_000, 3, economy), Is.EqualTo((250L, 1L, 3L)));
+            Assert.That(home.DepositedGrams, Is.EqualTo(11_000));
+            Assert.That(boat.RawGrams, Is.Zero);
+        }
+
+        [Test]
         public void V2FirstDeliveryPaysSavedRawSandWithoutAdvancingLegacyBatches()
         {
             var oldBoat = new SedimentProcessing(100_000, 7);

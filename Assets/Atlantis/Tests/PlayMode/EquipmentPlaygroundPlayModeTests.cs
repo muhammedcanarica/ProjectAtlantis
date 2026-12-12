@@ -755,7 +755,8 @@ namespace Atlantis.Tests.PlayMode
             dig = player.GetComponent<ExcavationTool>();
             actor = dig.Companions.Get(growth.kind);
             Assert.That(saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
-            Assert.That(actor.State, Is.EqualTo(CompanionState.Held));
+            // ATL-C02: a field creature reloads where it was saved and waits there instead of returning to the hand.
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Waiting));
             Assert.That(actor.Stock.Grams, Is.EqualTo(carried));
 
             player.GetComponent<PlayerSwimController>().enabled = false;
@@ -2588,13 +2589,11 @@ namespace Atlantis.Tests.PlayMode
                 var commands = player.GetComponent<ExcavationTool>().Companions;
                 actor = commands.Get(growth.kind);
                 Assert.That(actor, Is.Not.Null);
-                Assert.That(actor.State, Is.EqualTo(CompanionState.Held));
+                // ATL-C02: the creature reloads in the field, settled and waiting; the hop and the ride are closed.
+                Assert.That(actor.State, Is.EqualTo(CompanionState.Waiting));
                 Assert.That(actor.IsShortSwimming, Is.False);
                 Assert.That(actor.IsRidden, Is.False);
                 Assert.That(actor.Stock.Grams, Is.EqualTo(carried));
-
-                Assert.That(commands.TryDeploy(growth, out message), Is.True, message);
-                Assert.That(actor.IsShortSwimming, Is.False);
                 for (int i = 0; i < 3; i++)
                 {
                     yield return null;
@@ -2886,7 +2885,7 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator ThirdDeploymentRequestIsRefusedWhileBothSpeciesAreInTheWorld()
+        public IEnumerator ThirdCreatureCanDeployWhileBothPrimariesAreInTheWorld()
         {
             yield return Load(Playground);
             var crab = BuyMidSize(0);
@@ -2895,16 +2894,20 @@ namespace Atlantis.Tests.PlayMode
             var commands = dig.Companions;
             Assert.That(commands.TryDeploy(crab, out string message), Is.True, message);
             Assert.That(commands.TryDeploy(snail, out message), Is.True, message);
-            Assert.That(commands.ActiveCount, Is.EqualTo(CompanionCapacity.Current));
+            Assert.That(commands.ActiveCount, Is.EqualTo(2));
             Assert.That(dig.SelectEquipmentSlot(0), Is.False);
             Assert.That(dig.SelectEquipmentSlot(1), Is.False);
             Assert.That(commands.TryOrder(crab, CompanionOrder.Wait, out message), Is.True, message);
 
-            // The two tracks each have one actor. A third deployment request uses the same DEV01 deploy API.
+            // ATL-C02 permits a third actor, while deploying the same actor twice is still refused.
             Assert.That(commands.TryDeploy(crab, out message), Is.False);
-            Assert.That(message, Is.EqualTo($"Aktif canlı kapasitesi dolu · {CompanionCapacity.Current}/{CompanionCapacity.Current}"));
-            Assert.That(commands.ActiveCount, Is.EqualTo(CompanionCapacity.Current));
-            Assert.That(InScene<CreatureCompanion>().Length, Is.EqualTo(CompanionCapacity.Current));
+            Assert.That(message, Is.EqualTo("Canlı zaten sahada"));
+            var economy = SalvageWorld.Find(scene).Economy;
+            economy.CreditIncome(crab.fleetPrice);
+            Assert.That(commands.TryBuyExtra(crab, 2), Is.EqualTo(EconomyResult.Success));
+            Assert.That(commands.TryDeploy(crab.id + ".2", out message), Is.True, message);
+            Assert.That(commands.ActiveCount, Is.EqualTo(3));
+            Assert.That(InScene<CreatureCompanion>().Length, Is.EqualTo(3));
             Assert.That(commands.Get(crab.kind).State, Is.EqualTo(CompanionState.Waiting));
             Assert.That(commands.TryOrder(crab, CompanionOrder.Follow, out message), Is.True, message);
         }
@@ -2935,8 +2938,15 @@ namespace Atlantis.Tests.PlayMode
             long sequence = saves.SaveSequence;
             saves.SaveOnExit();
             Assert.That(saves.SaveSequence, Is.GreaterThan(sequence));
-            var saved = ReadSnapshot(saves).playerStates[0].companionSediment.Single();
+            var snapshot = ReadSnapshot(saves);
+            var saved = snapshot.playerStates[0].companionSediment.Single();
             Assert.That(saved.grams, Is.EqualTo(oldCapacity));
+
+            // ATL-C02 restores field placement for new saves. Remove the fleet block to exercise the old format.
+            string path = MainFile(saves);
+            string legacyJson = File.ReadAllText(path).Replace("\"fleet\":" + JsonUtility.ToJson(snapshot.fleet) + ",", "");
+            Assert.That(legacyJson, Does.Not.Contain("\"fleet\""));
+            File.WriteAllText(path, legacyJson);
 
             yield return Load(Playground);
             Assert.That(saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));

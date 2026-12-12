@@ -345,7 +345,8 @@ namespace Atlantis.DevTools.Tests
             yield return LoadOcean();
             Assert.That(Save.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
             var restored = Tool.Companions.Get(crab.kind);
-            Assert.That(restored.State, Is.EqualTo(CompanionState.Held));
+            // ATL-C02 restores the creature on the ground without restoring the rider.
+            Assert.That(restored.State, Is.EqualTo(CompanionState.Waiting));
             Assert.That(restored.Stock.Grams, Is.EqualTo(rideCapacity));
             Assert.That(input.GetComponent<CharacterController>().enabled, Is.True);
             Assert.That(input.GetComponent<PlayerInteractor>().Override, Is.Null);

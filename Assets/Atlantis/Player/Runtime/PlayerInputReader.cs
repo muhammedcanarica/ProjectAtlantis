@@ -112,6 +112,7 @@ namespace Atlantis.Player
         internal bool AscendPressed { get; private set; }
         internal bool SwimmingSuspendedByMenu => HasMenu && resumeSwimming;
         public bool IsUseToolHeld => isActiveAndEnabled && !HasMenu && !WheelCapturesInput && menuChangeFrame != Time.frameCount &&
+            excavation?.ExistingCompanions?.IsPlacingArea != true &&
             useTool?.IsPressed() == true;
         public bool CanUseResourceShortcut => GameplayRules.LegacySystems &&
             isActiveAndEnabled && !HasMenu && !WheelCapturesInput && useTool != null &&
@@ -220,12 +221,12 @@ namespace Atlantis.Player
         }
 
         // Menus whose rows change while open (boat terminals) keep the selection in range.
-        public void SetMenuRows(int rows)
+        public void SetMenuRows(int rows, int? selection = null)
         {
             if (!HasMenu || miniGamePaused)
                 return;
             rowCount = Mathf.Max(0, rows);
-            selectedRow = rowCount == 0 ? 0 : Mathf.Clamp(selectedRow, 0, rowCount - 1);
+            selectedRow = rowCount == 0 ? 0 : Mathf.Clamp(selection ?? selectedRow, 0, rowCount - 1);
         }
 
         public void CloseMenu(PlayerMenu menu)
@@ -304,6 +305,23 @@ namespace Atlantis.Player
                 return;
             }
 
+            var companions = excavation != null ? excavation.ExistingCompanions : null;
+            if (companions != null && companions.IsPlacingArea)
+            {
+                ApplyLocomotionInputs();
+                float resize = Mouse.current?.scroll.ReadValue().y ?? 0f;
+                if (resize == 0f && Gamepad.current is Gamepad pad)
+                    resize = (pad.dpad.up.wasPressedThisFrame ? 1f : 0f) - (pad.dpad.down.wasPressedThisFrame ? 1f : 0f);
+                if (resize == 0f && navigate?.activeControl?.device is Keyboard && Pressed(navigate))
+                    resize = navigate.ReadValue<Vector2>().y;
+                companions.UpdateAreaPlacement(Pressed(useTool) || Pressed(submit) && submit.activeControl?.device is Gamepad,
+                    Pressed(back) || Pressed(cancel) || Pressed(pause) ||
+                    Pressed(startPause) || Pressed(creatureCommands), resize);
+                if (!companions.IsPlacingArea && (equipmentWheel?.IsPressed() == true || WheelControlIsPressed()))
+                    CancelWheelForInterruption();
+                return;
+            }
+
             if (Pressed(pause) || Pressed(startPause))
                 TryOpenMenu(PlayerMenu.Pause, PauseOptionCount, SelectPauseOption);
             else if (Pressed(inventory))
@@ -319,12 +337,7 @@ namespace Atlantis.Player
             if (Pressed(creatureCommands) && excavation != null && excavation.Companions.OpenMenu())
                 return;
 
-            swim.MoveInput = move.ReadValue<Vector2>();
-            AscendPressed = ascend.WasPressedThisFrame();
-            swim.VerticalInput = (ascend.IsPressed() ? 1f : 0f) - (descend.IsPressed() ? 1f : 0f);
-            swim.SprintInput = sprint.IsPressed();
-            look.LookInput = lookDelta.ReadValue<Vector2>();
-            look.AnalogInput = analogLook?.ReadValue<Vector2>() ?? Vector2.zero;
+            ApplyLocomotionInputs();
 
             if (riding)
             {
@@ -359,6 +372,16 @@ namespace Atlantis.Player
                 CommandPressed?.Invoke();
             if (GameplayRules.LegacySystems && !HasMenu && Pressed(sonar))
                 SonarPressed?.Invoke();
+        }
+
+        private void ApplyLocomotionInputs()
+        {
+            swim.MoveInput = move.ReadValue<Vector2>();
+            AscendPressed = ascend.WasPressedThisFrame();
+            swim.VerticalInput = (ascend.IsPressed() ? 1f : 0f) - (descend.IsPressed() ? 1f : 0f);
+            swim.SprintInput = sprint.IsPressed();
+            look.LookInput = lookDelta.ReadValue<Vector2>();
+            look.AnalogInput = analogLook?.ReadValue<Vector2>() ?? Vector2.zero;
         }
 
         private bool UpdateEquipmentWheel(bool canOpen)

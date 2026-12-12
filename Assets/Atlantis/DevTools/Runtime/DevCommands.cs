@@ -173,6 +173,14 @@ namespace Atlantis.DevTools
                 () => world != null && LargeDig != null, saves: false, automationId: "world.teleport.largeDig");
             RegisterResult(DevTab.World, "Büyük kazı alanı ortasına ışınlan", TeleportLargeDigCenter,
                 () => LargeDig?.State != null, saves: false, automationId: "world.teleport.largeDigCenter");
+            foreach (int count in new[] { 1, 5, 10, 25, 50 })
+                RegisterResult(DevTab.World, $"Filo testi ×{count}", () =>
+                {
+                    int assigned = excavation?.Companions.DeveloperAssignFleet(LargeDig, count) ?? 0;
+                    return assigned == count ? DevResult.Ok($"{assigned} canlı görevlendirildi") :
+                        DevResult.Failed($"{assigned}/{count} canlı görevlendirildi");
+                }, () => !GameplayRules.LegacySystems && excavation != null && LargeDig?.State != null,
+                    automationId: $"fleet.stress.{count}");
             RegisterResult(DevTab.World, "Derin hazine (gömülü nokta)", TeleportDeepHoard,
                 () => DeepHoardUnavailableReason() == null, saves: false, automationId: "world.teleport.deepHoard");
             Register(DevTab.World, "Eğitim alanına git", () => ChangeScene(EquipmentPlayground.SceneName),
@@ -218,6 +226,12 @@ namespace Atlantis.DevTools
             string species = id.StartsWith("creature.", StringComparison.Ordinal) ? id.Substring("creature.".Length) : id;
             RegisterResult(DevTab.Creatures, "Ücretsiz aç", () => UnlockCreature(growth),
                 () => HasEconomy && !growth.IsOwned(Economy), automationId: $"creatures.{species}.unlock").Group = id;
+            if (growth.HasFleetOffer)
+                RegisterResult(DevTab.Creatures, $"Ücretsiz ekle · Sv {CreatureGrowthDefinition.CommandLevel}", () =>
+                    excavation.Companions.DeveloperAddCreature(growth) == EconomyResult.Success
+                        ? DevResult.Ok($"{growth.displayName} filoya eklendi")
+                        : DevResult.Failed("Canlı filoya eklenemedi"),
+                    () => excavation != null && OwnsCreature(growth), automationId: $"creatures.{species}.add").Group = id;
 
             for (int i = 1; i <= growth.MaxLevel; i++)
             {

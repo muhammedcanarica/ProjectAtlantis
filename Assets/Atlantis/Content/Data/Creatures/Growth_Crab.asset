@@ -14,6 +14,14 @@ MonoBehaviour:
   m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.CreatureGrowthDefinition
   id: creature.crab
   displayName: "Kaz\u0131c\u0131 Yenge\xE7"
+  shortName: "Yenge\xE7"
+  role: 0
+  fleetPrice: 6000
+  workVerb: kaz
+  rideTurnSpeed: 95
+  rideBodyRadius: 1.25
+  deployOnLeft: 1
+  workMarkerColor: {r: 1, g: 0.47, b: 0.14, a: 1}
   kind: 0
   ownership: {fileID: 0}
   levels:

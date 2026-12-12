@@ -34,6 +34,14 @@ namespace Atlantis.Player
         public const int RideLevel = 5;
         public string id;
         public string displayName;
+        public string shortName;
+        public CreatureRole role = CreatureRole.Digger;
+        [Min(0)] public int fleetPrice;
+        public string workVerb = "kaz";
+        [Min(0.01f)] public float rideTurnSpeed = 95f;
+        [Min(0.01f)] public float rideBodyRadius = 1.25f;
+        public bool deployOnLeft = true;
+        public Color workMarkerColor = new(1f, 0.47f, 0.14f);
         public ExcavationToolKind kind;
         public EquipmentUpgradeDefinition ownership;
         public CreatureGrowthLevel[] levels;
@@ -45,6 +53,7 @@ namespace Atlantis.Player
 #endif
         public CreatureGrowthLevel At(int level) => level >= 1 && level <= MaxLevel ? levels[level - 1] : null;
         public bool IsOwned(OperationEconomy economy) => ownership == null || economy?.Level(ownership.id) >= OwnershipLevel;
+        public bool HasFleetOffer => fleetPrice > 0 && At(CommandLevel)?.commandable == true;
 
         public EconomyResult TryPurchase(OperationEconomy economy, int targetLevel)
         {

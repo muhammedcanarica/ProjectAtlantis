@@ -144,6 +144,101 @@ namespace Atlantis.Tests.EditMode
             Assert.That(validator.Validate(reloaded).Count == 0, Is.EqualTo(valid));
         }
 
+        [TestCase("valid", true)]
+        [TestCase("duplicate", false)]
+        [TestCase("unknown species", false)]
+        [TestCase("wrong id", false)]
+        [TestCase("invalid level", false)]
+        [TestCase("invalid position", false)]
+        [TestCase("unknown stock id", false)]
+        [TestCase("over capacity", false)]
+        public void FleetSaveValidatesCreaturesAndTheirSediment(string variation, bool valid)
+        {
+            const string crab = "creature.crab", region = "region.test";
+            var validator = Validator();
+            validator.FleetSpeciesMaxLevels = new Dictionary<string, int> { [crab] = 5 };
+            validator.CompanionCapacities = new Dictionary<(string, int), long> { [(crab, 4)] = 500 };
+            var save = Snapshot();
+            var creature = new FleetCreatureSaveData
+            {
+                id = variation == "wrong id" ? crab : crab + ".2",
+                speciesId = variation == "unknown species" ? "creature.unknown" : crab,
+                number = 2,
+                level = variation == "invalid level" ? 3 : 4,
+                position = new SavePosition { x = variation == "invalid position" ? float.NaN : 1f },
+                state = (int)CompanionState.Waiting
+            };
+            save.fleet = new FleetSaveData { creatures = variation == "duplicate" ? new[] { creature, creature } : new[] { creature } };
+            long grams = variation == "over capacity" ? 501 : 500;
+            save.excavationRegions = new[] { new ExcavationSaveData { regionId = region, gridVersion = 1,
+                removedGrams = grams, chunks = Array.Empty<ExcavationChunkSaveData>(), exposed = Array.Empty<string>() } };
+            save.playerStates[0].companionSediment = new[] { new CompanionSedimentSaveData
+            {
+                creatureId = variation == "unknown stock id" ? crab + ".3" : crab + ".2", grams = grams,
+                regions = new[] { new SedimentRegionMass { regionId = region, grams = grams } }
+            } };
+
+            if (variation == "invalid position")
+                Assert.That(validator.Validate(save), Is.Not.Empty);
+            else
+                Assert.That(validator.Validate(SaveData.ParseJson(JsonUtility.ToJson(save))).Count == 0, Is.EqualTo(valid));
+        }
+
+        [TestCase("valid", true)]
+        [TestCase("duplicate area", false)]
+        [TestCase("bad geometry", false)]
+        [TestCase("missing assignment", false)]
+        public void FleetAreaSaveValidatesTheAreaAndTheDeliveryAssignment(string variation, bool valid)
+        {
+            const string crab = "creature.crab", region = "region.test";
+            var validator = Validator();
+            validator.FleetSpeciesMaxLevels = new Dictionary<string, int> { [crab] = 5 };
+            validator.IsDigAreaValid = area => area.regionId == region && area.sizeX >= 4f && area.sizeZ >= 4f;
+            var save = Snapshot();
+            var area = new DigAreaSaveData
+            {
+                id = "area.1", number = 1, regionId = region, x = 10f, z = -10f,
+                sizeX = variation == "bad geometry" ? 3f : 10f, sizeZ = 10f
+            };
+            save.fleet = new FleetSaveData
+            {
+                areas = variation == "duplicate area" ? new[] { area, area } : new[] { area },
+                creatures = new[] { new FleetCreatureSaveData
+                {
+                    id = crab + ".2", number = 2, speciesId = crab, level = 4, position = new SavePosition(),
+                    state = (int)CompanionState.GoingToDelivery, areaId = variation == "missing assignment" ? "area.2" : area.id
+                } }
+            };
+            Assert.That(validator.Validate(SaveData.ParseJson(JsonUtility.ToJson(save))).Count == 0, Is.EqualTo(valid));
+        }
+
+        [TestCase(CompanionState.MovingToTarget, true, true)]
+        [TestCase(CompanionState.Digging, true, true)]
+        [TestCase(CompanionState.Waiting, true, false)]
+        [TestCase(CompanionState.Digging, false, false)]
+        public void FleetManualDigSaveRequiresAValidPhaseAndFiniteTarget(CompanionState phase, bool finiteTarget, bool valid)
+        {
+            const string crab = "creature.crab";
+            var validator = Validator();
+            validator.FleetSpeciesMaxLevels = new Dictionary<string, int> { [crab] = 5 };
+            var save = Snapshot();
+            save.fleet = new FleetSaveData
+            {
+                creatures = new[]
+                {
+                    new FleetCreatureSaveData
+                    {
+                        id = crab + ".2", speciesId = crab, number = 2, level = 4, state = (int)phase,
+                        position = new SavePosition(), digRegionId = "excavation.test",
+                        digTarget = new SavePosition { x = finiteTarget ? 1f : float.NaN }
+                    }
+                }
+            };
+            if (finiteTarget)
+                save = SaveData.ParseJson(JsonUtility.ToJson(save));
+            Assert.That(validator.Validate(save).Count == 0, Is.EqualTo(valid));
+        }
+
         [TestCase(0, 1, true)]
         [TestCase(0, 2, false)]
         [TestCase(1, 3, false)]

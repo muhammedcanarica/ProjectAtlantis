@@ -15,6 +15,22 @@ namespace Atlantis.DevTools
         private const string IntegrationOutput = "Builds/ATL-INT01/ProjectAtlantis.exe";
         private const string MusicOutput = "Builds/ATL-A01/ProjectAtlantis.exe";
         private const string CozyOutput = "Builds/ATL-C01/ProjectAtlantis.exe";
+        private const string FleetOutput = "Builds/ATL-C02/ProjectAtlantis.exe";
+        private const string FleetLauncher = @"@echo off
+setlocal
+rem Canli Filosu Testi - ATL-C02 (birden fazla canli, kazi alani, otomatik teslim)
+rem G (kumanda LB+Y): canli yonetimi, Alan belirle, Gorev ver, Tumunu gorevlendir / geri cagir, Gelistir.
+rem Alan: fare tekerlegi/D-pad boyut, sol tik/A onay, Esc/B iptal. Ek canli gemideki magazadan. F10: gelistirici paneli.
+rem Temiz baslangic icin oyun kapaliyken FiloKayit klasorunun adini degistir.
+pushd ""%~dp0"" || exit /b 1
+if not exist ""%~dp0ProjectAtlantis.exe"" (
+    echo ProjectAtlantis.exe bulunamadi. Once ATL-C02 gelistirici build'ini alin.
+    popd
+    exit /b 1
+)
+start """" ""%~dp0ProjectAtlantis.exe"" -atlantisSaveRoot ""%~dp0FiloKayit""
+popd
+";
         private const string CozyLauncher = @"@echo off
 setlocal
 rem Kum Teslim Testi - ATL-C01 (v2: kumu gemiye teslim et, dogrudan para)
@@ -147,6 +163,14 @@ popd
             BuildWindows64(CozyOutput, "ATL-C01");
             string launcher = Path.Combine(Path.GetDirectoryName(CozyOutput), "Kum_Teslim_Testi.cmd");
             File.WriteAllText(launcher, CozyLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+        }
+
+        [MenuItem("Atlantis/Build Developer Build (C02 Fleet)")]
+        public static void BuildWindows64C02()
+        {
+            BuildWindows64(FleetOutput, "ATL-C02");
+            string launcher = Path.Combine(Path.GetDirectoryName(FleetOutput), "Canli_Filosu_Testi.cmd");
+            File.WriteAllText(launcher, FleetLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
         }
 
         private static void BuildWindows64(string output, string task)
