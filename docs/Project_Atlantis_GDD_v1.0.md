@@ -63,7 +63,9 @@ Başlangıç (ATL-C01): oyuncu gemide 0 parayla ve elinde Sv 1 Kazıcı Yengeçl
 
 - Seviye yolu: Sv 1–3 elde kullanılır; Sv 4 orta boy, sahaya konup komutla çalışır; Sv 5 dev, üzerine binilir ve elle sürülür. Seviye kazı gücünü, genişliğini, hızını, boyu ve depo kapasitesini büyütür.
 - Seviyeler ve yeni canlılar gemideki mağazadan parayla alınır. XP, besleme, açlık, yorgunluk, bakım, çiftleştirme ve koleksiyon yoktur.
-- Aynı türden birden fazla canlı ve gemiye bağlı canlı kapasitesi sonraki işlerdir (C04).
+- **Canlı filosu (C02, 12.12.2026):** Her canlının kalıcı kimliği, adı, seviyesi, konumu, deposu ve görevi vardır. Aynı türden birden fazla canlı alınabilir. İlk yengeç ve salyangoz "ana canlı"dır: Sv 1–3 elde kullanılır, eski ilerleme onlarda kalır. Gemiden alınan ek canlılar doğrudan Sv 4 (komutla çalışan) olarak gelir; fiyatı veridedir (taslak). Her canlı kendi seviyesinde ayrı geliştirilir.
+- Canlı türü ile kazı aleti ayrıdır: tür bir role sahiptir (kazıcı; C03'te taşıyıcı). Balina kazı aleti olmayan taşıyıcı türdür.
+- Gemiye bağlı canlı kapasitesi C04 işidir; C02'de sahadaki canlı sayısı sınırlanmaz.
 - Eski manta ve köpek balığı prototipleri (bağ kurma mini oyunu, sonar, eyer) aktif oynanışta değildir; kodu arşiv/referanstır.
 
 ## 05 | Gemi
@@ -71,9 +73,11 @@ Gemi oyunun merkezidir: kum teslim noktası, canlı mağazası ve operasyon merk
 
 ## 06 | Otomasyon
 Otomasyon makine, boru veya pompa değil, canlı davranışıdır:
-- Komut alan canlılar (Sv 4+) atanan alanda kazar, deposu dolunca durur ve bildirir.
-- Hedef döngü: kazıcı canlı kazar → balina dolu depoyu alıp gemiye taşır → kum gemide paraya dönüşür → canlı kazmaya devam eder.
-- İş durduğunda (alan bitti, kaya, ulaşılamıyor) canlı bildirir; oyuncu yeni alan atar.
+- Oyuncu kazı alanını zemin üzerinde dikdörtgen olarak işaretler ve bir veya birden çok canlıyı (Sv 4+) alana görevlendirir. Canlılar alandaki kazılmamış noktaları kendileri seçer; aynı noktayı iki canlı almaz, canlılar birbirini engellemez.
+- Deposu dolan canlı kuma gömülür, kumun içinden geminin altındaki **teslim kabuğuna** gider, kumu teslim eder (para doğrudan bakiyeye, aynı kural) ve yine kumun içinden alana döner. Yürüyen canlılar su yüzeyine çıkmaz; derin çukurdan çıkış da kumun içinden olur (C02 kararı, taslak).
+- Alan tamamen kazılınca canlılar alanda bekler ve oyuncuya bildirim gider. Oyuncu görevi istediği an iptal edebilir veya canlıyı geri çağırabilir; toplu görevlendirme ve toplu geri çağırma vardır.
+- Hedef döngü (C03): balina dolu kazıcıdan kumu alıp gemiye taşır; kazıcı gömülüp gitmeden kazmaya devam eder.
+- Canlı yönetim ekranı (G): her canlı için tür ve ad, seviye, görev, kum doluluğu, durum ve Görev ver / Geri çağır / Geliştir.
 - Kapalı oyunda üretim yoktur. Otomasyon angaryayı azaltır; oyuncunun hedefi yeni alanları açmak ve Atlantis'i ortaya çıkarmaktır.
 
 ## 07 | Dünya ve Atlantis

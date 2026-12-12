@@ -102,9 +102,9 @@ Multiplayer kapsam dışı; ağ paketi eklenmez. Low Poly URP, mevcut ModelKit/V
 | İş | Çıkış ölçütü |
 |---|---|
 | C01 Sadeleştirme | Teslimde doğrudan para, çift ödeme yok; eski sistemler aktif oyunda kapalı; yeni başlangıç görevleri; eski kayıt yüklenir; tam regresyon; build. |
-| C02 Yengeç/salyangoz otomasyonu | Atanan alanda sürekli çalışma, dolunca durma/bildirim, emir ve konum kaydı, canlı deposunun gemiye ulaşma yolu. |
+| C02 Canlı filosu ve kazı otomasyonu | Tür–alet ayrımı, kalıcı kimlik, aynı türden çok canlı, kazı alanı, otomatik teslim/dönüş, yönetim ekranı, kayıt; 1–50 canlı stres testi (§35). |
 | C03 Balina taşıma | Balina satın alma/seviye, dolu depodan kumu alıp gemiye teslim, kum korunumu, kayıt. |
-| C04 Çoklu canlı ve gemi kapasitesi | Aynı türden birden fazla canlı, tür–alet ayrımı, gemiye bağlı kapasite. |
+| C04 Gemi kapasitesi | Gemiye bağlı canlı kapasitesi ve gemi yükseltmesi. |
 | C05 Atlantis ilerlemesi | Kumun altındaki şehir bölümleri, açığa çıkma ölçümü, alan açılması. |
 | C06 Final | Şehir görünümü sinematiği, final müziği, credits; tek sefer. |
 | C07 Denge ve cozy görsel bütünlük | Fiyat/kapasite/süre ayarı oynanış testinden; low poly okunabilirlik; performans. |
@@ -845,3 +845,24 @@ Kapsam: kum teslim edilince doğrudan ortak bakiyeye para (§05); eleme ve eski 
 Süreç: Codex Developer (gpt-6.2-sol) uygulamayı yazdı; iki derleme hatası, iki test hatası ve vakum hedefinin işaretlenmesi Claude tarafından düzeltildi. Codex Reviewer turu "workspace is out of credits" hatasıyla yarıda kaldı; inceleme Claude tarafından yapıldı. Kullanıcı elle kabul testi 12.12.2026 başarılı.
 
 Açık: kum litre fiyatı ve canlı fiyatları taslak; geliştirici komutlarıyla yapılan satın almalar komut sonrası otomatik kapanışta kayda yazılmıyor (önceden de böyle, C01 dışı); eğitim alanı sahnesi v2'de boş görünür (yalnız geliştirici/sahne argümanıyla açılır); canlı depoları hâlâ elle oyuncuya aktarılır (C02).
+
+## 35 | ATL-C02: canlı filosu ve kazı otomasyonu (12.12.2026)
+Durum: uygulanıyor. Kaynak: kullanıcı görevi 12.12.2026, GDD v2.0 §04 ve §06.
+
+**Tür ve alet.** `CreatureGrowthDefinition` türdür. Yeni alan `role` (`Digger`, ileride `Hauler`); `kind` (kazı aleti) yalnız kazıcıda anlamlıdır. Tür adı, fiil ve dönüş hızı gibi yengeç/salyangoz koşulları türe/role göre okunur; balina `kind` gerektirmeden eklenebilir. Yeni veri: `fleetPrice` (ek canlı fiyatı, taslak). Ek canlılar `CreatureGrowthDefinition.CommandLevel` (Sv 4) ile başlar.
+
+**Kimlik ve seviye.** Her canlı kalıcı, benzersiz kimlik taşır. Ana canlı kimliği tür kimliğidir (`creature.crab`, `creature.snail`; eski `companionSediment` ve `economy.upgrades` kayıtlarıyla uyum). Ek canlılar `creature.crab.2`, `creature.crab.3`… alır; numara tekrar kullanılmaz. Ana canlının seviyesi `OperationEconomy` seviye kaydında kalır (elde Sv 1–3 alet davranışı değişmez); ek canlıların seviyesi filo kaydındadır. Satın alma ve geliştirme tek atomik ekonomi işlemiyle yapılır; yetersiz bakiye veya tekrar istek ikinci ücret almaz. Sahadaki canlılar kimlikle tutulur (tür başına tek kayıt kalktı); `Get(kind)` ana canlıyı döndürür. C02'de sahadaki canlı sınırı yoktur (gemi kapasitesi C04).
+
+**Kazı alanı.** Dikdörtgen, tek `ExcavationSite` içinde, dünya XZ merkezi ve boyutu; boyut sınırları veride (taslak). Alan, alet yarıçapına göre hücrelere bölünür. Canlı kendine en yakın açık ve başkasının almadığı hücreyi talep eder; hücre bir canlıya aittir, iş bitince veya iptalde bırakılır. Hücrede kazı `NothingToDig`, sert katman, korumalı alan, kilit veya uzun süre değişimsiz sonuç verirse hücre biter. Bütün hücreler bitince alan tamamlanır: canlılar bekler, oyuncuya bir kez bildirim gider. Biten hücreler kaydedilmez; yüklemede kazı zemini kayıtlı olduğu için hücreler kısa denemeyle yeniden biter. Alan zeminde yansıtılan çizgiyle gösterilir.
+
+**Otomasyon döngüsü.** Görevli canlı: hücre talep et → yürü (kısa mesafe) → mevcut kazı komutuyla kaz (`ExcavationSite.Dig`, oyuncuyla aynı otorite) → dolunca teslime git → teslim et → alana dön → tekrar. Yürüme rotası kesilirse (mevcut `RouteProgress` iptali) canlı kuma gömülerek hedefe gider. Teslim ve dönüş her zaman kumun içinden yapılır: canlı modeli gizlenir, zeminde kum izi ilerler, yürüme hızıyla düz çizgide, zemin yüksekliğini izleyerek; yüzeye çıkma ve çukur duvarı tırmanma gerekmez. Canlılar birbirine çarpışma uygulamaz (model collider'ları kapalı, etkileşim tetikleyici); ayrışmayı hücre talebi sağlar.
+
+**Teslim kabuğu.** `BoatSedimentProcessor`, geminin altındaki deniz tabanına (ışın) çalışma anında bir teslim noktası koyar; sahne dosyası değişmez. Canlı teslimi oyuncu teslimiyle aynı `SedimentProcessing.Deliver` kuralını kullanır: tam litre ödenir, artık gemide kalır. Gemi ham deposu kapasitesinden büyük canlı deposu, depo boşalana veya ilerleme durana kadar tekrar eden teslimle ödenir. Ödenen gramlar kayıtlı kütle defterine (oyuncu deposu `DepositedGrams`) yazılır; canlı deposunun kendi defteri kaydedilmediği için oraya yazılmaz.
+
+**C03 balina bağlantısı.** Dolu kazıcının teslim hedefi tek bir seçim noktasında belirlenir (bugün en yakın teslim kabuğu). C03'te taşıyıcı tür bu seçime eklenir: kazıcı dolunca yakındaki boş taşıyıcı gelip `SedimentStock.TransferTo` ile kumu alır, kazıcı alanda kalır; taşıyıcı teslim kabuğuna gider. Bu görevde balina kodu yazılmaz.
+
+**Yönetim ekranı (G).** Liste: ad ve tür, seviye, görev, kum doluluğu, durum; satır düğmeleri Görev ver, Geri çağır, Geliştir. Üstte: alan belirle, toplu görevlendir, toplu geri çağır. 50 canlıda kaydırmalı liste. Eski tek canlı komutları (takip, burayı kaz, topla, tortuyu al, binme) korunur.
+
+**Kayıt.** İsteğe bağlı yeni alan (`fleet`): canlılar (kimlik, tür, numara, ek canlı seviyesi, konum ve yön, görev, alan kimliği) ve alanlar (kimlik, bölge, merkez, boyut). Canlı depoları mevcut `companionSediment` listesinde canlı kimliğiyle tutulur (kütle doğrulaması zaten sayıyor). Eski kayıtta `fleet` yoksa ana canlılar ekonomi seviyesinden ve eski depolardan kurulur. Şema 7 kalır.
+
+**Testler.** Kimlik tekliği, satın alma/geliştirme tek ücret, hücre talebi tekliği ve alan tamamlanması, büyük depo teslim döngüsü ve kütle defteri (EditMode); tek canlı tam döngü (kaz → teslim → para → dönüş), görev iptali, toplu görev, kayıt ve yeniden yükleme, eski kayıt, 1/5/10/25/50 canlı stres ve kare süresi (PlayMode); mevcut regresyon. Canlı sayıları stres içindir, oyun sınırı değildir.

@@ -272,9 +272,9 @@ Kaynak: GDD v2.0 §00. Sayısal değerler (Atlantis boyutu, toplam süre, fiyatl
 | İş | Kapsam | Bağımlılık |
 |---|---|---|
 | C01 Sadeleştirme | Teslimde doğrudan para, eski sistemler aktif oyunda kapalı, yeni başlangıç görevleri, kayıt uyumu (TDD §34). | — |
-| C02 Yengeç/salyangoz otomasyonu | Atanan alanda sürekli kazı, dolunca durma/bildirim, emir/konum kaydı, canlı deposunun gemiye ulaşması. | C01 |
+| C02 Canlı filosu ve kazı otomasyonu | Tür–alet ayrımı, kalıcı canlı kimliği, aynı türden çok canlı, kazı alanı, otomatik teslim ve dönüş, yönetim ekranı, kayıt (TDD §35). | C01 |
 | C03 Balina taşıma | Balina canlısı, kumu canlı depolarından gemiye taşıma, kum korunumu. | C02 |
-| C04 Çoklu canlı ve gemi kapasitesi | Aynı türden birden fazla canlı, tür–alet ayrımı, gemiye bağlı kapasite. | C02 |
+| C04 Gemi kapasitesi | Gemiye bağlı canlı kapasitesi ve gemi yükseltmesi (çoklu canlı C02'ye taşındı). | C02 |
 | C05 Atlantis ilerlemesi | Kumun altındaki şehir bölümleri, açığa çıkma ölçümü, alan açılması. | C01 |
 | C06 Final | Şehir görünümü, final müziği, credits; tek sefer. | C05 |
 | C07 Denge ve cozy görsel bütünlük | Oynanış testine göre fiyat/kapasite/süre; low poly okunabilirlik; performans. | C03, C05 |
