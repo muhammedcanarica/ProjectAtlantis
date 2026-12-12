@@ -14,6 +14,7 @@ Bu belge yalnız analiz ve plandır. D00'da oynanış kodu, sahne, prefab ve ass
 | D01 kararı | Önerilen zemin: **chunk tabanlı özel mesh heightfield**. D01'in ilk adımı, bunu küçük bir Unity Terrain ile aynı girdilerle ölçer ve seçimi bu veriye bağlar (§06). |
 | Büyük içerik | D01–D03 kullanıcı eğlence testi geçene kadar yeni bölge, araç ve gemi içeriği üretilmez. |
 | ATL-A01 dinamik müzik (11.12.2026) | MusicManager (Surface / Underwater / AncientRuins, 8 sn crossfade, 30–60 sn sessizlik), Master/Music/SFX/Ambience mixer, duraklatma menüsünde müzik sesi; kullanıcının Suno parçaları. TDD §33. Build `Builds/ATL-A01/Muzik_Testi.cmd`. Kullanıcı kabul etti, push edildi (ba3a284..a442da0). |
+| v2 tasarım yönü (12.12.2026) | Kullanıcı kararı: cozy low poly kum kazma, gelişim ve otomasyon; bütün araçlar deniz canlısı; teslim edilen kum doğrudan para; eleme, satış, kurtarma, ekipman, oksijen/basınç/ölüm aktif oyundan çıktı. GDD v2.0, TDD §00 ve §34. Eski D07–D12 arşivde, yeni yol haritası §14. |
 
 ## 02 | V02 kullanıcı değerlendirmesi
 
@@ -264,3 +265,20 @@ Kalan kritik bulgu yok. Unity, build ve migration testleri incelemede NOT_RUN; b
 - D01 kazı serisi kullanıcı geri bildirimiyle beş tur ilerledi: D01.1 ince ızgara, D01.2 iki profil, D01.3 dört ekipman, D01.4 sade Arcade profil C, D01.5 yumuşak kum (TDD §13–§17). Profil C tercih edilen temel; D01 serisinin kabulü kullanıcı testine bağlı.
 - Kullanıcı isteğiyle sıradaki teknik adım **D02.0 — Coral Gardens kazı entegrasyonu** (plan: `docs/ATL-D02.0_Entegrasyon_Plani.md`). Bu, §05 sıra 8'deki "eski tümseklerin yeni kazıya bağlanması" işinin teknik ön hazırlığını öne alır; tümseklerin dönüşümü ayrı onayla kalır.
 - Ad kararı (kullanıcı, 29.11.2026): D02.0 okyanus entegrasyonu, D02.1 mineral ekonomisi (§08'deki "D02 Tortu ekonomisi" D02.1 olarak okunur). D01 serisi kabul edildi ve push edildi (`7bf050d`); ekipman kalitesi D03'te yeniden ele alınacak. D02.0 uygulandı (TDD §18), kullanıcı kabulü bekleniyor.
+
+## 14 | v2 yol haritası (12.12.2026, kullanıcı kararı)
+Kaynak: GDD v2.0 §00. Sayısal değerler (Atlantis boyutu, toplam süre, fiyatlar, kazı güçleri) oynanış testinden sonra belirlenir.
+
+| İş | Kapsam | Bağımlılık |
+|---|---|---|
+| C01 Sadeleştirme | Teslimde doğrudan para, eski sistemler aktif oyunda kapalı, yeni başlangıç görevleri, kayıt uyumu (TDD §34). | — |
+| C02 Yengeç/salyangoz otomasyonu | Atanan alanda sürekli kazı, dolunca durma/bildirim, emir/konum kaydı, canlı deposunun gemiye ulaşması. | C01 |
+| C03 Balina taşıma | Balina canlısı, kumu canlı depolarından gemiye taşıma, kum korunumu. | C02 |
+| C04 Çoklu canlı ve gemi kapasitesi | Aynı türden birden fazla canlı, tür–alet ayrımı, gemiye bağlı kapasite. | C02 |
+| C05 Atlantis ilerlemesi | Kumun altındaki şehir bölümleri, açığa çıkma ölçümü, alan açılması. | C01 |
+| C06 Final | Şehir görünümü, final müziği, credits; tek sefer. | C05 |
+| C07 Denge ve cozy görsel bütünlük | Oynanış testine göre fiyat/kapasite/süre; low poly okunabilirlik; performans. | C03, C05 |
+| C08 Yayın kabulü | Baştan sona solo oyun, kayıt, performans, kullanıcı kabulü. | C06, C07 |
+
+Arşivlenen görevler (geçersiz, kod silinmedi): §08 tablosundaki D07 Canlılar (manta/köpek balığı mini oyunları ve tehlikeler), D08 boru/port tabanlı otomasyon, D09 operasyon hedefli saray finali, D10 eski Low Poly görsel geçişi (C07'ye taşındı), D11 Co-op (kapsam dışı), D12 (C08 ile değişti). Ayrıca D02.1 eleme/mineral ekonomisi, D03 ekipman genişletmesi, D04 büyük kurtarma ve P5 ipucu zinciri aktif oyundan çıktı. Önceki belgeler: `docs/archive/`.
+

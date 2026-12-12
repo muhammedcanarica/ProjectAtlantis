@@ -1,0 +1,832 @@
+# Project Atlantis | Technical Design Document
+**v1.0 · 27 Kasım 2026 · Unity 6000.3.9f1 · C# · URP**
+
+Durum: GDD v1.0'a bağlı hedef mimari ve geçiş planı. Yeni özellikler uygulanmış veya test edilmiş değildir. Teknik öneriler prototip sonuçlarına göre değişebilir. Takvim/süre sınırı yok. Mevcut Unity projesi korunur.
+
+## 01 | Başlangıç durumu ve kaynaklar
+Referanslar: `docs/GDD_Kurtarma.md` (P6), `docs/TDD.md` (§14–18 dahil, GitHub main), `docs/GorselStil.md` (V01), kullanıcı tarafından paylaşılan V02 raporu ve manuel kabul. GitHub'daki TDD V01 sonuna kadar okunabildi; V02 yerel kodu bu çalışma kapsamında incelenmedi. Yerel HEAD son raporda `84007d9`, V02 push edilmemişti; güncel Git durumu D00'da tekrar kontrol edilir.
+
+| Önceki aşama | Raporlanan doğrulama |
+|---|---|
+| P6 | EditMode 228/228, PlayMode 146/146, build/smoke PASS. |
+| V01 | EditMode 228/228, PlayMode 147/147, build/smoke PASS. |
+| V02 | EditMode 228/228, PlayMode 150/150, build/smoke PASS; kullanıcı manuel 8/8 PASS. |
+| Ağ | Gerçek multiplayer NOT_RUN. |
+
+V02 kullanıcı değerlendirmesi: ganimet/model 4/5, tekne 4/5, istasyon/HUD 3/5, batık/kalıntı/ekipman/efekt/canlılık/devam isteği 3/5. V01'e göre istasyon ve HUD 5→3, tekne 5→4, batık 2→3, kalıntı 1→3. V02 başlangıçta 4,2–4,4 sn takılma raporlandı; sebebi doğrulanmadı. Bu sonuçlar yeni kazı sistemine aktarılmış testler değildir.
+
+## 02 | Mevcut sistemlerin geçişi
+| Sistem / mevcut bileşen | Önerilen işlem |
+|---|---|
+| Player, yüzme, Input System | Koru; yeni alet/araç modları ve gemi ikmaline uyarla. |
+| Oksijen, sağlık, basınç | Koru; ölüm kesintisi ve mağaza tabanlı derinlik ilerlemesi. |
+| SalvageWorld / SalvageAuthority | Koru, kazıyla görünürlük ve fiziksel bağlantılarını genişlet. |
+| OperationEconomy | Koru; eleme, sipariş, ikinci el, gemi/araç alımı, ölüm kesintisi. |
+| ExpeditionState / PointOfInterest | Koru; zorunlu ipucu zinciri yerine bölge/operasyon hedefleri. |
+| BuriedSalvage | Yığın başına E hamlesinden gerçek kazı durumuna adaptör; D01 kabulüne kadar silme. |
+| DiverInstruments | Koru; yeni gömülü hedefler ve tortu yüzeyi ile bağla. |
+| SaveManager / SaveData | Koru; sürümlü kazı, gemi, araç ve otomasyon verileri ekle. |
+| Creature sistemi | Mevcut manta/köpek balığı kodunu doğrula ve genişlet. |
+| Crafting / kamp bankası | Yeni ana döngüden kaldır/uyarla; eski kayıtlar için uyumluluğu koru. |
+| VisualModels / ModelKit | Low Poly üretim hattını koru; okunabilirlik ve collider testi. |
+| OperationGoals / HUD | Kısa bağlamsal öğretici ve yeni operasyon hedeflerine dönüştür. |
+
+D00'da gerçek dosya, asmdef, sahne ve test envanteri çıkarılır; yukarıdaki adlar mevcut dokümandan alınmıştır, güncel kod konumları garanti edilmez. Eski sahneler ve kayıtlar geçiş kanıtı alınmadan silinmez. V02 kabul edilen commitleri kontrol et, kullanıcı çalışmasını koru; push/merge işlemleri açık görev kapsamına göre yapılır.
+
+## 03 | Mimari ve veri otoritesi
+Tek Unity projesi, özellik bazlı modüller, KISS. Mevcut `Assets/Atlantis` yapısı ve asmdef bağımlılıkları incelenerek uyarlanır; tüm projeyi yeniden yazma yok. Önerilen yeni özellikler: Excavation, Processing, Vehicles, Automation; mevcut Core, Player, Exploration, Creatures, Inventory, Persistence, Presentation kullanılır. Yeni asmdef sadece bağımlılık sınırı gerektiriyorsa.
+
+Akış: Input/UI → komut → yerel otorite → doğrulama → değişen durum → olay/sonuç → görsel temsil ve kayıt. D11'de aynı komutlar host otoritesine bağlanır. UI veya VFX kendi başına para, stok ya da keşif durumu değiştirmez. ScriptableObject tanımları salt okunur; runtime state ayrı tutulur. Kalıcı içerik ID'leri sahne adından ve network ID'den bağımsızdır.
+
+| Önerilen veri | Sorumluluk |
+|---|---|
+| ExcavationRegionDefinition | Sınır, başlangıç yüzeyi, taban, zemin tipi, yenilenebilir alt alanlar. |
+| ExcavationState | Değişmiş hücre/chunk verileri, stok, sürüm/revizyon. |
+| SedimentBatch / MaterialDefinition | Kaynak alanı, miktar, içerik seed'i, işleme durumu, fiyat. |
+| Equipment / Ship / VehicleDefinition | Fiyat, kapasite, işlev, uyumluluk, görsel prefab. |
+| OperationState | Bölge, hedefler, kalıcı keşifler, final bayrağı. |
+| MachineState / ConnectionState | Makine kimliği, konum, port, tampon, iş alanı. |
+
+Önerilen isimler yeni API sözleşmesi değildir; mevcut sınıflara uyum D00'da belirlenir. Para ve adetler tamsayı, tortu kütlesi sabit ölçekli tamsayı (örn. gram) olarak önerilir; fizik koordinatları float. Her işlem başarısız olduğunda yan etkisiz kalmalı.
+
+## 04 | Kazı zemini: D01 teknik deneyi
+| Yaklaşım | Değerlendirme |
+|---|---|
+| Unity Terrain heightmap | Hızlı deney, doğal yükseklik değişimi; yerel collider güncelleme maliyeti ölçülmeli. |
+| Chunk tabanlı özel heightfield mesh | Önerilen aday: bölgesel mesh/LOD ve değişen chunk güncelleme kontrolü. |
+| Voxel/SDF | Tünel ve alttan oyma avantajı; yüksek mesh, fizik, kayıt/ağ maliyeti. Şimdilik zorunlu değil. |
+
+D01 önce küçük temsilî yumuşak alan ve daha derin özel alan kurar. Heightfield prototipini ölç; Unity Terrain ve özel mesh arasında veriye göre karar ver. Heightfield tek XZ konumunda tek yükseklik tutar; serbest tünel/alttan oyma sağlamaz. Derin mağaralar elle tasarlanmış mesh ve kaldırılabilir kaya/kapalı girişlerle yapılabilir. Gerçek voxel gereksinimi doğrulanırsa ayrı teknik karar gerekir.
+
+Aday algoritma: alet ışını → kazılabilir yüzey/menzil/zemin tipi → etki yarıçapı içindeki örnekleri taban yüksekliğine kadar azalt → gerçek çıkarılan hacmi hesapla → tortu stoğu/kapasiteyi tek işlemde değiştir → yalnız değişen chunk ve sınır komşularını kirli işaretle → görsel mesh, normal ve collider'ı bütçeli güncelle. Kapasite yetersizse çıkarılan miktar sınırlandırılır; stok yok olmaz. Görsel ve fizik yüzeyleri arasındaki geçici fark sınırlandırılır, oyuncu/nesne zeminin altına düşmez.
+
+Önerilen başlangıç ölçüleri: 16 m chunk, 0,5 m örnek aralığı; bunlar test hipotezi. Kürek tek darbe, vakum basılı tutulan kontrollü tick; aynı girdinin tekrar gönderilmesi ikinci ödül yaratmaz. Zemin kazı tabanı ve özel alan sınırları veriyle tanımlanır. Kazı parametreleri alet tanımlarında bulunur.
+
+Gömülü fiziksel nesne, arazi örnekleriyle açıklık koşulu sağladıkça görünür/etkileşilebilir olur; gizli nesneye erken erişim önlenir. Sert engeller ve hassas eserler ayrı etkileşim yüzeyidir. Yenilenen kaynak alanları kalıcı keşif maskeleriyle kesişmez. D01 çıkış kriteri: iki alet farklı davranır, gerçek kazı ve collider tutarlıdır, tekrar kazıda kütle üretilmez, kayıt/yükleme çukuru korur, performans ölçülür.
+
+## 05 | Tortu, eleme ve ekonomi
+Kazıdan kabul edilen tortu, envanterde yığın/parti olarak tutulur. Parti seed'i ve kaynak bölgesi içeriği belirler; yeniden yükleme veya eleme UI'ını açma sonucu yeniden rastgeleleştirmez. D02'de miktara orantılı, seed ile tekrarlanabilir sonuç; minimum gelir garantisi prototipte dengelenir. Bir partiyi bölmek, birleştirmek veya yarım elemek toplam ödülü çoğaltamaz. Büyük eşya ayrı dünya ID'sine sahiptir.
+
+Eleme akışı: rezervasyon → kısa manuel girdi veya otomatik makine tick'i → girişten düş → sonuçları çıkış tamponuna ekle → tamamlanan miktarı kaydet. Çıkış doluysa bekle; iptal ve reload işlenmiş girdiyi yeniden ödüllendirmez. Manuel ve otomatik aynı kuralları çağırır. Kullanılabilir küçük mineral envantere/depo kargosuna gelir; tortu kendi başına satış geliri değildir.
+
+Ekonomi atomik komutlar: Deliver, Sell, FulfillOrder, PurchaseEquipment, PurchaseShip, Resell, ApplyDeathFee. Teslim ≠ satış korunur. Ortak bakiye negatif olamaz; her satış/kurtarma benzersiz ID ile tekilleştirilir. Sipariş opsiyonel, aynı yük hem normal satış hem sipariş ödülü alamaz. Fiyat ve kapasite data asset; hiçbir değer kod içinde çoğaltılmaz.
+
+Satın alınan eşya fiziksel kullanım/rezervasyon durumunu tutar; ikinci el satış aktif veya gerekli bağlantısı olan aracı güvenli biçimde reddeder. Ücretsiz temel set korunur. Gemi satın alma ve eski gemiden eşya aktarımı aynı otorite işlemiyle gerçekleşir; dolu depo, kurulu makine ve kullanımda araç varsa güvenli geçiş veya açık red gerekir. Denge testinde tüm zorunlu erişim yolları şansa bağlı olmamalı; oyuncu parasız kalırsa temel gelir elde edebilmeli.
+
+## 06 | Kurtarma, araçlar ve navigasyon
+Mevcut SalvageAuthority durumlarını koruyarak yeni bağlantılar ekle: gömülü → erişilebilir → bağlı/taşınan → teslim → satıldı. Ağırlık, net kaldırma kapasitesi ve bağlantı uyumu doğrulanır. Küçük yük tek basit etkileşim; ağır yükte sabit bağlantı soketleri seçilir. İlk vinç deneyi fiziksel halat görseli + kontrollü kaldırma kısıtı; karmaşık çoklu joint ağı yalnız gerekirse. Nesne sahipliği tek yerde; ayrılma/ölüm rezervasyonu temizler.
+
+Batık için RecoveryMode (whole/parts) ve kalıcı parça ID'leri. İlk geri dönüşü olmayan parça çıkarma işlemi bütün kurtarma seçeneğini kapatabilir; UI önceden uyarır (teknik öneri). Bütün batık ve parçaları birlikte satılamaz. Büyük gövdeler için kontrollü hareket/çarpışma modeli; gerçekçi gemi hidrodinamiği zorunlu değil. Solo kullanım için sıra ile bağlama ve uzaktan vinç kontrolü mümkün olmalı.
+
+Araç durum makinesi: Idle → Reserved → Mounted/RemoteControlled → Working → Released/Recovery. Sürülebilir araçta oyuncu girdi yetkisi araca yönlendirilir; uzaktan araçta beden güvenli konumda kalır. Ayrılma, ölüm, çıkış ve yüklemede kontrol temizlenir. Araçlar gerçek kazı otoritesini kullanır; ayrı ödül algoritması yok.
+
+Navigasyon: dünya haritasında bilinen hedef seçilir → erişim şartı ve gemi/oyuncu durumu kontrol edilir → operasyon konumu güvenli biçimde değişir. D05'e kadar mevcut sahnede konum taşıma; harita büyüyünce profil ölçümüne göre additive sahne/streaming. Başka bölgedeki kalıcı durum korunur. Oyuncu su altındayken veya yük asılıyken seyahati engelleme, co-op hazır onayı ve makine işinin duraklatılması öneridir; kesin UX test edilir.
+
+## 07 | Canlılar, otomasyon ve tehlikeler
+Mevcut CreatureDefinition, yetenek bileşenleri, bağ ve mini oyun otoritesi incelenir. Tür başına davranış: manta binek, köpek balığı tarama; diğer türler ihtiyaç oldukça eklenir. Mini oyun başarı/iptal/bağlantı kopması rezervasyonları doğru çözer. Canlı görevleri gerçek dünya nesneleri/kapasitesi üzerinden çalışır; ganimet çoğaltmaz. Basit waypoint + engel sorgusu; 3B pathfinding ancak testler gerektirirse.
+
+Tehlikeler okunaklı uyarı, kaçınma ve uzaklaştırıcı ekipmanla ele alınır. Ölüm işlemi bir kez ortak bakiyeden sınırlı kesinti, güvenli dönüş ve rezervasyon çözme; kritik ekipman ve keşifler korunur. Öneri: ölümde eldeki yük güvenli konuma bırakılır, envanter ek ceza olarak silinmez. Kesinti tutarı TBD.
+
+Otomasyon grafiği: makine ID + giriş/çıkış portu + bağlantı ID. İlk sürüm yönlü, çevrimsiz ağ; port uyumu, mesafe, kapasite ve bölge sınırı doğrulanır. Boru görseli otorite durumunu gösterir. Sabit, düşük frekanslı simülasyon tick'i; tampon doluysa bekleme/backpressure. Malzeme korunumu: kazıcıdan ayırıcıya aynı miktar aktarılır, kapasite aşılmaz. Otomatik kazıcı oyuncuyla aynı kazı komutunu çağırır.
+
+Özel yapı ile karşılaşıldığında ilgili iş durur, oyuncuya konum bildirimi verilir. Yenilenebilir kaynaklar kontrollü; kapalı oyunda üretim yok. D08'de önce bir kazıcı, bir ayırıcı, bir gemi zinciri; çoklu hat ve robot ancak tek hat doğrulanınca. Makine başına per-frame Update ve fiziksel kum tanesi GameObject'i kullanma. Gemi değiştirirken bağlantılar ve tamponlar saklanır veya kullanıcıya açık güvenli söküm uygulanır.
+
+## 08 | Kalıcı dünya, kayıt ve geçiş
+Mevcut Persistence/SaveManager atomik yazım altyapısını koru. Yeni schemaVersion kararı gerçek dosya formatı incelendikten sonra alınır; mevcut şema 2 için eski kayıt migration testi. Yeni kayıt alanları: worldId/contentVersion, worldClock, operation/balance/cargo, player states, ownedEquipment/ships, vehicles, creature states, excavation chunk revizyonları, sediment batches, processing buffers, salvage states/connection sockets, machines/ports, region progress, final flag.
+
+Başlangıç yüzeyi sabit içerik tanımından gelir; yalnız değişen chunk verisi (delta veya quantized örnekler) kaydedilir. Chunk kimliği ve çözünürlüğü sürümlenir. İçerik değişince eski kazı deltasını körlemesine uygulama; açık migration veya korunmuş eski kayıt kullan. Yenilenebilir alanın nesli ve kalan süresi kaydedilir. Büyük keşifler ve final tekil kalır. Kayıt boyutu, yükleme süresi ve çok sayıda chunk değişimi ölçülür.
+
+Snapshot tek otorite durumundan alınır; temporary file → doğrulama → atomik replace → backup. Bozuk asıl kayıt backup ile denenir; ikisi de geçersizse üzerine yazılmaz. Gerçek kullanıcı save'i üzerinde otomatik test yapılmaz. Reload sırasında sürüş/mini oyun rezervasyonları çözülür, asılı yük ve tampon malzemesi tutarlı korunur. Fiyat değişimi mevcut satın alma geçmişini geriye dönük değiştirmez.
+
+Eski P6/V02 dünyası geçişi: önce kopya kayıtla fixture test; mevcut bakiye, ekipman ve satılmış ganimetleri koru. Eski crafting'den gelen derinlik/çanta bonuslarını geçişte geriletme; yeni satın alma sistemiyle uyumlu temsil oluştur. Eski yığın kazısı/ipuçları yeni zemin/operasyon durumuna bire bir eşlenemiyorsa açık uyumluluk politikası oluştur; eski dosya korunur. Sessiz sıfırlama yok.
+
+## 09 | Multiplayer, performans ve sunum
+D11'e kadar gerçek ağ paketi eklenmez. Yerel tek yazıcı sözleşmesi ve test edilebilir komutlar korunur. Daha sonra NGO + Unity Transport adaydır; kurulu Unity ile güncel uyumu, Steam oturum/relay ve lisans koşulları D11'de doğrulanır. Host ortak para, kaynak, zemin, yük, araç ve final durumunun otoritesidir. Kalıcı oyuncu ID'si bağlantı clientId'sinden bağımsız.
+
+Geç katılım: içerik sürümü doğrula → dünya snapshot (chunk değişimleri, ekonomi, makine, keşif) → revizyon sıralı delta → kontrolü aç. Kazı için her vertex/her frame mesaj değil, otoritece doğrulanan değişen chunk delta'sı ve gerektiğinde snapshot. Client tekrar isteklerinde requestId sonucu tekilleştirilir. Sürüş ve yük konumu snapshot/interpolasyon; görseller yerelde üretilir. Bağlantı kopmasında aktif araç, halat ve canlı rezervasyonu çözülür; host ayrılırsa güvenli oturum kapanışı, host migration kapsam dışı. 2 ve 4 oyuncu testleri olmadan ağ PASS denmez.
+
+Low Poly URP, mevcut ModelKit ve VisualModels ile prefab üretimi; basit collider, siluet ve malzeme ayrımı. VFX/audio yalnız onaylanan olaylardan. HUD bağlamsal; 720p/1080p ve farklı en-boy oranlarında kontrol. Gemi satış/mağaza/ikmal işaretleri okunur olmalı. İlk modelleme hedefi kazı hissi, sonra içerik. TR/EN ve yayın donanım hedefi henüz kesin değil.
+
+Öneri performans kapısı: mevcut cihazda 1080p için 60 FPS ve tutarlı frame time hedefle; minimum donanım iddiası yok. D01/D03 ve D08'de ortalama FPS, %1 low, CPU/GPU frame time, GC allocation, collider/mesh rebuild süresi, draw call, açılış ve save boyutunu aynı koşullarda ölç. V02 açılış takılmasını profil kanıtıyla incele, shader olduğunu varsayma. Chunk, makine ve aktif canlı sayısı ölçümle sınırlandırılır.
+
+## 10 | Geliştirme sırası ve kabul kapıları
+| İş | Çıkış ölçütü |
+|---|---|
+| D00 Doküman / analiz | Güncel kod, Git, test, save şeması ve çelişkiler doğrulanır; koru/uyarla planı. |
+| D01 Fiziksel kazı | Kürek/vakum, gerçek zemin ve collider, kütle korunumu, kalıcılık. |
+| D02 Tortu ekonomisi | Envanter, kısa eleme, sabit seed, satış, çift ödül yok. |
+| D03 Oynanabilir döngü | İlk tekne/bölge, hazine, satış, en az bir yeni işlev açan satın alma. Kullanıcı eğlence testi. |
+| D04 Kurtarma | Basit ve çoklu bağlantı, parça/bütün seçimi, solo mümkün. |
+| D05 Büyük kazı (02.12.2026 yön değişikliği) | 64×64 m, 3–5 m derin kalıcı kazı alanı; ölçek ve performans kanıtı; büyük makine fırçasına hazır chunk sistemi. Eski D05 "Dünya" (harita navigasyonu, engeller) sonraya kaydı; bkz. GDD §00. |
+| D06 Biyolojik kazı canlıları (03.12.2026, GDD §00.1) | D06.0: yengeç ve salyangoz, mevcut kürek/vakum mekaniği, kayıt uyumu. Sonra büyüme, komut, binme, otomasyon; gemi canlı kapasitesi. Eski "Gemi / makineler" bu eksene taşındı. |
+| D07 Canlılar | Mini oyun, yardımcı ve tehlikeli davranış, güvenli dönüş. |
+| D08 Otomasyon | Port bağlantısı, tek hat, gerçek stok, durma/bildirim, reload. |
+| D09 Final | Operasyon hedefleri ve sarayın fiziksel açılması; bitiş tek sefer. |
+| D10 Görsel / ses | Low Poly bütünlük, okunabilirlik, efekt ve performans ölçümü. |
+| D11 Co-op | 2 ve 4 gerçek oyuncu, ortak bakiye/dünya, geç katılım/kopma. |
+| D12 Yayın kabulü | Baştan sona solo/co-op, denge, kayıt ve performans. |
+
+D03 kullanıcı testinden önce onlarca araç veya bölge üretme. Başarısız eğlence testi varsa D01–D03'ü tekrar düzenle; içerik miktarıyla sorunu örtme. Sonraki işlere geçiş tarih ile değil kabul ölçütü ile belirlenir.
+
+## 11 | Test matrisi ve çalışma kuralları
+| Test alanı | Zorunlu senaryolar |
+|---|---|
+| EditMode | Zemin sınırı, kütle/kapasite, seed/bölme, ekonomi, kurtarma modları, makine graph, final tekilleştirme. |
+| PlayMode | Kazı/collider, gömülü eşya, eleme, mağaza, vinç, seyahat, ölüm, save/reload, eski kayıt migration. |
+| Manuel | İlk dalıştan satın almaya, alternatif iş, görsel değişim, HUD, büyük keşif, 1–5 eğlence puanı. |
+| Build / smoke | Windows bağımsız build; izole save; açılış, oynanış ve ikinci yükleme. |
+| Ağ (D11) | Aynı kazı/satışa eşzamanlı istek, 2/4 oyuncu, geç katılım, kopma, tekrar bağlanma, ortak bakiye. |
+
+Her görevde ilgili testler + tam regresyon, mümkünse ekran görüntüsü/video ve profil karşılaştırması. PASS/FAIL/NOT_RUN ayrı raporlanır. Yeni testler eski sayıları geçersiz kılmaz; sonuçlar güncel çalıştırmayla raporlanır. Kullanıcı testi olmadan eğlence PASS denmez. Üretim kayıtları ve ilgisiz commitler korunur.
+
+Claude Desktop teknik lider ve geliştirici, Codex Desktop Developer/Reviewer; mevcut Business oturumu kullanılabilir ancak yeni oturum doğrulanır. Köprü tek Codex yazıcı sınırına uy; aynı dosya/sahneye eşzamanlı yazma yok. Üç tur inceleme sınırı, KISS, küçük kararlar bağımsız; gerekmedikçe worktree/tam kopya/cache üretme. Second Brain notlarını oku ve doğrulanmış sonuçları yaz. `/goal` görevleri 4.000 karakter altı. GitHub push/merge öncesi kapsam, kullanıcı kabulü ve çalışma ağacı kontrol edilir.
+
+Açık teknik kararlar: zemin backend'i/çözünürlük, chunk streaming, tortu dağılımı, kesin save migration, vinç fizik modeli, gemi geçişi, otomasyon tick ve limitleri, ağ paket sürümleri, donanım/FPS hedefleri. Bunlar uygulanmış karar değil, prototip ölçüm kapılarıdır. Bu doküman kaynak kodu veya repo dosyalarını değiştirmez.
+
+## 12 | D01 sonuçları: gerçek zamanlı fiziksel kazı (28.11.2026)
+Uygulandı; kullanıcı manuel kabulü bekliyor. Eğlence, kullanıcı testi olmadan doğrulanmış sayılmaz.
+
+| Konu | Karar / sonuç |
+|---|---|
+| Zemin backend'i | **Chunk tabanlı özel mesh heightfield** (16 m chunk, 0,5 m örnek, 33×33). Aynı 200 kazı girdisiyle Editor ölçümü (birkaç tekrar): mesh güncelleme ort. 0,62–0,68 ms, p95 ~0,9–1,1 ms, en kötü 1,0–2,7 ms; 33² Unity Terrain ort. 0,08–0,11 ms. Yükseklik hatası (fizik ışını ↔ ızgara) mesh 0,0 mm, Terrain 0,1 mm. Mesh maliyetinin ~0,54 ms'si MeshCollider pişirme; pişirme seçenekleri farkı değiştirmedi. Terrain güncellemesi ~6–7 kat ucuz, yine de mesh seçildi: görsel ve collider aynı mesh'ten aynı revizyonda üretilir (Terrain'in çizim LOD'u collider'dan sapabilir); Low Poly malzeme ve normal kontrolü; tek üçgen bölmesi hacim, zemin sorgusu ve mesh'te ortak; Coral Gardens'a SetHoles ile yama. Maliyet bütçenin çok altında: build'de collider yenileme ort. 0,51–0,66 ms, en kötü 1,44 ms. Terrain, pişirme darboğaz olursa ölçülmüş yedektir. Voxel kullanılmadı. Editor'da yönetilen tahsis ölçülemedi (`GC.GetAllocatedBytesForCurrentThread` Unity Mono'da hep 0); GC build'de ölçüldü (aşağıda). |
+| Kurallar (Unity'den bağımsız) | `Core/Excavation`: `ExcavationGrid` örnekleri bölge genelinde bir kez saklar (chunk sınırında dikiş/çift sayım yok, dış halka tabana sabit). `ExcavationState.Dig` yalnız aşağı kazar, yarıçap/derinlik fırçası ve örnek başına taban uygular. Hacim = Σ üçgen XZ alanı × köşe düşüşü ortalaması. Gram tamsayıdır, yuvarlama kalanı taşınır ve kaydedilir. Kapasite dolunca kazı ikili aramayla küçültülür (kütle yok olmaz, oluşmaz). Tekrar komut `lastCommandId` ile reddedilir. Farklı ızgara sürümündeki kayıt saklanır, uygulanmaz ve kazı kilitlenir. |
+| Unity tarafı | `ExcavationSite`: chunk başına Mesh + MeshCollider, aynı kare ve aynı revizyonda. Kirli chunk kuyruğu kare başına 2 chunk bütçeli. Normaller paylaşılan ızgaradan (dikişsiz gölge; komşu chunk da kirlenir). `IsPublished`, collider'ın son kazıyı gösterip göstermediğini söyler. Kazılan bölgedeki yükler `SalvageObject.ResetGroundRest` ile yeniden oturur. `WorldBoundary` bölgede kazılmış yüzeyi zemin sayar. |
+| Aletler | Kürek: basış başına tek darbe (r 0,55 m, 0,12 m, 0,35 s). Vakum: tutuldukça tick (r 1,1 m, 0,025 m, 0,08 s); bırakınca, menüde ve ölümde durur. Değerler `Content/Data/Excavation/Tool_*.asset`; fiyat alanı prototip (0). Girdi mevcut UseTool (sol fare / RT); alet değiştirme istasyonu E/A. Kum partikülü, kürek sesi/animasyonu, vakum döngü sesi ve titreşimi. Kapasite 60 kg (prototip, `ExcavationSite`). |
+| Gömülü nesne | `BuriedExcavationObject`: üst ayak izinin %60'ı açık, collider yayımlanmış ve yukarı yol boşsa `SalvageObject` etkinleşir. Yol geçici olarak kapalıysa 0,5 s'de bir yeniden denenir. Durum kaydedilir; kilitli (farklı ızgara) yüklemede nesne zemin üstüne kaldırılır. Sonra mevcut taşıma ve teslim aynen çalışır. |
+| Test sahnesi | `Test_Excavation` (kurucu: `Atlantis → Build Test_Excavation Scene`): 32×16 m bölge. Sığ serbest alan (taban −0,6 m) ve derin özel alan (−2,5 m'ye kadar). Gömülü sandık, ikmal/güvenli dönüş, tortu boşaltma, alet istasyonu, işaret kazıkları ve tabela. `worldId = world.test_excavation`. Build'de `-atlantisScene Test_Excavation` ile açılır; geçersiz veya boş ad kayıt başlamadan çıkış yapar. |
+| Kayıt | Şema 3, yalnız ekleme. `excavation` bloğu: değişen chunk'ların mm düşüşleri, tortu ve boşaltılan gram, kalan, son komut, açılmış nesneler. Doğrulama: ortak örnek kopyaları eşit, düşük örnek her içeren chunk'ta var, kütle değişmezi (eldeki + boşaltılan gram ile kalan, kazılmış hacme eşit; taşmaya dayanıklı). Eski alanlar 2→3'te aynen taşınır. İlk yeni yazımdan önce eski dosya `world.v2.json` olarak bir kez saklanır (yalnız yedek okunabiliyorsa yedekten). Kazı bölgesi olmayan sahne yüklediği bloğu geri yazar. Test_Traversal artık `world.test_traversal`; eski ortak kayıt senaryosu testle korunur. |
+| Kapanış çökmesi | Release build'de D3D12 + Graphics Jobs (SplitJobs) + partikül yayımı, çıkışta `D3D12Core.dll` 0xc0000005 verdi: kazılı koşuların çoğunda çöktü; kazısız 0/7, D3D11'de 0/4, `-force-gfx-direct` ile 0/6. Windows için **Graphics Jobs kapatıldı** → 0/8 ve sonraki tüm koşular temiz. Oyun kodu kaynaklı olmadığı ölçümle ayrıldı. |
+
+D01 doğrulama:
+- EditMode 243/243 (15 yeni), PlayMode 158/158 (8 yeni: 7 kazı + 1 v2 kayıt). Şema 3 ve kayıt kimliği ayrımı için eski kayıt testlerinin beklentileri uyarlandı.
+- `Builds/ATL-D01` build PASS.
+- İzole smoke PASS: Test_Excavation iki açılış (ikinci açılış kazıyı ve gramları yükledi, 5,7 KB), Coral Gardens açılışı, hatalı/boş `-atlantisScene` exit 1. 0 hata; gerçek kayıt hash'leri değişmedi.
+- Multiplayer NOT_RUN.
+
+D01 performansı (1920×1080, Test_Excavation, aynı poz, 20 sn, vsync kapalı, RTX 3060 Laptop; minimum donanım değil; CPU/GPU ayrı Frame Timing build'inde, teslim build'inde bu ayar kapalı):
+
+| Durum | Ort. FPS | %1 low | CPU ms | GPU ms | Draw call | Kazı / yenileme |
+|---|---|---|---|---|---|---|
+| Boşta | 764–814 | 439–496 | 1,23–1,28 | 0,84–0,86 | 83 | — |
+| Tek chunk kürek | 743–803 | 419–475 | 1,25–1,32 | 0,85–0,87 | 84 | 35 darbe, yenileme ort. 0,53–0,59 ms, en kötü 0,86 ms |
+| Sınırı geçen sürekli vakum | 725–792 | 414–459 | 1,26–1,36 | 0,85–0,89 | 84 | 248 tick, yenileme ort. 0,51–0,60 ms, en kötü 1,02 ms |
+
+- 50 ms'yi aşan kare yok. 60 FPS hedefi bu cihazda büyük payla karşılanıyor.
+- GC (Development build, "GC Allocated In Frame"): boşta ~10,3 KB/kare (mevcut HUD vb., kazıdan önce de var), tek chunk kürek ~10,3, sürekli vakum ~10,5 KB/kare. Kazı komutu tahsis yapıyor (liste/sözlük), etkisi küçük. Build'de GC toplama sayısı boşta ve kazıda aynı (~155–169 / 20 sn).
+- Kayıt: 2 kazılmış chunk ile `world.json` 5,7 KB; yükleme (okuma + doğrulama + geri yükleme + mesh) 153–189 ms; kayıtsız açılış 1,3–2,0 ms.
+
+V02 açılış takılması (kanıt):
+- `-atlantisStartupProfile` ile her koşuda motor başlatması, ilk sahne yüklenmeden önce ~2,1 s sürüyor.
+- İlk kare ~2,9 s (başlatma ve sahne yüklemesini içerir), ikinci kare ~0,7–0,8 s, sonrası ≤6 ms. Desen Coral Gardens ve basit sahnede, D3D12 ve D3D11'de aynı.
+- Probun `startupStallMs` değeri (3,6–4,5 s) büyük ölçüde uygulama açılışıdır, oyun içi takılma değildir.
+- Shader derlemesi olduğu kanıtlanmadı. İkinci karenin içeriği marker düzeyinde ayrılamadı (Development build'de ProfilerRecorder marker değeri döndürmedi).
+
+Bağımsız inceleme (Codex `reviewer-f982c3`, Business; 3 tur, salt okunur):
+- Tur 1: kritik 0, önemli 5 (çelişkili chunk kopyasıyla tortu tekrarı, geçersiz blok, kilitli yüklemede sandık, geçici engel, hatalı sahne argümanı), küçük 3.
+- Tur 2: kritik 0, önemli 3 (64-bit taşma, kilitli yüklemede kayıtlı konum, değeri boş argüman).
+- Tur 3: kritik 0, önemli 2 (kayıttaki 32-bit düşüşün taban kontrolünü aşması, `lastCommandId = long.MaxValue`).
+- Tüm bulgular düzeltildi ve EditMode testleriyle kapsandı; tur 3'ün iki düzeltmesi üç tur sınırı nedeniyle reviewer'a geri gönderilmedi, Claude tarafından testle doğrulandı.
+
+Açık: kullanıcı eğlence testi ve manuel kabul; kazı hissinin dengesi (yarıçap/derinlik/kapasite); Coral Gardens entegrasyonu (D03); tortunun eleme ve satışı (D02; kütle doğrulaması o zaman satılan gram sayacıyla genişletilmeli); `Dig` tahsislerinin azaltılması (ölçülen etki küçük).
+
+## 13 | D01.1: kazı hissi ve ekipman farkı (28.11.2026)
+D01 kullanıcı testinde kabul edilmedi (kürek 1/5, vakum 1/5, ses/efekt 1/5, kontrol 4/5). Şikâyet: tek darbede ~60 kg, iki alet aynı, kum garip. D01.1 uygulandı; kullanıcı yeniden değerlendirmesi bekleniyor, eğlence doğrulanmış sayılmaz.
+
+| Konu | Karar / sonuç |
+|---|---|
+| Kök neden | HUD değil fizik. 500 mm ızgarada 1 mm düşüş 400 g; eski kürek 5 örnekten 81,6 kg isteyip 60 kg kapasiteye kırpılıyordu, vakum tick başına ~72 kg. İki alet de ilk hamlede depoyu dolduruyordu. |
+| Izgara | Yalnız kazı bölgesinde **125 mm** (`ChunkCells` 32 → 4 m chunk, chunk başına aynı 33×33 maliyet). Test_Excavation 32×16 m = 8×4 chunk, `gridVersion` 2 (eski kayıt kilitli/bekleyen yoldan yüklenir). Coral Gardens ve dünya geneli değişmedi. |
+| Kürek | r 0,28 m, azami merkez düşüşü 45 mm, 0,55 sn hareket, kazı 0,22 sn'deki temas anında; hedef **1,5 kg/darbe** (build ölçümü 1500/1500/1500 g). Hazırlıkta alet değişimi/menü/ölüm darbeyi iptal eder; oyuncu kilitlenmez. |
+| Vakum | r 0,55 m, sığ (6 mm/tick), 0,05 sn tick, hedef **4,5 kg/sn** (build ölçümü 4496 g/sn). Nozüle akan partiküller (her kare güncel nozüle yönelir), motor + emiş döngüsü, titreşim; bırakma/menü/ölümde hemen durur. |
+| Zemin | Yalnız alçaltan eğim sınırı (doğal çukur kenarı, kütle tam), yumuşak düşüş, yeni kum malzemesi. Aynı kazının etkilediği chunk'lar mesh + collider olarak aynı karede yayımlanır (dört chunk köşesinde dikiş yok). |
+| Keşif | Sikke 60 mm (~40–54 kg kazı), sandık 65 mm (~121–143 kg), seramik 130 mm (~126–147 kg), yüzük 250 mm (~180–211 kg, ~3–3,5 çanta). Mevcut kurtarma sistemi; yeni ekonomi yok. 1,2 m derinlik eğim sınırıyla ~7,5 t gerektirdiği için reddedildi. |
+| HUD | Alet adı, kg/kapasite çubuğu, engel nedeni. P6 hedef satırı yalnız Test_Excavation'da gizli. |
+| Kısayollar | Birleşen yayın grubu sınırsız: oyuncu girdisi kare başına tek nişan noktası üretir (≤4 chunk); yalnız betikle tek karede çok noktaya kazı büyütür. Titreşim `Gamepad.current`'a gider (çoklu gamepad'de yanlış cihaz olabilir). |
+
+Doğrulama: EditMode 247/247, PlayMode 162/162, `Builds/ATL-D01.1` build PASS, izole smoke PASS (Test_Excavation, yeniden yükleme 19 KB, Coral Gardens, hatalı sahne exit 1, çıkışta çökme yok), gerçek kayıtlar değişmedi, Graphics Jobs kapalı kaldı. Manuel başlatıcı kendi `TestKayit` klasörünü kullanır (eski grid-1 test kaydına dokunmaz).
+
+Performans (1080p, aynı oturumda D01 build'i ile karşılaştırma, RTX 3060 Laptop): D01 boşta 682–786 FPS / 83 draw call; D01.1 boşta 724, kürek 743, vakum 721 FPS / 149 draw call, 50 ms üstü kare yok. Chunk yenileme ort. 0,56–0,59 ms, en kötü ≤1,0 ms. GC toplama 20 sn'de 122–127 (D01 142–161).
+
+İnceleme (Codex `reviewer-1642fb`, 2 tur): tur 1 kritik 0, önemli 3 (köşe dikişi, HUD/planlayıcı yuvarlama farkı, eksik iptal/gerçek girdi testleri), küçük 2 (vakum tahsisleri, partikül hedefi) — hepsi düzeltildi. Tur 2 kritik 0, önemli 1 (sınırsız yayın grubu → kısayol olarak belgelendi), küçük 1 (titreşim cihazı → açık).
+
+Açık: kullanıcı yeniden puanlaması; HUD'un 1440p gerçek build kontrolü (ekran 1080p, NOT_RUN); oynanış videosu NOT_RUN.
+
+## 14 | D01.2: kazı hızı, iki profil ve görsel ilerleme (28.11.2026)
+D01.1 kabul edilmedi (kürek/vakum/zemin/keşif/görsellik/merak 1/5; ses, kontrol, HUD 4/5): "5–6 boşaltmaya rağmen zeminde çok az ilerleme". D01.2 uygulandı; kullanıcı iki profili oynayıp karşılaştırmadan kabul sayılmaz.
+
+| Konu | Karar / sonuç |
+|---|---|
+| Kök neden | Gerçekçi 1600 kg/m³: kürek darbesi 0,94 L (~3,8 mm), vakum 2,8 L/sn (~3 mm/sn), 60 kg çanta yalnız 37,5 L. Eski eğim sınırı tek noktada kazıyı 18,6 cm'de (kürek) durduruyordu. Ayrıca yumuşak normaller + derinlik koyulaşması çukuru bulanık bir lekeye çeviriyordu. |
+| Efektif yoğunluk | Kütle = gerçek üçgen hacmi × profilin oyun yoğunluğu. Muhasebe aynı (tamsayı gram, kalan, kütle değişmezi); kayıt profil kimliği ve yoğunlukla doğrulanır, farklı profilin kaydı uygulanmaz. |
+| Profil A Dengeli | 200 kg/m³, 200 kg = 1.000 L; kürek r 0,45 m, 8 L/darbe, 0,80 sn; vakum r 0,55 m, 10 L/sn; eğim sınırı 125 mm/kenar. |
+| Profil B Arcade | 150 kg/m³, 315 kg = 2.100 L; kürek r 0,46 m, 20 L/darbe; vakum r 0,60 m, 25 L/sn; eğim 165 mm/kenar. |
+| Seçim ve kayıt | `-atlantisDigProfile A|B` (geçersiz → exit 1, kayıt yazılmaz); kayıt kimliği `world.test_excavation.a/.b`; duraklat menüsünde profil satırı kaydedip yeniden yükler, kaydedilemeyen oturumda ayrı bir karede ikinci onay ister. `Builds/ATL-D01.2/Kazi_Profil_A_Dengeli.cmd`, `Kazi_Profil_B_Arcade.cmd`. |
+| Görsel | Render mesh üçgen başına düz normal (Low Poly faset), collider indeksli mesh olarak ayrı; aynı yükseklik örnekleri ve bölme. Parlak kenar, kademeli ıslak kum tabanı, daha küçük ve kısa ömürlü toz. Eğim sınırı mesh'in çapraz kenarını da mesafesine göre sınırlar. |
+| Keşif | Sikke ve sandık başlangıca bakan alanda, işaretli. |
+| Ölçüm araçları | `-atlantisDigProbe shovel|vacuum|discovery` (hacim, çukur genişliği/derinliği, ilk açığa çıkış, boşaltma); `-atlantisCapture <ad> <fps> <sn> -atlantisCaptureFixed` yalnız oyun görüntüsü PNG karesi (kayıt kökü altında). |
+
+Build ölçümü (1080p):
+
+| | A | B |
+|---|---|---|
+| Kürek 1/5/10 darbe | 8/40/80 L; derinlik 2,5/10,2/17,0 cm; genişlik 0,25/0,75/0,88 m | 20/100/200 L; 6,0/20,0/30,9 cm; 0,5/1,0/1,25 m |
+| Vakum 5/15/30 sn | 50/150/300 L; 9,7/22,3/35,1 cm; 1,0/1,0/1,5 m | 126/376/751 L; 16,5/35,3/54,7 cm; 1,25/1,5/2,0 m |
+| Sikke ilk açığa çıkış (kürek/vakum) | 12,3 / 17,1 sn | 12,3 / 18,2 sn |
+| Sandık ilk açığa çıkış | 44,3 / 50,3 sn | 41,1 / 48,8 sn |
+| İlk keşiflere kadar boşaltma | 0 | 0 |
+| Chunk yenileme ort./en kötü | 0,84–0,90 / 2,3 ms | 0,95–0,97 / 2,2 ms |
+
+FPS ölçüm sırasında makine yavaştı (Coral Gardens aynı oturumda 330 FPS, önceki oturumda 499–559); Test_Excavation 423–500 FPS, aynı oranda. Faset mesh chunk yenilemesini ~0,5 → ~0,9 ms artırdı (bütçe içinde). Draw call 149 → 163.
+
+Doğrulama: EditMode 258/258, PlayMode 168/168, `Builds/ATL-D01.2` build PASS, izole smoke PASS (iki profil, Coral Gardens, hatalı profil/sahne exit 1), gerçek kayıtlar değişmedi. Önce/sonra görüntüleri ve kare dizileri `Builds/Reports/D01.2`.
+
+İnceleme (Codex `reviewer-1da402`, 2 tur): tur 1 kritik 0, önemli 3 (kaydedilemeyen oturumda profil değişimi, kayıt kökü link sertleştirmesi, çapraz kenar eğimi), küçük 2. Link sertleştirmesi kapsam dışı (yerel tanı aracı); diğerleri düzeltildi. Tur 2 kritik 0, önemli 1 (aynı karede çift onay → kare kontrolüyle düzeltildi), küçük 2 açık (FPS-probu tek başına HUD tuş ipucu; render-mesh sınır testi).
+
+Açık: kullanıcı A/B karşılaştırması; video dosyası yok (yalnız PNG kare dizisi); 1440p HUD gerçek build NOT_RUN.
+
+## 15 | D01.3: kazı ekipmanları ve kullanım (28.11.2026)
+D01.2 geri bildirimi: B Arcade tercih edildi; kürekte sürekli tıklamak yorucu; vakum yavaş; farklı işlevli yeni ekipman isteniyor. Sayısal puan verilmedi. D01.3 uygulandı; kullanıcı denemeden kabul sayılmaz. Ekipman taslağı GDD 03'e "kullanıcı onayı bekliyor" olarak eklendi.
+
+| Konu | Karar / sonuç |
+|---|---|
+| Profil | B Arcade varsayılan (argümansız açılış B). A seçilebilir; `.a`/`.b` kayıt kimlikleri, yoğunluklar ve grid sürümü aynı, eski kayıtlar yüklenir. |
+| Kürek | Bas: tek animasyonlu darbe. Basılı tut: darbe animasyon döngüsüyle sürer, kazı her darbenin temas anında. Bırakınca mevcut darbe biter, yenisi başlamaz. Menü, ölüm, alet değişimi temas öncesi darbeyi iptal eder. B 20 L/darbe. |
+| Vakum | B: 60 L/sn, r 0,92 m, tick başına en çok 12 mm; A karşılaştırma için 10 L/sn kaldı. B kapasitesi 450 kg / 3.000 L (~50 sn sürekli vakum). |
+| Basınçlı su | Basılı tut. Nişan yönünde uzun (1,10 m × 0,605 m) sığ ayak izi, tick başına 5 mm, yüzeyden en çok 85 mm. Tortu envanterine eklemez; `dispersedGrams` sayacı ayrı tutulur. Kütle değişmezi: (eldeki + boşaltılan + dağıtılan)·6e6 + kalan = kazılan hacim payı; eski kayıtlarda alan 0. |
+| Hidrolik matkap | Basılı tut, r 0,34 m, 8 L/sn hedef, tick başına 16 mm. Örnek başına sert katman üstü (`hardTopMm`): kürek, vakum, su bunun altına inemez ("Sert zemin — matkap gerekir"), yalnız matkap iner; moloz dağıtılan sayılır. Kırılabilir kaya engelleri (12/10/8 HP; sert katman eserinde ayrı 8 HP kapak), kısmi hasar ve kırılan kimlikler kaydedilir. |
+| Eser koruma | Matkap ve su, yere oturmuş yükün destek üçgenlerini kesmez (önizleme ve uygulama); havadaki/taşınan yük alttaki zemini kilitlemez. |
+| Erişim | Dört alet ücretsiz; istasyon ve `R` / sağ çubuk tıklaması ile döngü. HUD: alet adı, bas/tut ipucu, toplanan/kapasite veya dağıtılan tortu, engel nedeni. |
+| Test sahnesi | İşaretli yumuşak kum (sikke/sandık), yüzey temizleme (ince kabuk altında batık kalası ve yüzük), sert zemin (sert katman eseri, kaya örtülü sikke) bölgeleri. |
+| Kayıt doğrulama | Aynı düzende bilinmeyen kaya kimliği, HP'ye ulaşan kısmi hasar ve kapağı sağlamken açık işaretli eser reddedilir; kaya alanı olmayan eski kayıtlar geçerlidir. |
+
+Build ölçümü (1080p, 10 sn sabit nokta, `-atlantisDigProbe compare`):
+
+| Alet (B) | Yumuşak kum | Sert zemin |
+|---|---|---|
+| Kürek | 260 L, 39 kg toplanan, 1,25 m × 36 cm | 3,5 cm'de durur (9 engel) |
+| Vakum | 600 L, 90 kg, 2,13 m × 31,5 cm | 3,5 cm'de durur |
+| Su | 166 L dağıtılan (24,9 kg), 2,0 m × 8,5 cm | 3,5 cm'de durur |
+| Matkap | 71 L dağıtılan, 0,5 m × 46,6 cm | aynı (sert katmanı geçer) |
+
+A: kürek 104 L, vakum 100 L, su 166 L, matkap 58 L. Yüzey eseri suyla 0,56 sn, sert katman eseri matkapla 3,24 sn yüzey açıklığı. B vakum 5/15/30 sn: 303/903/1.803 L, 18,6/41,9/60,0 cm; sikke 12–14 sn, sandık 32–41 sn, ilk keşiflere kadar 0 boşaltma.
+
+Performans (aynı makine durumu, Coral Gardens 497 FPS): boşta 757 FPS, sürekli B vakumu 660 FPS (D01.2: 645–706 / 689–713), draw call 163 → 200. Chunk yenileme ort. 0,74 ms, en kötü 1,44 ms; en kötü kare toplamı 5,5 ms (4 chunk).
+
+Doğrulama: EditMode 268/268; PlayMode tam regresyon 173/174 son koşu (kalan tek hata zamanlamaya duyarlı koruma testi; düzeltildi, kazı grubu 23/23); Coral Gardens tablet testi kararsız (arka plan Editor'de zaman aşımı, tekrarda geçer, D01.2'de de görüldü). `Builds/ATL-D01.3` build ve izole smoke PASS; gerçek kayıtlar değişmedi.
+
+İnceleme (Codex `reviewer-192669`, 2 tur): tur 1 kritik 0, önemli 3 (eski kayıtla sert katman eserinin matkapsız açılması, kaya/açıklık kayıt doğrulaması, suyun yerdeki eseri oynatması), hepsi düzeltildi. Tur 2 kritik 0, önemli 2: (a) gelecekte düzen değişip yeni kapak eklenirse daha önce açılmış ama alınmamış eser kilitli kalabilir — açık risk, şu an böyle bir kayıt yok; (b) koruma sınırı çapraz açıda fazla korumacı ve taşınan yük alttaki zemini kilitliyordu — dikey ayrım düzeltildi, çapraz fazla koruma `shortcut` olarak belgelendi (güvenli kesimi bazen reddeder, güvensize izin vermez). Küçük açık: kaya kırma yolu destek kontrolü yapmıyor; matkap probu kapak altını doğrudan kesiyor.
+
+## 16 | D01.4: sadeleştirilmiş Arcade kazı, profil C (29.11.2026)
+D01.3 geri bildirimi (6/6 manuel PASS, kabul yok): kürek 3/5, vakum 1/5, su 3/5, matkap 2/5, çeşitlilik 1/5, hız 2/5, zemin 2/5; ses/efekt ve HUD/kontrol 4/5. "Kum fazla gerçekçi; kumun gittiğini hissetmek istiyorum; vakum çok az çekiyor; aletler aynı fırçanın hız varyasyonu gibi." D01.4 uygulandı; kullanıcı denemeden kabul sayılmaz.
+
+| Konu | Karar / sonuç |
+|---|---|
+| Model | Yeni varsayılan **profil C "Basit Arcade"**: kütle hedefi yerine her alet kendi maskesini zemine doğrudan basar (yalnız alçaltır, taban ve sert üst sınırına kıstırılır). Muhasebe aynı kesinlikte; iç birim 1 = 1 mL (yoğunluk zorunlu değil), HUD litre gösterir. Stok 20.000 L. Kayıt `world.test_excavation.c`, C grid sürümü 3 (eski C verisi bekler, kazı kilitli); A/B (sürüm 2, `.a/.b`) değişmedi. |
+| Eğim | C'de kapalı (kasıtlı): keskin dikey Low Poly duvarlar. A/B eğim kuralları aynı. |
+| Kürek | Basılı tutunca ritmik; her darbede 0,45 m yuvarlak lokma, merkez 180 mm, 0,8 sn döngü. |
+| Vakum | r 1,4 m düz tabanlı disk, tick başına 2 mm, 20 Hz, 550 mm sınır: ~250 L/sn, 1 sn'de 6,3 m²; hareketle kesintisiz iz. |
+| Su | 2,0 × 0,8 m yönlü şerit, tick başına 30 mm, toplam 40 mm sınır: derin çukur yok; tortu dağıtılır. |
+| Matkap | Sert katman 0,5 m tam karolara hizalı (yarı açık aralık); çatlak 0,30 / 0,70 sn, kırılma 1,10 sn'de karonun tamamı 300 mm düşer (75 L dağıtılır). Yalnız tam sert karo çatlar. Kayıt doğrulaması yarım kırılmış karoyu reddeder. Aynı karede bırak-bas yeniden başlatır. |
+| Görsel | Kazılmış taban koyu (ıslak kum) tonla doğal yüzeyden ayrılır; toz az. |
+| Test sahnesi | Dört alet için etiketli yan yana test noktası, aynı sabit kamera kadrajı, erken gömülü nesneler. |
+| Kararsız testler (kök neden) | Input System 1.18, Editor yeniden odaklanınca her cihazdan senkron ister ve senkronlanamayan sahte test cihazlarını sıfırlar; tablet testindeki tek `W` ve matkap testindeki RT basılı tutması kayboluyordu. Test fixture'ları kendi sahte cihazları için `RequestSyncCommand`'ı başarılı yanıtlar (yalnız test asmdef'inde unsafe). Kanıt: koşu sırasında 20 zorlanmış odak değişimiyle tam PlayMode 181/181. Traversal teardown'ı girdi durumunu dosya silmeden önce geri yükler. |
+
+Build ölçümü (1080p, profil C, sabit nokta; 1 / 10 / 20 sn):
+
+| Alet | Hacim | Alan > 2 cm | En derin |
+|---|---|---|---|
+| Kürek | 19 / 84 / 84 L | 0,20 / 0,23 m² | 18 / 60 / 60 cm (taban) |
+| Vakum | 251 / 2.506 / 3.446 L | 6,26 / 6,81 / 6,83 m² | 4 / 40 / 55 cm (taban) |
+| Su | 74 L (1 sn'de katman sınırı) | 1,86 m² | 4 cm |
+| Matkap | 0 → 75 L (1,1 sn kırılma) | 0,36 m² | 30 cm |
+
+Vakum ilk saniyede küreğin ~13 katı hacim ve ~31 katı alan. Keşif: sikke 1,1 sn (kürek) / 5,5 sn (vakum), sandık 9,9 / 6,0 sn, 0 boşaltma. Chunk yenileme ort. 0,85 ms, en kötü kare 4,0 ms (2 chunk). FPS: C boşta 654–699, vakum 656–677, B boşta 688; Coral Gardens 412–439; draw call 242 (B 200).
+
+Doğrulama: EditMode 284/284, PlayMode 181/181 (odak değişimleriyle), Traversal 11/11 son düzeltme sonrası; `Builds/ATL-D01.4` build ve izole smoke PASS (C, B, Coral Gardens, hatalı profil exit 1), gerçek kayıtlar değişmedi. Görüntüler `Builds/Reports/D01.4` (aynı kadraj; kürek/vakum 0/1/5/10/20 sn, su 0/1/5, matkap 0/1).
+
+İnceleme (Codex `reviewer-241daa`, 2 tur): tur 1 kritik 0, önemli 3 (C eğim ayarı etkisiz → kasıtlı kapalı; yarım matkap karoları; yarım karoyu kabul eden kayıt) düzeltildi. Tur 2 kritik 0, önemli 1 (teardown sırası) düzeltildi; küçük açık: Traversal'ın kendi cihazları senkron korumasının dışında, profil değişim testi C grid sürümünü sabitlemiyor.
+
+## 17 | D01.5: yumuşak kum (29.11.2026)
+D01.4 geri bildirimi: profil C tercih edilen temel. Kürek 3/5, vakum 4/5, su 2/5, matkap 2/5, çeşitlilik 2/5, hız 3/5, zemin 2/5, ses/efekt 3/5, HUD/kontrol 3/5, keşif 3/5. "Kum keskin biçimde kaldırılıyor; performansı bozmadan pürüzsüz ve doğal kazı." D01.5 uygulandı; kullanıcı denemeden kabul sayılmaz. Değişiklikler yalnız profil C'de; A/B (faset, grid 2) aynı.
+
+| Konu | Karar / sonuç |
+|---|---|
+| Fırça | Yumuşak kum maskelerine smoothstep kenar bandı: kürek 250 mm (lokma kenarında ortalanmış), vakum 375 mm (tam derinlikli 1,4 m diskin dışında), su 250 mm. Merkez derinlikleri aynı (kürek 180 mm/darbe, vakum 2 mm/tick, su 30 mm/tick, 40 mm sınır). Eğim sınırı geri gelmedi. Matkap karo davranışı değişmedi. |
+| Alt-mm birikim | Bant dışındaki çok küçük istekler her tick'te sıfıra yuvarlanıyordu; artık her örnek kendi kesirli kalanını taşır ve kaydeder (`ExcavationSaveData`). Muhasebe yalnız uygulanan tamsayı düşüşleri sayar; dönüşümlü nişanda bile birikim 1 mm içinde. |
+| Normaller | C render mesh'i indeksli, merkezi fark normalleri paylaşılan ızgaradan (komşu chunk örnekleri dahil): geometrik ve ışık dikişi yok. Collider ayrı indeksli mesh. |
+| Akıcı oturma | Yalnız görsel: yayımda render yükseklikleri 110 ms'de yeniye yaklaşır (profil değeri, 0 kapatır). Collider her yayında son yüksekliklerle bir kez pişer; render ≥ collider, en çok 180 mm fark. Yalnız kirli dikdörtgen ve normal bağımlılıkları yeniden hesaplanır; chunk başına tek ara bellek yüklemesi. Matkap karosu anında düşer. |
+| Mesh başlatma | `MeshCollider`, render mesh atanmadan önce kendi dolu mesh'iyle eklenir (aksi halde başlatılmamış ara belleği okuyup NaN köşe hatası veriyordu). |
+| Ölçüm araçları | `sweep` probu (vakum 6 m, dört chunk köşesinden), FPS probunda `p99FrameMs`, FPS probu etkin kazı probu raporlayana dek (en çok 5 sn) çıkışı erteler; capture marks 0 sn karesini bekler. Testlerdeki build koşuları oyun sesi kapalı yapılır (süreç başına Windows ses oturumu susturma). |
+
+Build ölçümü (1080p, C, sabit nokta; 1 / 10 / 20 sn): kürek 31 / 179 / 197 L (D01.4: 19 / 84 / 84), alan 0,33–0,46 m²; vakum 317 / 3.175 / 4.607 L, 7,9–9,8 m² (D01.4: 251 / 2.506 / 3.446 L, 6,3–6,8 m²); su 80 / 93 L, 2,0–2,3 m², 4 cm; matkap 1,1 sn'de karo, 75 L. Sweep: 317 L/sn, render geçişi ort. 0,18 ms / en çok 0,55 ms kare başına (ilk sürümde 7,47 ms), collider pişirme ort. 0,62 ms / en çok 1,04 ms, en kötü yenileme karesi 4,05 ms (4 chunk).
+
+Performans (aynı oturumda dönüşümlü, 1080p): D01.4 boşta 640–698 / vakum 675–702 FPS; D01.5 boşta 663–681 / vakum 600–635 FPS, p99 ≤ 4,2 ms. Vakumda ~%10 maliyet (daha fazla kesim ve geçiş), 60 FPS hedefinin çok üstünde. Not: aynı gün başka bir ölçüm penceresinde makine Unity Editor ve tarayıcı yükü altında 24–60 FPS'e düştü (D01.4 de aynı); o koşular karşılaştırmada kullanılmadı.
+
+Doğrulama: EditMode 291/291, PlayMode 185/185, `Builds/ATL-D01.5` build PASS, izole smoke (C, Coral Gardens, hatalı profil exit 1) PASS, kullanıcının D01.2/D01.3/D01.4 test kayıtları (A, B, C) uyarısız yüklenir, gerçek kayıtlar değişmedi. Görüntüler `Builds/Reports/D01.5` (dört alet, 0/1/5/10/20 sn; D01.4 karşılığı `Builds/Reports/D01.4`).
+
+İnceleme (Codex `reviewer-411238`): tur 1 kritik 0, önemli 2 (vakum bandının dış kısmı hiç kesmiyordu; FPS probu sweep raporundan önce çıkabiliyordu) düzeltildi. Tur 2 kritik 0, önemli 1 (dönüşümlü nişanda yuvarlama yanlılığı) → örnek başına kalan ile düzeltildi; ayrıca lead'in bulduğu NaN collider gerilemesi düzeltildi. Tur 3 kritik 0, önemli 1 (kapasite kırpılan vakum tick'inde kalanın iki kez harcanması) ve küçük 1 (A/B kayıtlarında kalan kabulü) düzeltildi; son yamadan sonra EditMode 295/295, PlayMode 185/185, build ve smoke PASS. Üç inceleme turu doldu, son yama reviewer'a geri gönderilmedi.
+
+Açık: kullanıcı denemesi; tepeden bakışta yumuşak çukurun derinlik algısı zayıf ve vakum kenarında grid kaynaklı hafif basamak görünebilir; D02.0 Coral Gardens entegrasyon planı `docs/ATL-D02.0_Entegrasyon_Plani.md` (uygulama başlamadı).
+
+## 18 | D02.0: okyanus entegrasyonu — Kumlu Gömü Alanı (29.11.2026)
+D01 kapandı (kullanıcı: pürüzsüzlük 4/5, kürek 3/5, vakum 3/5, hız 4/5, görsel tatmin 4/5; ekipman kalitesi D03'te). D01.1–D01.5 push edildi (`7bf050d`). D02.0 teknik entegrasyon, kayıt ve performansla sınırlı; mineral ekonomisi D02.1. Kullanıcı denemeden kabul sayılmaz. Plan: `docs/ATL-D02.0_Entegrasyon_Plani.md`.
+
+| Konu | Karar / sonuç |
+|---|---|
+| Yama | `excavation.coral_gardens.west_cache`, yerleşim revizyonu 1. 16 × 16 m profil C yaması, X [-92, -76], Z [-47, -31], 4 × 4 chunk (4 m, 125 mm örnek). Terrain korunur; delik hücreleri `(464, 487, 10, 10)` (1,953125 m). Delik kenarını yama kenarına bağlayan kendi collider'ı olan kazılamaz geçiş şeridi; yama sınır halkası Terrain yüksekliğine sabit, şerit Terrain normal ve katman rengini kullanır. Kurucu `CoralGardensExcavationBuilder` tekrarlanabilir; yama taşınırsa eski hücreleri kapatır. |
+| Zemin sorgusu | Tek `Seabed` sorgusu: yayımlanmış yama collider'ı → şerit → Terrain. `WorldBoundary`, kurtarma çantası, yük oturması ve FPS probu bunu kullanır. Aletler yama sahibini ilk katı vuruştan çözer; yalnız kayıtlı chunk collider'ları kazı zemini sayılır. |
+| Korunan yapılar | Yamaya taşan katı yapı ayak izlerinin altında taban yüzeye sabitlenir (bir örnek pay); mevcut yük destek koruması sürer. |
+| Yük oturması | Kazı zemininde (chunk + şerit) ayak izi taraması; güverte, raf, kaya ve Terrain'de eski filtreli merkez ışını. Dar kesimde kenar sandığı tutar, tüm ayak izi kazılınca sandık iner; batık bölmesi yanında bırakılan sandık güvertede kalır. |
+| Ortak tortu | Oyuncu düzeyinde tek stok (`playerStates[0].sediment`: taşınan, boşaltılan, dağıtılan). Bütün yamalar başlangıçta bu stoku bağlar; tutarsız bağlama kaydı reddeder. Gemiye geçici tortu boşaltma noktası (dış güverte kenarı). |
+| Şema 4 | `excavationRegions` (bölge kimliği, yerleşim revizyonu, chunk deltaları, açılma, bölge kütle defteri). İlk şema 4 yazımında `world.v3.json` saklanır. Uyuşmayan bölge bekletilir ve yalnız o bölge kilitlenir. Şema 3 tek blok listeye taşınır; bloksuz kayıt temiz yamayla açılır; şema 3 bloğunda `sedimentGrams`/`depositedGrams` zorunlu (eksikse yedekten yüklenir). Yükleme sırası: deltalar → collider yayımı → açılma → `SalvageWorld`. |
+| Eski ganimet | Önbellekteki beş ganimet `salvageId`'lerini koruyarak fiziksel gömülü nesne olur, metal dedektörüyle bulunur. Eski E-tümsekleri emekli edilir; kimlikleri kayıt doğrulamasında geçerli kalır. Kısmi iş puanı kalan gömülme derinliğini `1 − tamamlanan/gereken` oranında azaltır; tamamlanmış tümsekte ganimet açık kalır; alınmış/satılmış ganimet geri gelmez, taşınmış eski sandık kayıtlı yerinde kalır. |
+
+Ölçüm (build, 1080p, oyun sesi kapalı, aynı oturumda D01.5 ile dönüşümlü, iki geçiş):
+
+| Nokta | D01.5 (öncesi) | D02.0 (sonrası) |
+|---|---|---|
+| Başlangıç | 520–605 FPS, p99 2,5–3,6 ms, 663 draw call | 522–537 FPS, p99 3,3–3,8 ms, 671 |
+| Kumlu Gömü Alanı | 462–479 FPS, p99 3,9–4,0 ms, 512 | 436–444 FPS, p99 3,8–3,9 ms, 570 |
+| Batık çevresi | 431–439 FPS, p99 4,0 ms, 978 | 431–435 FPS, p99 3,9 ms, 984 |
+
+Okyanusta kazı: vakum 317 L/sn, 10 sn'de 3.175 L / 9,6 m²; sürekli vakum 494 FPS, p99 3,4 ms; yama içi sınır boyunca vakum 482 FPS, p99 4,2 ms, collider ort. 0,51 ms / en çok 1,14 ms, en kötü yenileme karesi 2,9 ms (4 chunk), render geçişi en çok 0,40 ms/kare; yönetilen yığın ~8,4 MB (öncesiyle aynı düzey). Kürek okyanusta 110 cm tabana iner. Kumlu alanda ~%6 FPS ve +58 draw call maliyeti; 60 FPS hedefinin çok üstünde. CPU/GPU ve GC/kare ölçülmedi (Development build alınmadı); p99 ve yönetilen yığın raporlandı.
+
+Migration doğrulaması (gerçek kaydın kopyası, şema 3 → 4): `world.v3.json` gerçek orijinalle birebir aynı; bakiye 25, 4 yükseltme, canlılar, keşifler, ipuçları, POI durumları, kurtarılmış 8 eşya ve iki kısmi kazı korundu (yalnız liste sırası farklı); ikinci açılış `LoadedMain`. Gerçek kayıtlar değişmedi.
+
+Doğrulama: EditMode 303/303, PlayMode 192/192 (yeni: yama ışınları ve kapsül geçişi, dört alet + gemi boşaltma, ikinci yama ve yapı sabitleme, eski önbellek migration'ı, dedektör + tek ganimet, bölme yanı güverte, dar/tam kesim oturma), `Builds/ATL-D02.0` build, izole smoke (okyanus, Test_Excavation, hatalı sahne exit 1). Görüntüler `Builds/Reports/D02.0` (dört alet, okyanus, 0/1/5/10/20 sn).
+
+İnceleme (Codex `reviewer-b7ffec`, 3 tur): tur 1 kritik 0, önemli 4 (eksik alanlı şema 3 kaydının yedeğe düşmemesi, çukur kenarına gömülen sandık, ortak stoka bağlanmayan ikinci yama, mesh dekorun kazı zemini sanılması) düzeltildi. Tur 2 kritik 0, önemli 2 (ayak izi taramasının her sahnede uygulanması, batık bölmesinin güverteyi gizlemesi) düzeltildi. Tur 3 kritik/önemli 0; küçük açık: sonradan etkinleşen yama kaydı bozabilir (şu an yok), kurucu sahne kaydı başarısız olursa delik/şerit varlıkları sahneden önce yazılmış kalır.
+
+Açık: kullanıcı denemesi; yamanın uzak LOD/basemap geçişinde görsel dikiş ve yakın açıda kenar görüntüsü gerçek oyunda kontrol edilmeli (otomatik görüntüler yakın ve tepeden); su altı sis/kostik çukur kontrastını düşürüyor.
+
+## 19 | D02.1: tortu, eleme ve mineral ekonomisi (30.11.2026)
+D02.0 kullanıcı tarafından kabul edildi (ayrıntılı manuel test sonucu verilmedi) ve push edildi (`ae7cb6d`). D02.1 uygulandı; kullanıcı denemeden kabul sayılmaz. Değerler geçici denge hipotezidir.
+
+| Konu | Karar / sonuç |
+|---|---|
+| Tekne deposu | Gemideki boşaltma noktası tortuyu yok etmez; 800 L ham tortu deposuna aktarır. Oyuncu kapasitesi (20.000 L) ayrı. Depo doluysa sığan kısım aktarılır, kalan oyuncuda kalır. Muhasebe: kazılan = taşınan + tekne deposu + işlemde + işlenmiş + dağıtılan (+ eski boşaltılan). |
+| Mineraller | Veri odaklı tanımlar (`Content/Data/Excavation/Mineral_*`): bakır, gümüş, altın, yakut, antik sikke; fiyat, nadirlik, Low Poly şekil ve renk. Bölge dağılımı `Distribution_WestCache` (%80 atık). Sonuç, dünyaya özgü tohum + parti başlangıç ofsetinden hesaplanır; kayıt yüklenerek yeniden çekilemez (yükleme sırasında yeniden hesaplanıp doğrulanır). |
+| El eleği | Ücretsiz, gemide. Tek etkileşimle 30 L yüklenir, 4 sn kendiliğinden elenir (sallanan tepsi, kum akışı, ses), değerliler tepside fiziksel parça olarak görünür, tek etkileşimle bankaya alınır. Başlamış parti oyuncu uzaklaşsa da oyun süresiyle biter; iptal/iade yolu yok. |
+| Yıkama oluğu | 70 karşılığında mevcut yükseltme mağazasından alınır. 300 L, 14 sn, tek yükle-başlat; su akışı ve toplama kutusu. Yalnız oyun çalışırken ilerler (duvar saati yok). |
+| Satış | Mevcut `OperationEconomy` ve terminal; mineraller ortak bakiyeye satılır, ham kum satılmaz. |
+| Kayıt | Şema 5: tekne deposu, bölgesel tortu, tohum ve işlenen hacim sayaçları, iki istasyonun partisi ve geçen süresi, toplanmamış çıktı, istasyon başına son toplanan parti numarası; oluk sahipliği yükseltme kaydında. İlk şema 5 yazımında `world.v4.json` saklanır. Doğrulama: depo ve parti kapasitesi, süre, ayrılmış hacim aralıkları, çıktıların tohumdan yeniden hesaplanması, tekrar toplama reddi; bozuk ana kayıtta geçerli yedek yüklenir. Sonradan oluşturulan kazı alanı kayıtlı oturumda kilitlidir (D02.0 küçük bulgusu). Kurucu sahne kaydı başarısız olursa delik/şerit varlıklarını geri yükler. |
+| Dondurulmuş ayarlar | Doğrulayıcı kayıtlı partileri güncel varlıklarla karşılaştırdığı için şema 5'in eleme süresi, kapasite ve verimleri bu sürümde sabittir; yeniden dengeleme için işleme kuralı sürümü gerekir. |
+
+Geçici denge (dağılım ortalaması, ham tortu başına): bakır 50 adet/1.000 L × 8, gümüş 20 × 16, altın 6 × 38, yakut 2 × 75, antik sikke 1 × 105 → ~1,08 para/L. Build ölçümü (`-atlantisSedimentProbe 420 4`): 420 L kazı 1,3 sn; 4 elek partisi (120 L) satışı 134 → oluk 70'e alındı (64 kaldı); oluk partisi (300 L) satışı 254–472 (tohuma bağlı); toplam ~32 sn oyun süresinde 423–536 bakiye. Muhasebe tam: 428.421 g = 8.421 ham + 420.000 işlenmiş. Kazı + tekneye gidiş-dönüş dahil tahmin: elekle ~228/dk, olukla ~314/dk; ilk oluk ~1–2 dk içinde alınabilir.
+
+Performans (1080p, oyun sesi kapalı, D02.0 ile dönüşümlü): başlangıç 446/389 → 443/367 FPS, kumlu alan 379/328 → 366/314 FPS (makine yükü iki geçiş arasında dalgalandı; aynı geçişte fark ≤ %4), +3 draw call; tam döngü koşusu 362–374 FPS, p99 ≤ 4,7 ms.
+
+Doğrulama: EditMode 322/322, PlayMode 194/194 (tam döngü: kazı → tekne → elek → satış → oluk satın alma → oluk → yeniden yükleme, tekrar toplama/satış engeli), `Builds/ATL-D02.1` build, izole smoke (okyanus, yeniden yükleme, Test_Excavation, hatalı sahne exit 1), kopyalarda migration (D02.0 test kaydı 4→5 `world.v4.json`; gerçek kayıt 3→5, bakiye/yükseltme/kurtarılmış eşya korunur), gerçek kayıtlar değişmedi. Görüntüler `Builds/Reports/D02.1` (elek çalışırken/hazır, oluk çalışırken/hazır).
+
+İnceleme (Codex `reviewer-b099df`, 2 tur): tur 1 kritik 0, önemli 2 (sonradan açılan kazı alanı kaydı bozabilir; anlamsal olarak bozuk parti 8.000.000 para ürettirebilir) düzeltildi. Tur 2 kritik 0, önemli 1 (ikinci yama testi yeni kilide takılıyordu) test düzeltildi; küçükler (bayat parti tekrar toplama, ayarların dondurulması, probun disk doğrulaması) kapatıldı. Lead: `SedimentStationEffects` içinde Unity sahte-null'a karşı `?.` yerine açık `!= null`.
+
+Açık: kullanıcı denemesi (eleme hissi, denge); D03.0 ekipman kalitesi.
+
+D02.1 kapanışı (30.11.2026): kullanıcı manuel testte her şeyin çalıştığını bildirdi (ayrıntılı sonuç verilmedi). Son doğrulama: EditMode 323/323, PlayMode 194/194 (e37e020 sonrası), build PASS, reviewer 2 tur kritik 0. **Açık risk — ekonomik denge:** oyuncu tortu kapasitesi (20.000 L) ile tekne deposu (800 L) ve eleme hızları (el eleği 30 L/4 sn, oluk 300 L/14 sn) arasında büyük fark var; bir kazı turu tekne deposunu defalarca doldurur, işleme darboğazı ve kazanç/dk dengesi oyuncu testiyle ölçülmedi. Şema 5 işleme ayarları dondurulmuş olduğundan yeniden dengeleme işleme kuralı sürümü gerektirir (D03.1).
+
+## 20 | D03.0: ekipman genişletmesi (30.11.2026)
+D02.1 kullanıcı manuel testiyle kabul edildi ve push edildi (`81dd1cc`). D03.0 uygulandı; kullanıcı denemeden kabul sayılmaz. Kalıcı satın alma dengesi D03.1'de.
+
+| Alet | Davranış ve Coral Gardens kullanım noktası |
+|---|---|
+| Kürek, vakum, su, matkap | Yeni Low Poly birinci şahıs modelleri ve duruşları; vakumda hortum nabzı ve yükselen motor perdesi, suda sürekli akış ve çarpma köpüğü, matkapta güçlü titreşim ve parça patlaması. Profil C maskeleri, hacimler, pürüzsüz kum ve tortu muhasebesi değişmedi. |
+| Metal dedektörü | Mevcut sistem; eski tümsek ve fiziksel gömülü metal. Yaklaştıkça çubuk yükselir, bip aralığı 1,1 sn → 0,12 sn, perde yükselir. Örnek: Batı önbellek sikkesi (−82, −36). |
+| Zemin tarayıcı | 12 m koni, 3 sn bekleme, en çok 4 iz 5 sn görünür; iz yalnız metreye yuvarlanmış konum, boyut sınıfı ve derinlik bandı verir, kimlik vermez. Gömülü tümsek istemi kazılana dek geneldir. Örnek: Batı önbellek sandığı (−80, −43). |
+| Manyetik toplayıcı | 3,8 m içindeki açıktaki küçük metali 5 m/sn çeker ve mevcut envanter yolundan bir kez toplar; gömülü veya ağır nesneyi çekmez. Hurda alanı (−43, −65) çevresi. |
+| Metal kesici | `CuttableBarrier`: 2,7 m içinde 2,4 sn kesme, ilerleme çubuğu, kıvılcım ve ses; açılınca ızgara gizlenir, arkasındaki sikkeye ulaşılır. Ticaret batığı ambarı. |
+| Halatlı çekici | 4 m içinde bağlanır, toplam 2 m/sn hız bütçesiyle sürükler, yüzme hızını 1,75 m/sn'ye sınırlar, 8 m'yi aşınca veya engelde kopar; taşıma ve balonla aynı anda kullanılamaz. Çekilebilir yük tüm ayak izi taramasıyla iner, oturur ve geri yüklenir; mevcut konumundan aşağı süpürür (güverte ile çatı aynı collider'da olsa da güvertede durur). Örnek: çapa (−32, −69), gemi rotası üzerinde. |
+
+Girdi: dokuz alet başlangıçta verilir; `R` / sağ çubuk tıklaması döngü, sol tık / RT kullanım, E / A etkileşim, sağ tık / LT sonar (değişmedi). Seçili alet sol tıkı kullanıyorsa kaynak istemi hasat kısayolunu göstermez.
+
+Kayıt: şema 5 korunur; isteğe bağlı `cutBarriers` (kimlik, kısmi ilerleme, açık). Mıknatıs mevcut kurtarılmış eşya ve envanter kaydını, çekici mevcut eşya konumlarını kullanır. Doğrulama: bilinmeyen bariyer, sınır dışı ilerleme, kapalı/yarım ızgaranın arkasındaki ganimetin kurtarılmış veya kargoda görünmesi, yalnız envantere alınabilen sabit ganimet için kargo kaydı ve balon alamayan yük için yüzer kayıt reddedilir (yedek yüklenir).
+
+Doğrulama: EditMode 327/327, PlayMode 202/202 (alet döngüsü klavye + gamepad, dedektör/tarayıcı, mıknatıs/kesici/çekici yeniden yükleme ve normal kayıt tetikleyicileri, engebeli zemin ve güverte altı çatıda çapa, sahte kayıtlar), `Builds/ATL-D03.0` build PASS. Dokuz aletin oyun kamerası görüntüleri `Builds/Reports/D03.0` altında (oyun sesi kapalı, her biri 5 kare; çekici 2,29 m sürükledi). Çekici probu, çapa oturmadan önce nişan alıp bağlanamıyordu; prob artık oturmayı bekleyip kamera ışınıyla 4 m içinde çapayı doğruluyor (Codex `debugger-447c06`; yalnız `EquipmentProbe.cs`). Performans (1080p, D02.1 ile dönüşümlü, iki geçiş): başlangıç 501–534 → 435–482 FPS, kumlu alan 445–461 → 411–442, batık 427–430 → 344–439; p99 2,9–3,8 → 3,3–5,6 ms; draw call batıkta 983 → 1009. D03.0 başlangıçta %4–13 daha yavaş (ikinci geçişte makine dalgalandı); 60 FPS hedefinin çok üstünde.
+
+İnceleme (Codex `reviewer-715003`, 3 tur): tur 1 kritik 0, önemli 3 (çekicinin 2,8 m/sn'ye çıkması ve araziye girmesi, su altında kayıt deneyen testler, kapalı ızgara arkasındaki alınmış ganimeti kabul eden kayıt), küçük 3 — düzeltildi. Tur 2 kritik 0, önemli 1 (engebeli zeminde/çatı altında çapa), küçük 2 — düzeltildi. Tur 3 kritik 0, önemli 1 (güverteyle aynı collider'daki çatı altında çapanın güverteden geçmesi), küçük 1 (açık ızgarada sahte kargo kaydı) — düzeltildi; son yama üç tur sınırı nedeniyle reviewer'a gönderilmedi, Unity testleriyle doğrulandı.
+
+Açık: kullanıcı denemesi (alet hissi, modeller); başlangıçtaki küçük FPS düşüşü; D03.1 satın alma dengesi; D02.1 ekonomik denge riski (§19).
+
+## 21 | D03.0.1: ekipman eğitim alanı ve kullanılabilirlik (01.12.2026)
+D03.0 kullanıcı tarafından kabul edilmedi: yalnız kürek denenebildi, aletler zor bulunuyor, nasıl kullanılacakları belirsiz ve zayıf hissettiriyordu. D03.0.1 yeni alet eklemez; mevcut dokuz aleti bulunur, anlaşılır ve güçlü yapar. Kullanıcı denemeden kabul sayılmaz.
+
+**Eğitim alanı.** `Equipment_Playground` sahnesi (`EquipmentPlaygroundSceneBuilder`, dünya kimliği `world.equipment_playground`). Doğuş (0, −7, 0); dokuz istasyon Y = −8'de 10 m'lik halkada: kürek (0, 10), vakum (6,43, 7,66), su jeti (9,85, 1,74), matkap (8,66, −5), dedektör (3,42, −9,40), tarayıcı (−3,42, −9,40), mıknatıs (−8,66, −5), kesici (−9,85, 1,74), çekici (−6,43, 7,66). Her istasyonun tabelası alet, hedef, girdi ve görevi yazar; istasyon kendi başına sıfırlanır. Oksijen, para ve kapasite yalnız bu sahnede sınırsızdır. Kayıt dünyası gerçek kayıttan ayrıdır. İstasyonlar yalnız gerçek mekanikleri kullanır (kazı sitesi, gömülü nesne, kesilebilir bariyer, çekilebilir yük). Kilitli (eski ızgara düzenindeki) bölge sıfırlanmaz; oyuncuya açık uyarı gösterilir, tortu defteri bozulmaz.
+
+**Kullanılabilirlik.** Ekipman çemberi: `Z` basılı tut (Q yoldaş komutunda dolu) veya D-pad aşağı + sağ çubuk; tıklama bir kez seçer, yeniden açmak için Z bırakılmalı. `R` döngüsü korunur. Çember açıkken alet girdisi askıya alınır; çekici halatı ve tarayıcı izleri korunur. HUD seçili aleti, amacını ve girdisini gösterir (`ExcavationHud`, `InventoryHud`). Hedefe nişan alınca bağlamsal ipucu, geçersiz kullanımda geri bildirim verilir. Coral Gardens'a rehber tabelalar eklendi; orada kaynaklar sınırsız değildir.
+
+**Güç (önce → sonra).** Vakum, profil C: erişim 3 → 3,5 m, tık başına 2 → 10 mm; ilk saniye 317 → 1588 L/sn, 10 sn ortalaması 495 L/sn (20.000 L kapasite kesmesinin altında ölçüldü). Su jeti, arcade: erişim 3 → 3,4 m, tık 0,08 → 0,07 sn. Matkap, arcade: 2,6 → 2,9 m, 0,10 → 0,085 sn. Jet, matkap ve vakum erişimleri `arcade.reach` alanındadır; profil A/B değişmedi. Tarayıcı: 12 → 14 m, bekleme 3 → 2,5 sn, iz süresi 5 → 6 sn. Mıknatıs: 3,8 → 4,5 m, 5 → 6,5 m/sn. Kesici: 2,7 → 3,25 m. Çekici: 4 → 4,5 m. Dedektör pasif sinyal verir (aktif alet değilken de batı önbellek hedefini çözer); tarayıcı kimlik vermeden boyut/derinlik gösterir. İki aletin amacı tabelada ve HUD'da ayrılır. Mıknatıs ve çekici görünür fiziksel hareket gösterir.
+
+**Kayıt.** Şema 5 korunur. Kurtarma nesneleri kaydedilirken `SaveManager` kendi sahnesindeki `SalvageWorld`'ü kullanır (sahneye bağlı arama). Böylece tekil nesne değişse bile başka sahnenin eşyası kayda karışmaz.
+
+**Performans.** Aktif olmayan ekipman kare başı işi atlar; `PlayerInteractor` ışın tamponu yeniden kullanılır ve büyür. 1080p, oyun sesi kapalı, D03.0 ile dönüşümlü:
+
+| Nokta | D03.0 FPS | D03.0.1 FPS |
+|---|---|---|
+| Başlangıç | 452–475 | 454–462 |
+| Önbellek | 396–400 | 376–409 |
+| Batık | 379–413 | 395–399 |
+
+İkisinde de p99 3,4–4,5 ms. D03.0'ın başlangıçtaki %4–13 düşüşü ölçülebilir biçimde geri kazanılmadı. Fark gürültü içinde; 60 FPS hedefinin çok üstünde.
+
+**Doğrulama.** EditMode 327/327, PlayMode 219/219. Dokuz istasyon gerçek girdiyle tamamlanır (ışınlanma veya prob manuel kanıt sayılmaz). İstasyon sıfırlama, iki istasyonda kazı sonrası bölge ve toplam defter, mıknatıs çanta farkı, çember ve izolasyon testleri geçer. `Builds/ATL-D03.0.1` build PASS. Oyun sesi kapalı eğitim alanı görüntüleri dokuz aletin hepsi için `Builds/Reports/D03.0.1` altındadır (45 kare). Gerçek kayıtlar değişmedi. Başlatıcılar: `Ekipman_Egitim_Testi.cmd`, `Okyanus_Testi.cmd` (ikisi de `TestKayit`).
+
+**Ajanlar.** Codex `developer-26b321` (3 tur), `reviewer-2a2ad9` (2 tur).
+
+**İnceleme.** Tur 1, kritik 0. Önemli 4 bulgu düzeltildi:
+- Ek sahne yüklemesinde eğitim eşyası Coral kaydına sızıyordu.
+- Kilitli istasyon sıfırlaması defteri bozuyordu.
+- Çember çekiciyi koparıyordu.
+- Jet ve matkap erişimi A/B'ye sızıyordu.
+
+Küçük 3 bulgu da düzeltildi: çift seçim, sıfırlama testlerinin kapsamı ve `RaycastAll` ayırması. Tur 2, kritik 0, önemli 3; hepsi Coral ile eğitim alanının aynı anda ek sahne olarak yüklenmesiyle ilgili:
+- Sahneler arası etkileşim ve terminal.
+- Eğitim alanındaki dolum kontrol noktası.
+- Sahne kapanınca ortak girdi varlığının kapanması.
+
+Bu üç bulgu düzeltilmedi: gerçek oyun tek sahne yükler ve `-atlantisScene` ilk sahnenin köklerini kapatır. Açık risk olarak kayıtlıdır.
+
+**Açık riskler:**
+- Yukarıdaki ek sahne yükleme riskleri.
+- Bir çıkış çökmesi: 0xC0000005, yaklaşık 15 koşuda 1; Graphics Jobs kapalı.
+- Build problarında arada görülen odak/girdi zamanlaması hataları ("Could not equip slot N", "Could not swim to the approach"); tekrar denemede geçti.
+- Başlangıç FPS farkı.
+- D02.1 ekonomik denge (§19), D03.1 satın alma dengesi.
+
+**Kullanıcı kabulü (01.12.2026): kısmi.** Kürek ve vakum kabul edildi. Diğer ekipmanların çoğu mevcut içerik için gereksiz bulundu. D03.1 başında (ed1603f) ana oyun seti kürek, vakum, metal dedektörü, el sonarı ve kaldırma balonuyla sınırlandı. Jet, matkap, tarayıcı, mıknatıs, kesici ve çekici silinmedi. Bunlar `Equipment_Playground` içinde test edilebilir kalıyor. Coral Gardens'ta hiçbir keşif bu aletleri zorunlu kılmıyor: ambar ızgarası açık başlıyor, ağır çapa taşıma ekipmanıyla alınıyor, hurda elle toplanıyor. Kayıtlı gizli alet seçimi küreğe düşüyor. Eski kayıt hakları ve `cutBarriers` korunuyor. Doğrulama: EditMode 327/327, PlayMode 220/220.
+
+## 22 | D03.1: ilk oyun döngüsü ve görsel ekipman çarkı (02.12.2026)
+Yeni kayıt teknede 0 parayla başlar. Kürek, metal dedektörü, el sonarı, kaldırma balonu ve el eleği ücretsizdir. Vakum terminalde 500'e satın alınır; şema 6 öncesi kayıtlar vakumu ve Derinlik Modülü haklarını korur. Değerler veri varlıklarındadır (geçici denge):
+
+| Kalem | Başlangıç | Satın alma |
+|---|---|---|
+| Vakum | kilitli | 500 |
+| Tortu taşıma | 600 L | 550 → 1.200 L; 1.150 → 2.400 L |
+| Tekne deposu | 4.800 L | — |
+| İşleme | el eleği 25 L/sn | oluk 150 → 200 L/sn |
+| Oksijen | 120 sn | 350 → 160 sn; 950 → 220 sn |
+| Güvenli derinlik | 30 m | 450 → 50 m; 1.000 → 80 m |
+| Çanta / palet / taşıma | 12 yuva / ×1 / 50 kg | 180 → 24; 250 → ×1,25; 250/650 → 100/200 kg |
+| Balon / sonar / dedektör | 150 kg / 40 m / 8 m | 450/1.200 → 500/1.000 kg; 300/900 → 100/200 m; 200 → 16 m |
+
+Mineraller bakır/gümüş/altın/yakut/eski sikke 4/8/20/40/60 (≈0,62 para/L). Teknenin yanında iki yenilenen küçük ganimet noktası, kayıtlı seed ve nesil ile kontrollü rastgele tür seçer (90 sn, 25 m erteleme). Satış ve kaynak silme aynı anlık görüntüde; terminal sahne eşitliğini denetler; satır satışı da sahip olunmayan tariflerin sınırlı malzemelerini ayırır. Limit aşan eski tortu silinmez, boşaltılabilir.
+
+Ekipman çarkı (Z basılı / D-pad aşağı, R döngüsü korunur): koyu perde, halka üzerinde low-poly alet ikonları (`EquipmentIconBaker`, `Assets/Atlantis/Content/UI/Icons`), teal vurgu, merkezde ad, işlev, tuş ve hedef; kilitli vakum "Terminal: 500" gösterir ve seçilmez. Fare yön çizgisi, tık veya Z bırakma ile seçim, merkez ölü bölge; odak kaybında iptal. HUD köşesinde build etiketi (`Application.version`, görev + commit). `-atlantisWheelProbe <yuva>` yalnız izole, salt okunur capture içindir.
+
+**Doğrulama.** EditMode 347/347, PlayMode 227/227 (a7d7d91), temiz build PASS, bağımsız reviewer (`reviewer-114526`): kritik/yüksek 0, 5 orta/düşük bulgu düzeltildi. Çark görüntüleri `Builds/Reports/D03.1`. Ajanlar: developer-8f43df, researcher-e97f65, developer-307dea. İlk gelir süresi ölçülmedi; hesapla ≈2,5–3 dk, vakum ≈5–6 dk.
+
+**Kullanıcı kabulü (02.12.2026).** Kullanıcı `Builds/ATL-D03.1` build'ini test etti ve beğendi (ayrıntılı manuel sonuç verilmedi). İlk deneme eski D03.0.1 başlatıcısıyla yapılmıştı; build etiketi bu karışıklığı önlemek için eklendi.
+
+Açık: kürek ve dedektörün oyun içi modellerinde parça boşluğu (yalnız ikonda düzeltildi); tam PlayMode koşusunda bir kez görülen yüzme hedefi zamanlama flakiness'i (tek başına ve sınıfla geçti); Editor Play gerçek kaydı yazar, görüntüler yalnız izole build'den alınır.
+
+## 23 | D04: büyük kurtarma operasyonları (02.12.2026)
+Mevcut kazı, taşıma, kaldırma balonu, teslim ve satış sistemleri genişletildi; karmaşık fizik yok. Bir yük `SalvageDefinition` içinde kaldırma bağlantı noktaları (socket) tanımlayabilir. Her balon bir noktayı doldurur, kapasiteler toplanır; yük ancak bütün noktalar dolu ve toplam ≥ ağırlık olduğunda yükselir. Yetersiz son bağlantı balon harcanmadan reddedilir ("Kapasite yetersiz: 300/400 kg"). Kısmen bağlı yük zeminde kalır ve bağlantılar kalıcıdır. Noktası olmayan yükler eski tek balon yolunu kullanır (ticari batıktaki heykel). Operasyon yükleri önce kazıyla açığa çıkarılmalıdır (`BuriedExcavationObject` açığa çıkma kapısı); takılan yük ulaşılabilir kurtarma noktasına döner. Bırakılan/yüklenen taşıma yükleri zemine gömülmez.
+
+| Operasyon | Yük (kg / değer) | Bağlantı | Kazı yaması |
+|---|---|---|---|
+| A · Gemi topu (3,63 m namlu, tekerlekli kızak, yarı gömülü) | 140 / 500 | 1 (ücretsiz balon yeter) | 8 × 8 m |
+| B · Antik heykel | 400 / 1.100 | 2 (Kademe II balon gerekir) | 12 × 12 m |
+| C · Batık kargosu | gemi parçası 120 / 380; sandık 480 / 900; bronz çan 800 / 1.600 | 1 / 2 / 2 | 12 × 16 m |
+| D · Gömülü antik oda | altın maske ve mücevherli idol, 30 / 350 | elle taşıma | 8 × 8 m |
+
+D'de kumla kapalı giriş, giriş izinin tamamı kazılınca açılır (kürek normal nişanla yeter); oda kaldırılmaz. Her operasyonda sonar POI'si, bayraklı yüzey şamandırası ve yanan bağlantı halkaları vardır. Toplam kazı yaması 45 parça (16'sı batı gömüsü). Kayıt şeması 7: yük başına isteğe bağlı `(socketId, capacityKg)` ve açılmış giriş kimliği; şema 6'daki teslim/satış/yüzen/taşınmış durumlar korunur, tamamlanan operasyon yeniden ödeme vermez. Değerler geçici denge değerleridir.
+
+**Doğrulama.** EditMode 366/366; PlayMode 234 test, tam koşuda 233 geçti, tek başarısız test (yeni `DownwardCarryDropAndOldBuriedPoseRecoverAboveOrdinaryTerrain`) ön koşulu gerçek çarpışmada oluşmadığı için gömülü pozu kayıt üzerinden verecek şekilde düzeltildi ve tek başına geçti. Temiz build PASS (`Builds/ATL-D04`, 40754ae). Bağımsız reviewer `reviewer-16dffe`: çift ödül/kilitlenme/kayıt bulgusu yok; 1 P2 (kalıntı zemine gömülebilir) ve 1 P3 (giriş kürekle açılmıyor) düzeltildi. Kazı öncesi görüntüler `Builds/Reports/D04` (sessiz, izole kayıt). Ajanlar: researcher-4625a9, developer-658faa (3 tur), reviewer-16dffe.
+
+| Nokta (1600×900, kazı öncesi) | Ort. FPS | %1 düşük | Draw call | p99 ms |
+|---|---|---|---|---|
+| A Top | 597 | 320 | 754 | 2,65 |
+| B Heykel | 592 | 347 | 896 | 2,56 |
+| C Batık | 553 | 303 | 1.596 | 3,01 |
+| D Oda | 578 | 337 | 170 | 2,87 |
+| Başlangıç | 630 | 341 | 100 | 2,74 |
+
+Açık: dört operasyon gerçek oyuncu girdisiyle yalnız PlayMode testlerinde tamamlandı (gerçek build içinde manuel oynanış ve kazı sonrası görüntüler kullanıcı testine kaldı); büyük kazı sırasında sürekli vakum performansı ölçülmedi; C bölgesinde draw call 1.596; kullanıcı isteğiyle top 1,35× büyütüldü ve kızağı kumdan görünecek şekilde gömüldü (a84d0cc; EditMode 366/366, PlayMode 234/234). Bu build'de tekrarlanan ölçümler oynak: A/B/C 360–400 ort. FPS, D/başlangıç 520–535, p99 ≤ 4,5 ms; değişmeyen noktalar da düştüğü için fark makine yüküne bağlandı, kesin performans karşılaştırması değildir. **Kullanıcı kabulü (02.12.2026):** dört operasyona ayrı ayrı 4/5 verildi; diğer kriterler puanlanmadı. Kapanışta reviewer-ffddef (delta 094b659..a84d0cc) gameplay hatası bulmadı; tek P3 (gömülü bırakma testinin ön koşulu) düzeltildi.
+
+## 24 | D05: büyük kazı alanı (02.12.2026)
+Yeni yön (GDD §00): ana mekanik kum kazma ve makineler. Coral Gardens'a mevcut içeriğe dokunmadan `excavation.coral_gardens.large_dig` eklendi: X −108…−44, Z −25…39 (64×64 m), profil C (4 m chunk, 125 mm aralık, pürüzsüz kum, mevcut kürek ve vakum), taban 4 m, ~8 m giriş rampası, kelp koridoru ve kayalık ayakları korumalı. 256 chunk; tüm okyanus mesh'e çevrilmedi. Builder `Build(false, 16|32|64)` ve menü varyantları ölçek karşılaştırması içindir; her ölçeğin kendi ızgara sürümü vardır (kayıtlar ölçekler arasında taşınmaz).
+
+**Performans tasarımı.** Yalnız değişen chunk'lar kirlenir; collider pişirme kare bütçeli (4) ve render hazırlığı 1,5 ms yumuşak bütçeyle karelere yayılır, grup atomik değişir (dikiş/boşluk yok). Kurtarma yenilemesi değişen ayak izine sınırlıdır. Yüklemede kayıtlı farklar ilk pişirmeden önce uygulanır, ikinci tam geçiş yok. Kayıt yalnız değişen chunk'ları yazar (şema 7 aynı). Kazı yolunda kare başına GC 0. Geniş kesimlerde kenar yumuşatma ve eğim sınırı dik duvar "tarak" görüntüsünü kaldırır. Kürek ve vakum bu alanda 4 m tabana iner; diğer alanlarda vakum 550 mm kalır. Bu alanda 600 L tortu dolunca kazı durmaz; fazla kum değersiz olarak atılır (taşınan + atılan = kazılan, tam muhasebe). Buluntular: 0,2–0,6 m başlangıç geliri (sikke, küçük sandık), 1–2 m cepler, ~3,3 m'de iki balonlu derin hazine; alana özel eleme dağılımı; sonar POI ve şamandıra.
+
+**Ölçek karşılaştırması** (1600×900, 30 sn sürekli kazı, izole kayıt; ilk tur 29cdbe5, 64 m son ölçüm 42d6f49):
+
+| Ölçek / prob | Ort. FPS | %1 düşük | p99 ms | Collider ort./maks. ms | Kayıt anlık görüntüsü | Soğuk yükleme | Yönetilen bellek |
+|---|---|---|---|---|---|---|---|
+| 16 sweep / wide | 616 / 641 | 268 / 288 | 3,4 / 3,0 | 0,45 / 1,07 · 0,48 / 1,03 | 0,37 / 0,08 MB | 0,58–0,59 s | 16 MB |
+| 32 sweep / wide | 647 / 603 | 278 / 228 | 3,3 / 4,0 | 0,46 / 1,04 · 0,54 / 1,19 | 0,81 / 0,47 MB | 0,63–0,65 s | 24 MB |
+| 64 sweep / wide (ilk) | 449 / 391 | 90 / 93 | 7,7 / 7,7 | 0,67 / 7,72 · 0,73 / 6,22 | 1,98 / 2,55 MB | 0,80–0,83 s | 54 MB |
+| 64 sweep / wide (son) | 314 / 302 | 169 / 148 | 5,5 / 6,0 | 0,65 / 1,44 · 0,75 / 1,67 | 1,98 / 2,61 MB | 0,87–0,94 s | 49–53 MB |
+
+Son 64 m'de yayın karesi en fazla 3,7 / 4,1 ms, atomik değişim ≤ 0,36 ms; kare başına GC 0. Karelere yayma en kötü kareyi ve %1 düşüğü belirgin iyileştirdi; ortalama FPS düştü (ölçüm aynı makinede farklı saatte, önceki oturumlarda da ±%30 oynama görüldü; kesin neden ayrıştırılmadı). 60 FPS hedefi her ölçekte büyük payla korunur. CPU/GPU ms "n/a" (development build alınmadı).
+
+**Doğrulama.** EditMode 374/374, PlayMode 238/238 (42d6f49). Windows build PASS, izole smoke iki açılış 0 hata, gerçek kayıt değişmedi. Bağımsız reviewer: reviewer-2cce9a (P2 vakum derinliği, P3 iki kareye yığılma; düzeltildi); son fark incelemesi reviewer-4e8865 çalışma zamanı hatası bulmadı, tek P3 (hazine testi 2,7 m kesimin yayınını beklemiyordu) düzeltildi ve test geçti. Oyun kamerası görüntüleri `Builds/Reports/D05`. Ajanlar: researcher-558231, developer-1a5fc8 (3 tur), reviewer-2cce9a, reviewer-4e8865. D04 kapanış incelemesi reviewer-ffddef. Kalıcılık ve kayıt geri yükleme, chunk sınırı ve 4 m derinlik PlayMode testleriyle (`LargeDigWideBrushCrossesChunkSeamsToFourMetresAndDiverCanExit`, `LargeDigSaveRestoresPublishedGeometryAndKeepsStarterCoinCollected`, `EquippedVacuumUncoversLargeDigHoardAndKeepsBalloonAttachmentOnReload`) doğrulandı.
+
+**Sınırlı kaynak riski ve öneri.** 64×64×4 m ≈ 16.384 m³; buluntular sonlu. Kum değersiz olduğundan kilitlenmeyi önleyen şey gelirdir: (1) zorunlu ilerleme yalnız garantili ve geri alınabilir buluntulara bağlanmamalı; (2) sonraki makine için tükenmeyen bir taban gelir korunmalı (yenilenen küçük ganimet noktaları ve eleme mineralleri, D03.1); (3) ileride yeni kazı alanları ilerledikçe açılmalı (GDD §00), böylece bir çukur tükendiğinde sonraki alan açılır; (4) "boş çukur + sıfır para + kilitli makine" senaryosu her yeni ekonomi adımında test edilmeli. D05'te zorunlu bir kilit eklenmedi.
+
+Açık: büyük makine fırçaları için tek PhysX pişirmesi yumuşak bütçeyi aşabilir; geniş kazıda ek native mesh belleği; bu alanda yüzeyin yerleşme animasyonu oynamıyor (yayında değişiyor); dolu kayıtla soğuk yükleme ölçülmedi; gerçek oyuncu girdisiyle uzun süreli manuel kazı kullanıcı testine kaldı. **Kullanıcı kabulü (03.12.2026):** alan büyüklüğü, derin kazı, pürüzsüzlük, görsel tatmin ve performansın beşine de 4/5; D05 kabul edildi. Performans riskleri (64 m ortalama FPS düşüşünün nedeni, development build ölçümü, dolu kayıtla yükleme, büyük fırçada tek PhysX pişirmesi) açık kalır.
+
+## 25 | D06.0: biyolojik kazı aletleri — Kazıcı Yengeç ve Emici Salyangoz (03.12.2026)
+GDD §00.1 (v2.1 biyolojik kazı) ve GorselStil.md'deki yeni sanat yönüyle ilk iki küçük canlı. Kazı kodu yeniden yazılmadı: `ExcavationToolKind.Shovel` = **Kazıcı Yengeç**, `Vacuum` = **Emici Salyangoz**; araç kimlikleri, kayıt alanları, açılmış haklar, 500'lük satın alma, kazı hızı ve kapasite muhasebesi aynıdır. Diğer aletler ve eski metal modeller silinmedi.
+
+**Varlık hattı.** Blender 5.3 (Steam) ile deterministik Python betikleri: `Art/Creatures/Source/build_crab.py`, `build_snail.py`, `creature_pipeline.py`; `.blend` kaynakları (göreli yollar), 2K doku kaynakları, `Art/Creatures/Renders` inceleme görüntüleri, `Art/Creatures/README.md` (komutlar, klip aralıkları). Unity çıktıları `Assets/Atlantis/Content/Creatures/{Crab,Snail}`; **Atlantis → Setup Creature Tools** (idempotent) içe aktarma ayarlarını, URP Lit malzemeleri, animator controller ve `Tool_Crab` / `Tool_Snail` prefab'larını kurar. İkonlar **Bake Equipment Icons** ile gerçek modellerden üretilir.
+
+| Canlı | Üçgen | Kemik | Malzeme / doku | Klipler |
+|---|---|---|---|---|
+| Kazıcı Yengeç | 14.704 | 30 | 1 · 2K renk/normal/pürüzlülük | Idle, DigStrike (temas k.12), DigHold (temas k.9), Equip |
+| Emici Salyangoz | 14.976 | 23 | 1 · 2K renk/normal/pürüzlülük | Idle, SuckStart, SuckLoop, SuckStop, Equip |
+
+**Davranış.** Yengecin temas karesi kürek ısırmasına (aralığın %40'ı) bağlıdır; tek basış DigStrike, basılı tutma DigHold. Salyangoz başla/döngü/dur; erken bırakmada ağız bulunduğu pozdan kapanır; kazılan taneler ağza akar. Organik emiş ve kıskaç sesleri `ProceduralAudio` ile üretilir. Alet değişimi, çark, menü ve ölüm animasyonu iptal eder. Taşırken boşta canlılar gizlenir, etkin kazıda görünür (D06.0 öncesi kural). Birinci şahısta iki canlı da 3/4 açıyla tutulur (yüz, gözler, kıskaç/ağız görünür), su altı sisine karşı yalnız canlı katmanına gölgesiz dolgu ışığı vardır; iki rig sahne açılışında önceden değerlendirilir. Mağaza, HUD, çark, ipuçları ve eğitim alanı yeni adları kullanır.
+
+**Doğrulama.** EditMode 376/376. PlayMode 243 testte tam koşu 242/243: `EquippedVacuumUncoversLargeDigHoardAndKeepsBalloonAttachmentOnReload` yalnız tam koşuda bir kez düştü (kazı derinliği 0,17 m'de kaldı), tek başına ve sınıfıyla (40/40) geçti; tam koşuya özgü girdi zamanlaması dalgalanması olarak açık risk. Windows build PASS (`Builds/ATL-D06.0`, 1b8af3f), izole smoke iki açılış 0 hata, gerçek kayıt değişmedi. 64 m alanda performans (b9500b6): sweep 388 FPS ort., %1 düşük 147, p99 4,8 ms; wide 395 / 190 / 4,8 ms; GC/kare 0 — D05'e göre gerileme yok. Alet probu: yengeç 442 FPS / p99 3,3 ms, salyangoz 425 FPS / p99 3,6 ms; ilk kuşanma karesi ~2–3 ms. Görüntüler `Builds/Reports/D06.0` (oyun kamerası, sessiz, izole kayıt) ve `Builds/Reports/D06.0/Blender`. Bağımsız reviewer `reviewer-69cd1c`: 1 P2 (taşırken görünmez kazı) ve 4 P3 (erken bırakma sıçraması, son tik taneleri, kabuk şeridi, mutlak Blender yolu) düzeltildi. Ajanlar: developer-9b10cd (Blender, 3 tur), developer-2bad10 (Unity, 4 tur), reviewer-69cd1c.
+
+Açık: salyangozun ağzına akan kum akışı küçük ve az belirgin; birinci şahıs renkleri sis içinde hâlâ biraz koyu; salyangoz göz kapakları yandan hafif köşeli; derin hazine testi tam koşuda zamanlama dalgalanması; "ticari kalite" iddiası kullanıcı görsel onayına bağlıdır. Büyüme, komut, binme ve otomasyon D06.1+. Kullanıcı kabulü bekleniyor.
+
+## 26 | D06.0.1: Atlantisli karakterler, birinci şahıs gövde ve elde tutulan canlılar (04.12.2026)
+GDD §00.2 ve `docs/Project_Atlantis_Art_Bible.md`. D06.0 kullanıcı puanı 61/70 (model/stil 5/5, birinci şahıs tutuş 1/5); bu görev tutuşu düzeltir. Kazı gücü, hızlar, ekonomi, araç kimlikleri, oksijen/basınç mekaniği değişmedi.
+
+**Varlıklar.** Blender 5.3 deterministik betikler `Art/Characters/Source` (renderlar `Art/Characters/Renders`, ön/yan/arka/3/4 + konsept karşılaştırma). `Atlantean_Male.fbx` 37.640 üçgen, `Atlantean_Female.fbx` 38.368 üçgen; ortak 85 kemikli Humanoid rig, göz yüksekliği 1,055 m; yüz blendshape'leri (göz kırpma, Joy, Surprise, AngryPuff, StarEyes, A, smile, frown); soketler (küpe, kolye, bilezik, baş, saç süsü, kemer, el tutma). Ortak `Atlantean_Animations.fbx`: Idle, Walk, Swim, SwimIdle, HoldCrab, DigCrab (temas k.13 = %40), HoldSnail, SuckSnail, Equip, Carry, Wave. Yengeç kıskaçları büyütüldü (~1,6× / 1,3×); iki canlıya `Grip_L`, `Grip_R`, `ClawTip` / `MouthTip` soketleri eklendi.
+
+**Unity.** **Atlantis → Setup Atlantean Characters** (idempotent): Humanoid avatar, `AtlanteanLit` (renk tonları + biyolüminesans), `OxygenBubble` (şeffaf, fresnel/iridesan), animator (hareket katmanı + kol katmanı), `Character_Atlantean_Male/Female` prefab'ları. `AtlanteanPlayerVisual` hareket durumunu (yürüme/yüzme) ve kol pozunu (0,18 s geçiş) sürer; gövde kapsül tabanına oturur. Birinci şahıs kamera `AtlanteanHead` katmanını çizmez (baş, saç, kulak, boyun, baloncuk); ikinci tam sahne çizimi yoktur, gözlemci için gövde tamdır (co-op hazırlığı, `Wave` hata ayıklama ile oynatılabilir). Baloncuk göz derinliğine göre yalnız su altında görünür. Seçim: `-atlantisCharacter male|female`, varsayılan erkek.
+
+**Tutuş ve hedef.** `AtlanteanCharacter.Hold` iki kemikli el IK'sı ile elleri `Grip_L/Grip_R`'ye götürür; canlı ellerin arasında taşınır. Yengeç: ısırma anında `ClawTip` kazının gerçek temas noktasına uzanır (erişim dışında sağa kayma erir), toz bulutu temas noktasında doğar. Salyangoz: `MouthTip` kazı hedefine bakar; dik bakışta ağız gövde/kol arkasında kalmasın diye tutuş yatay yön + dünya yukarısı boyunca itilir. Görsel hedef ile kazı kodunun hedefi aynı noktadır.
+
+**Testler.** Karakter prefab/avatar/soket/klip, FP kamera maskesi, el-tutma toleransı, `ClawTip` temas, `MouthTip` yönü, baloncuk yüzey/su altı, `-atlantisCharacter female`, örtüşme (bakılan noktadan pişmiş mesh'e ışın) testleri. Kararsız derin hazine/yüzme testlerinin kök nedeni: sentetik giriş cihazları `PlayModeInputSettings.AddDevice` ile kaydedilmediği için editör odak değişiminde basılı tutma kayboluyordu; düzeltildi (debugger-9a1b2e).
+
+**Doğrulama (eec5480).** EditMode 381/381, PlayMode 250/250, Equipment Playground sınıfı 30/30. Windows build PASS (`Builds/ATL-D06.0.1`, etiket `ATL-D06.0.1 · eec5480`, `Karakter_Testi.cmd [female]`). İzole smoke iki karakter 0 hata, gerçek kayıt değişmedi. 64 m: sweep 433 FPS ort., %1 düşük 228, p99 3,95 ms; wide 412 / 210 / 4,41 ms; GC/kare 0 (pencere simge durumunda ölçüldü, D06.0 ölçümleriyle birebir kıyas değil). Alet probu: yengeç 525 FPS / p99 4,0 ms. Görüntüler `Builds/Reports/D06.0.1` (oyun kamerası, izole kayıt) ve `Builds/Reports/D06.0.1/Blender`. Reviewer `reviewer-d94b4f`: P1 salyangoz, P2 uzak ısırma/geçiş/baloncuk/havada ayak, P3 Humanoid düzeltildi; son ince ayar farkı yeniden incelenmedi. Ajanlar: developer-74d115, developer-9b10cd, debugger-9a1b2e, developer-878866, developer-64f005, developer-4147c3, reviewer-d94b4f.
+
+Açık riskler: salyangoz 45° bakışta kol erişimi nedeniyle ağız hedefin altında görünür (ekran yükseklik farkı ~0,27; testte eşik 0,30, düz bakış kontrolü önde kum olmadığı için 45°'ye çevrildi); salyangoz kabuğu karede baskın; `WheelKeepsScannerContactsUntilToolSwitch` sınıf koşusunda bir kez düştü; build vakum probu 5 koşunun 1'inde kazı yapmadan bitti. Kullanıcı kabulü bekleniyor; D06.1 başlamadı.
+
+## 27 | D06.1: canlı gelişimi — Kazıcı Yengeç ve Emici Salyangoz (06.12.2026)
+GDD §00.1 (D06.1 notu), Art Bible §5. Ön kapanış: karakter modellemesi son geliştirme aşamasına ertelendi; reddedilen v2/v3 kafalar `Art/Characters/Archive/D06.0.1b_v2_rejected`, `D06.0.1c_v3_rejected` altına taşındı, oyundaki gövde geçici yer tutucudur; el/tutuş/gövde altyapısı korunur. Model üretim aracı indirilmedi.
+
+**Veri.** `CreatureGrowthDefinition` (Player/Runtime): kimlik (`creature.crab`, `creature.snail`), tür (`ExcavationToolKind`), isteğe bağlı sahiplik (`upgrade.vacuum` ≥ 2), seviye başına ad, fiyat, `power`, `width`, `speed`, `size`, prefab ve ikon. Varlıklar `Content/Data/Creatures/Growth_{Crab,Snail}.asset`, **Atlantis → Setup Creature Growth** ile üretilir ve `GameContent.creatureGrowth` dizisine bağlanır. Seviye 1 değerleri 1/1/1/1'dir, D06.0 davranışı birebir korunur.
+
+**Uygulama.** Kazı kodu yeniden yazılmadı: `ExcavationTool` her (tür, seviye) için mevcut `ExcavationToolDefinition`'ın çalışma zamanı kopyasını üretir (`CopyForGrowth`): genişlik → yarıçap ve arcade yarıçapı/yumuşak kenar; güç → darbe başına derinlik ve gram; hız → yengeç aralığı (salyangozun 0,05 sn tiki sabit, hız tik başına gramla verilir). Kopyalar ekonomi değişiminde ve kayıt yüklemesinde yeniden uygulanır, sahibiyle yok edilir; seçili yuva korunur, başlamış yengeç darbesi eski tanım ve eski modelle biter. `size` yalnız etiket/istatistiktir; kalıcı boy FBX geometrisinden gelir (çift ölçek yok).
+
+| Canlı | Seviye | Fiyat | Güç × | Genişlik × | Hız × | Boy × | Üçgen |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Kazıcı Yengeç | 1 / 2 / 3 | başlangıç / 2000 / 3000 | 1 / 1,35 / 1,75 | 1 / 1,20 / 1,40 | 1 / 1,20 / 1,40 | 1 / 1,15 / 1,30 | 14.704 / 17.368 / 20.032 |
+| Emici Salyangoz | 1 / 2 / 3 | 500 sahiplik / 1500 / 2500 | 1 / 1,30 / 1,60 | 1 / 1,20 / 1,45 | 1 / 1,25 / 1,50 | 1 / 1,15 / 1,30 | 14.976 / 18.612 / 21.436 |
+
+**Ölçülen kazı kapasitesi** (build, `-atlantisDigProbe progress`, profil C, izole kayıt; yengeç 10 sn, salyangoz ilk 1 sn — salyangoz 600 L tortu sınırına 1 sn içinde ulaşır):
+
+| Seviye | Yengeç L/sn (10 sn) | Yengeç alan > 2 cm | Salyangoz alan > 2 cm (1 sn) | Salyangoz maks. derinlik |
+|---|---:|---:|---:|---:|
+| 1 | 26,3 | 0,456 m² | 8,59 m² | 7,6 cm |
+| 2 | 41,3 | 0,696 m² | 11,86 m² | 5,3 cm |
+| 3 | ≥ 60 (600 L sınırı 10 sn'de doldu) | 0,867 m² | 16,32 m² | 3,6 cm |
+
+**Ekonomi.** Yalnız para; açlık, XP, besleme, bekleme ve bakım yok. Fiyatlar reviewer tahminiyle (taze kumda L1 yengeç darbesi ≈ 17 para) birkaç toplama turu hedefler; oynanış testine göre ayarlanır. Testler: sentetik bütçe (haritadaki sonlu gelir tüm mağaza maliyetini karşılar), gerçek kazanç döngüsü (başlangıç yengeci kazar → teslim → işleme → toplama → satış → Sv2 alımı) ve tükenmiş kum sonrası yenilenen ganimetin satılabilmesi (ekonomik kilit yok).
+
+**Mağaza, HUD, çark.** Ekipman Mağazası'nda "Canlılar" bölümü: sahiplik, "Seviye n/3", mevcut ve sonraki seviye değerleri (güç, gerçek kazı genişliği, hız, boy), fiyat, mevcut → sonraki seviye ikonu, "Satın al" / "Geliştir" / "Yetersiz para" / "En yüksek seviye". Genel listede `upgrade.vacuum` ikinci kez görünmez. Çark ve HUD "· Sv n" ve seviye ikonunu gösterir; uzun adlar tek satırda kalır.
+
+**Görsel.** Blender `build_crab.py` / `build_snail.py --level 1|2|3` (L1 byte değil içerik eşdeğer doğrulandı), aynı kemik, klip ve soket adları; soketler büyüyen anatomiye taşındı. **Setup Creature Tools** seviye prefab'larını (`Tool_Crab_L2/L3`, `Tool_Snail_L2/L3`), **Bake Equipment Icons** aynı kadrajla seviye ikonlarını üretir. Satın almada 0,72 sn büyüme geçişi, canlı renklerinde parıltı halkası, ortak oyun sesi kaynağından çan; canlı elde değilse ilk görünüşte bir kez oynar. Salyangoz dik tutuşu sabitlerle ayarlandı (seri alanlar prefab import artefaktında eski varsayılanı tuttuğu için `const`): büyük hunide ileri/yan açıklık, ağız ekran yüksekliği sınırı, huni kamera–kum düzleminde kuma döner.
+
+**Kayıt.** Seviyeler mevcut `EconomySaveData.upgrades` alanında; doğrulayıcı bilinmeyen kimlik ve > 3 seviyeyi, `upgrade.vacuum` < 2 iken salyangoz Sv2–3'ü reddeder. Canlı kimliği olmayan eski kayıt: yengeç Sv1, salyangoz sahipliği korunur. D06.0.1 build'inin şema 7 izole kaydı D06.1 build'inde `LoadedMain`, 0 hata. Testler yalnız geçici kayıt kökleri kullanır.
+
+**Gerçek gelir (build, `-atlantisSedimentProbe 3000 1 -atlantisGrowthLevel n`, izole kayıt):** yengeçle 3000 L kaz → tekneye boşalt → el eleği 600 L + yıkama oluğu 2400 L → sat. Bir döngü brüt 1860 para (eleme satışı + oluk satışı; mineral çıktısı tohuma göre değişir, yolculuk ölçüme dahil değil).
+
+| Yengeç seviyesi | Kazı süresi (3000 L) | Döngü süresi | Para / dk | Sonraki seviye fiyatı = aktif gelir süresi |
+|---|---:|---:|---:|---|
+| 1 | 79,3 sn | 115,3 sn | 968 | Sv2 2000 ≈ 2,1 dk |
+| 2 | 36,1 sn | 72,1 sn | 1549 | Sv3 3000 ≈ 1,9 dk |
+| 3 | 16,6 sn | 52,6 sn | 2121 | — |
+
+İlk fiyatlar (600/1500, 1300/3000) ölçümle yarım–bir döngüde alınıyordu; 3da023e'de önceki seviyenin ≈ 2 dk aktif gelirine çekildi: yengeç 2000/3000, salyangoz önce 3000/5000 idi; salyangoz döngüsü ölçülünce (`-atlantisSedimentTool vacuum`) 1500/2500'e indirildi (6780787). Toplam canlı maliyeti o fiyatlarla 13.500 idi; sentetik bütçe testi 48.000 L sığ örnekle karşılıyor, gerçek döngü testi 2000'lik Sv2'yi gerçek kazı-işleme-satışla alıyor. Oynanış hissi kullanıcı testine bağlı.
+
+**Salyangoz geliri (build, `-atlantisSedimentProbe 3000 1 -atlantisSedimentTool vacuum -atlantisGrowthLevel n`):** 3000 L kazı Sv1 1,96 sn, Sv2 0,96 sn, Sv3 0,47 sn; döngü 36,5–38 sn (tekne işlemesi baskın); gelir Sv1 2939, Sv2 3019 (5 ardışık koşu, sapma < 1), Sv3 3060 para/dk. Sv2 1500 ≈ 31 sn, Sv3 2500 ≈ 50 sn salyangoz geliri; seviye başına gelir artışı %2,7 / %1,4, bu yüzden salyangoz seviyeleri alan/konfor yükseltmesi olarak ucuz tutuldu. Toplam canlı maliyeti 9.500 (tüm ekipman 9.330).
+
+**Oyun içi büyüme sesi (build, `-atlantisEquipmentProbe shovel -atlantisGrowthAudioProbe 2|3`, Unity dinleyici karışımı, Windows oturumu sessizken):** satın almadan 0 ms sonra başlar, tepe 0,122, RMS 0,019, 510 ms gürültü üstü, çan dalga biçimiyle korelasyon 0,994–1,000 (başka sesle ya da satın almadan önce başlamış çanla geçmez; negatif kontrol testleri). Kayıt `Builds/Reports/D06.1/Buyume_Sesi_OyunIci_Sv3.wav`, kaynak dalga `Buyume_Sesi.wav`.
+
+**64 m kazı alanı, son build 18aac49 (1600×900, 30 sn, GC/kare 0, 50 ms üstü kare yok/1):** sweep 421 FPS ort., %1 düşük 236, p99 3,78 ms (yeniden yapım maks. 0,44 ms); wide 527 / 231 / 3,94 ms (1778 chunk yayını, kare başına ≤ 4 collider); seviye uygulanmış progress Sv1 381 / 215 / 3,94 ms, Sv3 357 / 184 / 4,32 ms. D05 ve D06.0.1 ölçümlerine göre gerileme yok.
+
+**Doğrulama (18aac49).** EditMode 402/402. PlayMode 320/320: batchmode 315/320, kalan 5 `Cursor.lockState` testi simge durumundaki pencereli Editor'de 5/5. Salyangoz 45°/67° üç seviyede geçiyor; büyük kabuk dudak görüşünü kapatmasın diye sığ emişte huni ekseni dönüşü ve seviyeyle ölçekli kabuk eğimi; kamera sınırı tutmazsa huni kuma öncelik verir. Uzun karede yengeç ısırması kendi seviyesinin modeliyle çizilir. Büyüme sesi: 0,72 sn, tepe 0,29, RMS 0,066, ilk/son 5 ms 0,016/0,002 (25 ms yumuşak başlangıç; dalga biçimi testi; satın almada ortak kazı hoparlöründen bir kez), dinlemek için `Builds/Reports/D06.1/Buyume_Sesi.wav` (**Atlantis → Export Growth Chime**). Windows build PASS (`Builds/ATL-D06.1`, etiket `ATL-D06.1 · d7aa37f` (kod 18aac49 ile aynı; arada denenip geri alınan fiyat indirimi var), `Canli_Gelisim_Testi.cmd`). İzole smoke: taze açılış `Missing`, D06.0.1 şema-7 kaydı `LoadedMain`, Sv1–3 yengeç/salyangoz probu düz ve 45° bakışta başarılı, geçersiz/tek başına büyüme bayrağı ve bozuk tortu probu kayıt yazmadan reddedilir, 0 istisna; gerçek kayıt klasörü değişmedi. Performans (1600×900, seviye uygulanmış, 64 m alan, 30 sn): L1 400 FPS ort., %1 düşük 207, p99 4,05 ms; L3 406 / 184 / 4,00 ms; GC/kare 0; 64 m sweep (L1) 378 / 231 / 4,01 ms; alet probu Sv1–3 ~580–620 FPS, p99 ≤ 2,9 ms. Görüntüler `Builds/Reports/D06.1`: 11–13 / 21–23 düz bakış, 31–33 salyangoz ve 41–43 yengeç 45° etkin kazı, 01 çark, ikonlar, `Blender/`. İnceleme turları: reviewer-53108c, reviewer-f5a0ba, reviewer-6090a9, reviewer-5dd337 (her biri FAIL, bulgular düzeltildi; P1 hiç yok), reviewer-5f5a25 (P3 test kapsamı, düzeltildi), reviewer-5069aa (fiyat, PASS), reviewer-abf8cf (prob güvenilirliği, düzeltildi), reviewer-098f98 (P3 ses eşleştirici öncesi çan; 18aac49 düzeltti), reviewer-ecc558 son fark. Ajanlar: developer-68e77e, developer-53ac96 (Blender), developer-863457, debugger-e01d49, developer-9a6d59 (doğrulama araçları).
+
+Yeni prob bayrakları (yalnız taze, izole, salt okunur oturum): `-atlantisGrowthLevel 1|2|3` (equipment ve tortu probu), `-atlantisProbePitch 10–89` (Coral Gardens kürek/vakum; `-atlantisStartAt` ile birlikte reddedilir).
+
+Açık riskler: fiyatların oyun hissi kullanıcı testine bağlı (ölçümler yolculuğu içermez); düz aşağı (~90°) bakışta salyangoz kabuğu kareyi kaplıyor (D06.0.1'den beri, Sv1'de de); salyangoz yan dizilim render'ında ayak altı boşluğu; salyangoz tutuş araması kare başına ≤ 29 aday (ayırma yok). Kullanıcı kabulü bekleniyor; D06.2 başlamadı.
+
+## 28 | ATL-DEV01: Geliştirici Modu (07.12.2026)
+Kullanım kılavuzu `docs/ATL-DEV01_Gelistirici_Modu.md`, komut ekleme düzeni `Assets/Atlantis/DevTools/README.md`.
+
+**Yapı.** `Atlantis.DevTools` (Runtime/Editor/Tests) ayrı derleme; `defineConstraints: UNITY_EDITOR || ATLANTIS_DEV`. Oyun derlemeleri DevTools'a başvurmaz; Core/Player'daki `DevToolsAccess` köprüleri DevTools yokken etkisizdir. **Atlantis → Build Developer Build** (`DeveloperBuild.BuildWindows64`) yalnız o build için `extraScriptingDefines = ATLANTIS_DEV` ekler; ProjectSettings sembolleri değişmez. Normal `-buildWindows64Player` çıktısında `Atlantis.DevTools.dll` yok (doğrulandı). Panel F10 (IMGUI), `PlayerInputReader` menü kapısıyla girdileri durdurur; kategoriler Ekonomi, Canlılar, Oyuncu, Dünya, Kayıt; komutlar `DevSession` kaydında (sekme, etiket, eylem, `enabled`, `confirm`), oyuncu anahtarları `DevToggle`.
+
+**Kayıt güvenliği.** Komutlar yalnız izole `-atlantisSaveRoot` kökünde etkin; Editor'de izole kök yoksa kilitli. Kayıt yazıcısı her yazımda benzersiz `CreateNew` geçici dosya kullanır (tüm kökler); izole köklerde ek olarak yeniden ayrıştırma noktası ve çoklu sabit bağlantı reddedilir (oyuncunun junction ile taşınmış varsayılan kökü normal çalışır). Test kaydını sıfırlama: dünya klasörü kök içinde benzersiz adla taşınır, yazıcı kapanır, sahne yeniden yüklenir; taşıma veya yükleme başlatma başarısızsa geri alınır ve yeniden denenebilir. Yıkıcı işlemler (bakiye sıfırlama, seviye düşürme, kazı alanı sıfırlama, tortu boşaltma, kayıt sıfırlama) ikinci tıklamayla onaylanır. Otomasyon (`-atlantisDevPanel`, `-atlantisDevCommand`) kayıtları salt okunur açar.
+
+**Oyun kodu dokunuşları.** Ekonomi değişimi mevcut yenileme olayına bağlandı; tüm yükseltmeler mağaza yan etkileri ve "upgrade" hedefiyle uygulanır; canlı seviye sınırı yayında 3, geliştirici build'inde veri uzunluğu; basınç bağışıklığı hasar bayrağını da bastırır; tortu hesabı test tortusunu ayrı izler. Normal oyun davranışı DevTools kapalıyken değişmez.
+
+**Standart (yol haritasına işlendi).** Her yeni görev, test için gereken kontrolleri Developer Panel'e ekler ve görev kartı/rapor bunu listeler.
+
+**Doğrulama (4ca0ebb).** EditMode 416/417 (sembolik bağlantı testi bu makinede yetki yok, Win32 1314, atlandı; sabit bağlantı testi geçti). PlayMode 331/331: batchmode 326/331, kalan 5 `Cursor.lockState` testi simge durumundaki pencereli Editor'de 5/5; D06.1 regresyonu dahil. `P06_LockedSaveRetriesAfterRelease` benzersiz geçici dosyalar nedeniyle ana kaydı değiştirmeye kapatarak kilitler. Geliştirici build'i `Builds/ATL-DEV01` (etiket `ATL-DEV01 · 4ca0ebb`, `Gelistirici_Modu.cmd`) ve normal build PASS. Build smoke (izole kök): beş sekme görüntüsü `Builds/Reports/DEV01`, komut dizisi `money.add.100000`, `creatures.crab.level.3`, `creatures.snail.unlock`, `creatures.snail.level.3`, `world.teleport.largeDig`, `world.teleport.deepHoard` başarılı, bilinmeyen komut reddedildi. Ajanlar: developer-79594e (4 tur), debugger-01ab53; inceleme reviewer-272e33 (FAIL: 1 P1 bağlantılı geçici dosya, 3 P2, 3 P3 → düzeltildi), reviewer-d8fc57 (FAIL: 2 P2, 1 P3 → düzeltildi), reviewer-b52153 son fark PASS.
+
+**Kullanıcı kabulü (08.12.2026):** DEV01 ve D06.1 kullanıcı manuel testinde 8/8 PASS; push e2a9978.
+
+Açık risk (korunuyor): sembolik bağlantı güvenlik testi (`LinkedSaveFileCannotModifyADummyLiveSave`, symlink varyantı) bu makinede yetki olmadığı için atlanıyor (Win32 1314); yetkili ortamda koşulmalı; sprint anahtarı şu an davranış değiştirmez (sprint sınırsız). Silinen `InitTestScene2b953c98…unity`: gölge kopya sorgusu reddedildi, Dosya Geçmişi kapalı, proje OneDrive dışında, Temp/Library kopyası yok; Unity Test Framework'ün otomatik ürettiği geçici sahneydi, kurtarılamadı; yerinde boş sahne ve özgün `.meta` duruyor, kullanıcı dosyalarına dokunulmadı.
+
+## 29 | ATL-D06.2: komutla çalışan canlılar (08.12.2026)
+Durum: uygulandı; kullanıcı kabul etti ve push edildi (08.12.2026). D06.3 başlamadı.
+
+**Aşama.** Kazıcı Yengeç ve Emici Salyangoz için Seviye 4 "Orta" (Orta Kazıcı 5000, Orta Emici 4000; `CreatureGrowthDefinition.CommandLevel = 4`). Elde kullanım Sv 3 modeli ve değerleriyle sürer (`LastHandLevel = 3`); Sv 1–3 davranışı ve D06.1 testleri değişmedi. Sv 4 sahaya konulabilen dünya canlısını açar.
+
+**Durum makinesi.** `CreatureCompanion` (Player/Runtime), durumlar `CompanionState`: Elde (Held), Takip ediyor (Following), Hedefe ilerliyor (MovingToTarget), Kazıyor (Digging), Bekliyor (Waiting), Geri dönüyor (Returning). Geçişler `ChangeState` ile tek yerden; her geçiş `[CreatureCompanion]` günlüğüne ve gerekirse gerekçeyle (Dolu, Ulaşılamıyor, Çalışma alanı tamamlandı…) HUD'a yazılır. Komutlar `CompanionOrder`: Takip et, Burayı kaz, Bekle, Geri çağır, Eline al; menü G (`CreatureCommands` eylemi; Q manta komutu olarak kalır), `CreatureCompanionCommands` yönetir. Kapasite sağlayıcısı `CompanionCapacity` = 2 (D07 gemisi buna bağlanacak).
+
+**Hedef ve hareket.** Kazı hedefi oyuncunun nişanından `ExcavationTool.DescribeAim(..., groundProbe: true)` ile çözülür: el aleti erişimi yerine 20 m komut menzili (`CompanionCommandRange`); alan, kilit, kaya/sert katman, giriş noktası ve dolu/korunan kontrolleri korunur. Geçersiz hedef nedenini söyler ("Kazı alanı dışında", "Menzil dışı", "Sert zemin…", "Eserin çevresinde kazı durdu"...). Canlı her karede zemine ışın atar, eğim sınırı ve kapsül taramasıyla engel/kaya içinden geçmez, yüzmez, gömülmez; çukurdan dönüşte kenar arar. Hedef rotası süre ve ilerleme sınırıyla durur ("Hedefe ulaşılamıyor" → Bekliyor); sonsuz arama yok. Takipte hedef oyuncuyla hareket ettiği için durma sınırı uygulanmaz; 12 m'den uzak kalan canlı oyuncunun yanına yeniden yerleşir, yer bulunamazsa yürümeye devam eder.
+
+**Kazı.** Mevcut kazı altyapısı (`ExcavationSite`, kazı maskeleri, `ExcavationState`) aynen kullanılır; vuruş animasyonun temas karesinde uygulanır (yengeç DigStrike f12 / DigHold f9, salyangoz SuckStart f14). Çalışma alanı nişan noktası çevresinde dört nokta; fırça yarıçapı (`WorkRadius`, arcade maskede `ArcadeRadius`) ile yayılır ve halka gösterilir. 40 boş vuruştan sonra sonraki noktaya geçer veya "Çalışma alanı tamamlandı" ile durur. Oyuncu elindeki canlıyla aynı anda kazabilir; iki kazı aynı alan durumunu sırayla değiştirir.
+
+**Tortu.** Her canlının kendi `SedimentStock`'u: yengeç 300 L, salyangoz 600 L. Dolunca durur, "… dolu · 600/600 L" bildirir. Aktarma elle: canlıya bakıp E ile oyuncuya; otomatik aktarma, hortum, üretim hattı yok. Tortu ne kaybolur ne çoğalır (test: kaldırılan = canlı stoku + oyuncu stoku + dağılan).
+
+**Görsel.** Sv 4 modelleri Blender betikleriyle (`build_crab.py`/`build_snail.py --level 4`), yengeç 26.488 / salyangoz 27.948 üçgen; yeni `Walk` ve `Swim` klipleri, dönüş `Walk` kullanır (Art Bible §5). HUD'da ayrı canlı paneli: durum ve doluluk çubuğu, panel metne göre genişler. Aşağı bakarken elde salyangozun ekranı kapatması düzeltildi (`AtlanteanCharacter` tutuş eğimi).
+
+**Kayıt.** Sahiplik ve seviye mevcut büyüme kaydında; canlı tortusu yeni alanla kaydedilir, eski kayıtlar sıfır tortuyla göç eder (`SaveValidator`). Yüklemede canlılar güvenli başlangıç için Elde durumunda başlar. D06.0.1 kaydı build'de yüklendi (LoadedMain, 0 istisna).
+
+**Geliştirici Modu (DEV01 standardı).** Canlılar sekmesine: Sv 4'ü ücretsiz açma, sahaya koyma/geri çağırma, anlık durum, tortu doldur/boşalt, birlikte kazı testi, konum sıfırlama. Otomasyon komutları `creatures.<crab|snail>.companion.deploy|recall|resetPosition|fill|empty|digTogether|lookAt|digAhead`; `-atlantisDevPerf <1–300 sn>` geliştirici komutlarından sonra kare süresi örnekler (`[DevMode] perf …`). Gerçek kayıt yalıtımı ve yayın dışlaması korunur. Build `DeveloperBuild.BuildWindows64D062` → `Builds/ATL-D06.2`, başlatıcı `Canli_Komut_Testi.cmd` (`-atlantisSaveRoot "%~dp0KomutKayit"`).
+
+**Doğrulama (0d6d74f).** EditMode 425/426 (sembolik bağlantı testi atlandı, Win32 1314). PlayMode 347/347 (batchmode 342, kalan 5 `Cursor.lockState` testi simge durumundaki pencereli Editor'de 5/5). Geliştirici build'i `ATL-D06.2 · 0d6d74f` PASS; normal build PASS, `Atlantis.DevTools.dll` yok. Build smoke (izole kök): yengeç ve salyangoz Elde → Takip → Hedefe → Kazıyor → Bekliyor (Dolu); iki canlı birlikte sahada; eski kayıt yüklendi; 0 istisna. Görüntüler `Builds/Reports/D06.2` (oyun içi 6, Blender Sv 1–4 dizileri ve Sv 4 eylem render'ları). Performans (1600×900 pencere, simge durumunda, 64 m kazı alanı, 30 sn, `-atlantisDevPerf`; ort. FPS / 1 %-düşük / p99): 6f22245'te canlısız 565,8 / 333,0 / 2,67 ms, yengeç kazarken + salyangoz sahada 480,4 / 282,2 / 3,12 ms; 0d6d74f'te aynı ölçüm 454,5 / 120,9 / 4,65 ms ve 300,6 / 153,1 / 5,69 ms. Makine yükü ölçümler arasında değişiyor (canlısız taban da düştü); iki canlıyla p99 6 ms altında, 60 FPS hedefinin çok üstünde.
+
+**Ajanlar ve inceleme.** Codex developer-0adce6 (çekirdek, 4 tur), developer-7de71c (sanat ve entegrasyon); developer-939f96 Codex çalışma alanının kredisi bittiği için çalışmadı, sonraki düzeltmeleri Claude yaptı. Bağımsız inceleme salt okunur Claude alt ajanlarıyla: tur 1 FAIL (2 P2: takip hızlı oyuncuda duruyordu, Burayı kaz 3 m el erişimiyle sınırlıydı; P3'ler) → düzeltildi; tur 2 PASS (P1/P2 yok), iki P3 (yakalama başarısızsa donma, boş vuruş sayacının noktalar arası taşınması) ayrıca düzeltildi ve yakalama testi eklendi.
+
+Açık riskler:
+- Sembolik bağlantı güvenlik testi bu makinede atlanıyor (Win32 1314).
+- G komut menüsünün gamepad bağlantısı yok.
+- HUD canlı paneli her OnGUI olayında metin üretiyor (küçük GC baskısı).
+- Kaya kontrolü çalışma noktası yerine canlı gövdesi altında.
+- Takip rotası yerel bir duvara takılırsa oyuncu 12 m uzaklaşana kadar itmeye devam eder; yakalama yerleştirmesi yerleşme animasyonunu yeniden oynatır (görsel).
+- Yengeç boş alanda 40 vuruş (~28 sn) bekleyip durur.
+- Sv 4 fiyatları (5000/4000) uzun oyunda ölçülmedi; dengeleme kullanıcı oyununa bağlı.
+- Codex kredisi bitti; sonraki görevlerde ajan devri bu düzelene kadar sınırlı.
+
+## 30 | ATL-D06.2.1: canlı tutuşu düzeltmesi (08.12.2026)
+Durum: uygulandı; kullanıcı kabul etti ve push edildi (08.12.2026). D06.3 başlamadı. Kaynak: kullanıcı manuel testinde canlı tutuşu FAIL (kollar/eller iç içe, salyangoz kabuğu görüşü kapatıyor, kazı yüzeyine yönelim zayıf, Sv 4 elde doğal değil).
+
+**Elde tutuş (Sv 1–3).** `AtlanteanCharacter.Hold` yeniden yazıldı (eski açıya özel düzeltme yığını kaldırıldı). Kamera-göreli: canlının merkezi ekranın sağ alt bölgesine (görünüm 0,66 / 0,27; derinlik boy × 2, 0,32–0,5 m) konur, gövde kazı noktasına en çok 35° eğilir, çalışan eklem (yengeç kıskaç kolu, salyangoz huni) kalanını döner (dinlenmede %60, vuruş/emişte tam, en çok 90°); yengeç vuruşta hedefe 0,10 m hamle yapar. Tutuş noktaları canlıya ve seviyeye özgüdür: `CreatureToolVisual.MeasureHold` dinlenme mesh'inden göbeği, gövde genişliğini ve merkezi ölçer; avuçlar alt yanlara, gövde merkezinin biraz gerisine konur ve gövde kemiğine bağlıdır (canlının animasyonuyla oynar). `SetGripSpacing` iki avucun en az bir el genişliği aralıkla ve yanlardan %30 el dışarıda durmasını sağlar. Kollar iki kemikli IK ile çözülür: dirsekler aşağı ve dışa, el yazılı tutuş klibinin önkola göre bükümünü korur, avuç yalnız önkol dönüşüyle (en çok 80°) canlının yanına çevrilir; erişim tahmini düz bilekle yapılır (Equip gibi bükük klipler canlıyı ekrandan çekmez). Kısa kollar nedeniyle 0°'de eller alt kenardadır; 45°'de canlı avuçlar üzerinde durduğundan yukarıdan bilezikler görünür, 67°'den itibaren eller yanlarda açıkça görünür (yan görünüm `Builds/Reports/D06.2.1/08`).
+
+**Nişan noktası.** Dik bakışta (bakış aşağı > 0,6) gövde 0,2 × ölçek geri kayar, düz bakışta 0,08 × ölçek öne eğilir; yalnız görsel, çarpışma ve nişan ışını değişmez. Oyunun bakış sınırı 85°'dir; prob 90°'yi de doğrular. Test, kamera near-clip düzleminden (0,05 m) başlayan merkez ışının canlı, kollar ve gövde mesh'lerine çarpmadığını her tür, Sv 1–3 ve 0/45/67/85° için (24 durum) ve 85°'de aktif kazı/emişte doğrular.
+
+**Sv 4 yalnız sahada.** `ExcavationTool.IsFieldOnly`: Sv 4 canlının yuvası kilitli ("Orta boy · G ile sahaya koy"), satın alınca canlı elden çıkar ve sıradaki kullanılabilir alete (yoksa dedektöre) geçilir; kilitli yuvalı eski kayıtlar da aynı yedek seçime düşer. `Topla` (eski "Eline al") canlıyı yanına alır, durum metni "Yanında"; el aleti seçmez. G menüsü, tortu, kapasite 2 ve kayıt D06.2 ile aynı.
+
+**D06.2 açık riskleri.** Takip: hareket 2 sn'de 0,15 m'nin altındaysa sapma yönü değişir, ikinci tıkanmada canlı oyuncunun yanındaki beş aday noktadan ilk uygun olana yerleşir (duvar cebi ve iki yanı kapalı testleri). Boş kazı: değişiklik olmayan vuruşlar deneme sayısı yerine 4 sn ile sınırlı (yengeçte ~28 sn → 4 sn). Kaya kontrolü canlı gövdesi altında değil çalışma noktasında; kayada sonraki noktaya geçer, yoksa "Sert zemin" ile durur.
+
+**Geliştirici Modu.** Canlılar: "Elde tut" (Sv 4'te nedeniyle reddeder, panel açıkken çalışır), "Topla"; sahadaki Sv 4 canlı toplanmadan seviye düşürülemez. Oyuncu: "Aşağı bak 0°/45°/67°/85°". Otomasyon `creatures.<sp>.hold`, `creatures.<sp>.companion.pickUp`, `player.look.<0|45|67|85>`. `-atlantisProbePitch` 0–90; 20° altında prob kazı beklemez, yalnız tutuş görüntüsü alır. Build `DeveloperBuild.BuildWindows64D0621` → `Builds/ATL-D06.2.1`, başlatıcı `Canli_Tutus_Testi.cmd` (`-atlantisSaveRoot "%~dp0TutusKayit"`).
+
+**Doğrulama (c7c4913).** EditMode 422/423 (sembolik bağlantı testi atlandı, Win32 1314). PlayMode 380/380: batchmode 374, 5 `Cursor.lockState` testi pencereli Editor'de 5/5, near-clip düzeltmesinden sonra nişan testleri 28/28. Geliştirici build'i `ATL-D06.2.1 · c7c4913` PASS, normal build PASS ve `Atlantis.DevTools.dll` içermiyor. Gerçek oyun kamerasından iki tür × Sv 1–3 × 0/45/67/85/90° = 30 görüntü, saha + elde görüntüsü, yan görünüm ve D06.2 öncesi karşılaştırması `Builds/Reports/D06.2.1`. Build smoke: Sv 4 yengeç "Elde tut"u reddetti, sahada Takip → Hedefe → Kazıyor → Bekliyor (Dolu), Sv 1 salyangoz elde; D06.2 test kaydı yüklendi; 0 istisna. Performans (prob, 1600×900, 30 koşu): ort. 433 FPS (en düşük koşu 343), p99 ort. 3,86 ms; D06.2 tabanı aynı problarda 347 FPS / 4,9 ms (gerileme yok, makine yükü değişken).
+
+**Ajanlar ve inceleme.** Uygulama Claude (Codex kredisi o sırada yoktu), inceleme düzeltmeleri Codex developer-f9d406. Bağımsız inceleme Codex reviewer-abf053: tur 1 FAIL (4 P2: sahadaki Sv 4'ü Sv 3'e düşürme, panel açıkken "Elde tut", eski kayıtta kilitli yuva, tek yerleşim noktası; P3'ler) → düzeltildi; tur 2 PASS (P1/P2 yok), P3 olan geliştirici seçim yolu yalnız geliştirici build'ine alındı.
+
+Açık riskler:
+- Kollar kısa (erişim 0,405 m): 0°'de eller ekran alt kenarında; 45°'de eller canlının altında kalır, yalnız bilezikler görünür. Karakter modellemesi geldiğinde tutuş yeniden ayarlanmalı.
+- Dik bakışta oyuncunun ayakları ve kemeri ekranın alt-orta kısmında görünür (nişan noktasını kapatmaz).
+- El bükümü önkol yeniden yönlenmeden önce hesaplanıyor; üç geçiş yakınsatıyor ama yazılı bilek açısı birkaç derece kayabilir (P3).
+- Sv 3→4 satın almanın süren bir vuruş sırasında tortu sonucu ayrıca test edilmedi (vuruş `Stop()` ile iptal edilir).
+- Ekipman probu 45°/67°/90°'de ara sıra "Kazı alanı dışında" ile aktif kare yakalayamıyor (prob konumlandırması; oyun davranışı değil). 20° prob eşiği sahnedeki erişimle değil sabit açıyla.
+- Sembolik bağlantı güvenlik testi bu makinede atlanıyor (Win32 1314); G menüsü gamepad bağlantısı ve HUD OnGUI metin üretimi D06.2'den açık.
+
+**Kapanış (ATL-D06.3 başında, 08.12.2026).** Kullanıcı D06.2.1'i kabul edip push etti ve devam onayı verdi; ayrıntılı manuel test sonuçları verilmedi, bu yüzden manuel kriterler PASS olarak kaydedilmedi. Git: main = origin/main = 68ecff6, çalışma ağacında yalnız kullanıcıya ait dosyalar. ATL-ART01 karakter çalışması ayrı worktree'de (`feature/atl-art01-characters`); D06.3 geçici karakterle sürer. Sv 3→4 vuruş iptali tortu testi D06.3'te kapatılacak.
+
+## 31 | ATL-D06.3: binilebilir Seviye 5 canlılar (08.12.2026)
+Durum: uygulandı; kullanıcı kabul etti ve push edildi (08.12.2026); devamı §31.1 kabul edildi ve push edildi (09.12.2026). D07 başlamadı. Karakter geçici (ATL-ART01 ayrı worktree'de, dokunulmadı).
+
+**Seviye 5 verisi.** `CreatureGrowthDefinition.RideLevel = 5`, `CreatureGrowthLevel.rideable`; release MaxLevel = min(seviye sayısı, 5). Mevcut Sv 1–4 verisi ve fiyatları değişmedi; L5 mevcut asset'lere eklendi (`CreatureToolSetup.SetupGrowth`), prefab'lar `Setup Rideable Creature Tools` (yalnız Sv 5 üretir), ikonlar `Bake Rideable Creature Icons`.
+
+| Canlı | Sv | Ad | Fiyat | Güç | Genişlik | Hız | Yürüme m/sn | Kazı aralığı | Kapasite |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Yengeç | 4 | Orta Kazıcı | 5.000 | 1,75 | 1,4 | 1,4 | 3,6 | 0,7 sn | 300 L |
+| Yengeç | 5 | Dev Binek Kazıcı | 12.000 | 3,2 | 2,6 | 1,0 | 4,5 | 0,9 sn | 1.500 L |
+| Salyangoz | 4 | Orta Emici | 4.000 | 1,6 | 1,45 | 1,5 | 3,25 | 0,10 sn | 600 L |
+| Salyangoz | 5 | Dev Binek Emici | 10.000 | 2,6 | 2,3 | 1,8 | 3,8 | 0,10 sn | 3.000 L |
+
+**Model.** Blender `--level 5` (Art/Creatures/README): yengeç 29.448 üçgen / 42 kemik / 3,905 × 3,806 × 1,574 m, salyangoz 36.280 / 32 / 2,432 × 3,603 × 1,787 m; `Seat` soketi (yengeç Body (0, 0.01, 1.08), salyangoz Spine.02 (0, 0.775, 1.192)); 2K atlaslar; L1–L4 çıktılarının 155 dosyası SHA-256 ile değişmedi.
+
+**Binme.** `CompanionState.Ridden`. Sv 5 sahadaki canlıda E istemi "Bin"; binince oyuncunun yüzme ve CharacterController'ı kapanır, `PlayerInteractor.Override` canlı, oyuncu her karede `Seat`'e eşitlenir, el aletleri kullanılamaz, geçici karakter oturur. Kamera: FirstPersonLook bakışı korunur, kamera pivotun arkasına/üstüne yerel ofset (canlı boyuna göre), SphereCast (0,3 m) ile engel/zeminde kısalır, SmoothDamp; HeadLayer görünür; inince yerel konum/rotasyon, cullingMask ve pitch sınırı geri gelir. İniş E ile; yanlar/arka/üst aday noktaları zemin, engel ve sınırla denetlenir. Ölüm, yeniden doğma, kontrol noktasına dönüş, kayıt yükleme, F10 ışınlanma, Topla/Geri çağır, seviye değişimi ve bileşen kapanışı güvenli inişe zorlar (inceleme tüm çıkış yollarını izledi). Binme durumu kaydedilmez; yüklemede canlı "Yanında". Binilen canlıya G komutu verilince önce iner (kazı hedefi önce doğrulanır).
+
+**Sürüş.** Hareket kamera yaw'ına göre, dönüş 240°/sn, Shift ×1,3; zemin takibi (`TryRideGround` kazı derinliğinin üstünden yoklar), adım payı 0,42 m, Space ile 1,5 m'ye kadar kenar sıçrayışı (bkz. 31.2); geniş kapsül (yengeç 1,25 m, salyangoz 1,05 m) duvar/kaya içinden geçmez; dünya sınırı aşılmaz. Kazı alanı yüzeyleri (kendi çukuru) iki yönde de yürünebilir (adım payı geçerli), doğal arazide eğim sınırı (normal.y ≥ 0,67) korunur; yerleşme adımı bir adım payından fazla yükselmez (çıkıntı üstüne fırlamaz).
+
+**Binek kazısı.** Mevcut deformasyon (`site.Dig`, L5 CompanionTool). Yengeç: sol tık vuruşu başlatır, temas karesinde kıskaç önündeki noktada tek kazı; basılı tutunca ardışık vuruşlar. Salyangoz: basılıyken 0,10 sn aralıkla ağız önünde emiş; hareket ettikçe şerit; emiş parçacıkları ağız soketine yönelir. Dolu depoda kazı durur ve "Dolu · X/Y L" bildirir. Tortu muhasebesi: kaldırılan = canlı stoku + dağılan (test). G menüsünde "Tortuyu al" (tüm türler; Sv 4'te E de çalışır) oyuncu stoku sınırı ve bölge kayıtlarıyla aktarır.
+
+**Kazı hızı ölçümü** (Equipment Playground, 60 fps sabit adım, aynı istasyon, `DigRatesAcrossHandFieldAndRideLevels`): yengeç elde Sv 3 132 L/sn, sahada Sv 4 63 L/sn, binilen Sv 5 386 L/sn (1.500 L ≈ 4 sn); salyangoz 1.608 / 494 / 1.652 L/sn (3.000 L ≈ 2 sn; istasyon yamasının kum arzı sınırlıyor olabilir). Oyun arcade profilde (1 kg/L) her seviyede hızlı. **Lojistik darboğaz:** oyuncu taşıma stoku 600 L, tekne deposu 4.800 L, eleme 600 L / 24 sn = 25 L/sn, yıkama oluğu 2.400 L / 12 sn = 200 L/sn. Sv 5'in doluluğu (1.500/3.000 L) 3–5 manuel aktarma + tekne turu gerektirir; kazı hızı işleme hızını 2–60 kat aşar. Darboğaz kazı değil, aktarma ve tekne işlemedir; hortum/gemi/otomasyon kapsam dışı (D07+).
+
+**Geliştirici Modu.** Canlılar: Sv 5 düğmeleri (MaxLevel ile), "Binilebilir canlı oluştur" (Sv 5'e çıkarır ve sahaya koyar), "Bin" (yanındaki canlıyı önce koyar), "İn", "12 sn sür ve kaz" (yalnız geliştirici build'i), konum sıfırlama, tortu doldur/boşalt; özet satırı hız, güç, genişlik, aralık ve kapasiteyi gösterir. Otomasyon `creatures.<sp>.ride.spawn|mount|dismount|autoDrive`. Build `DeveloperBuild.BuildWindows64D063` → `Builds/ATL-D06.3`, `Binilebilir_Canli_Testi.cmd` (`-atlantisSaveRoot "%~dp0BinekKayit"`).
+
+**Doğrulama (d526c7c).** EditMode 428/429 (symlink testi atlandı). PlayMode 393: batchmode 388 + 5 `Cursor.lockState` testi pencereli 5/5; inceleme düzeltmelerinden sonra binek/canlı/DevTools testleri 138/139 (kalan tek hata aynı cursor testi, pencereli geçti). Testler: iki türde binme/inme, kamera üçüncü şahıs ve geri dönüş, kamera duvar arkasına geçmez, yön takibi, duvarda durma, eğim, dört yönde çukurdan çıkış, kazı temas karesi, şerit emiş, tortu muhasebesi, dolu depo, G aktarımı, eş zamanlı kazı, ölüm/ışınlanma/Topla/Geri çağır/kayıt-yükleme sırasında iniş, Sv 3→4 vuruş iptali tortusu, Sv 4/5 kayıt kapasitesi. Geliştirici build'i `ATL-D06.3 · d526c7c` PASS; normal build PASS, `Atlantis.DevTools.dll` yok. Build smoke (izole kök, Coral Gardens büyük kazı alanı): iki türde bin → 12 sn sür ve kaz, video ve kareler `Builds/Reports/D06.3`; D06.2 test kaydı yüklendi; 0 istisna. Performans (1600×900, 64 m kazı alanı, 12 sn, `-atlantisDevPerf`): canlısız 359,6 FPS / 1 %-düşük 219,9 / p99 4,12 ms; yengeç sürüş+kazı 357,3 / 196,9 / 4,18 ms; salyangoz sürüş+emiş 303,5 / 177,7 / 5,00 ms; yengeç binilirken Sv 4 salyangoz kazıyor 337,6 / 180,6 / 4,71 ms.
+
+**Ajanlar ve inceleme.** Sanat Codex developer-427673; kod Codex developer-6c054c (2 tur); ardından Codex çalışma alanı kredisi bitti, kalan düzeltmeler (yengecin kendi çukurunda durması, HUD çakışması, inceleme P2'leri) Claude. Bağımsız inceleme Codex kredisi olmadığı için salt okunur Claude alt ajanı: PASS (P1 yok), 3 P2 (dik iniş her yerde, derin çukurda kalma, çıkıntı üstüne yerleşme) ve G kazı sırası P3'ü düzeltildi.
+
+Açık riskler:
+- Kazı hızları arcade profilde çok yüksek; Sv 5 deposu 2–4 sn'de doluyor, aktarma ve tekne işleme darboğaz. Fiyat/kapasite oynanışla ayarlanmalı; ekonomi bütçe testi Sv 5 fiyatları için örneklem genişletilerek geçirildi (52.000 → 100.000 L) — bilinçli denge kararı olarak kullanıcı onayı gerekir.
+- Salyangoz Sv 5 kabuğu yandan basık/silindir gibi okunuyor; görsel onay gerekiyor. Yengeç kepçesi gövdeden büyük (bilinçli abartı).
+- Binici kapsül açıklığı binerken denetlenmiyor (alçak çıkıntı altında baş geometriye girebilir; iniş "Burada inilemez" diyebilir, kilit değil). Zorunlu inişte çıkış kapalıysa oyuncu binmeden önceki noktaya veya kontrol noktasına alınır.
+- 1,5 m'den derin kendi çukurunda çıkış kazı yüzeyinin eğimine dayanır; 3–4 m'lik çukur testi yok.
+- Pencere/menü açıkken inme yolu yalnız dolaylı test edildi; sahne boşaltılırken binme testi yok.
+- Codex kredisi bitti; D06.3 bağımsız incelemesi Codex Reviewer değil Claude alt ajanı.
+- D06.2'den: symlink testi, G menüsü gamepad bağlantısı, HUD OnGUI metin üretimi.
+
+### 31.1 | ATL-D06.3 devamı (09.12.2026)
+Durum: uygulandı; kullanıcı kabul etti ve push edildi (09.12.2026); kalan tırmanış sonrası iniş uç durumları açık risk olarak kabul edildi. D07 başlamadı. Başlangıç doğrulaması: `main` = `origin/main` = `eb58160`, D06.3 build'i mevcuttu; tamamlanmış işler yeniden yapılmadı. ATL-ART01/02 (Nerisi) kabul edildi, ATL-ART03 Codex'in `feature/atl-art01-characters` worktree'sinde sürüyor; o dala, worktree'ye ve Codex'in Unity oturumuna dokunulmadı. Geçici karakterle devam edildi.
+
+**Karakterden bağımsız binme bağlantısı.** Oynanış (`Atlantis.Player`) karakter kemiklerini okumaz: `IRiderVisual.SeatedEyeHeight` arayüzü Player'da, uygulaması görsel katmanda (`AtlanteanPlayerVisual`). Oturan göz yüksekliği karakterin kendi rig'inden ölçülür (Humanoid `LeftEye`/`RightEye` ortalaması, yoksa `Head`, eksi `Hips`, artı prefab başına `AtlanteanCharacter.seatClearance`); gövde uyumu da ölçülen göz yüksekliğini kullanır (ölçüm yoksa 1,055 m). Kamera odağı `Seat + SeatedEyeHeight` (arayüz yoksa 0,45 m). Birleşme sözleşmesi `docs/ATL-ART03_Entegrasyon_Notlari.md`: oyuncu görsel modeli, Animator durumları, oturma noktaları, kamera geçişleri, el IK ve ekipman tutuşları, kontrol listesi.
+
+**Codex inceleme düzeltmeleri** (reviewer-041fd2 4 tur, reviewer-6a8105 2 tur; düzeltmeler Codex developer-7d7ae8 ve Claude):
+- P1 Alt+Tab sonrası binek kilidi: çark tuş bırakma denetimi binerken ve G menüsü açıkken de çalışır.
+- Binmeden önce basılı tutulan sol tuş kazı/emiş başlatmaz; binek üzerinde yeni basış gerekir.
+- F10 "Bin" uygunluğu yerleştirmeden önce denetler, başarısızsa yerleştirmeyi geri alır.
+- Tırmanış sonu: dik doğal yüzeyde asılı kalma yerine güvenli iniş araması (zemin, eğim, kapsül boşluğu); bulunamazsa zorunlu iniş ve toplama. Tırmanış sonrası bir adımdan büyük düşüşte varıştaki kapsül, bir adım ve eğime göre (`radius / normal.y`) yükseltilmiş haliyle tüm collider'larla denetlenir; normal yürüyüş dar kendi hendeğine girebilir (aksi halde yengecin kendi çukuru önünde durma hatası geri gelir).
+- Zorunlu inişte kamera konum/rotasyon, maske, pitch, yüzme, kapsül ve etkileşim sahibi aynı oyuncu örneğinde birlikte test edilir.
+
+**Doğrulama (83c44c2).** EditMode 428/429 (symlink atlandı). PlayMode 401/401 (396 batchmode + 5 `Cursor.lockState` pencereli). Yeni testler: odak kaybı sonrası sürüş/kazı, G menüsünde odak sonrası tortu aktarımı, yeni basış kuralı (iki tür), tırmanış başlangıcı kapalıyken güvenli iniş, 21°/47,5° eğim kabul ve 0,8 m sırt ret, oturan göz yüksekliği aralığı. Geliştirici build'i `ATL-D06.3 · 83c44c2` PASS; normal build PASS, `Atlantis.DevTools.dll` yok. Smoke (izole kök, büyük kazı alanı): iki türde bin → 12 sn sür ve kaz, video ve kareler `Builds/Reports/D06.3`; D06.2 test kaydı yüklendi; 0 istisna. Performans (1600×900, 64 m alan, 12 sn): canlısız 512,9 FPS / 1 %-düşük 296,6 / p99 3,03 ms; yengeç sürüş+kazı 467,8 / 258,5 / 3,29 ms; salyangoz 452,3 / 242,5 / 3,41 ms; yengeç binilirken Sv 4 salyangoz kazıyor 483,5 / 263,9 / 3,16 ms.
+
+**Son durum (e67c926).** Tırmanış sonrası iniş denetimi: varış kapsülü bir adım ve eğim kadar yükseltilip tüm collider'larla denetlenir; ek olarak ayak izi, kazı zemininde yayımlanmış collider'dan her grid tepe noktasında (mesh ile aynı üçgenler), doğal zeminde halka örnekleriyle, ayakların ve destek düzleminin bir adım üstünde zemin olup olmadığına bakılır (rampa dibi kabul). Testler: 21°/47,5° eğim kabul, 0,8 m ve yükseltilmiş kapsül dışındaki 0,6 m sırt ret, gerçek kazı yamasında geniş çukur merkezi kabul/duvar yanı ret, 45° rampa dibi kabul. EditMode 428/429, PlayMode 403/403 (398 batchmode + 5 pencereli). Build `ATL-D06.3 · e67c926`, normal build'de DevTools yok, smoke 0 istisna, yengeç 488,7 / salyangoz 480,0 FPS (p99 3,28 / 3,23 ms), D06.2 kaydı yüklendi.
+
+**Bağımsız Codex incelemesi.** reviewer-041fd2 (4 tur) ve reviewer-6a8105 (4 tur). Kapanan: P1 Alt+Tab binek kilidi; binmeden önce basılı tuş, F10 Bin geri alma, tırmanış sonu asılı kalma, kurtarma inişinde engel içine yerleşme, G menüsünde odak sonrası tortu aktarımı, rampa dibi yanlış ret, doğal zeminde halka denetiminin atlanması, grid/collider uyumsuzluğu. Son turda kalan (düzeltilmeden önce raporlandı, bir kısmı e67c926'da kapandı): yalnız tırmanış sonrası iniş kurtarmasında, geniş binek kapsülünün aynı kazı mesh'indeki çok dar bir çıkıntıyla birkaç santimetrelik geometrik uç durumları (kenar ortasında eşik interpolasyonu ~6 cm). Sonuç görsel gömülmedir; kontrol kilitlenmez, E ile inme ve Topla çalışır.
+
+Açık riskler (31'e ek):
+- Codex reviewer-6a8105 dördüncü turda FAIL verdi; e67c926 düzeltmeleri bağımsız olarak yeniden incelenmedi. Kalan sınıf (büyük binek kapsülü ile aynı kazı mesh'i arasındaki görsel kesişim) normal yürüyüşte de vardır; kalıcı çözüm büyük canlılar için çok noktalı ayak desteği/özel çarpışma görevi olarak önerilir.
+- Göz yüksekliği farklı oranlı bir rig ile görsel doğrulanmadı (Nerisi birleşmesinde kontrol listesi).
+
+### 31.2 | ATL-D06.3 kenar sıçrayışı ve Unity 6000.6.5f1 (09.12.2026)
+Durum: uygulandı; kullanıcı kabul etti ve push edildi (`837a68f..9d552e5`, 09.12.2026). D07 başlamadı. ART03 worktree'sine ve dalına dokunulmadı.
+
+**Neden.** e67c926 incelemesi (reviewer-0510fe) yine tırmanış sonrası iniş aramasında iki P2 buldu; dokuz turda her seferinde daha dar geometrik uç durumlar çıktı. Kullanıcı kararıyla havaya kalkıp iniş arayan tırmanış kaldırıldı; yerine kalkmadan önce bütünüyle denetlenen kenar sıçrayışı geldi.
+
+**Kenar sıçrayışı (`CreatureCompanion`).**
+- Space'in basıldığı karede (Ascend eylemi, `PlayerInputReader.AscendPressed`) ve canlı zemindeyken, hareket yönünde (yoksa baktığı yönde) R..2R+1 m arası 0,25 m adımla bir adımdan yüksek, en çok 1,5 m yüksek, yürünebilir zemin aranır; gövde kenarın en az R/2 içine oturmalıdır.
+- `LandingClear`: iniş düzlemine hizalı, ayak izini kapsayan kare kutu (yarım genişlik R), adım yüksekliğinden gövde boyuna kadar; zemin dahil herhangi bir collider inişi reddeder. Bilerek tutucu: yanlış ret kabul, yanlış kabul değil.
+- Yol: yukarı ve yatay parçalar `Blocked(..., strict: true)` ile (başlangıçta zaten temas edilenler dışında zemin dahil her temas engeldir); son 0,12 m'lik iniş kutu ve iniş desteği ile kapsanır.
+- Sıçrayış sırasında yalnız hareketli engeller denetlenir. Son karede iniş, `PlaceOn`'un kullanacağı yükseklikte yeniden denetlenir (kazı ile >5 cm değişim, eğim, kutu); değiştiyse iptal.
+- İptal: kalkış noktası hâlâ destekli ve boşsa (`StartStillFits`) oraya dönülür; değilse canlı toplanır (`Hold`). Binicili ve binicisiz aynı.
+- Sıçrayış sırasında binilemez. Havadaki basış kuyruğa alınmaz; Ctrl bırakmak veya menüyü kapatmak basış sayılmaz.
+- Silinen: `RimAboveStep`, `FootprintAboveSupport`, `RecoverClimbLanding`, `TryClimbLanding`, havadaki serbest alçalış dalları.
+
+**Unity 6000.6.5f1.** 6000.3.9f1 makineden kaldırılmıştı; kullanıcı kararıyla proje yükseltildi. Paketler: Input System 1.20.0, URP 17.6.0, Test Framework 1.8.0, Timeline 6.6.0, uGUI 2.6.0. API geçişleri: `GetInstanceID` → `GetEntityId` (sahip kimliği metni; sıralama `EntityId.ToULong`), `Scene.handle` → `SceneHandle`, `Physics.BakeMesh(EntityId, …)`. Input System 1.20, değiştirilen `HideAndDontSave` ayar nesnesini yok eder; test yardımcıları (`PlayModeInputSettings`, `DeveloperPanelTests`) orijinali ve kopyayı `DontSave` ile korur. İlk build URP ayarlarını yeniden yazdı (iki etkin olmayan, betiği kalmamış volume bileşeni referansı düştü; görsel değişiklik yok). `ProjectSettings/EditorSettings.asset` kullanıcının değişikliği olarak commit dışı kaldı.
+
+**İlk doğrulama (fceebdf, 6000.6.5f1).** EditMode 428/429 (symlink atlandı). PlayMode 401/401: son kodla 396 batchmode + 5 `Cursor.lockState` testi pencereli; G menüsü durumu eklendikten sonra `Ride|Ledge` 20/20. Geliştirici build'i `ATL-D06.3 · 67a0fbd` PASS; normal build PASS, `Atlantis.DevTools.dll` yok. Smoke (izole kök, büyük kazı alanı): iki türde bin → 12 sn sür ve kaz, 0 istisna; D06.2 test kaydı yüklendi. Video ve kareler `Builds/Reports/D06.3/ride_{crab,snail}_67a0fbd*`. Performans (1600×900, 64 m alan, 12 sn, iki koşu; dizüstü ısı/arka plan nedeniyle oynak): canlısız 360–438 FPS, yengeç sürüş+kazı 323–356 FPS (p99 4,7–6,6 ms), salyangoz 331–433 FPS (p99 3,8–5,0 ms), eski kayıt 284–368 FPS; eş zamanlı (yengeç Sv 5 binili sürüş+kazı, salyangoz Sv 4 sahada önde kazı) 217–259 FPS, p99 5,4–8,8 ms, iki canlı da deposunu doldurdu (1500/1500 L, 600/600 L; kare `Builds/Reports/D06.3/together_67a0fbd_last.png`); 50 ms'yi aşan kare yok. Son ağaç `4536353`: EditMode 428/429, PlayMode 403/403 (398 batchmode + 5 pencereli). 6000.3.9f1 ölçümleriyle (488/480 FPS) doğrudan karşılaştırılamaz: motor sürümü değişti.
+
+**Bağımsız Codex incelemesi.** reviewer-0510fe: tur 1 (e67c926) FAIL 2 P2; tur 2 (kenar sıçrayışı) FAIL 4 P2 + 1 P3 (iptal dönüşü, kazı sırasında iniş, yatay rota temasları, havada tekrar binme); tur 3 FAIL 2 P2 + 1 P3 (binicisiz iptal, tolerans içi iniş + alçak levha, Ctrl bırakma); tur 4 **PASS** (P3: menü kapanışında basılı Space). Son değişiklik için yeni reviewer-57b273 **PASS** (P3: G menüsü testi; eklendi ve geçti).
+
+**Sıçrayış ortasında ölüm ve kayıt (ATL-D06.3-T1).** Kabulden sonra Codex Developer (developer-84eaad, 3 tur) iki PlayMode testi ekledi: `RideLedgeHopSurvivesDeathMidHop` (ölüm anında canlı binili ve kalkıştan >0,1 m yukarıda; dalgıç canlanır, canlı kenara x > 1,865 m'den içeri ya da kalkışa iner, altında oyunun zemin saydığı yüzey ≤0,1 m, yeniden binilir) ve `RideLedgeHopIsClosedBySaveAndLoad` (F5'ten kayıt yazılana kadar her karede canlı binili ve havada; yüklemede `Held`, tortu korunur, yeniden konuşlandırınca yerde ve binilebilir). Ortak yardımcılar `CreateRideLedge`, `StartRideLedgeHop`, `WaitForRideHopToEnd`. Bağımsız Codex Reviewer reviewer-f23a02: tur 1 FAIL 2 P2 (ölçüm yeterince sıkı değil), tur 2 FAIL 1 P2, tur 3 **PASS** (P3: F5 öncesi sabit bir kare bekleme sıçrayış hızına bağlı). Unity 6000.6.5f1 `Ride|Ledge` 22/22.
+
+Açık riskler:
+- Kenar sıçrayışı tutucudur: kenar dibinde rampa veya duvara 1,4R'den yakın iniş reddedilir; oyuncu biraz ilerleyip yeniden dener.
+- Normal yürüyüşteki büyük kapsül ile aynı kazı mesh'i arasındaki görsel kesişim sınıfı (31.1) yürüyüşte duruyor; büyük canlılar için çok noktalı ayak desteği ayrı görev önerisidir.
+- ART03 birleşmesi aynı Unity yükseltmesini ve API geçişlerini gerektirir (`docs/ATL-ART03_Entegrasyon_Notlari.md` §7).
+
+## 32 | ATL-D06.3.1: binek hareketi, animasyon ve tortu dengesi (10.12.2026)
+Durum: uygulandı, commit edildi (`4ca9599`, `f8f1123`, `9529f49`, `fceebdf`, `d517411`, `fd00821`, `54c1c4c`, `ead0524`, `f569c99`); kullanıcı kabul etti ve push edildi (`5e6d02e..f569c99`, 10.12.2026). D07 başlamadı. Uygulama Codex Developer (developer-c86b56 demo, developer-02cffe hareket, developer-08047a ölçüm, developer-20781e denge, developer-540459 ve developer-eecf4d inceleme düzeltmeleri) ve Codex Debugger (debugger-169e2c chunk sınırı), bağımsız inceleme Codex Reviewer (reviewer-6d3425 4 tur, reviewer-c45003). Not: `fd00821` ve `54c1c4c` paralel bir oturum (ATL-INT01 devri) tarafından bu dala commit edildi.
+
+**Sorun.** D06.3 elle testinde: yengeç yan yan gidiyordu (binilen yengeç yürürken model −90° dönüp yan yürüyüş klibini oynatıyordu), sürüş kameraya göreliydi (S canlıyı 180° döndürüp kameraya doğru yürütüyordu), salyangozun yönü ve hissi kötüydü; ayrıca tek kazı girdisi depoyu dolduruyordu. Model eksenleri doğruydu: `CreatureToolSetup.FaceForward` yengeçte kıskaç (Scoop−Grip), salyangozda emiş ağzı yönünü +Z yapar; prefab/FBX değişmedi.
+
+**Hareket (yalnız binilen Sv 5).** Tank kontrol: W/S canlının kendi forward'ı boyunca ileri/geri (geri ×0,55, gövde dönmez), A/D yerinde dönüş (yengeç 95°/sn, salyangoz 75°/sn, açısal ivme 400°/sn²), W/S + A/D yay, girişsiz durur; hızlanma ≈0,45 sn, yavaşlama ≈0,25 sn, Shift ileri ×1,3. Traversal korunur (Blocked, adım, kazı yüzeyi, sınır); küçük otomatik hop geri sürüşte de çalışır ve kalkış yaw'ını korur; Space kenar sıçrayışı yalnız ileri. Kamera canlının dönüşünü fare ofsetiyle taşır; yalnız hareket sırasında 1 sn bakış girdisi yoksa 90°/sn ile arkaya döner; bakış canlıyı döndürmez. Sv 1–4 ve sahadaki canlılar eski hareketini korur.
+
+**Animasyon.** Yengeç: binilirken model −90° dönmez; her bacak kendi ayak hızına göre (ileri, geri, yerinde dönüş teğeti) adımlar, duruşta ped dünyada sabit; tek uzun karede tam döngü aşılsa da yeniden basar; kazarken bacaklar yürümeye devam eder. Salyangoz: glide fazı işaretli (geri giderken ters), yerinde dönüşte ilerler, boyun/baş dönüşe ≤18° eşlik eder, emiş baş/ağız katmanında glide üstüne tek graph değerlendirmesiyle karışır, duruşta 0,18 sn'de dinlenmeye geçer.
+
+**Tortu dengesi.** Büyük kazı alanında (Prototype_CoralGardens, 64×64 m) ölçüldü (`LargeDigBalanceAcrossCreatureLevels`, `[Explicit]` rapor testi). Kök neden kazı maskesi hacmiydi (çift işleme yok): Sv5 yengeç vuruşu ≈657 L / 1.500 L, Sv5 salyangoz 0,1 sn tiki ≈1.964 L / 3.000 L, elde Sv1 salyangoz 1.588 L/sn. Hacim modeli: yengeç vuruşu ≈ taban × power × width², salyangoz tiki ≈ taban × power × speed × width². Değişiklikler: `Tool_Shovel` arcade derinliği 0,18 → 0,11 m; `Tool_Vacuum` yarıçap 1,4 → 0,9 m, tik derinliği 10 → 0,32 mm (kesirli mm taşınır). Yengeç seviyeyle derinleşir (power 1/1,10/1,25/1,58/1,83, width ≤1,5); salyangoz genişler (width 1/1,10/1,20/1,60/1,80; Sv5 aralık 0,40 sn, power/speed 3,50). Kapasite yalnız arttı (eski kayıtlar geçerli): Sv4 yengeç/salyangoz 300/600 → 6.000/7.200 L, Sv5 1.500/3.000 → 16.000/21.000 L. Fiyatlar, mineraller, işleme hızları değişmedi. Sv1–3 elde oyuncu çantasına kazar; hedefler çanta I/II/III (600/1.200/2.400 L) ile eşlenir.
+
+| Tür / Sv | Kapasite L | Vuruş/tik L (önce → sonra) | Debi L/sn (önce → sonra) | Dolum sn (önce → sonra) | Gelir para/dk (sonra, teorik) |
+|---|---:|---:|---:|---:|---:|
+| Yengeç 1 (elde) | 600 | 30,1 → 18,4 | 39 → 24,0 | 15 → 25,9 | 817 |
+| Yengeç 2 | 1.200 | 59,3 → 22,3 | 89 → 29,2 | 6,8* → 41,9 | 993 |
+| Yengeç 3 | 2.400 | 104 → 28,0 | 177 → 39,3 | 3,4* → 62,7 | 1.338 |
+| Yengeç 4 (saha) | 300 → 6.000 | 104 → 42,4 | 125 → 50,9 | 1,7 → 126,4 | 1.732 |
+| Yengeç 5 (binek) | 1.500 → 16.000 | 657 → 76,4 | (rota sınırı) → 84,0 | ~4 → 211,9 | 2.859 |
+| Salyangoz 1 (elde) | 600 | 79,4 → 1,15 | 1.588 → 24,0 | 0,38 → 25,0 | 816 |
+| Salyangoz 2 | 1.200 | 186 → 1,56 | 3.716 → 29,5 | 0,16* → 40,4 | 1.003 |
+| Salyangoz 3 | 2.400 | 401 → 1,91 | 8.013 → 40,4 | 0,08* → 59,3 | 1.373 |
+| Salyangoz 4 (saha) | 600 → 7.200 | 401 → 38,7 | 601 → 58,1 | 0,73 → 133,6 | 1.976 |
+| Salyangoz 5 (binek) | 3.000 → 21.000 | 1.964 → 48,1 | 15.921 → 109,7 | 0,73 → 184,8 | 3.731 |
+(* önce: 600 L çantayla.) Gelir = debi × 60 × 0,567 para/L (LargeDig dağılımı); gerçek gelir işleme ve taşımayla sınırlı. Dolu depoyu işleme: oluk 200 L/sn ile Sv5 80–105 sn, elek 25 L/sn ile 11–14 dk. Sv5 saha kazısı Sv4'ten zayıf değil (tik 48,1 > 38,7 L; yengeç vuruşu 76,5 > 42,4 L).
+
+**Dolu depo.** Canlı stokları zaten taşmasızdı. Kullanıcı kararı (10.12.2026): büyük kazı alanında da dolu çantayla kazı durur, zemin alçalmaz, kum atılmaz ("Dolu"); D05'in taşma atma ayarı kapatıldı (sahne + builder). GDD D05 satırı güncellendi. Eski kayıtlardaki `DispersedGrams` korunur.
+
+**F10.** Canlılar sekmesinde etkin kazıcının depo/kapasite, son 5 sn debi ve dolum tahmini (ölçümde depo dolarsa "doygun"); `creatures.<tür>.ride.measure` 10 sn sür+kaz ölçümü; `creatures.<tür>.ride.demo` 26 sn sabit manevra; `world.teleport.largeDigCenter`.
+
+**D07 için tekne gereksinimi (belge; geliştirilmedi).** Teknenin ham tortu deposu 4.800 L, Sv5 deposu 16.000–21.000 L: tek Sv5 yükü bile sığmaz. Bugün aktarım canlı → oyuncu çantası (G) → tekne (E): bir Sv5 yükü çanta III ile 7–9, çanta I ile 27–35 tur. Gereksinim: ham depo ≥ 21.000 L (tam Sv5 yükü), tercihen 25.000 L; canlıdan tekneye doğrudan boşaltma (lojistik/otomasyon aşamasına aittir, yol haritası numaralandırması kullanıcı ile netleşmeli: yol haritasında D07 "Canlılar", D08 "Otomasyon"); işleme en az oluk düzeyinde (200 L/sn → 21.000 L ≈ 105 sn).
+
+**İlk doğrulama (fceebdf, 6000.6.5f1).** EditMode 429/430 (symlink atlandı). PlayMode tam koşu 417/424: 5 `Cursor.lockState` (pencereli 5/5) + bir salyangoz binek testi (0,4 sn tik ve 4 m yama nedeniyle beklemesi zaman tabanlı yapıldı, sürüşte ≥1 temas; sonra geçti), 1 `[Explicit]` atlandı. Ölçüm testi 12/12 PASS. Build `ATL-D06.3.1 · fceebdf` (`Builds/ATL-D06.3.1/Binek_Hareket_Testi.cmd`), normal build'de DevTools yok, eski D06.2 kaydı yüklendi, 0 istisna. Performans (1600×900, 12 sn, iki koşu; paralel ajan yükü nedeniyle oynak): canlısız 338–575, yengeç demo 392–505, salyangoz demo 448–510, yengeç binilirken Sv4 salyangoz kazıyor 324–330 FPS; p99 ≤ 6,7 ms. Önce/sonra videoları `Builds/Reports/D06.3.1/` (`before_*_demo_4ca9599.mp4`, `after_*_demo_fceebdf.mp4`, kare tabloları).
+
+**Kazı chunk sınırı (gerçek oynanış hatası).** Sıkılaştırılan ölçüm, binilen yengecin büyük alanın kuzey şeridinde açık yolda durduğunu ortaya çıkardı: kazı zemini ~17 cm alçalınca geniş kapsül ayakları sınırı geçmeden komşu kazı chunk collider'ına değiyor, `Blocked` yalnız ayak altındaki collider'ı muaf tuttuğu için sürüş kesiliyordu. Düzeltme (`fd00821`, `ead0524`): aynı kazı alanının komşu chunk'ları adım payı içinde destek; yükseltilmiş kapsül adım boyunca süpürülür ve varışta denetlenir (`LargeDigMountedCrabCrossesNorthStripWhileDigging`, `RideCrabSprintStopsAtRidgeBehindAdjacentChunkLipAndCanReverse`). Daha sıkı yükseklik alanı denetimi denendi, kuzey şeridindeki 45 cm'lik köşe yüzünden takılmayı geri getirdi; kullanıcı kararıyla (10.12.2026) `ead0524` korundu.
+
+**Son doğrulama (ead0524).** EditMode 429/430; PlayMode 427/428 (422 batchmode + 5 `Cursor.lockState` pencereli, 1 `[Explicit]` atlandı); ölçüm 12/12, yengeç Sv5 binek gerçek dolum 211,9 sn (15 şerit), salyangoz 184,8 sn. Build `ATL-D06.3.1 · ead0524` (`Builds/ATL-D06.3.1/Binek_Hareket_Testi.cmd`): smoke 0 istisna, eski D06.2 kaydı yüklendi, normal build'de DevTools yok; yengeç demo 315 FPS, yengeç binilirken Sv4 salyangoz kazıyor 346 FPS (p99 5,6 ms). Son videolar `Builds/Reports/D06.3.1/after_*_demo_ead0524.mp4`.
+
+Açık riskler: reviewer-c45003 P2 (kabul edilen risk) — nadir bir geometride (komşu chunk'ta alçak dudağın hemen arkasında ~0,8 m sırt) sprintteki yengeç gövdesi bir an kuma kısmen girebilir; kilitlenme yok, geri çıkış çalışır; kalıcı çözüm büyük canlılar için çok noktalı ayak desteği. Hareket ve animasyon hissini kullanıcı elle onaylamalı; salyangoz boyun bükümü arkadan zor görünür; kamera kelp yapraklarının içinden geçer (bitkilerin çarpışma kutusu yok); D07 tekne kapasitesi yapılana kadar Sv5 yükünü boşaltmak çok tur ister.
+
+**Kapanış ölçümü (6000.6.5f1).** Büyük Kazı raporundaki 12 satır kendi hedeflerini karşıladı. Sıfırdan dolum süresi yengeç bineğinde 211,9 sn, salyangoz bineğinde 184,8 sn ölçüldü. Sv 5 saha dolum rotalarında yengeç bir hedefe ulaşamadı, salyangoz yaklaşma süresini aştı. Saha karşılaştırmasının ayrı vuruş ve debi örnekleri geçti. Son başarılı kesiden sonra depo yeni bir kesiyi karşılayamazsa, artık boş gram kalsa bile binek aynı karede doygunluk bildirir. [ATL-INT01 devir notu](ATL-D06.3.1_Entegrasyon_Notlari.md).
+
+## 33 | ATL-A01: dinamik arka plan müziği (10.12.2026)
+Durum: uygulandı, commit edildi (`a442da0`); kullanıcı kabul etti ve push edildi (`ba3a284..a442da0`, 11.12.2026). Uygulama ve inceleme Claude (kullanıcı isteğiyle Codex kullanılmadı); bağımsız Codex incelemesi yapılmadı.
+
+**Varlıklar.** `Assets/Audio/Music/`: `Where the Ocean Sleeps.wav` (Surface), `Beneath the Blue.wav` (Underwater), `Echoes of a Forgotten World.wav` (AncientRuins); kaynak: kullanıcının Suno ile ürettiği parçalar (`AtlantisMusics.zip`, 10.12.2026), 48 kHz 16 bit stereo, 3–3,5 dk. Kullanım hakkı kullanıcının Suno hesabının koşullarına bağlıdır (ticari kullanım için ücretli plan gerekir); son onay kullanıcıda. Import: Streaming, Vorbis %80, stereo, Preserve Sample Rate. `MusicImport` (AssetPostprocessor) bu klasöre yeni eklenen dosyalara aynı ayarı ilk importta uygular; sonraki Inspector değişiklikleri korunur.
+
+**Mixer.** `Assets/Audio/AtlantisMixer.mixer`: Master → Music, SFX, Ambience; açık parametreler `MasterVolume`, `MusicVolume`, `SFXVolume`, `AmbienceVolume` (dB). Müzik Music grubuna, `AmbientAudio` döngüleri Ambience'a, Presentation efektleri (`EquipmentEffects`, `ExcavationEffects`, `SalvageEffects`) SFX'e yönlenir. Ducking yok: müzik efektleri bastırmaz, kaynak seviyesi 0,55. `DiverInstruments` (Player) ve sahneye kayıtlı karakter seçimi sesleri doğrudan dinleyiciye gider. Mixer Unity'nin iç `AudioMixerController` API'siyle (`MusicSetup`) üretilir; Unity'nin mixer üretimi için public API'si yok.
+
+**MusicManager** (`Presentation/Runtime/Audio`). Tek örnek: `Instance`; ikinci örnek Awake'te kendini yok eder; kök nesne `DontDestroyOnLoad`. `Assets/Audio/MusicManager.prefab` CharacterSelection ve Prototype_CoralGardens sahnelerinde (doğrudan Coral Gardens açılışı da müzikli); sahne geçişinde ilk örnek kalır. İki AudioSource arasında eşit güçlü (sin) crossfade, varsayılan 8 sn (Inspector `crossfadeSeconds`). Kategori başına istenen sayıda parça (Inspector dizileri); aynı kategoride art arda aynı parça seçilmez (tek parça hariç). Kurallar: aynı kategori isteği çalanı yeniden başlatmaz; geçiş sırasında yeni istek sessiz olan kaynağı yeniden kullanır, yüksek olan sönmeye devam eder (en çok iki kaynak); parça doğal bittiğinde isteğe bağlı 30–60 sn sessizlik, ortam değişikliği sessizliği bekletmez; parçası olmayan kategori çalanı söndürür, hata vermez. Zaman `unscaledDeltaTime` (duraklatma menüsünde müzik sürer, `ignoreListenerPause`). Her karede arama veya allocation yok: oyuncu kamerası bulunana kadar saniyede bir `FindAnyObjectByType<AudioListener>` ve `<PlayerVitals>`; izlenen kamera yok olunca (sahne değişimi) hemen. Sahnede AudioListener yokken müzik duraklar (parça bitmiş sayılmaz), dinleyici gelince kaldığı yerden sürer; böylece dinleyicisiz test sahnelerinde Unity'nin "no audio listeners" logu oluşmaz.
+
+**Kategori seçimi.** Dinleyici yerel oyuncunun kamerasıdır (`SetListener` ile değiştirilebilir; ileride her istemci kendi oyuncusunu izler, ağ entegrasyonu yok). `MusicEnvironment`: göz yüzeyin 0,6 m altına inince su altı, 0,25 m üstüne çıkınca yüzey (histerezis); yeni kategori 2,5 sn sürmeden müzik değişmez (yüzeyde batıp çıkma müziği değiştirmez). Öncelik AncientRuins > Underwater > Surface (enum sırası). `MusicZone`: kendi transform'unda kutu, aktif bölgeler statik listede. Coral Gardens'ta `Music Zone - Ancient Ruins` (-80, 60) merkezli 64 × 88 × 64 m, tavanı yüzeyin 2 m altında (tekne müziği değişmez). Yeni bulunan dinleyici ortamını beklemeden alır: oyuncu teknenin yanında suda başlar (göz y ≈ −1,65), bu yüzden Coral Gardens Underwater ile açılır; karakter seçimi Surface (`startCategory`) çalar.
+
+**Ses ayarı.** Projede ses ayarı sistemi yoktu; `MusicManager.GetVolume/SetVolume(AudioChannel, 0–1)` PlayerPrefs'te (`Atlantis.Audio.Volume.<Kanal>`) saklanır, mixer'a dB olarak uygulanır (mixer yoksa müzik kaynakları ölçeklenir); kayıt dosyasına girmez. Duraklatma menüsünde "Müzik sesi" kaydırıcısı (fare); geliştirici build'inde altında çalan kategori ve parça. Gamepad ile kaydırıcı ayarı yok.
+
+**Low-pass.** İsteğe bağlı (`underwaterLowPass`, varsayılan kapalı): müzik nesnesindeki `AudioLowPassFilter` su altında `underwaterCutoff` (2.500 Hz) değerine, yüzeyde 22.000 Hz'e yumuşak geçer; yalnız müzik kaynaklarını etkiler.
+
+**Editor.** `Atlantis/Audio/Set Up Music` (batch: `MusicSetup.SetUpBatch`) import ayarlarını, mixer'ı, prefab'ı ve iki sahnedeki nesneleri kurar; sahne builder'ları (`PrototypeCoralGardensBuilder`, `CharacterSelectionSetup`) yeniden kurulumda `MusicSetup.AddToScene` çağırır. Sahneler 6000.6 ile kaydedilince ParticleSystem yeniden serileştirmesi oluştuğundan commit'e yalnız yeni nesneler YAML olarak eklendi.
+
+**Testler.** EditMode `MusicTests` 9 (öncelik, histerezis, yerleşme, bölge kutusu, dB, import, mixer grupları, prefab, sahneler). PlayMode `MusicPlayModeTests` 11 (tekil örnek ve DontDestroyOnLoad, 8 sn crossfade, aynı kategori, geçiş içinde istekler, eksik parçalar, sessizlik ve ortam değişikliği, mixer ses ayarı, mixersiz ses, dinleyici ortamı ve bölge, dinleyicisiz duraklama, low-pass) ve `CoralGardensPlayModeTests.MusicFollowsTheDiverAndMarksTheRuins`.
+
+**Doğrulama (6000.6.5f1).** EditMode 438/439 (1 `[Explicit]` atlandı). PlayMode 440/441: 435 batchmode + 5 `Cursor.lockState` pencereli, 1 `[Explicit]` atlandı. İlk tam koşuda kalıcı MusicManager dinleyicisiz test sahnelerinde "no audio listeners" logu üretip `LogAssert.NoUnexpectedReceived` kullanan 2 testi düşürdü; dinleyicisiz duraklama ile düzeldi. Build `Builds/ATL-A01/Muzik_Testi.cmd` (`MuzikKayit` izole kayıt). Performans (1600×900, Coral Gardens başlangıcı, 12 sn, iki tur, A01 ↔ INT01 aynı içerik müziksiz): A01 190,7 / 172,1 FPS, INT01 187,8 / 183,3 FPS; p99 8,2–9,0 ms ↔ 8,4–11,0 ms; Gen0 GC 13–15 ↔ 15; fark ölçüm gürültüsü içinde, 0 istisna. Bellek: müzik streaming, iki kaynak.
+
+Açık: elle dinleme kabulü (geçiş hissi, ses seviyesi 0,55, ruins kutusunun sınırları); gamepad ile müzik sesi ayarı yok; `DiverInstruments` ve karakter seçimi sesleri mixer'a yönlenmiyor; low-pass varsayılan kapalı; Suno kullanım hakkı kullanıcı onayında.

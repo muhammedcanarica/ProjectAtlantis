@@ -1,7 +1,14 @@
 # Project Atlantis | Technical Design Document
-**v1.0 · 27 Kasım 2026 · Unity 6000.3.9f1 · C# · URP**
+**v2.0 · 12 Aralık 2026 · Unity 6000.6.5f1 · C# · URP**
 
-Durum: GDD v1.0'a bağlı hedef mimari ve geçiş planı. Yeni özellikler uygulanmış veya test edilmiş değildir. Teknik öneriler prototip sonuçlarına göre değişebilir. Takvim/süre sınırı yok. Mevcut Unity projesi korunur.
+Durum: GDD v2.0'a (12.12.2026, cozy canlı kazı ve otomasyon) bağlı teknik tasarım. Dosya adı eski bağlantılar için `v1.0` kaldı. §01–§11 v2'ye göre güncellendi; önceki hali `docs/archive/TDD_v1.0_kurtarma-makine_2026-12-12.md`. §12–§33 uygulama kayıtlarıdır ve tarihseldir: o bölümlerdeki eleme, mineral, satış, kurtarma, dalgıç ekipmanı ve oksijen davranışları v2'de aktif oynanışta kapalıdır (§00, §34). Takvim/süre sınırı yok.
+
+## 00 | v2 teknik kuralları (ATL-C01)
+- Aktif oynanış: kazı (yengeç, salyangoz) → kum deposu → gemide teslim → doğrudan para → canlı seviyesi/satın alma.
+- Teslimde para: gemideki teslim komutu kumu oyuncu deposundan çıkarır ve aynı işlemde ortak bakiyeye ekler. Ödeme tam litre üzerinden yapılır; litreden küçük artık kaybolmaz, gemide saklanıp sonraki teslimde ödenir. Fiyat veride (`BoatSedimentDefinition`), kodda sabit yok.
+- Eski sistemler (eleme, mineral satışı, kargo satışı, kurtarma, balon, ipucu/keşif noktası, crafting, dalgıç ekipmanı, su jeti, matkap, oksijen/basınç/ölüm) **silinmez**: tek bir oynanış kuralı bayrağıyla aktif oyunda kapalıdır; eski regresyon testleri bayrağı açarak eski davranışı doğrulamaya devam eder.
+- Kayıt şeması değişmez veya yalnız isteğe bağlı alan eklenir; eski kayıtlar yüklenir, eski alanlar okunur ve korunur, sessiz sıfırlama yoktur.
+- Multiplayer kodu yazılmaz; yerel tek yazıcı ve komut sözleşmesi korunur.
 
 ## 01 | Başlangıç durumu ve kaynaklar
 Referanslar: `docs/GDD_Kurtarma.md` (P6), `docs/TDD.md` (§14–18 dahil, GitHub main), `docs/GorselStil.md` (V01), kullanıcı tarafından paylaşılan V02 raporu ve manuel kabul. GitHub'daki TDD V01 sonuna kadar okunabildi; V02 yerel kodu bu çalışma kapsamında incelenmedi. Yerel HEAD son raporda `84007d9`, V02 push edilmemişti; güncel Git durumu D00'da tekrar kontrol edilir.
@@ -15,39 +22,40 @@ Referanslar: `docs/GDD_Kurtarma.md` (P6), `docs/TDD.md` (§14–18 dahil, GitHub
 
 V02 kullanıcı değerlendirmesi: ganimet/model 4/5, tekne 4/5, istasyon/HUD 3/5, batık/kalıntı/ekipman/efekt/canlılık/devam isteği 3/5. V01'e göre istasyon ve HUD 5→3, tekne 5→4, batık 2→3, kalıntı 1→3. V02 başlangıçta 4,2–4,4 sn takılma raporlandı; sebebi doğrulanmadı. Bu sonuçlar yeni kazı sistemine aktarılmış testler değildir.
 
-## 02 | Mevcut sistemlerin geçişi
-| Sistem / mevcut bileşen | Önerilen işlem |
-|---|---|
-| Player, yüzme, Input System | Koru; yeni alet/araç modları ve gemi ikmaline uyarla. |
-| Oksijen, sağlık, basınç | Koru; ölüm kesintisi ve mağaza tabanlı derinlik ilerlemesi. |
-| SalvageWorld / SalvageAuthority | Koru, kazıyla görünürlük ve fiziksel bağlantılarını genişlet. |
-| OperationEconomy | Koru; eleme, sipariş, ikinci el, gemi/araç alımı, ölüm kesintisi. |
-| ExpeditionState / PointOfInterest | Koru; zorunlu ipucu zinciri yerine bölge/operasyon hedefleri. |
-| BuriedSalvage | Yığın başına E hamlesinden gerçek kazı durumuna adaptör; D01 kabulüne kadar silme. |
-| DiverInstruments | Koru; yeni gömülü hedefler ve tortu yüzeyi ile bağla. |
-| SaveManager / SaveData | Koru; sürümlü kazı, gemi, araç ve otomasyon verileri ekle. |
-| Creature sistemi | Mevcut manta/köpek balığı kodunu doğrula ve genişlet. |
-| Crafting / kamp bankası | Yeni ana döngüden kaldır/uyarla; eski kayıtlar için uyumluluğu koru. |
-| VisualModels / ModelKit | Low Poly üretim hattını koru; okunabilirlik ve collider testi. |
-| OperationGoals / HUD | Kısa bağlamsal öğretici ve yeni operasyon hedeflerine dönüştür. |
 
-D00'da gerçek dosya, asmdef, sahne ve test envanteri çıkarılır; yukarıdaki adlar mevcut dokümandan alınmıştır, güncel kod konumları garanti edilmez. Eski sahneler ve kayıtlar geçiş kanıtı alınmadan silinmez. V02 kabul edilen commitleri kontrol et, kullanıcı çalışmasını koru; push/merge işlemleri açık görev kapsamına göre yapılır.
+## 02 | Mevcut sistemlerin v2 durumu
+| Sistem / bileşen | v2 işlemi |
+|---|---|
+| Player, yüzme, kamera, Input System | Koru. |
+| Kazı çekirdeği (`ExcavationGrid/State/Site`, Arcade maskeler, chunk kaydı) | Koru; tek kazı otoritesi. |
+| `SedimentStock` (oyuncu ve canlı depoları) | Koru; dolunca kazı durur, kum kaybolmaz. |
+| `BoatSedimentProcessor` / `SedimentProcessing` | Teslim noktası olarak koru; teslimde doğrudan para. Eleme partileri ve mineral çıktısı aktif oyunda kapalı, kayıt alanları okunur. |
+| `OperationEconomy` | Bakiye, seviye ve satın alma koru. Kargo ve satış aktif oyunda kapalı. |
+| `CreatureGrowthDefinition`, `CreatureCompanion`, komut ve binme | Koru; yengeç ve salyangoz beş seviye. |
+| `BoatTerminal` | Mağaza koru (yalnız canlı seviyeleri ve canlı satın alma). Satış terminali aktif oyunda kapalı. |
+| `PlayerVitals` (oksijen, basınç, sağlık, ölüm), `RecoveryBag` | Aktif oyunda kapalı; kod ve kayıt alanları korunur. |
+| `DiverEquipment`, `DiverInstruments`, Jet/Drill aletleri, ekipman çarkı girişleri | Aktif oyunda gizli; eğitim alanı ve testler için kod korunur. |
+| `SalvageWorld/Authority/Object`, balonlar, `BuriedSalvage` | Aktif oyunda kapalı; kayıt alanları okunur. |
+| `ExpeditionState`, keşif noktaları, ipuçları, `MapHud` | Aktif oyunda kapalı. |
+| Crafting, kamp bankası, kaynak düğümleri | Aktif oyunda kapalı (v1'den beri yeni içerikte yoktu). |
+| `OperationGoals` | Yeni başlangıç adımları: kum kaz, teslim et, yengeci geliştir, salyangoz al, salyangozla kaz. |
+| Manta / köpek balığı | Aktif oyunda değil; referans kod. |
+| SaveManager / SaveData | Koru; şema uyumu, isteğe bağlı alan. |
+| MusicManager, UnderwaterAtmosphere | Koru. |
 
 ## 03 | Mimari ve veri otoritesi
-Tek Unity projesi, özellik bazlı modüller, KISS. Mevcut `Assets/Atlantis` yapısı ve asmdef bağımlılıkları incelenerek uyarlanır; tüm projeyi yeniden yazma yok. Önerilen yeni özellikler: Excavation, Processing, Vehicles, Automation; mevcut Core, Player, Exploration, Creatures, Inventory, Persistence, Presentation kullanılır. Yeni asmdef sadece bağımlılık sınırı gerektiriyorsa.
+Tek Unity projesi, özellik bazlı modüller, KISS. Mevcut `Assets/Atlantis` asmdef yapısı korunur; yeniden yazma yok. Yeni asmdef yalnız bağımlılık sınırı gerektiriyorsa.
 
-Akış: Input/UI → komut → yerel otorite → doğrulama → değişen durum → olay/sonuç → görsel temsil ve kayıt. D11'de aynı komutlar host otoritesine bağlanır. UI veya VFX kendi başına para, stok ya da keşif durumu değiştirmez. ScriptableObject tanımları salt okunur; runtime state ayrı tutulur. Kalıcı içerik ID'leri sahne adından ve network ID'den bağımsızdır.
+Akış: Input/UI → komut → yerel otorite → doğrulama → değişen durum → olay/sonuç → görsel temsil ve kayıt. UI veya VFX kendi başına para, stok ya da ilerleme değiştirmez. ScriptableObject tanımları salt okunur; runtime state ayrı tutulur. Kalıcı içerik ID'leri sahne adından bağımsızdır. Para ve adetler tamsayı, kum kütlesi gram (tamsayı), fizik koordinatları float. Başarısız işlem yan etkisiz kalır.
 
-| Önerilen veri | Sorumluluk |
+| Veri | Sorumluluk |
 |---|---|
-| ExcavationRegionDefinition | Sınır, başlangıç yüzeyi, taban, zemin tipi, yenilenebilir alt alanlar. |
-| ExcavationState | Değişmiş hücre/chunk verileri, stok, sürüm/revizyon. |
-| SedimentBatch / MaterialDefinition | Kaynak alanı, miktar, içerik seed'i, işleme durumu, fiyat. |
-| Equipment / Ship / VehicleDefinition | Fiyat, kapasite, işlev, uyumluluk, görsel prefab. |
-| OperationState | Bölge, hedefler, kalıcı keşifler, final bayrağı. |
-| MachineState / ConnectionState | Makine kimliği, konum, port, tampon, iş alanı. |
-
-Önerilen isimler yeni API sözleşmesi değildir; mevcut sınıflara uyum D00'da belirlenir. Para ve adetler tamsayı, tortu kütlesi sabit ölçekli tamsayı (örn. gram) olarak önerilir; fizik koordinatları float. Her işlem başarısız olduğunda yan etkisiz kalmalı.
+| `ExcavationState` | Değişmiş chunk verileri, kütle, sürüm. |
+| `SedimentStock` | Depo kütlesi, kapasite, bölge kütleleri. |
+| `BoatSedimentDefinition` | Oyuncu depo kapasitesi, gemi deposu, litre fiyatı. |
+| `CreatureGrowthDefinition` | Canlı seviyeleri: fiyat, güç, genişlik, hız, boy, prefab, depo, komut/binme. |
+| `OperationEconomy` | Ortak bakiye, seviye kayıtları, satın alma. |
+| Atlantis ilerlemesi (C05) | Açığa çıkan bölümler, final bayrağı. |
 
 ## 04 | Kazı zemini: D01 teknik deneyi
 | Yaklaşım | Değerlendirme |
@@ -64,84 +72,60 @@ Aday algoritma: alet ışını → kazılabilir yüzey/menzil/zemin tipi → etk
 
 Gömülü fiziksel nesne, arazi örnekleriyle açıklık koşulu sağladıkça görünür/etkileşilebilir olur; gizli nesneye erken erişim önlenir. Sert engeller ve hassas eserler ayrı etkileşim yüzeyidir. Yenilenen kaynak alanları kalıcı keşif maskeleriyle kesişmez. D01 çıkış kriteri: iki alet farklı davranır, gerçek kazı ve collider tutarlıdır, tekrar kazıda kütle üretilmez, kayıt/yükleme çukuru korur, performans ölçülür.
 
-## 05 | Tortu, eleme ve ekonomi
-Kazıdan kabul edilen tortu, envanterde yığın/parti olarak tutulur. Parti seed'i ve kaynak bölgesi içeriği belirler; yeniden yükleme veya eleme UI'ını açma sonucu yeniden rastgeleleştirmez. D02'de miktara orantılı, seed ile tekrarlanabilir sonuç; minimum gelir garantisi prototipte dengelenir. Bir partiyi bölmek, birleştirmek veya yarım elemek toplam ödülü çoğaltamaz. Büyük eşya ayrı dünya ID'sine sahiptir.
 
-Eleme akışı: rezervasyon → kısa manuel girdi veya otomatik makine tick'i → girişten düş → sonuçları çıkış tamponuna ekle → tamamlanan miktarı kaydet. Çıkış doluysa bekle; iptal ve reload işlenmiş girdiyi yeniden ödüllendirmez. Manuel ve otomatik aynı kuralları çağırır. Kullanılabilir küçük mineral envantere/depo kargosuna gelir; tortu kendi başına satış geliri değildir.
+## 05 | Kum ekonomisi
+Kazıdan kabul edilen kum `SedimentStock` içinde gram olarak tutulur; kapasite doluysa kazı yan etkisiz durur. Gemide teslim: oyuncu deposu → gemi deposu → ödenebilir tam litreler bakiyeye eklenir, artık gram gemi deposunda kalır. Teslim ve ödeme tek komutta ve tek kayıtta yer alır; kayıt sırasında kesilen veya tekrar edilen istek ikinci ödeme üretemez. Para miktarı `floor(gram / (yoğunluk g/L)) × litre fiyatı`, litre fiyatı veridedir.
 
-Ekonomi atomik komutlar: Deliver, Sell, FulfillOrder, PurchaseEquipment, PurchaseShip, Resell, ApplyDeathFee. Teslim ≠ satış korunur. Ortak bakiye negatif olamaz; her satış/kurtarma benzersiz ID ile tekilleştirilir. Sipariş opsiyonel, aynı yük hem normal satış hem sipariş ödülü alamaz. Fiyat ve kapasite data asset; hiçbir değer kod içinde çoğaltılmaz.
+Canlı depoları (Sv 4–5) şimdilik elle oyuncuya aktarılır; doğrudan gemiye teslim ve balina taşıması C02/C03 işidir. Fiyat ve kapasite data asset'tedir; değerler taslaktır ve oynanış testiyle ayarlanır. Ortak bakiye negatif olamaz.
 
-Satın alınan eşya fiziksel kullanım/rezervasyon durumunu tutar; ikinci el satış aktif veya gerekli bağlantısı olan aracı güvenli biçimde reddeder. Ücretsiz temel set korunur. Gemi satın alma ve eski gemiden eşya aktarımı aynı otorite işlemiyle gerçekleşir; dolu depo, kurulu makine ve kullanımda araç varsa güvenli geçiş veya açık red gerekir. Denge testinde tüm zorunlu erişim yolları şansa bağlı olmamalı; oyuncu parasız kalırsa temel gelir elde edebilmeli.
+Eski D02.1 eleme akışı (rezervasyon → parti → mineral çıktısı → satış) kodda ve kayıtta kalır, aktif oyunda çağrılmaz. Eski kayıtta gemi deposunda kalan ham kum, ilk teslimde aynı kuralla ödenir; işlenmiş mineral ve kargo eşyaları kayıtta korunur ama satılamaz.
 
-## 06 | Kurtarma, araçlar ve navigasyon
-Mevcut SalvageAuthority durumlarını koruyarak yeni bağlantılar ekle: gömülü → erişilebilir → bağlı/taşınan → teslim → satıldı. Ağırlık, net kaldırma kapasitesi ve bağlantı uyumu doğrulanır. Küçük yük tek basit etkileşim; ağır yükte sabit bağlantı soketleri seçilir. İlk vinç deneyi fiziksel halat görseli + kontrollü kaldırma kısıtı; karmaşık çoklu joint ağı yalnız gerekirse. Nesne sahipliği tek yerde; ayrılma/ölüm rezervasyonu temizler.
+## 06 | Kurtarma, araçlar ve navigasyon (arşiv)
+Kurtarma, balon, vinç, araç ve gemi seyahati v2'de kapsam dışıdır. `SalvageAuthority` durum makinesi, D04 operasyonları ve ilgili kayıt alanları kayıt uyumluluğu ve regresyon testleri için korunur. Önceki tasarım arşiv TDD §06'dadır. Harita büyürse bölge geçişi C05'te ayrıca tasarlanır.
 
-Batık için RecoveryMode (whole/parts) ve kalıcı parça ID'leri. İlk geri dönüşü olmayan parça çıkarma işlemi bütün kurtarma seçeneğini kapatabilir; UI önceden uyarır (teknik öneri). Bütün batık ve parçaları birlikte satılamaz. Büyük gövdeler için kontrollü hareket/çarpışma modeli; gerçekçi gemi hidrodinamiği zorunlu değil. Solo kullanım için sıra ile bağlama ve uzaktan vinç kontrolü mümkün olmalı.
+## 07 | Canlılar ve otomasyon
+Canlı = `CreatureGrowthDefinition` (seviye verisi) + `CreatureCompanion` (sahada komut, kazı, binme) + `CreatureToolVisual` (elde görünüm ve animasyon). Bugün tür kimliği kazı aleti türüne bağlıdır (`ExcavationToolKind.Shovel` = yengeç, `Vacuum` = salyangoz) ve canlılar tür başına tek kayıtla tutulur; aynı türden birden fazla canlı (C04) ve kazmayan taşıyıcı balina (C03) bu bağın gevşetilmesini gerektirir. Bu ayrım ATL-C01'de yapılmaz.
 
-Araç durum makinesi: Idle → Reserved → Mounted/RemoteControlled → Working → Released/Recovery. Sürülebilir araçta oyuncu girdi yetkisi araca yönlendirilir; uzaktan araçta beden güvenli konumda kalır. Ayrılma, ölüm, çıkış ve yüklemede kontrol temizlenir. Araçlar gerçek kazı otoritesini kullanır; ayrı ödül algoritması yok.
+Otomasyon makine grafiği değil, canlı davranışıdır: komut alan canlı aynı kazı komutunu (`ExcavationSite.Dig`) çağırır, kendi deposuna yazar, dolunca durur ve bildirir. Hedef döngü (C02–C03): kazıcı dolunca bekler → taşıyıcı kumu alır → gemide teslim → kazıcı devam eder. Kum korunur: aktarım `SedimentStock.TransferTo` ile, teslim §05 kuralıyla. Sabit, düşük frekanslı karar tick'i; canlı başına pahalı her-kare sorgu yok. Kapalı oyunda üretim yok. Konum, emir ve canlı depoları kayda girer (C02).
 
-Navigasyon: dünya haritasında bilinen hedef seçilir → erişim şartı ve gemi/oyuncu durumu kontrol edilir → operasyon konumu güvenli biçimde değişir. D05'e kadar mevcut sahnede konum taşıma; harita büyüyünce profil ölçümüne göre additive sahne/streaming. Başka bölgedeki kalıcı durum korunur. Oyuncu su altındayken veya yük asılıyken seyahati engelleme, co-op hazır onayı ve makine işinin duraklatılması öneridir; kesin UX test edilir.
+Manta ve köpek balığı bağ kurma, besleme zamanlaması, sonar ve eyer kodu aktif oyunda değildir.
 
-## 07 | Canlılar, otomasyon ve tehlikeler
-Mevcut CreatureDefinition, yetenek bileşenleri, bağ ve mini oyun otoritesi incelenir. Tür başına davranış: manta binek, köpek balığı tarama; diğer türler ihtiyaç oldukça eklenir. Mini oyun başarı/iptal/bağlantı kopması rezervasyonları doğru çözer. Canlı görevleri gerçek dünya nesneleri/kapasitesi üzerinden çalışır; ganimet çoğaltmaz. Basit waypoint + engel sorgusu; 3B pathfinding ancak testler gerektirirse.
+## 08 | Kalıcı dünya ve kayıt
+Mevcut SaveManager atomik yazım altyapısı korunur: temporary file → doğrulama → atomik replace → backup; bozuk asıl kayıt backup ile denenir; gerçek kullanıcı kaydı üzerinde otomatik test yapılmaz (izole `-atlantisSaveRoot`).
 
-Tehlikeler okunaklı uyarı, kaçınma ve uzaklaştırıcı ekipmanla ele alınır. Ölüm işlemi bir kez ortak bakiyeden sınırlı kesinti, güvenli dönüş ve rezervasyon çözme; kritik ekipman ve keşifler korunur. Öneri: ölümde eldeki yük güvenli konuma bırakılır, envanter ek ceza olarak silinmez. Kesinti tutarı TBD.
+v2 kuralı: şema sürümü gerekmedikçe artırılmaz. Eski alanlar (kargo, kurtarılan eşyalar, keşif, crafting bankası, eleme partileri, oksijen durumu) okunur ve yazılırken korunur; aktif oynanış onları değiştirmez. Yeni ilerleme (otomasyon atamaları, Atlantis ilerlemesi, final bayrağı) isteğe bağlı alanlarla eklenir. Eski başlangıç görevi adımları yüklenirken bilinmeyen adım olarak yok sayılır. Yalnız değişen kazı chunk'ları kaydedilir; içerik değişince eski delta körlemesine uygulanmaz.
 
-Otomasyon grafiği: makine ID + giriş/çıkış portu + bağlantı ID. İlk sürüm yönlü, çevrimsiz ağ; port uyumu, mesafe, kapasite ve bölge sınırı doğrulanır. Boru görseli otorite durumunu gösterir. Sabit, düşük frekanslı simülasyon tick'i; tampon doluysa bekleme/backpressure. Malzeme korunumu: kazıcıdan ayırıcıya aynı miktar aktarılır, kapasite aşılmaz. Otomatik kazıcı oyuncuyla aynı kazı komutunu çağırır.
-
-Özel yapı ile karşılaşıldığında ilgili iş durur, oyuncuya konum bildirimi verilir. Yenilenebilir kaynaklar kontrollü; kapalı oyunda üretim yok. D08'de önce bir kazıcı, bir ayırıcı, bir gemi zinciri; çoklu hat ve robot ancak tek hat doğrulanınca. Makine başına per-frame Update ve fiziksel kum tanesi GameObject'i kullanma. Gemi değiştirirken bağlantılar ve tamponlar saklanır veya kullanıcıya açık güvenli söküm uygulanır.
-
-## 08 | Kalıcı dünya, kayıt ve geçiş
-Mevcut Persistence/SaveManager atomik yazım altyapısını koru. Yeni schemaVersion kararı gerçek dosya formatı incelendikten sonra alınır; mevcut şema 2 için eski kayıt migration testi. Yeni kayıt alanları: worldId/contentVersion, worldClock, operation/balance/cargo, player states, ownedEquipment/ships, vehicles, creature states, excavation chunk revizyonları, sediment batches, processing buffers, salvage states/connection sockets, machines/ports, region progress, final flag.
-
-Başlangıç yüzeyi sabit içerik tanımından gelir; yalnız değişen chunk verisi (delta veya quantized örnekler) kaydedilir. Chunk kimliği ve çözünürlüğü sürümlenir. İçerik değişince eski kazı deltasını körlemesine uygulama; açık migration veya korunmuş eski kayıt kullan. Yenilenebilir alanın nesli ve kalan süresi kaydedilir. Büyük keşifler ve final tekil kalır. Kayıt boyutu, yükleme süresi ve çok sayıda chunk değişimi ölçülür.
-
-Snapshot tek otorite durumundan alınır; temporary file → doğrulama → atomik replace → backup. Bozuk asıl kayıt backup ile denenir; ikisi de geçersizse üzerine yazılmaz. Gerçek kullanıcı save'i üzerinde otomatik test yapılmaz. Reload sırasında sürüş/mini oyun rezervasyonları çözülür, asılı yük ve tampon malzemesi tutarlı korunur. Fiyat değişimi mevcut satın alma geçmişini geriye dönük değiştirmez.
-
-Eski P6/V02 dünyası geçişi: önce kopya kayıtla fixture test; mevcut bakiye, ekipman ve satılmış ganimetleri koru. Eski crafting'den gelen derinlik/çanta bonuslarını geçişte geriletme; yeni satın alma sistemiyle uyumlu temsil oluştur. Eski yığın kazısı/ipuçları yeni zemin/operasyon durumuna bire bir eşlenemiyorsa açık uyumluluk politikası oluştur; eski dosya korunur. Sessiz sıfırlama yok.
-
-## 09 | Multiplayer, performans ve sunum
-D11'e kadar gerçek ağ paketi eklenmez. Yerel tek yazıcı sözleşmesi ve test edilebilir komutlar korunur. Daha sonra NGO + Unity Transport adaydır; kurulu Unity ile güncel uyumu, Steam oturum/relay ve lisans koşulları D11'de doğrulanır. Host ortak para, kaynak, zemin, yük, araç ve final durumunun otoritesidir. Kalıcı oyuncu ID'si bağlantı clientId'sinden bağımsız.
-
-Geç katılım: içerik sürümü doğrula → dünya snapshot (chunk değişimleri, ekonomi, makine, keşif) → revizyon sıralı delta → kontrolü aç. Kazı için her vertex/her frame mesaj değil, otoritece doğrulanan değişen chunk delta'sı ve gerektiğinde snapshot. Client tekrar isteklerinde requestId sonucu tekilleştirilir. Sürüş ve yük konumu snapshot/interpolasyon; görseller yerelde üretilir. Bağlantı kopmasında aktif araç, halat ve canlı rezervasyonu çözülür; host ayrılırsa güvenli oturum kapanışı, host migration kapsam dışı. 2 ve 4 oyuncu testleri olmadan ağ PASS denmez.
-
-Low Poly URP, mevcut ModelKit ve VisualModels ile prefab üretimi; basit collider, siluet ve malzeme ayrımı. VFX/audio yalnız onaylanan olaylardan. HUD bağlamsal; 720p/1080p ve farklı en-boy oranlarında kontrol. Gemi satış/mağaza/ikmal işaretleri okunur olmalı. İlk modelleme hedefi kazı hissi, sonra içerik. TR/EN ve yayın donanım hedefi henüz kesin değil.
-
-Öneri performans kapısı: mevcut cihazda 1080p için 60 FPS ve tutarlı frame time hedefle; minimum donanım iddiası yok. D01/D03 ve D08'de ortalama FPS, %1 low, CPU/GPU frame time, GC allocation, collider/mesh rebuild süresi, draw call, açılış ve save boyutunu aynı koşullarda ölç. V02 açılış takılmasını profil kanıtıyla incele, shader olduğunu varsayma. Chunk, makine ve aktif canlı sayısı ölçümle sınırlandırılır.
+## 09 | Performans ve sunum
+Multiplayer kapsam dışı; ağ paketi eklenmez. Low Poly URP, mevcut ModelKit/VisualModels ve canlı modelleri. HUD bağlamsal: depo, bakiye, seçili canlı, görev. Performans kapısı: 1080p'de 60 FPS hedefi; her aşamada ortalama FPS, %1 low, GC, açılış ve kayıt boyutu aynı koşullarda ölçülür. Chunk ve aktif canlı sayısı ölçümle sınırlandırılır.
 
 ## 10 | Geliştirme sırası ve kabul kapıları
 | İş | Çıkış ölçütü |
 |---|---|
-| D00 Doküman / analiz | Güncel kod, Git, test, save şeması ve çelişkiler doğrulanır; koru/uyarla planı. |
-| D01 Fiziksel kazı | Kürek/vakum, gerçek zemin ve collider, kütle korunumu, kalıcılık. |
-| D02 Tortu ekonomisi | Envanter, kısa eleme, sabit seed, satış, çift ödül yok. |
-| D03 Oynanabilir döngü | İlk tekne/bölge, hazine, satış, en az bir yeni işlev açan satın alma. Kullanıcı eğlence testi. |
-| D04 Kurtarma | Basit ve çoklu bağlantı, parça/bütün seçimi, solo mümkün. |
-| D05 Büyük kazı (02.12.2026 yön değişikliği) | 64×64 m, 3–5 m derin kalıcı kazı alanı; ölçek ve performans kanıtı; büyük makine fırçasına hazır chunk sistemi. Eski D05 "Dünya" (harita navigasyonu, engeller) sonraya kaydı; bkz. GDD §00. |
-| D06 Biyolojik kazı canlıları (03.12.2026, GDD §00.1) | D06.0: yengeç ve salyangoz, mevcut kürek/vakum mekaniği, kayıt uyumu. Sonra büyüme, komut, binme, otomasyon; gemi canlı kapasitesi. Eski "Gemi / makineler" bu eksene taşındı. |
-| D07 Canlılar | Mini oyun, yardımcı ve tehlikeli davranış, güvenli dönüş. |
-| D08 Otomasyon | Port bağlantısı, tek hat, gerçek stok, durma/bildirim, reload. |
-| D09 Final | Operasyon hedefleri ve sarayın fiziksel açılması; bitiş tek sefer. |
-| D10 Görsel / ses | Low Poly bütünlük, okunabilirlik, efekt ve performans ölçümü. |
-| D11 Co-op | 2 ve 4 gerçek oyuncu, ortak bakiye/dünya, geç katılım/kopma. |
-| D12 Yayın kabulü | Baştan sona solo/co-op, denge, kayıt ve performans. |
+| C01 Sadeleştirme | Teslimde doğrudan para, çift ödeme yok; eski sistemler aktif oyunda kapalı; yeni başlangıç görevleri; eski kayıt yüklenir; tam regresyon; build. |
+| C02 Yengeç/salyangoz otomasyonu | Atanan alanda sürekli çalışma, dolunca durma/bildirim, emir ve konum kaydı, canlı deposunun gemiye ulaşma yolu. |
+| C03 Balina taşıma | Balina satın alma/seviye, dolu depodan kumu alıp gemiye teslim, kum korunumu, kayıt. |
+| C04 Çoklu canlı ve gemi kapasitesi | Aynı türden birden fazla canlı, tür–alet ayrımı, gemiye bağlı kapasite. |
+| C05 Atlantis ilerlemesi | Kumun altındaki şehir bölümleri, açığa çıkma ölçümü, alan açılması. |
+| C06 Final | Şehir görünümü sinematiği, final müziği, credits; tek sefer. |
+| C07 Denge ve cozy görsel bütünlük | Fiyat/kapasite/süre ayarı oynanış testinden; low poly okunabilirlik; performans. |
+| C08 Yayın kabulü | Baştan sona solo oyun, kayıt, performans, kullanıcı kabulü. |
 
-D03 kullanıcı testinden önce onlarca araç veya bölge üretme. Başarısız eğlence testi varsa D01–D03'ü tekrar düzenle; içerik miktarıyla sorunu örtme. Sonraki işlere geçiş tarih ile değil kabul ölçütü ile belirlenir.
+Eski D07–D12 satırları arşivdedir (D00 §14). Sonraki işe geçiş kabul ölçütüyle belirlenir.
 
 ## 11 | Test matrisi ve çalışma kuralları
 | Test alanı | Zorunlu senaryolar |
 |---|---|
-| EditMode | Zemin sınırı, kütle/kapasite, seed/bölme, ekonomi, kurtarma modları, makine graph, final tekilleştirme. |
-| PlayMode | Kazı/collider, gömülü eşya, eleme, mağaza, vinç, seyahat, ölüm, save/reload, eski kayıt migration. |
-| Manuel | İlk dalıştan satın almaya, alternatif iş, görsel değişim, HUD, büyük keşif, 1–5 eğlence puanı. |
-| Build / smoke | Windows bağımsız build; izole save; açılış, oynanış ve ikinci yükleme. |
-| Ağ (D11) | Aynı kazı/satışa eşzamanlı istek, 2/4 oyuncu, geç katılım, kopma, tekrar bağlanma, ortak bakiye. |
+| EditMode | Kazı kütle/kapasite, teslim ödemesi (tam litre, artık, çift ödeme yok), ekonomi, seviye satın alma, kayıt uyumu, görev adımları. |
+| PlayMode | Kazı/collider, canlı komut ve binme, teslim ve bakiye, mağaza, gizli ekipman, kapalı oksijen, save/reload, eski kayıt yükleme. |
+| Eski regresyon | Eleme, kurtarma, ekipman, keşif ve oksijen testleri eski davranış bayrağı açık çalışır; silinmez. |
+| Manuel | Kaz → teslim → para → geliştirme → salyangoz; kayıt/yükleme; müzik ve atmosfer. |
+| Build / smoke | Windows x64 bağımsız build; izole save; açılış, oynanış, ikinci yükleme. |
 
-Her görevde ilgili testler + tam regresyon, mümkünse ekran görüntüsü/video ve profil karşılaştırması. PASS/FAIL/NOT_RUN ayrı raporlanır. Yeni testler eski sayıları geçersiz kılmaz; sonuçlar güncel çalıştırmayla raporlanır. Kullanıcı testi olmadan eğlence PASS denmez. Üretim kayıtları ve ilgisiz commitler korunur.
+Her görevde ilgili testler + tam regresyon. PASS/FAIL/NOT_RUN ayrı raporlanır. Davranışı tasarım gereği değişen test gerekçesiyle güncellenir; test keyfi silinmez. Kullanıcı testi olmadan eğlence PASS denmez.
 
-Claude Desktop teknik lider ve geliştirici, Codex Desktop Developer/Reviewer; mevcut Business oturumu kullanılabilir ancak yeni oturum doğrulanır. Köprü tek Codex yazıcı sınırına uy; aynı dosya/sahneye eşzamanlı yazma yok. Üç tur inceleme sınırı, KISS, küçük kararlar bağımsız; gerekmedikçe worktree/tam kopya/cache üretme. Second Brain notlarını oku ve doğrulanmış sonuçları yaz. `/goal` görevleri 4.000 karakter altı. GitHub push/merge öncesi kapsam, kullanıcı kabulü ve çalışma ağacı kontrol edilir.
+Claude teknik lider ve doğrulayıcı; Codex Developer/Reviewer AgentOrchestrator köprüsüyle (tek yazıcı, en çok 4 tur). Aynı dosya/sahneye eşzamanlı yazma yok. Gerçek kayıt, ProjectSettings gürültüsü ve kullanıcı dosyaları korunur. GitHub push kullanıcı kabulünden sonra.
 
-Açık teknik kararlar: zemin backend'i/çözünürlük, chunk streaming, tortu dağılımı, kesin save migration, vinç fizik modeli, gemi geçişi, otomasyon tick ve limitleri, ağ paket sürümleri, donanım/FPS hedefleri. Bunlar uygulanmış karar değil, prototip ölçüm kapılarıdır. Bu doküman kaynak kodu veya repo dosyalarını değiştirmez.
+Açık teknik kararlar: tür–alet ayrımının biçimi, otomasyon tick ve limitleri, balinanın yol bulması, Atlantis bölüm verisi ve ilerleme ölçümü, final sahnesi, donanım/FPS hedefleri.
 
 ## 12 | D01 sonuçları: gerçek zamanlı fiziksel kazı (28.11.2026)
 Uygulandı; kullanıcı manuel kabulü bekliyor. Eğlence, kullanıcı testi olmadan doğrulanmış sayılmaz.
@@ -830,3 +814,10 @@ Durum: uygulandı, commit edildi (`a442da0`); kullanıcı kabul etti ve push edi
 **Doğrulama (6000.6.5f1).** EditMode 438/439 (1 `[Explicit]` atlandı). PlayMode 440/441: 435 batchmode + 5 `Cursor.lockState` pencereli, 1 `[Explicit]` atlandı. İlk tam koşuda kalıcı MusicManager dinleyicisiz test sahnelerinde "no audio listeners" logu üretip `LogAssert.NoUnexpectedReceived` kullanan 2 testi düşürdü; dinleyicisiz duraklama ile düzeldi. Build `Builds/ATL-A01/Muzik_Testi.cmd` (`MuzikKayit` izole kayıt). Performans (1600×900, Coral Gardens başlangıcı, 12 sn, iki tur, A01 ↔ INT01 aynı içerik müziksiz): A01 190,7 / 172,1 FPS, INT01 187,8 / 183,3 FPS; p99 8,2–9,0 ms ↔ 8,4–11,0 ms; Gen0 GC 13–15 ↔ 15; fark ölçüm gürültüsü içinde, 0 istisna. Bellek: müzik streaming, iki kaynak.
 
 Açık: elle dinleme kabulü (geçiş hissi, ses seviyesi 0,55, ruins kutusunun sınırları); gamepad ile müzik sesi ayarı yok; `DiverInstruments` ve karakter seçimi sesleri mixer'a yönlenmiyor; low-pass varsayılan kapalı; Suno kullanım hakkı kullanıcı onayında.
+
+## 34 | ATL-C01: v2 sadeleştirme — teslimde para, eski sistemler kapalı (12.12.2026)
+Durum: uygulanıyor. Kaynak: GDD v2.0 §00, kullanıcı kararı 12.12.2026.
+
+Kapsam: kum teslim edilince doğrudan ortak bakiyeye para (§05); eleme ve eski satış akışı aktif oyunda kapalı; mekanik ekipman mağazadan, HUD'dan ve ekipman seçiminden gizli; oksijen, basınç ve ölüm aktif oyunda kapalı; hazine, kurtarma, ipucu ve crafting görevleri ana oynanıştan çıkar; yeni başlangıç görevleri. Eski sistemler fiziksel olarak silinmez, kayıt uyumu korunur. Balina ve yeni canlı bu görevde yok.
+
+Uygulama ayrıntıları, test sonuçları ve build bu bölüme işin sonunda eklenir.
