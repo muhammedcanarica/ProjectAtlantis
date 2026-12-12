@@ -68,9 +68,8 @@ namespace Atlantis.Presentation
         public bool InSilence => silenceLeft >= 0f;
         public bool IsUnderwater => environment.IsUnderwater;
         public bool IsPausedWithoutListener => unheard;
-        public float CrossfadeSeconds { get => crossfadeSeconds; set => crossfadeSeconds = Mathf.Max(0f, value); }
+        public float CrossfadeSeconds { get => crossfadeSeconds; internal set => crossfadeSeconds = Mathf.Max(0f, value); }
         internal AudioSource[] Sources => sources;
-        internal MusicEnvironment Environment => environment;
         internal AudioLowPassFilter LowPass => lowPass;
 
         public static AudioMixerGroup GroupFor(AudioChannel channel)
@@ -101,20 +100,20 @@ namespace Atlantis.Presentation
         public static float ToDecibels(float volume) =>
             volume <= 0.0001f ? MinDecibels : Mathf.Max(MinDecibels, 20f * Mathf.Log10(volume));
 
-        public void Configure(AudioClip[] surface, AudioClip[] underwater, AudioClip[] ancientRuins)
+        internal void Configure(AudioClip[] surface, AudioClip[] underwater, AudioClip[] ancientRuins)
         {
             surfaceTracks = surface ?? new AudioClip[0];
             underwaterTracks = underwater ?? new AudioClip[0];
             ancientRuinsTracks = ancientRuins ?? new AudioClip[0];
         }
 
-        public void ConfigureSilence(bool enabled, float min, float max)
+        internal void ConfigureSilence(bool enabled, float min, float max)
         {
             silenceBetweenTracks = enabled;
             silenceSeconds = new Vector2(Mathf.Max(0f, min), Mathf.Max(min, max));
         }
 
-        public void ConfigureLowPass(bool enabled, float cutoff)
+        internal void ConfigureLowPass(bool enabled, float cutoff)
         {
             underwaterLowPass = enabled;
             underwaterCutoff = Mathf.Clamp(cutoff, 10f, OpenCutoff);
