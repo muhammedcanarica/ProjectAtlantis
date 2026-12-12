@@ -18,5 +18,6 @@ MonoBehaviour:
   equipment: {fileID: 11400000, guid: d0210518064567cf0d384dc5871dcb0a, type: 2}
   playerLitres: 600
   storeLitres: 4800
+  pricePerLitre: 1
   sieveSeconds: 24
   sluiceSeconds: 12

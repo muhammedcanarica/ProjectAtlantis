@@ -64,7 +64,8 @@ namespace Atlantis.Player
             bool wasRefilling = IsRefilling;
             Vector3 previousCheckpoint = CheckpointPosition;
             UpdateLocation();
-            if (FreezeVitals)
+            // Leave the legacy vitals values intact while keeping location and checkpoints available.
+            if (!GameplayRules.LegacySystems || FreezeVitals)
                 return;
 
             if (IsRefilling && Depth <= Vitals.SafeDepth &&

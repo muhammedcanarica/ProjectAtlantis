@@ -84,6 +84,8 @@ namespace Atlantis.Player
 
         internal CraftResult? TryCraft(RecipeDefinition recipe)
         {
+            if (!GameplayRules.LegacySystems)
+                return null;
             string upgradeError = GetUpgradeError(recipe);
             if (upgradeError != null)
             {
@@ -138,7 +140,7 @@ namespace Atlantis.Player
 
         private bool ClearRiskAtRefill()
         {
-            if (!vitals.IsRefilling || State.AtRisk.Count == 0)
+            if (!GameplayRules.LegacySystems || !vitals.IsRefilling || State.AtRisk.Count == 0)
                 return false;
 
             State.ClearAtRisk();

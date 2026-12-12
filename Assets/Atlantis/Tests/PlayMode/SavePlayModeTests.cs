@@ -46,9 +46,13 @@ namespace Atlantis.Tests.PlayMode
         private PlayerExploration exploration;
         private PlayerVitals vitals;
 
+        private bool previousLegacySystems;
+
         [SetUp]
         public void SetUp()
         {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
             testDirectory = Path.Combine(Path.GetTempPath(), "Atlantis-play-save-" + Guid.NewGuid().ToString("N"));
             SaveManager.TestSaveRoot = testDirectory;
             Time.captureDeltaTime = 1f / 60f;
@@ -68,6 +72,7 @@ namespace Atlantis.Tests.PlayMode
         [UnityTearDown]
         public IEnumerator TearDown()
         {
+            GameplayRules.LegacySystems = previousLegacySystems;
             try
             {
                 if (scene.IsValid() && scene.isLoaded)

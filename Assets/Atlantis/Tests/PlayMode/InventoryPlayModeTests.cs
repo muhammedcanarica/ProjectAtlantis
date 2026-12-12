@@ -39,9 +39,13 @@ namespace Atlantis.Tests.PlayMode
         private InventoryState State => inventory.State;
         private Vector3 Checkpoint => arena.transform.position;
 
+        private bool previousLegacySystems;
+
         [SetUp]
         public void SetUp()
         {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
             previousCursorLock = Cursor.lockState;
             previousCursorVisibility = Cursor.visible;
             content = LoadAsset<GameContent>("Assets/Atlantis/Content/Data/GameContent.asset");
@@ -78,6 +82,7 @@ namespace Atlantis.Tests.PlayMode
         [UnityTearDown]
         public IEnumerator TearDown()
         {
+            GameplayRules.LegacySystems = previousLegacySystems;
             if (arena != null)
             {
                 foreach (RecoveryBag bag in ArenaRecoveryBags())

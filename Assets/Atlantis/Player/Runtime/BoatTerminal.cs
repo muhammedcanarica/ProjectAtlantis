@@ -56,7 +56,8 @@ namespace Atlantis.Player
         private void Awake() => terminalCollider = GetComponent<Collider>();
 
         public string GetPrompt(PlayerInventory inventory) =>
-            kind == BoatTerminalKind.Sales ? "Satış terminalini aç" : "Ekipman mağazasını aç";
+            kind == BoatTerminalKind.Sales ? GameplayRules.LegacySystems ? "Satış terminalini aç" : "" :
+            GameplayRules.LegacySystems ? "Ekipman mağazasını aç" : "Canlı mağazasını aç";
 
         public void Interact(PlayerInventory inventory)
         {
@@ -152,7 +153,10 @@ namespace Atlantis.Player
                     upgrade.requiredLevel, current);
             if (result == EconomyResult.Success && upgrade.grantsItem != null)
                 actor.State.Equipment.Add(upgrade.grantsItem.id);
-            MarkUpgradeGoal(SalvageWorld.Find(gameObject.scene), result);
+            SalvageWorld world = SalvageWorld.Find(gameObject.scene);
+            if (!GameplayRules.LegacySystems && upgrade.stat == UpgradeStat.Vacuum && result == EconomyResult.Success)
+                world?.Goals.Mark("buy_snail");
+            MarkUpgradeGoal(world, result);
             Report(actor, result switch
             {
                 EconomyResult.Success => $"Satın alındı: {LevelName(upgrade, next)} ({upgrade.Format(level.value)})",
@@ -173,7 +177,10 @@ namespace Atlantis.Player
             int previous = economy.Level(growth.id);
             CreatureGrowthLevel level = growth.At(targetLevel);
             EconomyResult result = growth.TryPurchase(economy, targetLevel);
-            MarkUpgradeGoal(SalvageWorld.Find(gameObject.scene), result);
+            SalvageWorld world = SalvageWorld.Find(gameObject.scene);
+            if (!GameplayRules.LegacySystems && growth.kind == ExcavationToolKind.Shovel && result == EconomyResult.Success)
+                world?.Goals.Mark("upgrade_crab");
+            MarkUpgradeGoal(world, result);
             Report(actor, result switch
             {
                 EconomyResult.Success => $"Geliştirildi: {growth.displayName} · Seviye {targetLevel} · {level.name}",
@@ -222,6 +229,7 @@ namespace Atlantis.Player
         // --- Menu ------------------------------------------------------------------------------------------
 
         private bool CanUse(PlayerInventory inventory) =>
+            (GameplayRules.LegacySystems || kind == BoatTerminalKind.Shop) &&
             inventory != null && inventory.gameObject.scene == gameObject.scene && inventory.isActiveAndEnabled &&
             inventory.TryGetComponent(out PlayerInteractor target) && target.isActiveAndEnabled &&
             target.IsInRange(terminalCollider);
@@ -421,9 +429,11 @@ namespace Atlantis.Player
                     stats.power, width, stats.speed, stats.size);
         }
 
-        private bool CanStock(EquipmentUpgradeDefinition upgrade) =>
-            upgrade != null && upgrade.MaxLevel > 0 && upgrade.stat != UpgradeStat.DigPower &&
-            (upgrade.stat != UpgradeStat.SedimentProcessing || (sedimentProcessor != null && upgrade == sedimentProcessor.Equipment));
+        private bool CanStock(EquipmentUpgradeDefinition upgrade) => upgrade != null && upgrade.MaxLevel > 0 &&
+            (GameplayRules.LegacySystems
+                ? upgrade.stat != UpgradeStat.DigPower &&
+                    (upgrade.stat != UpgradeStat.SedimentProcessing || (sedimentProcessor != null && upgrade == sedimentProcessor.Equipment))
+                : upgrade.stat is UpgradeStat.Vacuum or UpgradeStat.SedimentCarry);
 
         private static int ShopLevel(PlayerInventory actor, OperationEconomy economy, EquipmentUpgradeDefinition upgrade)
         {
@@ -502,7 +512,8 @@ namespace Atlantis.Player
             // Coloured title strip matches the station on the boat: green sells, orange equips.
             Color previousBackground = GUI.backgroundColor;
             GUI.backgroundColor = kind == BoatTerminalKind.Sales ? new Color(0.3f, 0.9f, 0.45f) : new Color(1f, 0.55f, 0.15f);
-            GUILayout.Box(kind == BoatTerminalKind.Sales ? "SATIŞ TERMİNALİ" : "EKİPMAN MAĞAZASI", GUILayout.ExpandWidth(true));
+            GUILayout.Box(kind == BoatTerminalKind.Sales ? "SATIŞ TERMİNALİ" :
+                GameplayRules.LegacySystems ? "EKİPMAN MAĞAZASI" : "CANLI MAĞAZASI", GUILayout.ExpandWidth(true));
             GUI.backgroundColor = previousBackground;
             GUILayout.Label(economy == null ? "" : kind == BoatTerminalKind.Sales
                 ? $"Bakiye: {economy.Balance} · Kargo: {economy.SellableCount} satılabilir (tahmini {economy.SellableValue})"

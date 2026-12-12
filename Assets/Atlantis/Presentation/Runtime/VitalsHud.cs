@@ -30,7 +30,7 @@ namespace Atlantis.Presentation
         private void OnGUI()
         {
             DiverVitals state = vitals != null ? vitals.Vitals : null;
-            if (state == null)
+            if (!GameplayRules.LegacySystems || state == null)
                 return;
 
             float scale = HudStyle.Scale;

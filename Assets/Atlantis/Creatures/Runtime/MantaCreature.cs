@@ -63,6 +63,8 @@ namespace Atlantis.Creatures
             State = new CreatureState(creatureId);
             if (definition != null)
                 Bonding = new BondingSession(definition.bondSteps, definition.bondTimeout, definition.retryCooldown);
+            if (!GameplayRules.LegacySystems)
+                gameObject.SetActive(false);
         }
 
         private void Update()

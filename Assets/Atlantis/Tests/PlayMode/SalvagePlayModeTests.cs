@@ -52,9 +52,13 @@ namespace Atlantis.Tests.PlayMode
 
         private SalvageWorld World => InScene<SalvageWorld>().Single();
 
+        private bool previousLegacySystems;
+
         [SetUp]
         public void SetUp()
         {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
             originalCaptureDelta = Time.captureDeltaTime;
             Time.captureDeltaTime = 1f / 30f;
             saveRoot = Path.Combine(Path.GetTempPath(), "Atlantis-Salvage-" + Guid.NewGuid().ToString("N"));
@@ -64,6 +68,7 @@ namespace Atlantis.Tests.PlayMode
         [UnityTearDown]
         public IEnumerator TearDown()
         {
+            GameplayRules.LegacySystems = previousLegacySystems;
             foreach (GameObject diver in extraDivers)
                 if (diver != null)
                     UnityEngine.Object.Destroy(diver);

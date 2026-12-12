@@ -53,9 +53,13 @@ namespace Atlantis.Tests.PlayMode
         private SalvageObject chest;
         private SalvageCarrier carrier;
 
+        private bool previousLegacySystems;
+
         [UnitySetUp]
         public IEnumerator SetUp()
         {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
             previousProfile = DigProfileArgument.Selected;
             previousCaptureDeltaTime = Time.captureDeltaTime;
             previousCursorLock = Cursor.lockState;
@@ -84,6 +88,7 @@ namespace Atlantis.Tests.PlayMode
         [UnityTearDown]
         public IEnumerator TearDown()
         {
+            GameplayRules.LegacySystems = previousLegacySystems;
             try
             {
                 if (scene.IsValid() && scene.isLoaded)

@@ -98,6 +98,8 @@ namespace Atlantis.Player
 
         private void Update()
         {
+            if (!GameplayRules.LegacySystems)
+                return;
             SalvageWorld world = SalvageWorld.Find(gameObject.scene);
             // First goal: swim a few metres. Only movement made with swim input counts, so a save-load
             // reposition or a respawn never completes it.

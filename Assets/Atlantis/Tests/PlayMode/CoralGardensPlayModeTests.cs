@@ -54,6 +54,118 @@ namespace Atlantis.Tests.PlayMode
         private DiverEquipment Gear => vitals.GetComponent<DiverEquipment>();
 
         [UnityTest]
+        public IEnumerator V2CoralGardensHidesLegacyContentAndPaysWhenSandIsDelivered()
+        {
+            GameplayRules.LegacySystems = false;
+            yield return Load(Prototype);
+            Assert.That(InScene<SalvageObject>().Any(), Is.True);
+            AssertHidden<SalvageObject>();
+            AssertHidden<SalvageSpawnPoint>();
+            AssertHidden<BuriedSalvage>();
+            AssertHidden<BuriedExcavationObject>();
+            AssertHidden<LiftBalloonRack>();
+            AssertHidden<SalvageDeliveryZone>();
+            AssertHidden<CluePickup>();
+            AssertHidden<TabletPickup>();
+            AssertHidden<PlanPickup>();
+            AssertHidden<CampWorkbench>();
+            AssertHidden<ResourceNode>();
+            AssertHidden<SedimentProcessingStation>();
+            Assert.That(InScene<BoatTerminal>().Single(terminal => terminal.Kind == BoatTerminalKind.Sales)
+                .gameObject.activeInHierarchy, Is.False);
+            Assert.That(InScene<PointOfInterest>().Any(point => point.isActiveAndEnabled), Is.False);
+            Assert.That(InScene<ExcavatedEntrance>().Any(entrance => entrance.gameObject.activeInHierarchy), Is.True);
+
+            var dig = vitals.GetComponent<ExcavationTool>();
+            var boat = InScene<BoatSedimentProcessor>().Single();
+            var world = SalvageWorld.Find(scene);
+            Assert.That(world.Economy.Balance, Is.Zero);
+            Assert.That(world.Goals.Current, Is.EqualTo("dig"));
+            var sand = dig.HomeSite.transform.position + new Vector3(3f, 0f, 4f);
+            Assert.That(dig.HomeSite.Dig(sand, dig.ActiveTool).Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(world.Goals.Current, Is.EqualTo("deliver"));
+            long carried = dig.Stock.Grams;
+            Assert.That(carried, Is.GreaterThanOrEqualTo(boat.Density));
+
+            var deposit = InScene<SedimentDepositZone>().Single();
+            yield return AimAt(deposit.GetComponent<Collider>(), deposit);
+            yield return Tap(Key.E);
+            // ATL-C01 pays the balance on delivery and retains only the fractional litre in raw storage.
+            long earned = carried / boat.Density;
+            Assert.That(world.Economy.Balance, Is.EqualTo(earned));
+            Assert.That(inventory.LastMessage, Does.Contain($"+{earned}"));
+            Assert.That(world.Goals.Current, Is.EqualTo("upgrade_crab"));
+            Assert.That(dig.Stock.Grams, Is.Zero);
+            Assert.That(boat.State.RawGrams, Is.EqualTo(carried % boat.Density));
+            yield return Tap(Key.E);
+            Assert.That(world.Economy.Balance, Is.EqualTo(earned));
+
+            Saves.SaveOnExit();
+            yield return Load(Prototype);
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            Assert.That(SalvageWorld.Find(scene).Economy.Balance, Is.EqualTo(earned));
+            Assert.That(InScene<BoatSedimentProcessor>().Single().State.RawGrams, Is.EqualTo(carried % boat.Density));
+
+            void AssertHidden<T>() where T : Component =>
+                Assert.That(InScene<T>().Any(component => component.gameObject.activeInHierarchy), Is.False, typeof(T).Name);
+        }
+
+        [UnityTest]
+        public IEnumerator V2ShopAndEquipmentSelectionOnlyOfferCreaturesAndSandCapacity()
+        {
+            GameplayRules.LegacySystems = false;
+            yield return Load(Prototype);
+            var dig = vitals.GetComponent<ExcavationTool>();
+            var world = SalvageWorld.Find(scene);
+            var shop = InScene<BoatTerminal>().Single(terminal => terminal.Kind == BoatTerminalKind.Shop);
+            var crab = inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
+            var snail = inventory.Content.FindGrowth(ExcavationToolKind.Vacuum);
+            var carry = inventory.Content.FindUpgrade(UpgradeStat.SedimentCarry);
+            world.Economy.CreditIncome(crab.At(2).price + snail.ownership.At(2).price);
+            yield return AimAt(shop.GetComponent<Collider>(), shop);
+            shop.Interact(inventory);
+            Assert.That(reader.Menu, Is.EqualTo(PlayerMenu.Terminal));
+
+            // ATL-C01 removes mechanical equipment from the existing shop list.
+            var rows = (IEnumerable)typeof(BoatTerminal).GetField("rows", PrivateInstance).GetValue(shop);
+            var titles = rows.Cast<object>()
+                .Select(row => (string)row.GetType().GetProperty("Title").GetValue(row))
+                .Where(title => !string.IsNullOrEmpty(title));
+            Assert.That(titles, Is.EquivalentTo(new[] { crab.displayName, snail.displayName, carry.displayName }));
+            reader.CloseMenu(PlayerMenu.Terminal);
+            Assert.That(shop.Buy(inventory, inventory.Content.FindUpgrade(UpgradeStat.DetectorRange)),
+                Is.EqualTo(EconomyResult.UnknownItem));
+
+            Assert.That(dig.EquipmentSlotCount, Is.EqualTo(2));
+            Assert.That(dig.EquipmentSlotKind(0), Is.EqualTo(EquipmentKind.Shovel));
+            Assert.That(dig.EquipmentSlotKind(1), Is.EqualTo(EquipmentKind.Vacuum));
+            Assert.That(dig.SelectEquipmentSlot(1), Is.False);
+            Assert.That(shop.BuyGrowth(inventory, crab, 2), Is.EqualTo(EconomyResult.Success));
+            Assert.That(world.Goals.IsDone("upgrade_crab"), Is.True);
+            Assert.That(shop.Buy(inventory, snail.ownership), Is.EqualTo(EconomyResult.Success));
+            Assert.That(world.Goals.IsDone("buy_snail"), Is.True);
+
+            FreezeForEquipment();
+            yield return Tap(Key.R);
+            Assert.That(dig.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Vacuum));
+            foreach (DiverTool tool in Enum.GetValues(typeof(DiverTool)))
+                if (tool != DiverTool.Excavation)
+                {
+                    Assert.That(Gear.Allows(tool), Is.False);
+                    Gear.Select(tool);
+                }
+            Assert.That(dig.SelectEquipmentSlot(2), Is.False);
+            Assert.That(dig.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Vacuum));
+            Assert.That(vitals.GetComponent<DiverInstruments>().Scan(), Is.EqualTo(SonarScanResult.Unavailable));
+
+            var sand = dig.HomeSite.transform.position + new Vector3(3f, 0f, 4f);
+            Assert.That(dig.HomeSite.Dig(sand, dig.ActiveTool).Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(world.Goals.IsDone("dig_snail"), Is.True);
+            yield return Tap(Key.R);
+            Assert.That(dig.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Shovel));
+        }
+
+        [UnityTest]
         public IEnumerator TerminalReservesCrystalsForUnownedRecipesAndSellsOnlySurplus()
         {
             yield return Load(Prototype);
@@ -387,6 +499,30 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(dig.Stock.Grams, Is.Zero);
             Saves.SaveOnExit();
             Assert.That(File.Exists(Path.Combine(worldDirectory, SaveFileStore.OlderSchemaFile(5))), Is.True);
+
+            // Load the existing legacy fixture through the v2 scene path, then round-trip it.
+            fixture.economy.balance = 743;
+            fixture.goals = new[] { "swim", "carry", "deliver" };
+            File.WriteAllText(main, JsonUtility.ToJson(fixture));
+            GameplayRules.LegacySystems = false;
+            yield return Load(Prototype);
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            var restored = SalvageWorld.Find(scene);
+            Assert.That(restored.Economy.Balance, Is.EqualTo(743));
+            Assert.That(restored.Economy.Level(oldDig.id), Is.EqualTo(2));
+            Assert.That(restored.Goals.IsDone("deliver"), Is.False);
+            Assert.That(inventory.State.Equipment, Does.Contain(depth.output.id));
+            Assert.That(vitals.Vitals.OxygenCapacity, Is.EqualTo(180f));
+            Assert.That(vitals.Vitals.SafeDepth, Is.EqualTo(80f));
+            boat = InScene<BoatSedimentProcessor>().Single();
+            double elapsed = boat.State.Manual.elapsed;
+            yield return null;
+            Assert.That(boat.State.Manual.elapsed, Is.EqualTo(elapsed));
+            Saves.SaveOnExit();
+            var resaved = SaveData.ParseJson(File.ReadAllText(main));
+            Assert.That(resaved.economy.balance, Is.EqualTo(743));
+            Assert.That(resaved.economy.upgrades.Single(upgrade => upgrade.upgradeId == oldDig.id).level, Is.EqualTo(2));
+            Assert.That(resaved.sedimentProcessing.manual.elapsed, Is.EqualTo(elapsed));
 
             void Fill(long target)
             {
@@ -2804,9 +2940,13 @@ namespace Atlantis.Tests.PlayMode
                 snapshot.sedimentProcessing), Is.True);
         }
 
+        private bool previousLegacySystems;
+
         [SetUp]
         public void SetUp()
         {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
             originalCaptureDelta = Time.captureDeltaTime;
             originalCursorLock = Cursor.lockState;
             originalCursorVisibility = Cursor.visible;
@@ -2818,6 +2958,7 @@ namespace Atlantis.Tests.PlayMode
         [UnityTearDown]
         public IEnumerator TearDown()
         {
+            GameplayRules.LegacySystems = previousLegacySystems;
             if (scene.IsValid() && scene.isLoaded)
             {
                 Scene empty = SceneManager.CreateScene("Coral Gardens Test Cleanup");

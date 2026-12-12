@@ -105,6 +105,8 @@ namespace Atlantis.Player
 
         public void Select(DiverTool tool)
         {
+            if (!GameplayRules.LegacySystems && tool != DiverTool.Excavation)
+                return;
             Stop();
             if (!Allows(tool))
             {
@@ -114,8 +116,8 @@ namespace Atlantis.Player
             Selected = tool;
         }
 
-        public bool Allows(DiverTool tool) => excavation != null ? excavation.Allows(tool) :
-            tool is DiverTool.Excavation or DiverTool.Detector;
+        public bool Allows(DiverTool tool) => tool == DiverTool.Excavation || GameplayRules.LegacySystems &&
+            (excavation != null ? excavation.Allows(tool) : tool == DiverTool.Detector);
 
         public static string ToolName(DiverTool tool) => tool switch
         {

@@ -486,7 +486,16 @@ namespace Atlantis.Player
                     Dug?.Invoke(hit, world);
                 return hit;
             }
-            return Dig(world, brush, 0, destination);
+            DigOutcome outcome = Dig(world, brush, 0, destination);
+            // A short vacuum tick can report Dug while its grams are still in the sub-gram remainder.
+            if (!GameplayRules.LegacySystems && outcome.Result == DigResult.Dug &&
+                SalvageWorld.Find(gameObject.scene) is { } operation)
+            {
+                operation.Goals.Mark("dig");
+                if (definition.kind == ExcavationToolKind.Vacuum)
+                    operation.Goals.Mark("dig_snail");
+            }
+            return outcome;
         }
 
         internal DigResult Preview(Vector3 world, ExcavationToolDefinition definition, Vector3 direction,

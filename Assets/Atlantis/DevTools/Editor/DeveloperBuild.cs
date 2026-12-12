@@ -14,6 +14,21 @@ namespace Atlantis.DevTools
         private const string RideMotionOutput = "Builds/ATL-D06.3.1/ProjectAtlantis.exe";
         private const string IntegrationOutput = "Builds/ATL-INT01/ProjectAtlantis.exe";
         private const string MusicOutput = "Builds/ATL-A01/ProjectAtlantis.exe";
+        private const string CozyOutput = "Builds/ATL-C01/ProjectAtlantis.exe";
+        private const string CozyLauncher = @"@echo off
+setlocal
+rem Kum Teslim Testi - ATL-C01 (v2: kumu gemiye teslim et, dogrudan para)
+rem Sol tik kaz, R canli degistir, E kumu gemiye teslim et / magaza, G canli komutlari, Esc duraklat, F10 gelistirici paneli.
+rem Temiz baslangic icin oyun kapaliyken KumKayit klasorunun adini degistir.
+pushd ""%~dp0"" || exit /b 1
+if not exist ""%~dp0ProjectAtlantis.exe"" (
+    echo ProjectAtlantis.exe bulunamadi. Once ATL-C01 gelistirici build'ini alin.
+    popd
+    exit /b 1
+)
+start """" ""%~dp0ProjectAtlantis.exe"" -atlantisSaveRoot ""%~dp0KumKayit""
+popd
+";
         private const string MusicLauncher = @"@echo off
 setlocal
 rem Muzik Testi - ATL-A01 (dinamik arka plan muzigi)
@@ -124,6 +139,14 @@ popd
             BuildWindows64(MusicOutput, "ATL-A01");
             string launcher = Path.Combine(Path.GetDirectoryName(MusicOutput), "Muzik_Testi.cmd");
             File.WriteAllText(launcher, MusicLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+        }
+
+        [MenuItem("Atlantis/Build Developer Build (C01 Cozy)")]
+        public static void BuildWindows64C01()
+        {
+            BuildWindows64(CozyOutput, "ATL-C01");
+            string launcher = Path.Combine(Path.GetDirectoryName(CozyOutput), "Kum_Teslim_Testi.cmd");
+            File.WriteAllText(launcher, CozyLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
         }
 
         private static void BuildWindows64(string output, string task)

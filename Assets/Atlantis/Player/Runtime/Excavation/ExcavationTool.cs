@@ -59,6 +59,7 @@ namespace Atlantis.Player
         private bool fullToolSet, vacuumAvailable;
         private string vacuumLockReason;
         private int selectedTool;
+        private string savedLegacySelection;
         private bool pressed, acceptedHold;
         private double nextUse = double.NegativeInfinity;
         private Gamepad rumblingPad;
@@ -105,6 +106,7 @@ namespace Atlantis.Player
             ? tools.Length + (int)equipment.Selected - 1 : selectedTool;
         public string SelectedToolId => equipment != null && equipment.Selected != DiverTool.Excavation
             ? equipment.Selected.ToString() : activeTool?.kind.ToString();
+        public string SelectedToolForSave => savedLegacySelection ?? SelectedToolId;
         public bool CanSelectEquipment => CanSelectEquipmentSlot(ignoreMenu: false);
         public ExcavationTarget Target { get; private set; }
         public Vector3 AimPoint { get; private set; }
@@ -179,12 +181,13 @@ namespace Atlantis.Player
 
         private void ConfigureAvailableTools(bool allTools)
         {
+            allTools &= GameplayRules.LegacySystems;
             fullToolSet = allTools;
             vacuumAvailable = allTools || vacuumUpgrade == null || economy?.Level(vacuumUpgrade.id) >= 2;
             tools = Array.FindAll(allTools ? new[] { shovel, vacuum, jet, drill } :
                 new[] { shovel, vacuum },
                 definition => definition != null);
-            diverToolCount = equipment == null ? 0 : allTools ? (int)DiverTool.Winch : (int)DiverTool.Detector;
+            diverToolCount = equipment == null || !GameplayRules.LegacySystems ? 0 : allTools ? (int)DiverTool.Winch : (int)DiverTool.Detector;
             selectedTool = 0;
             ActiveTool = tools.Length == 0 ? null : tools[0];
         }
@@ -454,7 +457,8 @@ namespace Atlantis.Player
         {
             if (slot < 0 || slot >= EquipmentSlotCount)
             {
-                SelectExcavationTool(0);
+                if (GameplayRules.LegacySystems)
+                    SelectExcavationTool(0);
                 return false;
             }
             if (IsLockedSlot(slot))
@@ -464,6 +468,7 @@ namespace Atlantis.Player
                 inventory?.Report($"{tools[slot].displayName} · {reason}");
                 return false;
             }
+            savedLegacySelection = null;
             if (slot == EquipmentSlot && (slot >= tools.Length || ActiveTool != null))
                 return true;
             if (slot < tools.Length)
@@ -480,6 +485,14 @@ namespace Atlantis.Player
         {
             if (string.IsNullOrEmpty(id) || probe != null)
                 return;
+            if (!GameplayRules.LegacySystems)
+            {
+                int creature = Array.FindIndex(tools, candidate =>
+                    string.Equals(candidate.kind.ToString(), id, StringComparison.OrdinalIgnoreCase));
+                savedLegacySelection = creature < 0 ? id : null;
+                SelectExcavationTool(creature);
+                return;
+            }
             if (Enum.TryParse(id, ignoreCase: true, out DiverTool tool) && tool != DiverTool.Excavation &&
                 string.Equals(tool.ToString(), id, StringComparison.OrdinalIgnoreCase) && equipment != null)
                 equipment.Select(tool);
@@ -493,7 +506,7 @@ namespace Atlantis.Player
             if (tools.Length == 0 || probe != null)
                 return false;
             int slot = Array.FindIndex(tools, tool => tool.kind == kind);
-            if (previewLockedVacuum && kind == ExcavationToolKind.Vacuum && slot < 0)
+            if (slot < 0 && (!GameplayRules.LegacySystems || previewLockedVacuum && kind == ExcavationToolKind.Vacuum))
                 return false;
             SelectExcavationTool(slot, previewLockedVacuum && kind == ExcavationToolKind.Vacuum);
             return true;

@@ -141,7 +141,7 @@ namespace Atlantis.Presentation
             float topInset = 112f * HudStyle.Scale;
             float height = Mathf.Min(Screen.height - topInset - 12f, 680f);
             Rect panel = new((Screen.width - width) * 0.5f, (Screen.height + topInset - height) * 0.5f, width, height);
-            float journalWidth = width * 0.34f;
+            float journalWidth = GameplayRules.LegacySystems ? width * 0.34f : 0f;
             int previousDepth = GUI.depth;
             GUI.depth = -10;
             GUI.Box(panel, GUIContent.none, HudStyle.Panel);
@@ -162,7 +162,8 @@ namespace Atlantis.Presentation
             double now = Time.timeAsDouble;
             Rect mapArea = new(panel.x + 12f, panel.y + 38f, width - journalWidth - 24f, height - 76f);
             DrawMap(mapArea, playerCell, shark, now);
-            DrawJournal(new Rect(mapArea.xMax + 8f, mapArea.y, journalWidth - 8f, mapArea.height), shark, now);
+            if (GameplayRules.LegacySystems)
+                DrawJournal(new Rect(mapArea.xMax + 8f, mapArea.y, journalWidth - 8f, mapArea.height), shark, now);
             GUI.depth = previousDepth;
         }
 
@@ -274,7 +275,7 @@ namespace Atlantis.Presentation
 
             foreach (ExplorationSite site in sites)
             {
-                if (site == null || !exploration.Discovery.HasLocation(site.LocationId))
+                if (site == null || !site.isActiveAndEnabled || !exploration.Discovery.HasLocation(site.LocationId))
                     continue;
                 if (!caveLabels.TryGetValue(site, out string label))
                     caveLabels.Add(site, label = "● " + site.DisplayName);
@@ -295,7 +296,7 @@ namespace Atlantis.Presentation
             }
 
             // Points of interest appear only once located by sonar or a clue.
-            if (SalvageWorld.Find(gameObject.scene) is { } salvageWorld)
+            if (GameplayRules.LegacySystems && SalvageWorld.Find(gameObject.scene) is { } salvageWorld)
                 foreach (PointOfInterest point in salvageWorld.PointsOfInterest)
                 {
                     PoiStatus status = point != null ? salvageWorld.Expedition.Status(point.Id) : PoiStatus.Unknown;

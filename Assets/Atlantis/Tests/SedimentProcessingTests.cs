@@ -8,12 +8,63 @@ namespace Atlantis.Tests.EditMode
 {
     public sealed class SedimentProcessingTests
     {
+        private bool previousLegacySystems;
+
+        [TearDown]
+        public void RestoreGameplayRules() => GameplayRules.LegacySystems = previousLegacySystems;
+
+        [SetUp]
+        public void SetUp()
+        {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
+        }
+
         private const string West = "excavation.west";
         private const string East = "excavation.east";
         private const string Copper = "item.mineral.copper";
         private const string Gold = "item.mineral.gold";
         private static readonly SedimentDistribution Distribution = new(1000, 800,
             new[] { new SedimentYield(Copper, 250), new SedimentYield(Gold, 30) });
+
+        [Test]
+        public void V2DeliveryPaysWholeLitresAndCarriesRemainder()
+        {
+            GameplayRules.LegacySystems = false;
+            var boat = new SedimentProcessing(100_000, 7);
+            var stock = Carried(2_750);
+            var economy = new OperationEconomy();
+
+            Assert.That(boat.Deliver(stock, 1000, 3, economy), Is.EqualTo((2750L, 2L, 6L)));
+            Assert.That(boat.RawGrams, Is.EqualTo(750));
+            Assert.That(stock.Grams, Is.Zero);
+            Assert.That(boat.Deliver(stock, 1000, 3, economy), Is.EqualTo((0L, 0L, 0L)));
+            Assert.That(boat.Deliver(Carried(250), 1000, 3, economy), Is.EqualTo((250L, 1L, 3L)));
+            Assert.That(boat.RawGrams, Is.Zero);
+            Assert.That(economy.Balance, Is.EqualTo(9));
+        }
+
+        [Test]
+        public void V2FirstDeliveryPaysSavedRawSandWithoutAdvancingLegacyBatches()
+        {
+            var oldBoat = new SedimentProcessing(100_000, 7);
+            oldBoat.Deposit(Carried(32_750));
+            Assert.That(Start(oldBoat, SedimentStation.Manual, 30_000), Is.True);
+            var boat = new SedimentProcessing(100_000, 42);
+            boat.Restore(oldBoat.Capture());
+
+            GameplayRules.LegacySystems = false;
+            var stock = new SedimentStock(100_000);
+            var economy = new OperationEconomy();
+            Assert.That(boat.Tick(10), Is.False);
+            Assert.That(boat.Deliver(stock, 1000, 1, economy), Is.EqualTo((0L, 2L, 2L)));
+            Assert.That(boat.Deliver(stock, 1000, 1, economy), Is.EqualTo((0L, 0L, 0L)));
+            Assert.That(boat.RawGrams, Is.EqualTo(750));
+            Assert.That(stock.DepositedGrams, Is.EqualTo(2000));
+            Assert.That(boat.Manual.elapsed, Is.Zero);
+            Assert.That(boat.Manual.Grams, Is.EqualTo(30_000));
+            Assert.That(economy.Balance, Is.EqualTo(2));
+        }
 
         [Test]
         public void DepositMovesOnlyWhatFitsAndLeavesPlayerCapacityIndependent()

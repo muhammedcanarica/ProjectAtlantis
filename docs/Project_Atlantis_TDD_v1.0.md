@@ -816,8 +816,32 @@ Durum: uygulandı, commit edildi (`a442da0`); kullanıcı kabul etti ve push edi
 Açık: elle dinleme kabulü (geçiş hissi, ses seviyesi 0,55, ruins kutusunun sınırları); gamepad ile müzik sesi ayarı yok; `DiverInstruments` ve karakter seçimi sesleri mixer'a yönlenmiyor; low-pass varsayılan kapalı; Suno kullanım hakkı kullanıcı onayında.
 
 ## 34 | ATL-C01: v2 sadeleştirme — teslimde para, eski sistemler kapalı (12.12.2026)
-Durum: uygulanıyor. Kaynak: GDD v2.0 §00, kullanıcı kararı 12.12.2026.
+Durum: uygulandı, kullanıcı kabulü bekliyor. Kaynak: GDD v2.0 §00, kullanıcı kararı 12.12.2026.
 
 Kapsam: kum teslim edilince doğrudan ortak bakiyeye para (§05); eleme ve eski satış akışı aktif oyunda kapalı; mekanik ekipman mağazadan, HUD'dan ve ekipman seçiminden gizli; oksijen, basınç ve ölüm aktif oyunda kapalı; hazine, kurtarma, ipucu ve crafting görevleri ana oynanıştan çıkar; yeni başlangıç görevleri. Eski sistemler fiziksel olarak silinmez, kayıt uyumu korunur. Balina ve yeni canlı bu görevde yok.
 
-Uygulama ayrıntıları, test sonuçları ve build bu bölüme işin sonunda eklenir.
+**Tek anahtar.** `Atlantis.Core.GameplayRules.LegacySystems` (statik, varsayılan `false` = v2). Eski sistemler yalnız bu bayrağa bakar; build ve normal oyunda kapalıdır. Eski regresyon testleri `SetUp`'ta açar, `TearDown`'da eski değere döndürür.
+
+**Teslimde para.** `SedimentProcessing.Deliver`: oyuncu deposu gemi ham deposuna taşınır (`Deposit`), sonra tam litreler ödenir: `litre = ham gram / yoğunluk`, `bakiye += litre × pricePerLitre`. Ödenen gramlar ham depodan ve bölge kayıtlarından düşer, kayıt kütle defterinde `SedimentStock.DepositedGrams`'a yazılır (kütle korunur, kayıt doğrulaması geçer); eleme imleci ilerlemez. Litreden küçük artık ham depoda kalır, sonraki teslimde ödenir. Eski kayıttaki ham kum ilk teslimde aynı kuralla ödenir. `OperationEconomy.CreditIncome` (pozitif, taşma korumalı). `BoatSedimentDefinition.pricePerLitre` = 1 (taslak). Teslim mesajı: "Kum teslim edildi · N L · +para".
+
+**Kapatılanlar (v2).** Eleme başlatma/tick/toplama, kargo ve mineral satışı, satış terminali; ekipman çarkı ve kısayollar yalnız yengeç ve salyangoz (dedektör, sonar, tarayıcı, mıknatıs, kesici, vinç, balon, su jeti, matkap seçilemez; sonar tuşu çalışmaz); mağaza yalnız canlı seviyeleri, `Upgrade_Vacuum` (salyangoz) ve `Upgrade_SedimentCarry`; `PlayerVitals` oksijen/basınç/sağlık güncellemesi durur (konum ve kontrol noktası sürer), ölüm ve risk eşyası kaybı yok, `VitalsHud` gizli; crafting ve envanter menüsü kapalı; manta ve köpek balığı pasif; `SalvageWorld.HideLegacyContent` sahne yüklenince (Awake sonrası, Start öncesi) kurtarma nesneleri, doğum noktaları, gömülü buluntular, balon rafları, teslim bölgeleri, ipucu/tablet/plan, tezgâh, kaynak düğümü, eleme istasyonları, satış terminali ve eğitim istasyonlarını kapatır; keşif hacimleri yalnız bileşen olarak kapanır (mimariyi kapatmamak için). Harita günlüğü ve POI listesi gizli.
+
+**Kayıt uyumu.** Şema 7 değişmedi. v2'de kurtarılan eşya kimlikleri, konumlar, doğum noktası durumları, kurtarma çantaları, seçili eski alet ve eski hedefler yüklenir ve yeniden yazılırken korunur; eski davranış (bayrak açık) kargo kimliklerini önceki gibi birleştirir. `SaveValidator` eski ve yeni hedef kimliklerini kabul eder; yalnız eski hedef içeren listede `deliver` yeni kum hedefini tamamlamaz.
+
+**Başlangıç görevleri.** `OperationGoals.Steps` = dig, deliver, upgrade_crab, buy_snail, dig_snail (Kum kaz / Kumu gemiye teslim et / Yengeci geliştir / Emici Salyangozu satın al / Salyangozla kum kaz). İşaretleme gerçek kazı (`ExcavationSite.Dig`, canlı kazısı dahil), teslim, mağaza alımı ve yüklemede mevcut seviyelerden gelir.
+
+**Değişen dosyalar.** Core: `ExcavationState`, `SedimentProcessing`, `SaveValidator`, `OperationEconomy`, `OperationGoals` (GameplayRules). Player: `BoatSedimentDefinition/Processor`, `ExcavationSite`, `ExcavationTool`, `SedimentDepositZone`, `SedimentProcessingStation`, `BoatTerminal`, `BuriedSalvage`, `DiverEquipment`, `DiverInstruments`, `GameContent`, `PlayerExploration`, `PlayerInputReader`, `PlayerInventory`, `PlayerVitals`, `RecoveryBag`, `SalvageCarrier`, `SalvageSpawnPoint`, `SalvageWorld`. Creatures: `MantaCreature`, `SharkCreature`. Persistence: `SaveManager`. Presentation: `ExcavationHud`, `InventoryHud`, `MapHud`, `VitalsHud`. Data: `Boat_Sediment.asset`. DevTools: `DeveloperBuild` (C01 build). Sahne ve prefab dosyası değişmedi.
+
+**Testler.** Yeni: `SedimentProcessingTests.V2DeliveryPaysWholeLitresAndCarriesRemainder`, `V2FirstDeliveryPaysSavedRawSandWithoutAdvancingLegacyBatches`; `EconomyTests` gelir ve kapalı satış; `SalvageTests.OperationGoalsAreOrderFreeMilestones` (yeni sıra; davranış tasarım gereği değişti); `CoralGardensPlayModeTests.V2CoralGardensHidesLegacyContentAndPaysWhenSandIsDelivered`, `V2ShopAndEquipmentSelectionOnlyOfferCreaturesAndSandCapacity`; `VitalsPlayModeTests.V2KeepsOxygenAndHealthWithoutDyingAtDepth`; şema 5 fixture testi v2 yüklemeyi de doğrular. Eski sistem testleri (eleme, kurtarma, ekipman, keşif, oksijen, crafting, manta, köpek balığı, kayıt) silinmedi; bayrağı açarak çalışır.
+
+| Kontrol | Sonuç |
+|---|---|
+| EditMode | 442/443 PASS (1 açık atlama) |
+| PlayMode | 443/444 PASS: 438 batchmode + 5 `Cursor.lockState` testi pencereli (bilinen batchmode sınırı), 1 açık atlama |
+| Build | Windows x64 `Builds/ATL-C01/Kum_Teslim_Testi.cmd` PASS |
+| Build smoke (Coral Gardens, 12 sn, 2 tur, A01 ile aynı koşul) | 0 istisna; C01 377/398 FPS, %1 low 219/243, p99 4,0/3,5 ms ↔ A01 342/314 FPS, %1 low 129/117, p99 6,4/5,8 ms |
+| Kayıt smoke (build, izole kayıt, 2 açılış) | 0 istisna, şema 7 kayıt yazıldı; yükleme içeriği build'de doğrulanmadı (teslim + yeniden yükleme PlayMode testinde PASS) |
+
+Süreç: Codex Developer (gpt-6.2-sol) uygulamayı yazdı; iki derleme hatası, iki test hatası ve vakum hedefinin işaretlenmesi Claude tarafından düzeltildi. Codex Reviewer turu "workspace is out of credits" hatasıyla yarıda kaldı; inceleme Claude tarafından yapıldı. Kullanıcı elle kabul testi bekleniyor.
+
+Açık: kum litre fiyatı ve canlı fiyatları taslak; geliştirici komutlarıyla yapılan satın almalar komut sonrası otomatik kapanışta kayda yazılmıyor (önceden de böyle, C01 dışı); eğitim alanı sahnesi v2'de boş görünür (yalnız geliştirici/sahne argümanıyla açılır); canlı depoları hâlâ elle oyuncuya aktarılır (C02).

@@ -24,9 +24,13 @@ namespace Atlantis.Tests.PlayMode
         private PlayerVitals playerVitals;
         private DiverVitals Vitals => playerVitals.Vitals;
 
+        private bool previousLegacySystems;
+
         [SetUp]
         public void SetUp()
         {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
             Assert.That(Time.timeScale, Is.EqualTo(1f), "The vitals tests require normal game time.");
 
             arena = new GameObject("Vitals test arena");
@@ -52,11 +56,36 @@ namespace Atlantis.Tests.PlayMode
         [UnityTearDown]
         public IEnumerator TearDown()
         {
+            GameplayRules.LegacySystems = previousLegacySystems;
             if (arena != null)
                 Object.Destroy(arena);
             if (profile != null)
                 Object.Destroy(profile);
             yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator V2KeepsOxygenAndHealthWithoutDyingAtDepth()
+        {
+            GameplayRules.LegacySystems = false;
+            MovePlayerTo(arena.transform.position + Vector3.up * DeepY);
+            int deaths = 0;
+            playerVitals.Died += () => deaths++;
+
+            Vitals.Tick(new VitalsInput { DeltaTime = PressureSetupSeconds, Depth = -DeepY });
+            float oxygen = Vitals.Oxygen;
+            float health = Vitals.Health;
+            float pressureSeconds = Vitals.PressureSeconds;
+            Assert.That(oxygen, Is.Positive);
+            Assert.That(health, Is.EqualTo(1f).Within(0.01f));
+
+            yield return new WaitForSeconds(DeathWaitSeconds);
+            Assert.That(playerVitals.Depth, Is.EqualTo(-DeepY).Within(PositionTolerance));
+            Assert.That(Vitals.Oxygen, Is.EqualTo(oxygen));
+            Assert.That(Vitals.Health, Is.EqualTo(health));
+            Assert.That(Vitals.PressureSeconds, Is.EqualTo(pressureSeconds));
+            Assert.That(Vitals.IsDead, Is.False);
+            Assert.That(deaths, Is.Zero);
         }
 
         [UnityTest]

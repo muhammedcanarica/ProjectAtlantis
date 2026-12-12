@@ -1,4 +1,5 @@
 using System.Globalization;
+using Atlantis.Core;
 using UnityEngine;
 
 namespace Atlantis.Player
@@ -17,12 +18,28 @@ namespace Atlantis.Player
         }
 
         public string GetPrompt(PlayerInventory inventory) => boat == null ? "Tortuyu boşalt" :
+            !GameplayRules.LegacySystems ? "Kumu gemiye teslim et" :
             boat.State.RawGrams >= boat.State.CapacityGrams ? "Tekne deposu dolu" : "Tortuyu tekneye aktar";
 
         public void Interact(PlayerInventory inventory)
         {
             if (inventory == null || site == null || site.Stock == null)
                 return;
+
+            if (boat != null && !GameplayRules.LegacySystems)
+            {
+                long delivered = boat.Deposit(inventory, out long paidLitres, out long earned);
+                if (delivered > 0 || earned > 0)
+                {
+                    string litres = delivered > 0 ? Litres(delivered, boat.Density) :
+                        paidLitres.ToString(KilogramsCulture);
+                    string remaining = site.Stock.Grams > 0 ? " · Kalan kum sende" : "";
+                    inventory.Report($"Kum teslim edildi · {litres} L · +{earned}{remaining}");
+                }
+                else
+                    inventory.Report(site.Stock.Grams > 0 ? "Gemi deposu dolu" : "Teslim edilecek kum yok");
+                return;
+            }
 
             bool hadSediment = site.Stock.Grams > 0;
             long grams = boat != null ? boat.Deposit(inventory) : site.Stock.DepositAll();

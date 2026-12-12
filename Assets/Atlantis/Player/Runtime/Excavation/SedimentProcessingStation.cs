@@ -27,6 +27,8 @@ namespace Atlantis.Player
 
         public string GetPrompt(PlayerInventory inventory)
         {
+            if (!GameplayRules.LegacySystems)
+                return string.Empty;
             if (IsLocked)
                 return "Yıkama oluğunu ekipman mağazasından al";
             var batch = processor.State.Batch(station);
@@ -54,7 +56,7 @@ namespace Atlantis.Player
 
         public void Interact(PlayerInventory inventory)
         {
-            if (inventory == null || interactedFrame == Time.frameCount ||
+            if (!GameplayRules.LegacySystems || inventory == null || interactedFrame == Time.frameCount ||
                 !inventory.TryGetComponent(out PlayerInteractor interactor) ||
                 !interactor.isActiveAndEnabled || !interactor.IsInRange(GetComponent<BoxCollider>()))
                 return;

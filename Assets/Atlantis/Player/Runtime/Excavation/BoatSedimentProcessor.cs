@@ -58,13 +58,22 @@ namespace Atlantis.Player
                     definition.playerLitres) ?? definition.playerLitres) * Density;
         }
 
-        public long Deposit(PlayerInventory actor)
+        public long Deposit(PlayerInventory actor) => Deposit(actor, out _, out _);
+
+        public long Deposit(PlayerInventory actor, out long paidLitres, out long earned)
         {
+            paidLitres = earned = 0;
             if (actor == null || actor != player || home.Stock == null)
                 return 0;
-            long moved = State.Deposit(home.Stock);
-            if (moved > 0)
+            var (moved, litres, income) = State.Deliver(home.Stock, Density, definition.pricePerLitre, economy);
+            paidLitres = litres;
+            earned = income;
+            if (moved > 0 || earned > 0)
+            {
+                if (!GameplayRules.LegacySystems)
+                    SalvageWorld.Find(gameObject.scene)?.Goals.Mark("deliver");
                 actor.RequestSave();
+            }
             return moved;
         }
 
@@ -99,7 +108,7 @@ namespace Atlantis.Player
         public bool CanReveal(SedimentStation station)
         {
             var batch = State.Batch(station);
-            return batch?.IsComplete == true && (!requirePersistence ||
+            return GameplayRules.LegacySystems && batch?.IsComplete == true && (!requirePersistence ||
                 ReferenceEquals(batch, station == SedimentStation.Manual ? savedManual : savedSluice));
         }
 

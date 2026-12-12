@@ -27,9 +27,7 @@ namespace Atlantis.Core
         public bool IsSellable => !IsStoryItem;
     }
 
-    // Single writer for the shared operation balance, boat cargo and team upgrade levels. Delivery only fills
-    // cargo; money is earned when cargo or bag salvage is sold. Requests name their target (cargo id, upgrade
-    // level), so a repeated or concurrent request fails instead of paying or charging twice.
+    // Single writer for the shared operation balance, boat cargo and team upgrade levels.
     public sealed class OperationEconomy
     {
         private readonly List<CargoEntry> cargo = new();
@@ -66,8 +64,7 @@ namespace Atlantis.Core
 
         public int Level(string upgradeId) => upgradeId != null && levels.TryGetValue(upgradeId, out int level) ? level : 1;
 
-#if UNITY_EDITOR || ATLANTIS_DEV
-        internal bool AdjustDeveloperBalance(int amount)
+        public bool CreditIncome(long amount)
         {
             if (amount <= 0 || Balance > long.MaxValue - amount)
                 return false;
@@ -75,6 +72,9 @@ namespace Atlantis.Core
             Changed?.Invoke();
             return true;
         }
+
+#if UNITY_EDITOR || ATLANTIS_DEV
+        internal bool AdjustDeveloperBalance(int amount) => CreditIncome(amount);
 
         internal void ClearDeveloperBalance()
         {
@@ -119,6 +119,8 @@ namespace Atlantis.Core
         public EconomyResult TrySell(string cargoId, out int earned)
         {
             earned = 0;
+            if (!GameplayRules.LegacySystems)
+                return EconomyResult.NotSellable;
             int index = cargo.FindIndex(entry => entry.Id == cargoId);
             if (index < 0)
                 return EconomyResult.UnknownItem;
@@ -134,6 +136,8 @@ namespace Atlantis.Core
 
         public long SellAllCargo()
         {
+            if (!GameplayRules.LegacySystems)
+                return 0;
             long earned = 0;
             foreach (CargoEntry entry in cargo)
                 if (entry.IsSellable)
@@ -152,6 +156,8 @@ namespace Atlantis.Core
             out long earned)
         {
             earned = 0;
+            if (!GameplayRules.LegacySystems)
+                return EconomyResult.NotSellable;
             if (inventory == null || string.IsNullOrWhiteSpace(itemId))
                 return EconomyResult.UnknownItem;
             if (amount <= 0 || unitPrice < 0)

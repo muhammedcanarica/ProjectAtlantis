@@ -12,9 +12,16 @@ namespace Atlantis.Tests.EditMode
         private const string Client = "player.client";
         private SalvageAuthority authority;
 
+        private bool previousLegacySystems;
+
+        [TearDown]
+        public void RestoreGameplayRules() => GameplayRules.LegacySystems = previousLegacySystems;
+
         [SetUp]
         public void SetUp()
         {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
             authority = new SalvageAuthority();
             authority.Register("coin", 0f, SalvageTransport.Inventory);
             authority.Register("chest", 30f, SalvageTransport.Carry);
@@ -204,21 +211,30 @@ namespace Atlantis.Tests.EditMode
         [Test]
         public void OperationGoalsAreOrderFreeMilestones()
         {
+            // ATL-C01 replaces salvage guidance with the five sand and creature milestones.
+            GameplayRules.LegacySystems = false;
             var goals = new OperationGoals();
-            Assert.That(goals.Current, Is.EqualTo("swim"));
-            Assert.That(goals.Mark("sell"), Is.True, "Goals can be reached out of order.");
-            Assert.That(goals.Mark("sell"), Is.False);
+            Assert.That(OperationGoals.Steps, Is.EqualTo(new[] { "dig", "deliver", "upgrade_crab", "buy_snail", "dig_snail" }));
+            Assert.That(goals.Current, Is.EqualTo("dig"));
+            Assert.That(goals.Mark("buy_snail"), Is.True, "Goals can be reached out of order.");
+            Assert.That(goals.Mark("buy_snail"), Is.False);
             Assert.That(goals.Mark("not.a.goal"), Is.False);
-            Assert.That(goals.Current, Is.EqualTo("swim"));
+            Assert.That(goals.Current, Is.EqualTo("dig"));
             Assert.That(goals.CompletedCount, Is.EqualTo(1));
             foreach (string step in OperationGoals.Steps)
+            {
+                if (!goals.IsDone(step))
+                    Assert.That(goals.Current, Is.EqualTo(step));
                 goals.Mark(step);
+            }
             Assert.That(goals.AllDone, Is.True);
             Assert.That(goals.Current, Is.Null);
 
             var restored = new OperationGoals();
-            restored.Restore(new[] { "carry", "unknown", "carry" });
-            Assert.That(restored.ToSaveData(), Is.EqualTo(new[] { "carry" }));
+            restored.Restore(new[] { "carry", "deliver", "sonar" });
+            Assert.That(restored.ToSaveData(), Is.Empty);
+            restored.Restore(new[] { "dig", "deliver", "unknown", "dig" });
+            Assert.That(restored.ToSaveData(), Is.EqualTo(new[] { "dig", "deliver" }));
             restored.Restore(null);
             Assert.That(restored.CompletedCount, Is.Zero);
         }

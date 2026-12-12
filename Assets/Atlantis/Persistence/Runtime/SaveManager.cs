@@ -981,7 +981,7 @@ namespace Atlantis.Persistence
                     new PlayerSaveData
                     {
                         stablePlayerId = LocalPlayerId,
-                        selectedTool = excavationTool?.SelectedToolId,
+                        selectedTool = excavationTool?.SelectedToolForSave,
                         companionSediment = excavationTool != null
                             ? excavationTool.ExistingCompanions?.CaptureSediment() : loadedCompanionSediment,
                         sediment = new SedimentSaveData
@@ -1004,7 +1004,7 @@ namespace Atlantis.Persistence
                 },
                 creatureStates = mantas.Select(manta => CaptureCreature(manta.State))
                     .Concat(sharks.Select(shark => CaptureCreature(shark.State))).ToArray(),
-                recoveryBags = InScene<RecoveryBag>().Where(bag => bag.gameObject.activeInHierarchy)
+                recoveryBags = InScene<RecoveryBag>().Where(bag => !GameplayRules.LegacySystems || bag.gameObject.activeInHierarchy)
                     .Select(bag =>
                     {
                         bag.StampCreation(WorldClock);
@@ -1040,14 +1040,21 @@ namespace Atlantis.Persistence
             var cutProgress = (save.cutBarriers ?? Array.Empty<CutBarrierSaveData>()).ToDictionary(barrier => barrier.id);
             foreach (CuttableBarrier barrier in cutBarriers)
                 barrier.Restore(cutProgress.TryGetValue(barrier.Id, out CutBarrierSaveData progress) ? progress : null);
-            var recovered = (save.recoveredSalvage ?? Array.Empty<string>())
-                .Union(save.economy?.cargo?.Select(item => item.id) ?? Enumerable.Empty<string>());
-            salvageWorld?.RestoreSave(recovered, save.economy, save.expedition, save.salvagePositions,
+            salvageWorld?.RestoreSave(save.recoveredSalvage, save.economy, save.expedition, save.salvagePositions,
                 save.goals, save.MigratedFromBeforeSchemaSeven, save.excavationRegions);
             if (save.MigratedFromBeforeSchemaSix && excavationTool != null && excavationTool.VacuumUpgrade != null)
             {
                 var upgrade = excavationTool.VacuumUpgrade;
                 salvageWorld?.Economy.TryPurchase(upgrade.id, 2, upgrade.MaxLevel, 0);
+            }
+            if (!GameplayRules.LegacySystems && salvageWorld != null)
+            {
+                var crab = inventory.Content.FindGrowth(ExcavationToolKind.Shovel);
+                if (crab != null && salvageWorld.Economy.Level(crab.id) > 1)
+                    salvageWorld.Goals.Mark("upgrade_crab");
+                var snail = inventory.Content.FindGrowth(ExcavationToolKind.Vacuum);
+                if (snail != null && snail.IsOwned(salvageWorld.Economy))
+                    salvageWorld.Goals.Mark("buy_snail");
             }
             loadedCompanionSediment = player.companionSediment;
             if (excavationTool != null && (loadedCompanionSediment?.Length > 0 || excavationTool.ExistingCompanions != null))
@@ -1120,7 +1127,7 @@ namespace Atlantis.Persistence
             var digs = (save.expedition?.digs ?? Array.Empty<DigSaveData>()).ToDictionary(dig => dig.buriedId, dig => dig.progress);
             var moved = Ids((save.salvagePositions ?? Array.Empty<SalvagePositionSaveData>()).Select(item => item.id));
             foreach (var item in InScene<BuriedExcavationObject>())
-                if (!string.IsNullOrEmpty(item.LegacyBuriedId))
+                if (GameplayRules.LegacySystems && !string.IsNullOrEmpty(item.LegacyBuriedId))
                 {
                     digs.TryGetValue(item.LegacyBuriedId, out int progress);
                     string id = item.GetComponent<SalvageObject>().SalvageId;

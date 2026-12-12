@@ -41,9 +41,13 @@ namespace Atlantis.DevTools.Tests
         private ExcavationTool Tool => input.GetComponent<ExcavationTool>();
         private string MainFile => Path.Combine(root, Save.WorldId, SaveFileStore.MainFile);
 
+        private bool previousLegacySystems;
+
         [UnitySetUp]
         public IEnumerator SetUp()
         {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
             root = Path.Combine(Path.GetTempPath(), "AtlantisDevTests-" + Guid.NewGuid().ToString("N"));
             previousRoot = SaveManager.TestSaveRoot;
             SaveManager.TestSaveRoot = root;
@@ -71,6 +75,7 @@ namespace Atlantis.DevTools.Tests
         [UnityTearDown]
         public IEnumerator TearDown()
         {
+            GameplayRules.LegacySystems = previousLegacySystems;
             SaveManager.TestSaveRoot = string.Empty;
             try
             {

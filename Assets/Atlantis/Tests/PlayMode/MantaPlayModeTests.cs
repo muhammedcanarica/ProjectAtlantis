@@ -41,9 +41,13 @@ namespace Atlantis.Tests.PlayMode
         private Transform seat;
         private WaypointRoute route;
 
+        private bool previousLegacySystems;
+
         [SetUp]
         public void SetUp()
         {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
             previousCursorLock = Cursor.lockState;
             previousCursorVisible = Cursor.visible;
             Assert.That(Time.timeScale, Is.EqualTo(1f), "P03 uses normal game time.");
@@ -118,6 +122,7 @@ namespace Atlantis.Tests.PlayMode
         [UnityTearDown]
         public IEnumerator TearDown()
         {
+            GameplayRules.LegacySystems = previousLegacySystems;
             try
             {
                 if (arena != null)

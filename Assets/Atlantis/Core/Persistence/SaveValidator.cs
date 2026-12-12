@@ -113,7 +113,8 @@ namespace Atlantis.Core
                 errors.Add("Invalid cut barriers");
 
             if (!ValidExpedition(save.expedition) || !ValidPositions(save) ||
-                (save.goals != null && !ValidIds(save.goals, new HashSet<string>(OperationGoals.Steps))))
+                (save.goals != null && !ValidIds(save.goals,
+                    new HashSet<string>(OperationGoals.Steps.Concat(OperationGoals.LegacySteps)))))
                 errors.Add("Invalid expedition");
 
             if (!ValidExploration(save.exploration))

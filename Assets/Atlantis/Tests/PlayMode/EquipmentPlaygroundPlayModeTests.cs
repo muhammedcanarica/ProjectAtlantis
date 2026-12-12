@@ -273,9 +273,13 @@ namespace Atlantis.Tests.PlayMode
         private CursorLockMode previousLock;
         private bool previousVisibility;
 
+        private bool previousLegacySystems;
+
         [SetUp]
         public void SetUp()
         {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
             previousCaptureDelta = Time.captureDeltaTime;
             previousScale = Time.timeScale;
             previousLock = Cursor.lockState;
@@ -297,6 +301,7 @@ namespace Atlantis.Tests.PlayMode
         [UnityTearDown]
         public IEnumerator TearDown()
         {
+            GameplayRules.LegacySystems = previousLegacySystems;
             bool mainLoaded = scene.IsValid() && scene.isLoaded;
             bool additiveLoaded = additiveScene.IsValid() && additiveScene.isLoaded;
             if (mainLoaded || additiveLoaded)

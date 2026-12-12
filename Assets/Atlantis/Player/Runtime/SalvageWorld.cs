@@ -21,6 +21,8 @@ namespace Atlantis.Player
         private readonly List<BuriedSalvage> buriedSites = new();
         private readonly List<IMetalDetectorTarget> detectorTargets = new();
         private readonly List<SalvageCarrier> carriers = new();
+        private string[] savedRecovered = Array.Empty<string>();
+        private SalvagePositionSaveData[] savedPositions = Array.Empty<SalvagePositionSaveData>();
 
         public SalvageAuthority Authority { get; } = new();
         public OperationEconomy Economy { get; } = new();
@@ -43,6 +45,48 @@ namespace Atlantis.Player
         public static SalvageWorld Find() => Find(SceneManager.GetActiveScene());
         public static SalvageWorld Find(Scene scene) =>
             worldsByScene.TryGetValue(scene.handle, out SalvageWorld world) ? world : null;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void RegisterSceneFilter()
+        {
+            SceneManager.sceneLoaded -= HideLegacyContent;
+            SceneManager.sceneLoaded += HideLegacyContent;
+        }
+
+        private static void HideLegacyContent(Scene scene, LoadSceneMode mode)
+        {
+            if (GameplayRules.LegacySystems)
+                return;
+
+            // Awake has registered authored IDs for the save loader. Disable gameplay before Start.
+            foreach (GameObject root in scene.GetRootGameObjects())
+                foreach (MonoBehaviour component in root.GetComponentsInChildren<MonoBehaviour>(true))
+                    switch (component)
+                    {
+                        case PointOfInterest:
+                        case ExplorationSite:
+                            // Discovery volumes can share an object with architecture, a shop, or an entrance.
+                            component.enabled = false;
+                            break;
+                        case SedimentProcessingStation:
+                        case BoatTerminal { Kind: BoatTerminalKind.Sales }:
+                        case SalvageObject:
+                        case SalvageSpawnPoint:
+                        case BuriedSalvage:
+                        case BuriedExcavationObject:
+                        case LiftBalloonRack:
+                        case SalvageDeliveryZone:
+                        case CluePickup:
+                        case TabletPickup:
+                        case PlanPickup:
+                        case CampWorkbench:
+                        case ResourceNode:
+                        case EquipmentPracticeStation:
+                        case ToolSwitchStation:
+                            component.gameObject.SetActive(false);
+                            break;
+                    }
+        }
 
         private void Awake()
         {
@@ -125,9 +169,12 @@ namespace Atlantis.Player
             if (added)
             {
                 Delivered?.Invoke(item);
-                Goals.Mark("deliver");
-                if (item.Definition.requiredLiftKg >= HeavyGoalKg)
-                    Goals.Mark("heavy");
+                if (GameplayRules.LegacySystems)
+                {
+                    Goals.Mark("deliver");
+                    if (item.Definition.requiredLiftKg >= HeavyGoalKg)
+                        Goals.Mark("heavy");
+                }
             }
             return added;
         }
@@ -135,6 +182,8 @@ namespace Atlantis.Player
         // Fixed objects that left the world for good; spawned loot is tracked by its spawn point instead.
         public string[] RecoveredIds()
         {
+            if (!GameplayRules.LegacySystems)
+                return savedRecovered;
             var ids = new List<string>();
             foreach (SalvageRecord record in Authority.Records)
                 if (record.IsGone && FindObject(record.Id) is { Spawned: false })
@@ -147,7 +196,7 @@ namespace Atlantis.Player
 
         // Fixed salvage that was moved but not recovered keeps its spot across a reload. Ballooned loads keep
         // floating (rising or at the surface); a load in a diver's hands is dropped where it is and settles.
-        public SalvagePositionSaveData[] CapturePositions() => objects.Values
+        public SalvagePositionSaveData[] CapturePositions() => !GameplayRules.LegacySystems ? savedPositions : objects.Values
             .Where(item => item != null && !item.Spawned && Authority.Get(item.SalvageId) is { IsGone: false } record &&
                 (record.BalloonCapacityKg > 0f || item.TowedPositionChanged ||
                     (!item.NeedsExcavation && (item.transform.position - item.HomePosition).sqrMagnitude >
@@ -174,23 +223,35 @@ namespace Atlantis.Player
         {
             Goals.Restore(goals);
             Economy.Restore(economy);
-            // First: digs that were done reveal their hidden salvage, which the recovered list may then remove.
+            // First: digs that were done reveal their hidden salvage in legacy play.
             Expedition.Restore(expedition);
-            if (recovered != null)
+            if (!GameplayRules.LegacySystems)
             {
-                foreach (string id in recovered)
-                {
-                    SalvageObject item = FindObject(id);
-                    if (item == null || item.Spawned || Authority.Get(id).IsGone)
-                        continue;
+                savedRecovered = recovered?.ToArray() ?? Array.Empty<string>();
+                savedPositions = positions ?? Array.Empty<SalvagePositionSaveData>();
+                if (economy == null)
+                    foreach (string id in savedRecovered)
+                        if (FindObject(id) is { Spawned: false, HasLiftSockets: false } item &&
+                            (item.Definition.methods & SalvageTransport.Inventory) == 0)
+                            RecordDelivery(item);
+                RestoreSpawnPoints(economy);
+                return;
+            }
 
-                    bool collected = (item.Definition.methods & SalvageTransport.Inventory) != 0;
-                    Authority.MarkGone(id, collected ? SalvageStatus.Collected : SalvageStatus.Delivered);
-                    if (!collected && economy == null && !item.HasLiftSockets)
-                        RecordDelivery(item);
-                    if (item.TryGetComponent(out BuriedExcavationObject _))
-                        item.gameObject.SetActive(false);
-                }
+            var recoveredIds = (recovered ?? Array.Empty<string>())
+                .Union(economy?.cargo?.Select(item => item.id) ?? Enumerable.Empty<string>());
+            foreach (string id in recoveredIds)
+            {
+                SalvageObject item = FindObject(id);
+                if (item == null || item.Spawned || Authority.Get(id).IsGone)
+                    continue;
+
+                bool collected = (item.Definition.methods & SalvageTransport.Inventory) != 0;
+                Authority.MarkGone(id, collected ? SalvageStatus.Collected : SalvageStatus.Delivered);
+                if (!collected && economy == null && !item.HasLiftSockets)
+                    RecordDelivery(item);
+                if (item.TryGetComponent(out BuriedExcavationObject _))
+                    item.gameObject.SetActive(false);
             }
 
             foreach (SalvagePositionSaveData saved in positions ?? Array.Empty<SalvagePositionSaveData>())
@@ -219,10 +280,15 @@ namespace Atlantis.Player
                     item.RestorePosition(new Vector3(saved.x, saved.y, saved.z));
                 }
 
+            RestoreSpawnPoints(economy);
+            InferGoals();
+        }
+
+        private void RestoreSpawnPoints(EconomySaveData economy)
+        {
             if (economy?.spawnPoints != null)
                 foreach (SpawnPointSaveData saved in economy.spawnPoints)
                     spawnPoints.FirstOrDefault(point => point.PointId == saved.pointId)?.Restore(saved);
-            InferGoals();
         }
 
         // Saves from before the goal list (or with progress made another way) never show outdated first steps.

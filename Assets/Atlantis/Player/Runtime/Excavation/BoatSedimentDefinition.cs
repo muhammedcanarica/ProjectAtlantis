@@ -10,6 +10,7 @@ namespace Atlantis.Player
         public EquipmentUpgradeDefinition equipment;
         [Min(1)] public int playerLitres;
         [Min(1)] public int storeLitres;
+        [Min(1)] public int pricePerLitre;
         [Min(0.1f)] public float sieveSeconds;
         [Min(0.1f)] public float sluiceSeconds;
     }

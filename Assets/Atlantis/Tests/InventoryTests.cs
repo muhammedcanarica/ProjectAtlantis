@@ -7,6 +7,18 @@ namespace Atlantis.Tests.EditMode
 {
     public class InventoryTests
     {
+        private bool previousLegacySystems;
+
+        [TearDown]
+        public void RestoreGameplayRules() => GameplayRules.LegacySystems = previousLegacySystems;
+
+        [SetUp]
+        public void SetUp()
+        {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
+        }
+
         private const string Scrap = "item.scrap";
         private const string Fiber = "item.fiber";
         private const string Crystal = "item.crystal";

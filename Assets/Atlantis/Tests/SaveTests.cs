@@ -12,15 +12,21 @@ namespace Atlantis.Tests.EditMode
 {
     public sealed class SaveTests
     {
+        private bool previousLegacySystems;
         private string directory;
 
         [SetUp]
-        public void SetUp() =>
+        public void SetUp()
+        {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
             directory = Path.Combine(Path.GetTempPath(), "Atlantis-save-tests-" + Guid.NewGuid().ToString("N"));
+        }
 
         [TearDown]
         public void TearDown()
         {
+            GameplayRules.LegacySystems = previousLegacySystems;
             if (Directory.Exists(directory))
                 Directory.Delete(directory, recursive: true);
         }

@@ -213,10 +213,12 @@ namespace Atlantis.Core
             return grams;
         }
 
+        internal void RecordDeposit(long grams) => DepositedGrams += grams;
+
         public long DepositAll()
         {
             long moved = Grams;
-            DepositedGrams += moved;
+            RecordDeposit(moved);
             Grams = 0;
             regions.Clear();
             return moved;

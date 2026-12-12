@@ -93,7 +93,8 @@ namespace Atlantis.Player
         public SpawnPointSaveData ToSaveData()
         {
             // Consumption can happen after this component's Update and before SaveManager's LateUpdate.
-            RecordConsumption(SalvageWorld.Find(gameObject.scene));
+            if (GameplayRules.LegacySystems)
+                RecordConsumption(SalvageWorld.Find(gameObject.scene));
             return new SpawnPointSaveData
             {
                 pointId = pointId, generation = Generation, active = Active, remainingSeconds = RemainingSeconds, seed = seed
@@ -105,7 +106,13 @@ namespace Atlantis.Player
             restored = true;
             seed = saved.seed;
             RemainingSeconds = Mathf.Min(saved.remainingSeconds, respawnSeconds);
-            if (saved.active)
+            if (!GameplayRules.LegacySystems)
+            {
+                Generation = saved.generation;
+                Active = saved.active;
+                RemainingSeconds = saved.remainingSeconds;
+            }
+            else if (saved.active)
                 Spawn(Mathf.Max(1, saved.generation));
             else
             {

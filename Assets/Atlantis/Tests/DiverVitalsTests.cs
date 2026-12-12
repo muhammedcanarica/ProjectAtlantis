@@ -8,9 +8,16 @@ namespace Atlantis.Tests.EditMode
     {
         private DiverVitals vitals;
 
+        private bool previousLegacySystems;
+
+        [TearDown]
+        public void RestoreGameplayRules() => GameplayRules.LegacySystems = previousLegacySystems;
+
         [SetUp]
         public void SetUp()
         {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
             vitals = new DiverVitals(new VitalsSettings());
         }
 

@@ -30,7 +30,8 @@ namespace Atlantis.Player
         public static void Restore(PlayerVitals vitals, string id, Vector3 position, IEnumerable<ItemAmount> dropped,
             double createdAt)
         {
-            position = FindSafeRecoveryPosition(vitals, position);
+            if (GameplayRules.LegacySystems)
+                position = FindSafeRecoveryPosition(vitals, position);
             GameObject marker = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             marker.name = "Recovery Bag";
             SceneManager.MoveGameObjectToScene(marker, vitals.gameObject.scene);
@@ -43,6 +44,8 @@ namespace Atlantis.Player
             bag.CreatedAt = createdAt;
             foreach (ItemAmount item in dropped)
                 bag.resources.TryAdd(item.itemId, item.amount);
+            if (!GameplayRules.LegacySystems)
+                marker.SetActive(false);
         }
 
         private static Vector3 FindSafeRecoveryPosition(PlayerVitals vitals, Vector3 position)

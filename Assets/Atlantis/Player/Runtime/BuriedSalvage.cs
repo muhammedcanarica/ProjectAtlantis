@@ -120,7 +120,7 @@ namespace Atlantis.Player
 
         private void Refresh()
         {
-            if (revealed || !Excavated)
+            if (!GameplayRules.LegacySystems || revealed || !Excavated)
                 return;
             revealed = true;
             // The hidden SalvageObject registers itself in Awake when it becomes active.

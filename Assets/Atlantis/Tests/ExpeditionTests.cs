@@ -11,9 +11,16 @@ namespace Atlantis.Tests.EditMode
     {
         private ExpeditionState state;
 
+        private bool previousLegacySystems;
+
+        [TearDown]
+        public void RestoreGameplayRules() => GameplayRules.LegacySystems = previousLegacySystems;
+
         [SetUp]
         public void SetUp()
         {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
             state = new ExpeditionState();
             state.RegisterPoi(new PoiRule("poi.field", null, startsLocated: true));
             state.RegisterPoi(new PoiRule("poi.wreck", null, startsLocated: false));

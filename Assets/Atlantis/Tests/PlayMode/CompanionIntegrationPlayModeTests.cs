@@ -36,9 +36,13 @@ namespace Atlantis.Tests.PlayMode
         private SharkCreature shark;
         private MantaCreature manta;
 
+        private bool previousLegacySystems;
+
         [UnitySetUp]
         public IEnumerator SetUp()
         {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
             previousCursorLock = Cursor.lockState;
             previousCursorVisible = Cursor.visible;
             previousDevices = null;
@@ -66,6 +70,7 @@ namespace Atlantis.Tests.PlayMode
         [UnityTearDown]
         public IEnumerator TearDown()
         {
+            GameplayRules.LegacySystems = previousLegacySystems;
             try
             {
                 if (scene.IsValid() && scene.isLoaded)

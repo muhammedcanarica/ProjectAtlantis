@@ -74,7 +74,7 @@ namespace Atlantis.Presentation
         {
             if (input != null && input.Menu != PlayerMenu.Inventory)
                 inventoryScroll = Vector2.zero;
-            if (input != null && exploration != null && exploration.Tutorial.ResultPending && SalvageWorld.Find(gameObject.scene) == null &&
+            if (GameplayRules.LegacySystems && input != null && exploration != null && exploration.Tutorial.ResultPending && SalvageWorld.Find(gameObject.scene) == null &&
                 input.TryOpenMenu(PlayerMenu.ExpeditionResult, 1, _ => input.CloseMenu(PlayerMenu.ExpeditionResult)))
                 exploration.MarkExpeditionResultShown();
         }
@@ -119,10 +119,13 @@ namespace Atlantis.Presentation
             if (menu != PlayerMenu.None)
                 return;
 
-            if (shark != null && shark.HasSonar)
-                DrawSonarSignals(shark, view, scale, margin);
-            DrawInstruments(scale, margin);
-            DrawClue(scale);
+            if (GameplayRules.LegacySystems)
+            {
+                if (shark != null && shark.HasSonar)
+                    DrawSonarSignals(shark, view, scale, margin);
+                DrawInstruments(scale, margin);
+                DrawClue(scale);
+            }
 
             string currentPrompt = interactor != null ? interactor.CurrentPrompt : "";
             float width = Mathf.Min(600f * scale, Screen.width - 2f * margin);
@@ -295,10 +298,10 @@ namespace Atlantis.Presentation
                 }
                 GUILayout.FlexibleSpace();
                 GUILayout.EndHorizontal();
-                if (economy.Cargo.Count > 0)
+                if (GameplayRules.LegacySystems && economy.Cargo.Count > 0)
                     GUILayout.Label($"Teknede {economy.SellableCount} yük · ≈ {economy.SellableValue}", label);
             }
-            if (inventory.TryGetComponent(out SalvageCarrier salvageCarrier))
+            if (GameplayRules.LegacySystems && inventory.TryGetComponent(out SalvageCarrier salvageCarrier))
             {
                 SalvageRecord held = salvageCarrier.Held != null ? salvageWorld?.Authority.Get(salvageCarrier.Held.SalvageId) : null;
                 if (held != null)
@@ -312,10 +315,13 @@ namespace Atlantis.Presentation
                 if (salvageCarrier.BalloonCapacityKg > 0f)
                     GUILayout.Label($"Balon hazır · {salvageCarrier.BalloonCapacityKg:0} kg", label);
             }
-            GUILayout.Label($"Çanta {state.Bag.Total}/{state.Bag.Capacity} {Hint("Tab", "X")}", label);
-            Bar((float)state.Bag.Total / Mathf.Max(1, state.Bag.Capacity), new Color(0.6f, 0.85f, 0.6f), scale);
-            if (salvageWorld == null)
-                GUILayout.Label($"Alet: Kademe {state.ToolTier}", label);
+            if (GameplayRules.LegacySystems)
+            {
+                GUILayout.Label($"Çanta {state.Bag.Total}/{state.Bag.Capacity} {Hint("Tab", "X")}", label);
+                Bar((float)state.Bag.Total / Mathf.Max(1, state.Bag.Capacity), new Color(0.6f, 0.85f, 0.6f), scale);
+                if (salvageWorld == null)
+                    GUILayout.Label($"Alet: Kademe {state.ToolTier}", label);
+            }
             if (manta != null && (manta.IsMounted || shark == null))
                 GUILayout.Label(manta.IsMounted ? "Vatoz: Binek" : "Vatoz: Bağlı", label);
             if (shark != null)
@@ -336,12 +342,15 @@ namespace Atlantis.Presentation
             // The salvage prototype guides with operation goals; the creature tutorial stays for Test_Traversal.
             if (SalvageWorld.Find(gameObject.scene) is { } world)
             {
-                if (excavation != null && excavation.VacuumUpgrade != null)
+                if (GameplayRules.LegacySystems && excavation != null && excavation.VacuumUpgrade != null)
                     DrawFirstDiveHint(world, margin);
                 else
                     DrawOperationGoal(world, margin);
                 return;
             }
+
+            if (!GameplayRules.LegacySystems)
+                return;
 
             TutorialState tutorial = exploration.Tutorial;
             string step = tutorial.CurrentStep;
@@ -393,15 +402,18 @@ namespace Atlantis.Presentation
             if (step == null || exploration.Tutorial.Skipped ||
                 !GameContent.OperationGoalTexts.TryGetValue(step, out var copy))
                 return;
+            if (GameplayRules.LegacySystems && step == "deliver")
+                copy = ("Yükü tekneye teslim et", "Kampın güneyindeki teknenin altına getir.");
             string controls = step switch
             {
                 "swim" => Hint("WASD", "Sol analog"),
-                "collect_small" or "carry" => Hint("E", "A"),
+                "collect_small" or "carry" or "deliver" or "upgrade_crab" or "buy_snail" => Hint("E", "A"),
+                "dig" or "dig_snail" => Hint("Sol tık", "RT"),
                 "sonar" => Hint("Sağ fare", "LT"),
                 _ => ""
             };
             // Goals can be done out of order, so show how many are done rather than a step number.
-            string text = $"Hedef: {copy.Goal} · {world.Goals.CompletedCount}/{OperationGoals.Steps.Count} tamam\n{copy.Hint} {controls}";
+            string text = $"Hedef: {copy.Goal} · {world.Goals.CompletedCount}/{world.Goals.StepCount} tamam\n{copy.Hint} {controls}";
             float width = Mathf.Min(620f * HudStyle.Scale, Screen.width * 0.4f);
             GUI.Box(new Rect((Screen.width - width) * 0.5f, margin, width, 82f * HudStyle.Scale), text, prompt);
         }

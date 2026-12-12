@@ -121,6 +121,35 @@ namespace Atlantis.Core
             return moved;
         }
 
+        public (long MovedGrams, long PaidLitres, long Earned) Deliver(SedimentStock stock, int density,
+            int pricePerLitre, OperationEconomy economy)
+        {
+            long moved = Deposit(stock);
+            if (GameplayRules.LegacySystems || density <= 0 || pricePerLitre <= 0 || economy == null)
+                return (moved, 0, 0);
+
+            long litres = Math.Min(RawGrams / density, (long.MaxValue - economy.Balance) / pricePerLitre);
+            if (litres == 0)
+                return (moved, 0, 0);
+
+            long paidGrams = litres * density;
+            long remaining = paidGrams;
+            foreach (var region in regions.Values)
+            {
+                long consumed = Math.Min(remaining, region.rawGrams);
+                region.rawGrams -= consumed;
+                remaining -= consumed;
+                if (remaining == 0)
+                    break;
+            }
+            RawGrams -= paidGrams;
+            // Keep paid sand in the existing save mass ledger, without advancing the sieve's yield cursor.
+            stock.RecordDeposit(paidGrams);
+            long earned = litres * pricePerLitre;
+            economy.CreditIncome(earned);
+            return (moved, litres, earned);
+        }
+
 #if UNITY_EDITOR || ATLANTIS_DEV
         internal long DrainDeveloperRaw(SedimentStock stock)
         {
@@ -142,7 +171,7 @@ namespace Atlantis.Core
         {
             long mass = Math.Min(capacityGrams, RawGrams);
             long collectedThrough = CollectedThrough(station);
-            if (mass <= 0 || Batch(station) != null || collectedThrough == long.MaxValue ||
+            if (!GameplayRules.LegacySystems || mass <= 0 || Batch(station) != null || collectedThrough == long.MaxValue ||
                 !double.IsFinite(fullSeconds) || fullSeconds <= 0 || ruleVersion is < 0 or > RateRule)
                 return false;
 
@@ -181,7 +210,7 @@ namespace Atlantis.Core
 
         public bool Tick(double seconds)
         {
-            if (!double.IsFinite(seconds) || seconds <= 0)
+            if (!GameplayRules.LegacySystems || !double.IsFinite(seconds) || seconds <= 0)
                 return false;
 
             bool manualFinished = Advance(Manual, seconds);
@@ -192,7 +221,7 @@ namespace Atlantis.Core
         public bool TryCollect(SedimentStation station, ResourceStore destination)
         {
             var batch = Batch(station);
-            if (batch?.IsComplete != true || !IsNextBatch(batch.index, CollectedThrough(station)) ||
+            if (!GameplayRules.LegacySystems || batch?.IsComplete != true || !IsNextBatch(batch.index, CollectedThrough(station)) ||
                 batch.outputs.Sum(item => (long)item.amount) > destination.Capacity - destination.Total)
                 return false;
 

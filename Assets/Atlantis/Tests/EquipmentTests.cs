@@ -13,6 +13,18 @@ namespace Atlantis.Tests
 {
     public sealed class EquipmentTests
     {
+        private bool previousLegacySystems;
+
+        [TearDown]
+        public void RestoreGameplayRules() => GameplayRules.LegacySystems = previousLegacySystems;
+
+        [SetUp]
+        public void SetUp()
+        {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
+        }
+
         [TestCase(AtlanteanCharacterSetup.MalePrefab)]
         [TestCase(AtlanteanCharacterSetup.FemalePrefab)]
         public void AtlanteanPrefabHasValidAvatarClipsAndSockets(string path)

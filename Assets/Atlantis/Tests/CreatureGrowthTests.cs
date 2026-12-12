@@ -16,6 +16,18 @@ namespace Atlantis.Tests.EditMode
 {
     public sealed class CreatureGrowthTests
     {
+        private bool previousLegacySystems;
+
+        [TearDown]
+        public void RestoreGameplayRules() => GameplayRules.LegacySystems = previousLegacySystems;
+
+        [SetUp]
+        public void SetUp()
+        {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
+        }
+
         private const string Data = "Assets/Atlantis/Content/Data/";
         private const string CoralGardens = "Assets/Atlantis/Scenes/Prototype_CoralGardens.unity";
         private const BindingFlags InstanceMethod = BindingFlags.Instance | BindingFlags.NonPublic;

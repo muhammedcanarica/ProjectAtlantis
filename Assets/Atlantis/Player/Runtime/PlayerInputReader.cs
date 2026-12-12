@@ -1,4 +1,5 @@
 using System;
+using Atlantis.Core;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
@@ -112,7 +113,8 @@ namespace Atlantis.Player
         internal bool SwimmingSuspendedByMenu => HasMenu && resumeSwimming;
         public bool IsUseToolHeld => isActiveAndEnabled && !HasMenu && !WheelCapturesInput && menuChangeFrame != Time.frameCount &&
             useTool?.IsPressed() == true;
-        public bool CanUseResourceShortcut => isActiveAndEnabled && !HasMenu && !WheelCapturesInput && useTool != null &&
+        public bool CanUseResourceShortcut => GameplayRules.LegacySystems &&
+            isActiveAndEnabled && !HasMenu && !WheelCapturesInput && useTool != null &&
             (equipment == null || equipment.Selected == DiverTool.Excavation);
         internal bool ReleasedUseToolThisFrame => useTool?.WasReleasedThisFrame() == true;
         public Gamepad ToolGamepad => useTool?.activeControl?.device as Gamepad;
@@ -189,7 +191,8 @@ namespace Atlantis.Player
                 return false;
             if (menu == PlayerMenu.Map && (!MapAvailable || exploration == null || !exploration.isActiveAndEnabled))
                 return false;
-            if ((menu == PlayerMenu.Inventory || menu == PlayerMenu.Pause) && !InventoryAvailable)
+            if ((menu == PlayerMenu.Inventory && !GameplayRules.LegacySystems) ||
+                ((menu == PlayerMenu.Inventory || menu == PlayerMenu.Pause) && !InventoryAvailable))
                 return false;
 
             activeMenu = menu;
@@ -354,7 +357,7 @@ namespace Atlantis.Player
             }
             if (!HasMenu && Pressed(command))
                 CommandPressed?.Invoke();
-            if (!HasMenu && Pressed(sonar))
+            if (GameplayRules.LegacySystems && !HasMenu && Pressed(sonar))
                 SonarPressed?.Invoke();
         }
 

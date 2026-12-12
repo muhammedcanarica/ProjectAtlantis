@@ -133,7 +133,7 @@ namespace Atlantis.Presentation
             float amountHeight = MeasureRow(amount);
             float gap = 4f * scale, barHeight = collects ? 8f * scale : 0f;
             float boatHeight = 0f, manualHeight = 0f, sluiceHeight = 0f;
-            if (sedimentProcessor != null)
+            if (GameplayRules.LegacySystems && sedimentProcessor != null)
             {
                 var state = sedimentProcessor.State;
                 if (displayedBoatGrams != state.RawGrams)

@@ -92,7 +92,7 @@ namespace Atlantis.Player
         public SonarScanResult Scan()
         {
             SalvageWorld world = SalvageWorld.Find(gameObject.scene);
-            if (!isActiveAndEnabled || world == null || (reader != null && reader.HasMenu))
+            if (!GameplayRules.LegacySystems || !isActiveAndEnabled || world == null || (reader != null && reader.HasMenu))
                 return SonarScanResult.Unavailable;
             if (Time.time < nextScan)
             {
@@ -162,6 +162,8 @@ namespace Atlantis.Player
 
         private void Update()
         {
+            if (!GameplayRules.LegacySystems)
+                return;
             if (contacts.Count > 0 && Time.time > ContactsUntil)
                 contacts.Clear();
 

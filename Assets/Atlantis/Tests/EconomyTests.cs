@@ -12,13 +12,51 @@ namespace Atlantis.Tests.EditMode
     {
         private OperationEconomy economy;
 
+        private bool previousLegacySystems;
+
+        [TearDown]
+        public void RestoreGameplayRules() => GameplayRules.LegacySystems = previousLegacySystems;
+
         [SetUp]
         public void SetUp()
         {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
             economy = new OperationEconomy();
             Assert.That(economy.TryAddCargo(new CargoEntry("chest", "salvage.def.treasure_chest", 100, false)), Is.True);
             Assert.That(economy.TryAddCargo(new CargoEntry("statue", "salvage.def.ancient_statue", 500, false)), Is.True);
             Assert.That(economy.TryAddCargo(new CargoEntry("tablet", "salvage.def.story", 900, true)), Is.True);
+        }
+
+        [Test]
+        public void CreditIncomeIgnoresNonPositiveAndOverflowingAmounts()
+        {
+            GameplayRules.LegacySystems = false;
+            int changes = 0;
+            economy.Changed += () => changes++;
+            Assert.That(economy.CreditIncome(0), Is.False);
+            Assert.That(economy.CreditIncome(-1), Is.False);
+            Assert.That(economy.CreditIncome(long.MaxValue), Is.True);
+            Assert.That(economy.CreditIncome(1), Is.False);
+            Assert.That(economy.Balance, Is.EqualTo(long.MaxValue));
+            Assert.That(changes, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void V2SellingLeavesCargoAndMineralsUntouched()
+        {
+            GameplayRules.LegacySystems = false;
+            economy.TryAddCargo(new CargoEntry("chest", "chest", 100, false));
+            int cargoCount = economy.Cargo.Count;
+            var inventory = new InventoryState(12);
+            inventory.Bank.TryAdd("ore", 2);
+
+            Assert.That(economy.TrySell("chest", out _), Is.EqualTo(EconomyResult.NotSellable));
+            Assert.That(economy.SellAllCargo(), Is.Zero);
+            Assert.That(economy.TrySellResource(inventory, "ore", 2, 10, out _), Is.EqualTo(EconomyResult.NotSellable));
+            Assert.That(economy.Balance, Is.Zero);
+            Assert.That(economy.Cargo.Count, Is.EqualTo(cargoCount));
+            Assert.That(inventory.Bank.Count("ore"), Is.EqualTo(2));
         }
 
         [Test]

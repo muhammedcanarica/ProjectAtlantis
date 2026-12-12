@@ -70,7 +70,7 @@ namespace Atlantis.Player
         {
             Vector3 movement = position - previousPosition;
             previousPosition = position;
-            if (vitals?.Vitals == null || input == null || Tutorial.Finished)
+            if (!GameplayRules.LegacySystems || vitals?.Vitals == null || input == null || Tutorial.Finished)
                 return;
 
             Tutorial.Tick(Time.deltaTime);

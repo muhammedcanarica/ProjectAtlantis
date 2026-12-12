@@ -39,9 +39,13 @@ namespace Atlantis.Tests.PlayMode
         private CursorLockMode previousCursorLock;
         private bool previousCursorVisibility;
 
+        private bool previousLegacySystems;
+
         [UnitySetUp]
         public IEnumerator SetUp()
         {
+            previousLegacySystems = GameplayRules.LegacySystems;
+            GameplayRules.LegacySystems = true;
             previousCaptureDeltaTime = Time.captureDeltaTime;
             previousCursorLock = Cursor.lockState;
             previousCursorVisibility = Cursor.visible;
@@ -1012,6 +1016,7 @@ namespace Atlantis.Tests.PlayMode
         [UnityTearDown]
         public IEnumerator TearDown()
         {
+            GameplayRules.LegacySystems = previousLegacySystems;
             try
             {
                 if (traversalScene.IsValid() && traversalScene.isLoaded)
