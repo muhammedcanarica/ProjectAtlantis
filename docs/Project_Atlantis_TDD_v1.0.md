@@ -103,7 +103,7 @@ Multiplayer kapsam dışı; ağ paketi eklenmez. Low Poly URP, mevcut ModelKit/V
 |---|---|
 | C01 Sadeleştirme | Teslimde doğrudan para, çift ödeme yok; eski sistemler aktif oyunda kapalı; yeni başlangıç görevleri; eski kayıt yüklenir; tam regresyon; build. |
 | C02 Canlı filosu ve kazı otomasyonu | Tür–alet ayrımı, kalıcı kimlik, aynı türden çok canlı, kazı alanı, otomatik teslim/dönüş, yönetim ekranı, kayıt; 1–50 canlı stres testi (§35). |
-| C03 Balina taşıma | Balina satın alma/seviye, dolu depodan kumu alıp gemiye teslim, kum korunumu, kayıt. |
+| C03 Balina taşıma ve lojistik | Balina modeli ve 5 seviye, toplama/teslim, hedef paylaşımı, binek, kayıt, balinalı/balinasız verimlilik ve 10/25/50 kazıcı performansı (§36). |
 | C04 Gemi kapasitesi | Gemiye bağlı canlı kapasitesi ve gemi yükseltmesi. |
 | C05 Atlantis ilerlemesi | Kumun altındaki şehir bölümleri, açığa çıkma ölçümü, alan açılması. |
 | C06 Final | Şehir görünümü sinematiği, final müziği, credits; tek sefer. |
@@ -883,3 +883,22 @@ Süreç: Codex Developer (gpt-6.2-sol) bölüm A, bölüm B ve iki inceleme düz
 
 Bilinen sorunlar: (1) Yükleme anında devre dışı olan, sonra etkinleşen gemi işlemcisine yapılan canlı teslimi kayda yazılamayabilir (kayıt kurulumu ilk işlemciye bağlı); oyunda gemi hiç devre dışı kalmadığı için ulaşılmıyor. (2) Çapraz eğimde park edilmiş binek yüklemeden sonra yönünü hafifçe eğime göre çevirebilir (görsel). (3) Teslim kabuğu ilkel şekillerden geçici görsel. (4) Gömülerek gitme düz çizgidir, görsel izi basittir. (5) Kesin fiyat ve kapasite dengesi yapılmadı.
 
+
+## 36 | ATL-C03: balina taşıma ve lojistik (13.12.2026)
+Durum: uygulanıyor. Kaynak: kullanıcı görevi 13.12.2026, GDD v2.0 §04 ve §06.
+
+**Tür.** `Growth_Whale` (`creature.whale`, `role = Hauler`, kazı aleti yok). Balinanın elde aşaması ve "ana canlısı" yoktur: her balina filo canlısıdır (`creature.whale.1`, `.2`…; numara tekrar kullanılmaz), kendi seviyesiyle gelir. İlk ve sonraki balinalar `fleetPrice` ile alınır ve Sv 1 başlar; seviye geliştirme seviye fiyatıyla. Seviye verisi (`CreatureGrowthLevel`): fiyat, depo litresi, yüzme hızı, boy, prefab, ikon, `rideable`, yeni `multiPickup` (Sv 3+) ve `autoHaul` (Sv 4+). Taslak değerler: alış 8.000; Sv 2 4.000, Sv 3 8.000, Sv 4 15.000, Sv 5 30.000; depo 4.000 / 8.000 / 14.000 / 24.000 / 40.000 L; hız 5 / 6 / 7 / 8 / 9 m/s.
+
+**Hareket.** Balina ayrı bir saha bileşeniyle (`WhaleCompanion`) suda üç boyutlu yüzer: hedefe yumuşak dönüşle ilerler, deniz tabanından en az bir mesafe ve su yüzeyinin altında bir pay korur, ileriye bakan tek ışın/küre sorgusuyla engelin üstünden geçer. Balinalar birbirine ve canlılara çarpışma uygulamaz. Yerde yürüyen canlı kodu (`CreatureCompanion`) değişmez.
+
+**Toplama ve teslim.** Balina kazıcının yanına yaklaşınca kumu kısa bir akışla `SedimentStock.TransferTo` ile kendi deposuna alır; kazıcı `Digging` durumunda kalır. Aktarım para üretmez. Teslim: gemi altındaki teslim kabuğu, C02'deki `BoatSedimentProcessor.DeliverCompanion` (tam litre ödeme, artık gemide, ödenen gram oyuncu defterine, 5 sn kayıt birleştirme). Kütle: kazıcı + balina + oyuncu deposu + defter + gemi ham deposu + dağılan = kazılan.
+
+**Lojistik.** Filo sahibi (`CreatureCompanionCommands`) kazıcı → balina rezervasyon tablosu tutar; bir kazıcıyı en çok bir balina hedefler. Otomatik balina (Sv 4+) kum taşıyan kazıcılar arasından doluluk oranı en yüksek olanı seçer (eşik veride, taslak %50; eşiği geçen yoksa en dolu), rezerve eder, gider, toplar. Sv 3+ balina deposunda yer kaldıkça en yakın uygun ikinci kazıcıya geçer; dolunca veya hedef kalmayınca teslim eder, sonra yeniden planlar. Hedef iptal, geri çağırma, kazıcının elde/binek/silinmiş olması veya süre aşımında (ulaşılamıyor) rezervasyon bırakılır ve yeniden planlanır. Dolan kazıcı: kendisine yönelmiş bir balina varsa en çok bekleme süresi (veride, taslak 20 sn) kadar alanda bekler ("Balina bekleniyor"), süre dolarsa veya balina yoksa C02 teslimine gider.
+
+**Elle kontrol.** Komutlar: Takip et, Bekle, Geri çağır, Kum topla (Sv 1–2: en yakın kumlu kazıcı / nişan alınan kazıcı; Sv 3+: tur), Teslim et, Otomatik taşıma (Sv 4+). Sv 5 binek: mevcut binme kamerası ve girdisi yeniden kullanılır, yüzme yukarı/aşağı girdileriyle üç boyutlu sürüş; binekteyken kazıcıya yaklaşınca toplama, teslim kabuğunda teslim.
+
+**Görsel.** Blender betiği `Art/Creatures/Source/build_whale.py --level 1..5` (mevcut `creature_pipeline.py` ortak araçları), mid poly, yengeç/salyangoz sanat yönü, 2K atlaslar, organik yüzgeç ve kuyruk; seviyeler boy, oran, renk ve ayrıntıda değişir. Klipler: Idle, Swim, Turn, Collect (ağız açılır, kum içe çekilir), Deliver (kum bırakma). Doluluk karın blendshape'i ile ve toplama/teslimde kum akışı parçacığıyla görünür. Sv 5 `Seat` soketi. Unity: `Assets/Atlantis/Content/Creatures/Whale`, prefab'lar, malzemeler, mağaza ikonları; karşılaştırmalı L1–L5 render.
+
+**Kayıt.** Balinalar mevcut `fleet` bloğunda (kimlik, tür, numara, seviye, konum, yön, görev evresi, hedef kazıcı, otomatik bayrağı); depoları `companionSediment` içinde canlı kimliğiyle. Toplama/teslim adımları atomik olduğu için her an kaydetmek kum kaybı veya çift ödeme üretmez. C01/C02 kayıtları balinasız yüklenir; şema 7.
+
+**Ölçüm.** Aynı alan, aynı kazıcı sayısı, aynı simüle süre: balinasız ve balinalı filoda teslim edilen kum (L/dk) ve kazıcıların kazıda geçirdiği süre oranı karşılaştırılır; 10/25/50 kazıcıyla kare süresi.

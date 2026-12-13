@@ -58,7 +58,7 @@ Başlangıç (ATL-C01): oyuncu gemide 0 parayla ve elinde Sv 1 Kazıcı Yengeçl
 |---|---|---|
 | Kazıcı Yengeç | Kıskaçla ritmik, dar ve derin kazı | Oyunda, 5 seviye |
 | Emici Salyangoz | Basılı tutunca sürekli, geniş emme | Oyunda, 5 seviye; satın alınır |
-| Balina | Dolu depolardan kumu gemiye taşır | Planlı (yol haritası C03) |
+| Balina | Kazıcıların deposundaki kumu toplayıp gemiye taşır; kazmaz | C03, 5 seviye; satın alınır |
 | Yeni kazıcı/taşıyıcı türler | Doğal özellikleriyle farklı iş makinesi görevleri | Aday, tür listesi açık karar |
 
 - Seviye yolu: Sv 1–3 elde kullanılır; Sv 4 orta boy, sahaya konup komutla çalışır; Sv 5 dev, üzerine binilir ve elle sürülür. Seviye kazı gücünü, genişliğini, hızını, boyu ve depo kapasitesini büyütür.
@@ -76,7 +76,8 @@ Otomasyon makine, boru veya pompa değil, canlı davranışıdır:
 - Oyuncu kazı alanını zemin üzerinde dikdörtgen olarak işaretler ve bir veya birden çok canlıyı (Sv 4+) alana görevlendirir. Canlılar alandaki kazılmamış noktaları kendileri seçer; aynı noktayı iki canlı almaz, canlılar birbirini engellemez.
 - Deposu dolan canlı kuma gömülür, kumun içinden geminin altındaki **teslim kabuğuna** gider, kumu teslim eder (para doğrudan bakiyeye, aynı kural) ve yine kumun içinden alana döner. Yürüyen canlılar su yüzeyine çıkmaz; derin çukurdan çıkış da kumun içinden olur (C02 kararı, taslak).
 - Alan tamamen kazılınca canlılar alanda bekler ve oyuncuya bildirim gider. Oyuncu görevi istediği an iptal edebilir veya canlıyı geri çağırabilir; toplu görevlendirme ve toplu geri çağırma vardır.
-- Hedef döngü (C03): balina dolu kazıcıdan kumu alıp gemiye taşır; kazıcı gömülüp gitmeden kazmaya devam eder.
+- **Balina taşıması (C03, 13.12.2026):** Balina kazmayan taşıyıcıdır, suda üç boyutlu yüzer. Dolmaya yaklaşan kazıcıya gider, kumunu kendi deposuna alır (kazıcı kazmayı sürdürür), yeri varsa başka kazıcılardan da toplar, dolunca veya hedef kalmayınca gemiye teslim eder ve işe döner. Kumun kazıcıdan balinaya geçmesi para üretmez; para yalnız gemiye teslimde kazanılır. Aynı kazıcıya birden çok balina yönelmez. Balina yoksa C02 teslimi aynen çalışır; balina zorunluluk değil, verimlilik avantajıdır.
+- Balina seviyeleri: Sv 1 Yavru Balina (elle komut: takip, bekle, geri çağır, kum topla, teslim et), Sv 2 Genç Balina (daha çok kapasite ve hız), Sv 3 Yetişkin Balina (bir turda birden çok kazıcıdan toplama), Sv 4 Büyük Balina (tam otomatik taşıma), Sv 5 Dev Balina (yüksek kapasite, üzerine binilir, üç boyutlu yüzme kontrolü, elle toplama ve teslim). Her seviye boy, gövde, renk ve ayrıntıda değişir; mekanik parça veya konteyner yoktur. Fiyat, kapasite ve hız veridedir (taslak).
 - Canlı yönetim ekranı (G): her canlı için tür ve ad, seviye, görev, kum doluluğu, durum ve Görev ver / Geri çağır / Geliştir.
 - Kapalı oyunda üretim yoktur. Otomasyon angaryayı azaltır; oyuncunun hedefi yeni alanları açmak ve Atlantis'i ortaya çıkarmaktır.
 
