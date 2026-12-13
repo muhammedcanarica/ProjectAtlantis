@@ -847,7 +847,7 @@ Süreç: Codex Developer (gpt-6.2-sol) uygulamayı yazdı; iki derleme hatası, 
 Açık: kum litre fiyatı ve canlı fiyatları taslak; geliştirici komutlarıyla yapılan satın almalar komut sonrası otomatik kapanışta kayda yazılmıyor (önceden de böyle, C01 dışı); eğitim alanı sahnesi v2'de boş görünür (yalnız geliştirici/sahne argümanıyla açılır); canlı depoları hâlâ elle oyuncuya aktarılır (C02).
 
 ## 35 | ATL-C02: canlı filosu ve kazı otomasyonu (12.12.2026)
-Durum: uygulandı, kullanıcı kabulü bekliyor. Kaynak: kullanıcı görevi 12.12.2026, GDD v2.0 §04 ve §06.
+Durum: kullanıcı elle kabul testi 10/10 PASS (13.12.2026), push edildi. Kaynak: kullanıcı görevi 12.12.2026, GDD v2.0 §04 ve §06.
 
 **Tür ve alet.** `CreatureGrowthDefinition` türdür. Yeni alan `role` (`Digger`, ileride `Hauler`); `kind` (kazı aleti) yalnız kazıcıda anlamlıdır. Tür adı, fiil ve dönüş hızı gibi yengeç/salyangoz koşulları türe/role göre okunur; balina `kind` gerektirmeden eklenebilir. Yeni veri: `fleetPrice` (ek canlı fiyatı, taslak). Ek canlılar `CreatureGrowthDefinition.CommandLevel` (Sv 4) ile başlar.
 
