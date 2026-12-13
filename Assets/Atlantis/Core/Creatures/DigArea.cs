@@ -14,6 +14,8 @@ namespace Atlantis.Core
         {
             public string Claimant;
             public bool Done;
+            // Worked passes: the area is dug layer by layer, because a deep single pit slows each stroke.
+            public int Visits;
         }
 
         private readonly Cell[] cells;
@@ -67,7 +69,7 @@ namespace Atlantis.Core
         {
             if (string.IsNullOrEmpty(creatureId))
                 return -1;
-            int nearest = -1;
+            int nearest = -1, fewest = int.MaxValue;
             float best = float.PositiveInfinity;
             for (int i = 0; i < cells.Length; i++)
             {
@@ -79,8 +81,9 @@ namespace Atlantis.Core
                 var (cellX, cellZ) = CentreOf(i);
                 float dx = cellX - x, dz = cellZ - z;
                 float distance = dx * dx + dz * dz;
-                if (distance >= best)
+                if (cell.Visits > fewest || cell.Visits == fewest && distance >= best)
                     continue;
+                fewest = cell.Visits;
                 best = distance;
                 nearest = i;
             }
@@ -92,12 +95,14 @@ namespace Atlantis.Core
             return nearest;
         }
 
-        public bool Release(string creatureId, int index, bool done = false)
+        public bool Release(string creatureId, int index, bool done = false, bool worked = false)
         {
             if (string.IsNullOrEmpty(creatureId) || index < 0 || index >= cells.Length ||
                 cells[index].Claimant != creatureId)
                 return false;
             cells[index].Claimant = null;
+            if (worked)
+                cells[index].Visits++;
             ClaimCount--;
             if (done)
             {

@@ -16,6 +16,22 @@ namespace Atlantis.DevTools
         private const string MusicOutput = "Builds/ATL-A01/ProjectAtlantis.exe";
         private const string CozyOutput = "Builds/ATL-C01/ProjectAtlantis.exe";
         private const string FleetOutput = "Builds/ATL-C02/ProjectAtlantis.exe";
+        private const string WhaleOutput = "Builds/ATL-C03/ProjectAtlantis.exe";
+        private const string WhaleLauncher = @"@echo off
+setlocal
+rem Balina Tasima Testi - ATL-C03 (balina kazicilardan kum toplar, gemiye teslim eder)
+rem Balina gemideki magazadan alinir. G (kumanda LB+Y): canli yonetimi, Kum topla, Teslim et, Otomatik tasima (Sv4+), Gelistir.
+rem Sv5 balina: E bin/in, WASD yuz, yukari/asagi dalis tuslari, kaziciya yakinken E topla, teslim kabugunda E teslim. F10: gelistirici paneli.
+rem Temiz baslangic icin oyun kapaliyken BalinaKayit klasorunun adini degistir.
+pushd ""%~dp0"" || exit /b 1
+if not exist ""%~dp0ProjectAtlantis.exe"" (
+    echo ProjectAtlantis.exe bulunamadi. Once ATL-C03 gelistirici build'ini alin.
+    popd
+    exit /b 1
+)
+start """" ""%~dp0ProjectAtlantis.exe"" -atlantisSaveRoot ""%~dp0BalinaKayit""
+popd
+";
         private const string FleetLauncher = @"@echo off
 setlocal
 rem Canli Filosu Testi - ATL-C02 (birden fazla canli, kazi alani, otomatik teslim)
@@ -171,6 +187,14 @@ popd
             BuildWindows64(FleetOutput, "ATL-C02");
             string launcher = Path.Combine(Path.GetDirectoryName(FleetOutput), "Canli_Filosu_Testi.cmd");
             File.WriteAllText(launcher, FleetLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+        }
+
+        [MenuItem("Atlantis/Build Developer Build (C03 Whale)")]
+        public static void BuildWindows64C03()
+        {
+            BuildWindows64(WhaleOutput, "ATL-C03");
+            string launcher = Path.Combine(Path.GetDirectoryName(WhaleOutput), "Balina_Tasima_Testi.cmd");
+            File.WriteAllText(launcher, WhaleLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
         }
 
         private static void BuildWindows64(string output, string task)

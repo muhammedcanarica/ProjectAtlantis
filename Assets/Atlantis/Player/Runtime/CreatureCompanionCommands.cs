@@ -7,7 +7,7 @@ using UnityEngine.SceneManagement;
 namespace Atlantis.Player
 {
     [RequireComponent(typeof(ExcavationTool))]
-    public sealed class CreatureCompanionCommands : MonoBehaviour
+    public sealed partial class CreatureCompanionCommands : MonoBehaviour
     {
         private static readonly string[] Labels = { "Takip et", "Burayı kaz", "Bekle", "Geri çağır", "Topla", "Tortuyu al" };
         private enum FleetAction { Place, Cycle, AssignAll, RecallAll, Assign, Cancel, Upgrade }
@@ -86,7 +86,7 @@ namespace Atlantis.Player
                 foreach (var companion in companions.Values)
                     if (companion != null && !companion.IsHeld)
                         count++;
-                return count;
+                return count + whales.Count;
             }
         }
 
@@ -111,6 +111,9 @@ namespace Atlantis.Player
 
         private void OnEnable()
         {
+            foreach (var whale in whales.Values)
+                if (whale != null)
+                    whale.enabled = true;
             economy = Tool.Economy;
             if (economy != null)
                 economy.Changed += RefreshLevels;
@@ -118,6 +121,9 @@ namespace Atlantis.Player
 
         private void RefreshLevels()
         {
+            foreach (var whale in whales.Values)
+                if (whale != null)
+                    whale.RefreshLevel();
             foreach (var companion in companions.Values)
                 if (companion != null)
                     companion.RefreshLevel();
@@ -129,6 +135,7 @@ namespace Atlantis.Player
 
         internal void Unregister(CreatureCompanion actor)
         {
+            CancelHaulFor(actor);
             if (companions.TryGetValue(actor.CreatureId, out var registered) && ReferenceEquals(registered, actor))
             {
                 companions.Remove(actor.CreatureId);
@@ -148,19 +155,21 @@ namespace Atlantis.Player
             return FindObjectsByType<BoatSedimentProcessor>(FindObjectsSortMode.None);
         }
 
-        internal bool TrySelectDeliveryTarget(Vector3 origin, out BoatSedimentProcessor boat, out Vector3 point)
+        internal bool TrySelectDeliveryTarget(Vector3 origin, out BoatSedimentProcessor boat, out Vector3 point,
+            Predicate<BoatSedimentProcessor> canVisit = null)
         {
-            if (FindDeliveryTarget(origin, out boat, out point))
+            if (FindDeliveryTarget(origin, out boat, out point, canVisit))
                 return true;
             if (Time.timeAsDouble < nextBoatDiscovery)
                 return false;
 
             // All retrying creatures share this discovery window.
             boatProcessors = DiscoverBoats();
-            return FindDeliveryTarget(origin, out boat, out point);
+            return FindDeliveryTarget(origin, out boat, out point, canVisit);
         }
 
-        private bool FindDeliveryTarget(Vector3 origin, out BoatSedimentProcessor boat, out Vector3 point)
+        private bool FindDeliveryTarget(Vector3 origin, out BoatSedimentProcessor boat, out Vector3 point,
+            Predicate<BoatSedimentProcessor> canVisit)
         {
             boat = null;
             point = default;
@@ -168,7 +177,7 @@ namespace Atlantis.Player
             foreach (var candidate in BoatProcessors())
             {
                 if (candidate == null || candidate.gameObject.scene != gameObject.scene ||
-                    !candidate.TryGetDeliveryPoint(out Vector3 destination))
+                    canVisit?.Invoke(candidate) == false || !candidate.TryGetDeliveryPoint(out Vector3 destination))
                     continue;
                 float distance = (origin - destination).sqrMagnitude;
                 if (distance >= best)
@@ -278,7 +287,7 @@ namespace Atlantis.Player
             if (fleet.Get(id) is FleetCreature extra)
                 return extra;
             var growth = inventory?.Content?.FindGrowth(id);
-            return growth != null && growth.IsOwned(Tool.Economy) ? FleetCreature.Primary(id) : null;
+            return growth is { role: CreatureRole.Digger } && growth.IsOwned(Tool.Economy) ? FleetCreature.Primary(id) : null;
         }
 
         private CreatureCompanion GetOrCreate(CreatureGrowthDefinition growth, FleetCreature creature)
@@ -307,7 +316,10 @@ namespace Atlantis.Player
                 return EconomyResult.UnknownItem;
             if (!growth.IsOwned(Tool.Economy))
                 return EconomyResult.MissingRequirement;
-            return fleet.TryBuy(Tool.Economy, growth.id, number, price);
+            var result = fleet.TryBuy(Tool.Economy, growth.id, number, price);
+            if (result == EconomyResult.Success && growth.role == CreatureRole.Hauler)
+                CreateWhale(growth, fleet.Get(FleetCreature.MakeId(growth.id, number)));
+            return result;
         }
 
         public EconomyResult TryUpgrade(string id, int targetLevel)
@@ -471,6 +483,9 @@ namespace Atlantis.Player
         internal long ResetPracticeSediment(ExcavationSite patch)
         {
             long removed = 0;
+            foreach (var whale in whales.Values)
+                if (whale != null)
+                    removed += whale.Stock.RemoveCarriedRegion(patch.State.RegionId);
             foreach (var companion in companions.Values)
             {
                 companion.CancelPracticeDig(patch);
@@ -485,7 +500,7 @@ namespace Atlantis.Player
         {
             var content = inventory?.Content;
             foreach (var growth in content?.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>())
-                if (growth != null && growth.IsOwned(Tool.Economy))
+                if (growth is { role: CreatureRole.Digger } && growth.IsOwned(Tool.Economy))
                     yield return (FleetCreature.Primary(growth.id), growth);
             foreach (var creature in fleet.Extras)
                 if (content?.FindGrowth(creature.SpeciesId) is CreatureGrowthDefinition growth)
@@ -501,10 +516,11 @@ namespace Atlantis.Player
             if (menuCreatures.Count == 0)
                 return false;
 
-            string preferred = Mounted?.CreatureId ??
+            string preferred = MountedWhale?.CreatureId ?? Mounted?.CreatureId ??
                 (Tool.ActiveTool != null ? inventory.Content.FindGrowth(Tool.ActiveTool.kind)?.id : null);
             selectedCreature = menuCreatures.FindIndex(row =>
-                row.Creature.Id == preferred && CanCommand(row.Growth, row.Creature.ResolveLevel(Tool.Economy)));
+                row.Creature.Id == preferred && (row.Growth.role == CreatureRole.Hauler ||
+                    CanCommand(row.Growth, row.Creature.ResolveLevel(Tool.Economy))));
             if (selectedCreature < 0)
                 selectedCreature = menuCreatures.FindIndex(row =>
                     CanCommand(row.Growth, row.Creature.ResolveLevel(Tool.Economy)));
@@ -521,7 +537,10 @@ namespace Atlantis.Player
         private int ManualOrderCount()
         {
             var (creature, growth) = menuCreatures[selectedCreature];
-            return CanCommand(growth, creature.ResolveLevel(Tool.Economy)) ? Labels.Length : 1;
+            int level = creature.ResolveLevel(Tool.Economy);
+            if (growth.role == CreatureRole.Hauler)
+                return growth.At(level)?.autoHaul == true ? WhaleLabels.Length : WhaleLabels.Length - 1;
+            return CanCommand(growth, level) ? Labels.Length : 1;
         }
 
         private int SelectedOrderCount()
@@ -556,7 +575,7 @@ namespace Atlantis.Player
                     case FleetAction.RecallAll:
                         RecallAll();
                         break;
-                    case FleetAction.Assign when SelectedArea?.IsAvailable == true && actor?.IsRidden != true:
+                    case FleetAction.Assign when growth.role == CreatureRole.Digger && SelectedArea?.IsAvailable == true && actor?.IsRidden != true:
                         OrderFromList(creature.Id, CompanionOrder.Assign);
                         break;
                     case FleetAction.Cancel:
@@ -567,6 +586,11 @@ namespace Atlantis.Player
                         UpgradeFromMenu(creature.Id, level + 1);
                         break;
                 }
+                return;
+            }
+            if (growth.role == CreatureRole.Hauler)
+            {
+                OrderWhaleFromMenu(creature.Id, (WhaleOrder)row);
                 return;
             }
             if (!CanCommand(growth, level))
@@ -611,7 +635,7 @@ namespace Atlantis.Player
 
         private void BeginAreaPlacement()
         {
-            if (Mounted != null || GameplayRules.LegacySystems)
+            if (IsMounted || GameplayRules.LegacySystems)
                 return;
             areaPreview ??= MakeAreaOutline("Kazı alanı önizleme");
             placementSize = DigArea.ClampSize(AreaSettings?.defaultDigAreaSize ?? DigArea.DefaultSize,
@@ -679,6 +703,12 @@ namespace Atlantis.Player
             int recalled = 0;
             foreach (var row in menuCreatures)
             {
+                if (row.Growth.role == CreatureRole.Hauler)
+                {
+                    if (GetWhale(row.Creature.Id)?.Issue(WhaleOrder.Recall, null, out _) == true)
+                        recalled++;
+                    continue;
+                }
                 var actor = Get(row.Creature.Id);
                 if (actor != null && ((!actor.IsHeld && TryOrder(row.Creature.Id, CompanionOrder.Recall, out _)) ||
                     TryCancelArea(row.Creature.Id)))
@@ -743,12 +773,13 @@ namespace Atlantis.Player
                 GUILayout.EndArea();
                 return;
             }
-            if (Mounted != null && !input.HasMenu)
+            if (IsMounted && !input.HasMenu)
             {
                 // Bottom right: the centre keeps the interaction prompt and messages; the creature panel shows the state.
                 float hintWidth = Mathf.Min(470f, Screen.width - 16f);
                 GUILayout.BeginArea(new Rect(Screen.width - hintWidth - 12f, Screen.height - 44f, hintWidth, 34f), GUI.skin.box);
-                GUILayout.Label($"WASD sür · Sol tık {Mounted.WorkVerb} · Space kenara sıçra · E in · G komut");
+                GUILayout.Label(MountedWhale != null ? "WASD yüz · Yüzme tuşları yüksel/alçal · E etkileşim · G komut" :
+                    $"WASD sür · Sol tık {Mounted.WorkVerb} · Space kenara sıçra · E in · G komut");
                 GUILayout.EndArea();
             }
             if (input.Menu != PlayerMenu.CreatureCommands)
@@ -786,7 +817,7 @@ namespace Atlantis.Player
         private void DrawAreaActions()
         {
             GUILayout.BeginHorizontal();
-            GUI.enabled = Mounted == null;
+            GUI.enabled = !IsMounted;
             if (GUILayout.Button(FleetLabel(FleetAction.Place, "Alan belirle")))
                 menuClick = BeginAreaPlacement;
             GUI.enabled = SelectedArea != null;
@@ -846,7 +877,8 @@ namespace Atlantis.Player
             GUILayout.EndHorizontal();
 
             GUILayout.BeginHorizontal();
-            string status = canCommand ? companion?.Status ?? "Yanında" : "Elde";
+            var whale = GetWhale(creature.Id);
+            string status = whale?.Status ?? (canCommand ? companion?.Status ?? "Yanında" : "Elde");
             string task = companion?.State switch
             {
                 CompanionState.Following => "Takip",
@@ -859,7 +891,18 @@ namespace Atlantis.Player
             string fill = companion?.FillText ?? $"0/{(canCommand ? growth.At(level).companionCapacityLitres : 0)} L";
             if (companion?.AreaId != null)
                 task = companion.AreaName;
-            GUILayout.Label($"{task} · {status} · {fill}");
+            if (growth.role == CreatureRole.Hauler)
+            {
+                GUILayout.Label($"{status} · {whale?.TargetName ?? "—"} · {whale?.FillText ?? "—"}");
+                GUI.enabled = whale?.CanAutoHaul == true;
+                if (GUILayout.Button(WhaleAutoLabel(whale), GUILayout.ExpandWidth(false)))
+                    menuClick = () => OrderWhaleFromMenu(creature.Id, WhaleOrder.ToggleAutoHaul);
+                GUI.enabled = whale != null;
+                if (GUILayout.Button("Geri çağır", GUILayout.ExpandWidth(false)))
+                    menuClick = () => OrderWhaleFromMenu(creature.Id, WhaleOrder.Recall);
+            }
+            else
+                GUILayout.Label($"{task} · {status} · {fill}");
             if (canCommand)
             {
                 if (companion?.AreaId != null && GUILayout.Button(row == selectedCreature ?
@@ -878,7 +921,7 @@ namespace Atlantis.Player
             GUI.enabled = next != null && Tool.Economy?.Balance >= next.price;
             string upgrade = next != null ? $"Geliştir · {next.price}" : "Geliştir · Maks.";
             if (row == selectedCreature)
-                upgrade = canCommand ? FleetLabel(FleetAction.Upgrade, upgrade) : input.RowLabel(0, upgrade);
+                upgrade = canCommand || growth.role == CreatureRole.Hauler ? FleetLabel(FleetAction.Upgrade, upgrade) : input.RowLabel(0, upgrade);
             if (GUILayout.Button(upgrade, GUILayout.ExpandWidth(false)))
                 menuClick = () => UpgradeFromMenu(creature.Id, level + 1);
             GUI.enabled = true;
@@ -891,6 +934,17 @@ namespace Atlantis.Player
             var (creature, growth) = menuCreatures[selectedCreature];
             var companion = Get(creature.Id);
             GUILayout.Label(creature.DisplayName(growth.displayName));
+            if (growth.role == CreatureRole.Hauler)
+            {
+                for (int i = 0; i < ManualOrderCount(); i++)
+                {
+                    int order = i;
+                    string label = i == (int)WhaleOrder.ToggleAutoHaul ? WhaleAutoLabel(GetWhale(creature.Id)) : WhaleLabels[i];
+                    if (GUILayout.Button(input.RowLabel(i, label)))
+                        menuClick = () => SelectOrder(order);
+                }
+                return;
+            }
             if (!CanCommand(growth, creature.ResolveLevel(Tool.Economy)))
                 return;
 
@@ -908,6 +962,17 @@ namespace Atlantis.Player
             GUI.enabled = true;
         }
 
+        private static string WhaleAutoLabel(WhaleCompanion whale) =>
+            $"Otomatik taşıma · {(whale?.AutoHaul == true ? "Açık" : "Kapalı")}";
+
+        private void OrderWhaleFromMenu(string id, WhaleOrder order)
+        {
+            bool accepted = TryWhaleOrder(id, order, out feedback);
+            Report(feedback);
+            if (accepted && order is WhaleOrder.Collect or WhaleOrder.Deliver or WhaleOrder.Follow)
+                input.CloseMenu(PlayerMenu.CreatureCommands);
+        }
+
         private void SelectCreature(int row)
         {
             selectedCreature = row;
@@ -918,8 +983,18 @@ namespace Atlantis.Player
         public FleetSaveData CaptureFleet()
         {
             var result = new List<FleetCreatureSaveData>();
-            foreach (var (creature, _) in OwnedCreatures())
+            foreach (var (creature, growth) in OwnedCreatures())
             {
+                if (growth.role == CreatureRole.Hauler)
+                {
+                    var whale = GetWhale(creature.Id);
+                    result.Add(whale != null ? whale.Capture() : new FleetCreatureSaveData
+                    {
+                        id = creature.Id, speciesId = growth.id, number = creature.Number, level = creature.ExtraLevel,
+                        position = new SavePosition { x = transform.position.x, y = transform.position.y, z = transform.position.z }
+                    });
+                    continue;
+                }
                 var companion = Get(creature.Id);
                 var (phase, position, yaw) = companion != null ? companion.SavePose : default;
                 bool field = phase != CompanionState.Held;
@@ -956,6 +1031,9 @@ namespace Atlantis.Player
             foreach (var companion in companions.Values)
                 if (companion != null)
                     AddStock(companion.CreatureId, companion.Stock);
+            foreach (var whale in whales.Values)
+                if (whale != null)
+                    AddStock(whale.CreatureId, whale.Stock);
             result.Sort((left, right) => StringComparer.Ordinal.Compare(left.creatureId, right.creatureId));
             return result.Count > 0 ? result.ToArray() : null;
 
@@ -970,6 +1048,7 @@ namespace Atlantis.Player
         {
             input?.CloseMenu(PlayerMenu.CreatureCommands);
             EndAreaPlacement();
+            ClearWhales();
             foreach (var companion in companions.Values)
             {
                 if (companion == null)
@@ -990,15 +1069,25 @@ namespace Atlantis.Player
                 AddArea(site, data);
             }
 
+            var entries = saved?.creatures ?? Array.Empty<FleetCreatureSaveData>();
+            foreach (var entry in entries)
+                if (entry.speciesId == FleetCreature.WhaleSpeciesId &&
+                    inventory.Content.FindGrowth(entry.speciesId) is CreatureGrowthDefinition growth &&
+                    fleet.Get(entry.id) is FleetCreature creature)
+                    CreateWhale(growth, creature);
             foreach (var entry in sediment ?? Array.Empty<CompanionSedimentSaveData>())
-                RestoreActor(entry.creatureId)?.Stock.Restore(entry.grams, 0, carriedRegions: entry.regions);
+            {
+                var stock = GetWhale(entry.creatureId)?.Stock ?? RestoreActor(entry.creatureId)?.Stock;
+                stock?.Restore(entry.grams, 0, carriedRegions: entry.regions);
+            }
 
             if (saved?.creatures == null)
                 return;
             Physics.SyncTransforms();
             foreach (var entry in saved.creatures)
             {
-                if (entry.state == (int)CompanionState.Held && string.IsNullOrEmpty(entry.areaId))
+                if (entry.speciesId == FleetCreature.WhaleSpeciesId ||
+                    entry.state == (int)CompanionState.Held && string.IsNullOrEmpty(entry.areaId))
                     continue;
                 var companion = RestoreActor(entry.id);
                 if (companion == null)
@@ -1019,13 +1108,14 @@ namespace Atlantis.Player
                     }
                 }
             }
+            RestoreWhales(entries);
         }
 
         private CreatureCompanion RestoreActor(string id)
         {
             var creature = FindCreature(id);
             var growth = inventory?.Content?.FindGrowth(creature?.SpeciesId);
-            return growth != null ? GetOrCreate(growth, creature) : null;
+            return growth is { role: CreatureRole.Digger } ? GetOrCreate(growth, creature) : null;
         }
 
 #if UNITY_EDITOR || ATLANTIS_DEV
@@ -1072,6 +1162,9 @@ namespace Atlantis.Player
 
         private void OnDisable()
         {
+            foreach (var whale in whales.Values)
+                if (whale != null)
+                    whale.enabled = false;
             if (economy != null)
                 economy.Changed -= RefreshLevels;
             input?.CloseMenu(PlayerMenu.CreatureCommands);
@@ -1085,6 +1178,7 @@ namespace Atlantis.Player
 
         private void OnDestroy()
         {
+            ClearWhales();
             if (areaMaterial != null)
                 Destroy(areaMaterial);
             foreach (var companion in companions.Values)

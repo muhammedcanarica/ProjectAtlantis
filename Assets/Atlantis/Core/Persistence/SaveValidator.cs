@@ -205,8 +205,13 @@ namespace Atlantis.Core
                 IsDigAreaValid?.Invoke(area) == false))
                 return false;
             var areaIds = new HashSet<string>(areas.Select(area => area.id), StringComparer.Ordinal);
-            return fleet.creatures != null && Unique(fleet.creatures.Select(creature => creature?.id)) &&
-                fleet.creatures.All(creature =>
+            if (fleet.creatures == null || !Unique(fleet.creatures.Select(creature => creature?.id)))
+                return false;
+            var diggerIds = new HashSet<string>(fleet.creatures
+                .Where(creature => creature.speciesId != FleetCreature.WhaleSpeciesId)
+                .Select(creature => creature.id), StringComparer.Ordinal);
+            var pickupTargets = new HashSet<string>(StringComparer.Ordinal);
+            return fleet.creatures.All(creature =>
                 {
                     if (string.IsNullOrWhiteSpace(creature.speciesId) || FleetSpeciesMaxLevels == null ||
                         !FleetSpeciesMaxLevels.TryGetValue(creature.speciesId, out int max) ||
@@ -216,6 +221,17 @@ namespace Atlantis.Core
                         creature.state < (int)CompanionState.Held || creature.state > (int)CompanionState.ReturningToArea ||
                         !float.IsFinite(creature.yaw) || creature.position?.IsFinite == false)
                         return false;
+
+                    if (creature.speciesId == FleetCreature.WhaleSpeciesId)
+                    {
+                        bool pickup = creature.whalePhase is WhalePhase.GoingToDigger or WhalePhase.Collecting;
+                        return creature.level >= 1 && creature.level <= max && creature.position != null &&
+                            creature.whalePhase >= WhalePhase.Waiting && creature.whalePhase <= WhalePhase.Ridden &&
+                            (!creature.autoHaul || creature.level >= 4) && (!creature.autoHaulRound || creature.autoHaul) &&
+                            (pickup ? diggerIds.Contains(creature.targetDiggerId) && pickupTargets.Add(creature.targetDiggerId) :
+                                string.IsNullOrEmpty(creature.targetDiggerId)) &&
+                            string.IsNullOrEmpty(creature.areaId) && string.IsNullOrEmpty(creature.digRegionId);
+                    }
 
                     bool field = creature.state != (int)CompanionState.Held;
                     var phase = (CompanionState)creature.state;
@@ -245,14 +261,16 @@ namespace Atlantis.Core
             if (!Unique(companions.Select(companion => companion?.creatureId)) || CompanionCapacities == null)
                 return false;
 
-            var extras = fleet?.creatures.Where(creature => creature.number > 1).ToDictionary(creature => creature.id);
+            var extras = fleet?.creatures.Where(creature => creature.number >= FleetCreature.FirstFleetNumber(creature.speciesId))
+                .ToDictionary(creature => creature.id);
             return companions.All(companion =>
             {
                 FleetCreatureSaveData extra = null;
                 extras?.TryGetValue(companion.creatureId, out extra);
                 string speciesId = extra?.speciesId ?? companion.creatureId;
                 int level = extra?.level ?? SavedLevel(economy, speciesId);
-                return companion.grams > 0 && OwnsSpecies(economy, speciesId) &&
+                return companion.grams > 0 && (extra != null || speciesId != FleetCreature.WhaleSpeciesId) &&
+                    OwnsSpecies(economy, speciesId) &&
                     CompanionCapacities.TryGetValue((speciesId, level), out long capacity) && companion.grams <= capacity;
             });
         }

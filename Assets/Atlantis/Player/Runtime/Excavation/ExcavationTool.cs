@@ -94,7 +94,7 @@ namespace Atlantis.Player
         public EquipmentUpgradeDefinition VacuumUpgrade => vacuumUpgrade;
         public bool HasVacuum => vacuumAvailable;
         private ExcavationToolDefinition activeTool;
-        public bool IsMounted => companionCommands != null && companionCommands.Mounted != null;
+        public bool IsMounted => companionCommands?.IsMounted == true;
         public ExcavationToolDefinition ActiveTool
         {
             get => IsMounted ? null : activeTool;

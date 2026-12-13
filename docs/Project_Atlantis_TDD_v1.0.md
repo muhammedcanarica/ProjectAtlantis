@@ -885,7 +885,7 @@ Bilinen sorunlar: (1) Yükleme anında devre dışı olan, sonra etkinleşen gem
 
 
 ## 36 | ATL-C03: balina taşıma ve lojistik (13.12.2026)
-Durum: uygulanıyor. Kaynak: kullanıcı görevi 13.12.2026, GDD v2.0 §04 ve §06.
+Durum: uygulandı, kullanıcı kabulü bekliyor. Kaynak: kullanıcı görevi 13.12.2026, GDD v2.0 §04 ve §06.
 
 **Tür.** `Growth_Whale` (`creature.whale`, `role = Hauler`, kazı aleti yok). Balinanın elde aşaması ve "ana canlısı" yoktur: her balina filo canlısıdır (`creature.whale.1`, `.2`…; numara tekrar kullanılmaz), kendi seviyesiyle gelir. İlk ve sonraki balinalar `fleetPrice` ile alınır ve Sv 1 başlar; seviye geliştirme seviye fiyatıyla. Seviye verisi (`CreatureGrowthLevel`): fiyat, depo litresi, yüzme hızı, boy, prefab, ikon, `rideable`, yeni `multiPickup` (Sv 3+) ve `autoHaul` (Sv 4+). Taslak değerler: alış 8.000; Sv 2 4.000, Sv 3 8.000, Sv 4 15.000, Sv 5 30.000; depo 4.000 / 8.000 / 14.000 / 24.000 / 40.000 L; hız 5 / 6 / 7 / 8 / 9 m/s.
 
@@ -902,3 +902,29 @@ Durum: uygulanıyor. Kaynak: kullanıcı görevi 13.12.2026, GDD v2.0 §04 ve §
 **Kayıt.** Balinalar mevcut `fleet` bloğunda (kimlik, tür, numara, seviye, konum, yön, görev evresi, hedef kazıcı, otomatik bayrağı); depoları `companionSediment` içinde canlı kimliğiyle. Toplama/teslim adımları atomik olduğu için her an kaydetmek kum kaybı veya çift ödeme üretmez. C01/C02 kayıtları balinasız yüklenir; şema 7.
 
 **Ölçüm.** Aynı alan, aynı kazıcı sayısı, aynı simüle süre: balinasız ve balinalı filoda teslim edilen kum (L/dk) ve kazıcıların kazıda geçirdiği süre oranı karşılaştırılır; 10/25/50 kazıcıyla kare süresi.
+
+**Uygulama (13.12.2026).** Görsel: `Art/Creatures/Source/build_whale.py` (Blender 5.3.1, deterministik), beş `.blend`, `Assets/Atlantis/Content/Creatures/Whale` beş FBX + 15 2K atlas; L1 0,83×1,20×0,47 m 13.040 üçgen → L5 7,15×7,50×3,11 m 27.016 üçgen; 22–23 kemik; `BellyFull` blendshape, `MouthTip`, L5 `Seat`; klipler Idle, Swim, Turn, Collect (ağız açık k.19), Deliver (bırakma k.23). Renderlar `Art/Creatures/Renders/Whale` (L1–L5 ön/yan/üç çeyrek dizileri, seviye ve eylem görüntüleri). Mevcut 206 yengeç/salyangoz dosyası SHA-256 ile değişmedi. Unity: `CreatureToolSetup.SetupWhale` (prefab, malzeme, animator, `Growth_Whale.asset`, `GameContent` kaydı) ve `EquipmentIconBaker.BakeWhale` (beş ikon). Oynanış: `WhaleCompanion` (3B yüzme, tüm hareket için katı geometri taraması, deniz tabanı/yüzey sınırı, toplama/teslim, servis noktaları arası engel ışını, binek, kayıt), `CreatureCompanionCommands.Whales` (rezervasyon tablosu, hedef seçimi, bekleme kuralı), filo/mağaza/yönetim ekranı satırları, kayıt doğrulaması (çakışan hedef reddi), `fleet.whales.N` ve `creatures.whale.add` geliştirici komutları, C03 build.
+
+**Claude kararları.** (1) Dolu kazıcı, rezervasyon olmasa da boş yeri olan bir otomatik balina varsa `haulWaitSeconds` kadar bekler; yoksa C02 teslimi. (2) Katmanlı kazı: `DigArea` hücreleri işlenme sayısını tutar, talep en az işlenmiş ve en yakın hücreyi seçer; alanda kazıcı 3 yengeç vuruşu / 12 salyangoz adımı sonra hücreyi bırakır. Tek hücrede derinleşen çukur her vuruşta çok daha az kum veriyordu; bu düzeltme balinasız C02 filosunun kazı hızını da 1.840'tan 4.400 L/dk'ya çıkardı (10 kazıcı, 600 sn).
+
+**Verimlilik (PlayMode, 10 Sv4 yengeç, 500 L test deposu, 600 sn).**
+
+| Filo | Kazılan L/dk | Gemiye teslim L/dk | Kazıcıların kazıda geçirdiği süre | Teslim sayısı |
+|---|---:|---:|---:|---:|
+| Balinasız | 4.400 | 4.350 | %14,1 | 87 kazıcı teslimi |
+| 2 Sv4 balina | 9.730 | 8.923 | %29,2 | 57 (balina + kazıcı) |
+
+Balina kazıyı %121, gemiye teslimi %105 artırdı; kazıcıların kazıda geçirdiği süre iki katına çıktı. Kalan süre hücreler arası yürüyüş ve dönüşte geçiyor (katmanlı kazının bedeli).
+
+| Kontrol | Sonuç |
+|---|---|
+| EditMode | 482/483 PASS (1 açık atlama) |
+| PlayMode | 475/476: 469 batchmode + 5 `Cursor.lockState` pencereli PASS; `SwimPlayModeTests.NormalSwimReachesConfiguredCruiseSpeed` tam koşuda iki kez 2,69 / 3,0 m/s ile düştü, tek başına ve Coral Gardens fikstürüyle birlikte geçiyor (gerçek zamanlı 2 sn bekleyen zamanlamaya duyarlı mevcut test; yüzme koduna dokunulmadı), 1 açık atlama |
+| Stres (PlayMode, 280 sn) | 10 kazıcı + 2 balina: ort. 1,72 ms, p99 3,3 ms; 25 + 4: 3,37 / 5,2; 50 + 8: 5,10 / 7,6 ms; kütle korunumu, tek ödeme, her koşuda balina teslimi PASS |
+| Build | Windows x64 `Builds/ATL-C03/Balina_Tasima_Testi.cmd` PASS |
+| Build performansı (1600×900, 20 sn) | Canlısız 490 FPS p99 3,1 ms · 10 kazıcı 402 / 4,4 · 10+2 balina 372 / 4,6 · 25 305 / 5,6 · 25+4 284 / 6,1 · 50 218 / 7,0 · 50+8 202 FPS, %1 low 119, p99 7,8 ms; 0 istisna |
+
+Süreç: Codex Developer `developer-194dcf` (Blender, 1 tur), `developer-19e595` (oynanış, 3 tur); Codex Reviewer `reviewer-5b92a8` (8 bulgu) ve `reviewer-0f6661` (3 bulgu; biri Claude'un katmanlı kazı değişikliğinde, Claude düzeltti). Claude: derleme hatası (`using Atlantis.Persistence`), verimlilik testinin teslim sayacı ve kapasitesi, katmanlı kazı, bekleme kuralı.
+
+Bilinen sorunlar: (1) Stres koşularında tek tük 70–190 ms kare (birleştirilmiş kayıt yazımı ve balina teslimi anı; p99 8 ms altında). (2) Balinanın oyun içi görünümü build'de ekran görüntüsüyle doğrulanmadı (yalnız Blender render ve ikon). (3) Kuyruk yüzgeci yandan ince görünüyor. (4) `SwimPlayModeTests` zamanlama duyarlılığı. (5) Fiyat, kapasite, hız ve bekleme süresi taslak.
+

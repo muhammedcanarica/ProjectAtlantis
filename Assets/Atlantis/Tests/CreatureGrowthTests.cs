@@ -219,6 +219,79 @@ namespace Atlantis.Tests.EditMode
         }
 
         [Test]
+        public void WhaleBuysAndUpgradesAsAnIndependentFleetCreature()
+        {
+            const string whale = FleetCreature.WhaleSpeciesId;
+            var economy = new OperationEconomy();
+            economy.CreditIncome(12_000);
+            var fleet = new CreatureFleet();
+
+            Assert.That(fleet.NextNumber(whale), Is.EqualTo(1));
+            Assert.That(fleet.TryBuy(economy, whale, 1, 8_000), Is.EqualTo(EconomyResult.Success));
+            Assert.That(fleet.TryBuy(economy, whale, 1, 8_000), Is.EqualTo(EconomyResult.AlreadyOwned));
+            var first = fleet.Get("creature.whale.1");
+            Assert.That(first.IsPrimary, Is.False);
+            Assert.That(first.ResolveLevel(economy), Is.EqualTo(1));
+            Assert.That(fleet.TryUpgrade(economy, first.Id, 2, 5, 4_000), Is.EqualTo(EconomyResult.Success));
+            Assert.That(fleet.TryUpgrade(economy, first.Id, 2, 5, 4_000), Is.EqualTo(EconomyResult.AlreadyOwned));
+            Assert.That(economy.Balance, Is.Zero);
+            Assert.That(economy.Level(whale), Is.EqualTo(1));
+
+            fleet.Restore(new[] { new FleetCreatureSaveData { id = first.Id, speciesId = whale, number = 1, level = 2 } });
+            Assert.That(fleet.Get(first.Id).ResolveLevel(economy), Is.EqualTo(2));
+            Assert.That(fleet.NextNumber(whale), Is.EqualTo(2));
+        }
+
+        [TestCase(1, false, false, false, 4000, 5f)]
+        [TestCase(2, false, false, false, 8000, 6f)]
+        [TestCase(3, true, false, false, 14000, 7f)]
+        [TestCase(4, true, true, false, 24000, 8f)]
+        [TestCase(5, true, true, true, 40000, 9f)]
+        public void WhaleAbilitiesAndCapacityComeFromGrowthData(int level, bool multi, bool auto, bool ride, int litres, float speed)
+        {
+            var growth = LoadContent().FindGrowth(FleetCreature.WhaleSpeciesId);
+            Assert.That(growth, Is.Not.Null, "Run Atlantis > Setup Whale.");
+            Assert.That(growth.role, Is.EqualTo(CreatureRole.Hauler));
+            var stats = growth.At(level);
+            Assert.That((stats.multiPickup, stats.autoHaul, stats.rideable), Is.EqualTo((multi, auto, ride)));
+            Assert.That((stats.companionCapacityLitres, stats.swimSpeed), Is.EqualTo((litres, speed)));
+            Assert.That(stats.prefab, Is.Not.Null);
+        }
+
+        [Test]
+        public void WhaleReservationsAreExclusiveAndRankingUsesFillThenDistance()
+        {
+            var reservations = new HaulReservations<string, string>();
+            Assert.That(reservations.TryReserve("digger", "whale.1"), Is.True);
+            Assert.That(reservations.TryReserve("digger", "whale.2"), Is.False);
+            reservations.Release("digger", "whale.2");
+            Assert.That(reservations.TryReserve("digger", "whale.2"), Is.False);
+            reservations.Release("digger", "whale.1");
+            Assert.That(reservations.TryReserve("digger", "whale.2"), Is.True);
+            Assert.That(reservations.Cancel("digger", out var previous), Is.True);
+            Assert.That(previous, Is.EqualTo("whale.2"));
+
+            Assert.That(HaulReservations<string, string>.PreferTarget(true, 0.8f, 50f, 0.7f, 1f), Is.True);
+            Assert.That(HaulReservations<string, string>.PreferTarget(true, 0.8f, 50f, 0.8f, 1f), Is.False);
+            Assert.That(HaulReservations<string, string>.PreferTarget(false, 0.8f, 1f, 0.9f, 50f), Is.True);
+        }
+
+        [Test]
+        public void WhaleTransferObeysStepAndCapacityAndDoesNotPay()
+        {
+            var digger = new SedimentStock(6_000);
+            digger.Add("region.test", 5_500);
+            var whale = new SedimentStock(4_000);
+            var economy = new OperationEconomy();
+            Assert.That(digger.TransferTo(whale, 1_200), Is.EqualTo(1_200));
+            Assert.That(digger.TransferTo(whale, 4_000), Is.EqualTo(2_800));
+            Assert.That(digger.TransferTo(whale, 4_000), Is.Zero);
+            Assert.That(digger.Grams + whale.Grams, Is.EqualTo(5_500));
+            Assert.That(whale.CaptureRegions().Single().grams, Is.EqualTo(4_000));
+            Assert.That(economy.Balance, Is.Zero);
+        }
+
+        [Test]
         public void GrowthChimeIsAudibleAndStartsAndEndsNearSilence()
         {
             AudioClip clip = ProceduralAudio.CreatureGrowth;
@@ -454,7 +527,7 @@ namespace Atlantis.Tests.EditMode
             foreach (var upgrade in content.upgrades.Where(upgrade => upgrade.stat != UpgradeStat.DigPower))
                 for (int level = 2; level <= upgrade.MaxLevel; level++)
                     BuyEquipment(economy, upgrade, level);
-            foreach (var growth in content.creatureGrowth)
+            foreach (var growth in content.creatureGrowth.Where(growth => growth.role == CreatureRole.Digger))
                 for (int level = 2; level <= growth.MaxLevel; level++)
                     Assert.That(growth.TryPurchase(economy, level), Is.EqualTo(EconomyResult.Success), $"{growth.id} {level}");
             Assert.That(economy.Balance, Is.Positive);

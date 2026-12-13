@@ -141,12 +141,16 @@ namespace Atlantis.Core
             AllowsOverflow = allowsOverflow;
         }
 
-        public long TransferTo(SedimentStock destination)
+        public long TransferTo(SedimentStock destination) => TransferTo(destination, long.MaxValue);
+
+        public long TransferTo(SedimentStock destination, long maxGrams)
         {
-            if (destination == null || destination == this)
+            if (destination == null || destination == this || maxGrams <= 0)
                 return 0;
 
-            long remaining = Math.Min(Grams, destination.Free);
+            long remaining = Math.Min(maxGrams, Math.Min(Grams, destination.Free));
+            if (remaining == 0)
+                return 0;
             long moved = 0;
             foreach (var source in CaptureRegions())
             {

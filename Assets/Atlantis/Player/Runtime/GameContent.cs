@@ -150,7 +150,7 @@ namespace Atlantis.Player
                         levels.Add(upgrade.id, upgrade.MaxLevel);
             if (creatureGrowth != null)
                 foreach (CreatureGrowthDefinition growth in creatureGrowth)
-                    if (growth != null)
+                    if (growth is { role: Atlantis.Core.CreatureRole.Digger })
                         levels.Add(growth.id, growth.MaxLevel);
             return levels;
         }

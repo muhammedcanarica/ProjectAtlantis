@@ -103,6 +103,10 @@ namespace Atlantis.DevTools
             if (!CanStartAutomation)
                 return DevResult.Failed("a valid isolated -atlantisSaveRoot is required");
             DevCommand command = commands.Find(candidate => candidate.AutomationId != null && candidate.AutomationId == id);
+            const string whalePrefix = "fleet.whales.";
+            if (command == null && id?.StartsWith(whalePrefix, StringComparison.Ordinal) == true &&
+                int.TryParse(id.Substring(whalePrefix.Length), out int count) && count > 0)
+                command = AutoWhalesCommand(count);
             if (command == null)
                 return DevResult.Failed("unknown command");
             if (command.Confirm?.Invoke() == true)
@@ -181,6 +185,8 @@ namespace Atlantis.DevTools
                         DevResult.Failed($"{assigned}/{count} canlı görevlendirildi");
                 }, () => !GameplayRules.LegacySystems && excavation != null && LargeDig?.State != null,
                     automationId: $"fleet.stress.{count}");
+            foreach (int count in new[] { 2, 4, 8 })
+                commands.Add(AutoWhalesCommand(count));
             RegisterResult(DevTab.World, "Derin hazine (gömülü nokta)", TeleportDeepHoard,
                 () => DeepHoardUnavailableReason() == null, saves: false, automationId: "world.teleport.deepHoard");
             Register(DevTab.World, "Eğitim alanına git", () => ChangeScene(EquipmentPlayground.SceneName),
@@ -220,19 +226,44 @@ namespace Atlantis.DevTools
             return DevResult.Ok($"Bakış {look.Pitch:0}°");
         }
 
+        private DevCommand AutoWhalesCommand(int count) =>
+            new(DevTab.World, $"Otomatik balina testi ×{count}", () =>
+            {
+                int added = !GameplayRules.LegacySystems ? excavation?.Companions.DeveloperAddAutoWhales(count) ?? 0 : 0;
+                return added == count ? DevResult.Ok($"{added} otomatik balina eklendi") :
+                    DevResult.Failed($"{added}/{count} otomatik balina eklendi");
+            }, () => !GameplayRules.LegacySystems && excavation != null &&
+                Content?.FindGrowth(FleetCreature.WhaleSpeciesId) != null, confirm: null, saves: true,
+                automationId: $"fleet.whales.{count}");
+
         private void RegisterCreature(CreatureGrowthDefinition growth)
         {
             string id = growth.id;
             string species = id.StartsWith("creature.", StringComparison.Ordinal) ? id.Substring("creature.".Length) : id;
-            RegisterResult(DevTab.Creatures, "Ücretsiz aç", () => UnlockCreature(growth),
-                () => HasEconomy && !growth.IsOwned(Economy), automationId: $"creatures.{species}.unlock").Group = id;
             if (growth.HasFleetOffer)
-                RegisterResult(DevTab.Creatures, $"Ücretsiz ekle · Sv {CreatureGrowthDefinition.CommandLevel}", () =>
+                RegisterResult(DevTab.Creatures, $"Ücretsiz ekle · Sv {growth.FleetStartLevel}", () =>
                     excavation.Companions.DeveloperAddCreature(growth) == EconomyResult.Success
                         ? DevResult.Ok($"{growth.displayName} filoya eklendi")
                         : DevResult.Failed("Canlı filoya eklenemedi"),
                     () => excavation != null && OwnsCreature(growth), automationId: $"creatures.{species}.add").Group = id;
 
+            if (growth.role == CreatureRole.Hauler)
+            {
+                for (int level = 2; level <= growth.MaxLevel; level++)
+                {
+                    int target = level;
+                    RegisterResult(DevTab.Creatures, $"Son balina · Sv {target}", () =>
+                        excavation.Companions.DeveloperSetWhaleLevel(target) == EconomyResult.Success
+                            ? DevResult.Ok($"Son balina · Sv {target}") : DevResult.Failed("Balina geliştirilemedi"),
+                        () => excavation?.ExistingCompanions?.DeveloperLatestWhale is WhaleCompanion whale &&
+                            whale.Level < target,
+                        automationId: $"creatures.{species}.level.{target}").Group = id;
+                }
+                return;
+            }
+
+            RegisterResult(DevTab.Creatures, "Ücretsiz aç", () => UnlockCreature(growth),
+                () => HasEconomy && !growth.IsOwned(Economy), automationId: $"creatures.{species}.unlock").Group = id;
             for (int i = 1; i <= growth.MaxLevel; i++)
             {
                 int target = i;
@@ -378,6 +409,11 @@ namespace Atlantis.DevTools
             foreach (var growth in Content.creatureGrowth)
                 if (growth != null && growth.id == group)
                 {
+                    if (growth.role == CreatureRole.Hauler)
+                    {
+                        var whale = excavation?.ExistingCompanions?.DeveloperLatestWhale;
+                        return whale == null ? growth.displayName : $"{whale.DisplayName} · Sv {whale.Level} · {whale.FillText}";
+                    }
                     if (!OwnsCreature(growth))
                         return $"{growth.displayName} · Kilitli";
                     int current = Economy.Level(growth.id);

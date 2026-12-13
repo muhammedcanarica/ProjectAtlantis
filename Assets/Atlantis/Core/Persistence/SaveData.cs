@@ -216,6 +216,10 @@ namespace Atlantis.Core
         public string digRegionId;
         [DataMember(EmitDefaultValue = false)]
         public SavePosition digTarget;
+        [DataMember(EmitDefaultValue = false)] public WhalePhase whalePhase;
+        [DataMember(EmitDefaultValue = false)] public string targetDiggerId;
+        [DataMember(EmitDefaultValue = false)] public bool autoHaul;
+        [DataMember(EmitDefaultValue = false)] public bool autoHaulRound;
     }
 
     [Serializable, DataContract]

@@ -890,7 +890,8 @@ namespace Atlantis.Persistence
                 CompanionCapacities = (content.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>())
                     .Where(growth => growth != null)
                     .SelectMany(growth => Enumerable.Range(1, growth.MaxLevel)
-                        .Where(level => level >= CreatureGrowthDefinition.CommandLevel && growth.At(level)?.commandable == true)
+                        .Where(level => growth.role == CreatureRole.Hauler ? growth.At(level)?.swimSpeed > 0f :
+                            level >= CreatureGrowthDefinition.CommandLevel && growth.At(level)?.commandable == true)
                         .Select(level => (key: (growth.id, level), capacity: growth.At(level).CompanionCapacityGrams)))
                     .ToDictionary(entry => entry.key, entry => entry.capacity),
                 SedimentOutputs = Ids(items.OfType<SedimentMineralDefinition>().Select(item => item.id)),

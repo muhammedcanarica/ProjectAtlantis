@@ -217,7 +217,7 @@ namespace Atlantis.Player
             var result = excavation.Companions.TryBuyExtra(growth, number);
             Report(actor, result switch
             {
-                EconomyResult.Success => $"Satın alındı: {growth.displayName} {number} · Sv {CreatureGrowthDefinition.CommandLevel}",
+                EconomyResult.Success => $"Satın alındı: {growth.displayName} {number} · Sv {growth.FleetStartLevel}",
                 EconomyResult.InsufficientFunds => $"Yetersiz para · {growth.fleetPrice} gerekli",
                 EconomyResult.MissingRequirement => $"Önce {growth.displayName} satın al",
                 _ => "Satın alma reddedildi"
@@ -397,16 +397,17 @@ namespace Atlantis.Player
             {
                 if (growth == null || growth.At(1) == null)
                     continue;
-                AddCreatureRow(economy, actor, excavation, growth);
+                if (growth.role == CreatureRole.Digger)
+                    AddCreatureRow(economy, actor, excavation, growth);
                 if (!GameplayRules.LegacySystems && excavation != null && growth.IsOwned(economy) && growth.HasFleetOffer)
                 {
-                    int number = excavation.ExistingCompanions?.NextFleetNumber(growth) ?? 2;
+                    int number = excavation.ExistingCompanions?.NextFleetNumber(growth) ?? FleetCreature.FirstFleetNumber(growth.id);
                     bool affordable = number > 0 && economy.Balance >= growth.fleetPrice;
                     rows.Add(new Row("fleet:" + growth.id, $"Yeni {growth.displayName}",
-                        $"Sv {CreatureGrowthDefinition.CommandLevel} · {growth.fleetPrice}",
+                        $"Sv {growth.FleetStartLevel} · {growth.fleetPrice}",
                         affordable ? "Satın al" : "Yetersiz para",
                         affordable ? () => { BuyFleetCreature(actor, growth, number); return null; } : null,
-                        nextIcon: GrowthIcon(growth, CreatureGrowthDefinition.CommandLevel)));
+                        nextIcon: GrowthIcon(growth, growth.FleetStartLevel)));
                 }
                 hasCreatureRows = true;
                 if (growth.ownership != null)

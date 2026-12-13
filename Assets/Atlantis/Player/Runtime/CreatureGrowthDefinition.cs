@@ -17,6 +17,9 @@ namespace Atlantis.Player
         public Texture2D icon;
         public bool commandable;
         public bool rideable;
+        public bool multiPickup;
+        public bool autoHaul;
+        [Min(0f)] public float swimSpeed;
         [Min(0f)] public float walkSpeed;
         [Min(0f)] public float digInterval;
         [Min(0)] public int companionCapacityLitres;
@@ -37,6 +40,8 @@ namespace Atlantis.Player
         public string shortName;
         public CreatureRole role = CreatureRole.Digger;
         [Min(0)] public int fleetPrice;
+        [Range(0f, 1f)] public float haulFillThreshold = 0.5f;
+        [Min(0f)] public float haulWaitSeconds = 20f;
         public string workVerb = "kaz";
         [Min(0.01f)] public float rideTurnSpeed = 95f;
         [Min(0.01f)] public float rideBodyRadius = 1.25f;
@@ -53,10 +58,14 @@ namespace Atlantis.Player
 #endif
         public CreatureGrowthLevel At(int level) => level >= 1 && level <= MaxLevel ? levels[level - 1] : null;
         public bool IsOwned(OperationEconomy economy) => ownership == null || economy?.Level(ownership.id) >= OwnershipLevel;
-        public bool HasFleetOffer => fleetPrice > 0 && At(CommandLevel)?.commandable == true;
+        public int FleetStartLevel => role == CreatureRole.Hauler ? 1 : CommandLevel;
+        public bool HasFleetOffer => fleetPrice > 0 && (role == CreatureRole.Hauler
+            ? At(1)?.swimSpeed > 0f : At(CommandLevel)?.commandable == true);
 
         public EconomyResult TryPurchase(OperationEconomy economy, int targetLevel)
         {
+            if (role == CreatureRole.Hauler)
+                return EconomyResult.UnknownItem;
             CreatureGrowthLevel level = At(targetLevel);
             if (targetLevel >= 1 && targetLevel <= MaxLevel && level == null)
                 return EconomyResult.UnknownItem;

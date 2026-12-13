@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Atlantis.Core;
 using Atlantis.Presentation;
 using UnityEditor;
 using UnityEngine;
@@ -30,7 +31,12 @@ namespace Atlantis.Player.Editor
         [MenuItem("Atlantis/Bake Rideable Creature Icons")]
         public static void BakeRideable() => Bake(rideOnly: true);
 
-        private static void Bake(bool rideOnly)
+        [MenuItem("Atlantis/Bake Whale Icons")]
+        public static void BakeWhale() => Bake(rideOnly: false, whaleOnly: true);
+
+        private static string WhaleIconPath(int level) => $"{IconFolder}/Whale_L{level}.png";
+
+        private static void Bake(bool rideOnly, bool whaleOnly = false)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 throw new InvalidOperationException("Bake Equipment Icons in Edit Mode.");
@@ -40,9 +46,13 @@ namespace Atlantis.Player.Editor
                 throw new InvalidOperationException($"Missing {ContentPath}.");
 
             int firstLevel = rideOnly ? CreatureGrowthDefinition.RideLevel : 1;
-            var crab = RequireGrowth(ExcavationToolKind.Shovel);
-            var snail = RequireGrowth(ExcavationToolKind.Vacuum);
-            var kinds = rideOnly ? new[] { EquipmentKind.Shovel, EquipmentKind.Vacuum } :
+            var crab = whaleOnly ? null : RequireGrowth(ExcavationToolKind.Shovel);
+            var snail = whaleOnly ? null : RequireGrowth(ExcavationToolKind.Vacuum);
+            var whale = whaleOnly ? content.FindGrowth(FleetCreature.WhaleSpeciesId) : null;
+            if (whaleOnly && (whale == null || Enumerable.Range(1, CreatureGrowthDefinition.RideLevel)
+                .Any(level => whale.At(level)?.prefab == null)))
+                throw new InvalidOperationException("Run Atlantis > Setup Whale before baking the whale icons.");
+            var kinds = whaleOnly ? Array.Empty<EquipmentKind>() : rideOnly ? new[] { EquipmentKind.Shovel, EquipmentKind.Vacuum } :
                 (EquipmentKind[])Enum.GetValues(typeof(EquipmentKind));
             var pngs = new Dictionary<string, byte[]>();
             var preview = new PreviewRenderUtility();
@@ -69,6 +79,27 @@ namespace Atlantis.Player.Editor
                 Light[] lights = preview.lights;
                 SetLight(lights[0], new Vector3(42f, 205f, 0f), new Color(1f, 0.94f, 0.83f), 1.65f);
                 SetLight(lights[1], new Vector3(24f, 45f, 0f), new Color(0.63f, 0.85f, 1f), 0.95f);
+
+                if (whaleOnly)
+                {
+                    for (int level = 1; level <= CreatureGrowthDefinition.RideLevel; level++)
+                    {
+                        GameObject model = preview.InstantiatePrefabInScene(whale.At(level).prefab);
+                        try
+                        {
+                            var rig = model.GetComponentInChildren<Animator>();
+                            var idle = rig.runtimeAnimatorController.animationClips.Single(clip => clip.name == "Idle");
+                            idle.SampleAnimation(rig.gameObject, 0f);
+                            Frame(camera, model);
+                            pngs.Add(WhaleIconPath(level),
+                                Encode($"Whale L{level}", Render(Color.black), Render(Color.white)));
+                        }
+                        finally
+                        {
+                            Object.DestroyImmediate(model);
+                        }
+                    }
+                }
 
                 foreach (EquipmentKind kind in kinds)
                 {
@@ -161,6 +192,15 @@ namespace Atlantis.Player.Editor
             var imported = new Dictionary<string, Texture2D>();
             foreach (var png in pngs)
                 imported.Add(png.Key, ImportIcon(png.Key, png.Value));
+            if (whaleOnly)
+            {
+                for (int level = 1; level <= CreatureGrowthDefinition.RideLevel; level++)
+                    whale.At(level).icon = imported[WhaleIconPath(level)];
+                EditorUtility.SetDirty(whale);
+                AssetDatabase.SaveAssetIfDirty(whale);
+                Debug.Log($"Baked {pngs.Count} whale icons in {IconFolder}.", whale);
+                return;
+            }
             if (!rideOnly)
             {
                 using var serialized = new SerializedObject(content);

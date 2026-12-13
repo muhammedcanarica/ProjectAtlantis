@@ -22,7 +22,7 @@ using UnityEngine.TestTools;
 
 namespace Atlantis.Tests.PlayMode
 {
-    public sealed class CoralGardensPlayModeTests
+    public sealed partial class CoralGardensPlayModeTests
     {
         private const string Prototype = "Assets/Atlantis/Scenes/Prototype_CoralGardens.unity";
         private const string Playground = "Assets/Atlantis/Scenes/Equipment_Playground.unity";
@@ -728,11 +728,13 @@ namespace Atlantis.Tests.PlayMode
         {
             long removed = InScene<ExcavationSite>().Sum(site => site.State.RemovedGrams);
             long dispersed = InScene<ExcavationSite>().Sum(site => site.State.DispersedGrams);
-            long inCreatures = InScene<CreatureCompanion>().Sum(actor => actor.Stock.Grams);
+            long inCreatures = InScene<CreatureCompanion>().Sum(actor => actor.Stock.Grams) +
+                InScene<WhaleCompanion>().Sum(actor => actor.Stock.Grams);
             Assert.That(removed, Is.EqualTo(dispersed + inCreatures + dig.Stock.Grams + dig.Stock.DepositedGrams +
                 boat.State.RawGrams + boat.State.InProcessGrams + boat.State.ProcessedGrams));
             Assert.That(dig.Stock.DepositedGrams, Is.EqualTo(economy.Balance / boat.PricePerLitre * boat.Density));
-            Assert.That(InScene<CreatureCompanion>().Sum(actor => actor.Stock.DepositedGrams), Is.Zero);
+            Assert.That(InScene<CreatureCompanion>().Sum(actor => actor.Stock.DepositedGrams) +
+                InScene<WhaleCompanion>().Sum(actor => actor.Stock.DepositedGrams), Is.Zero);
         }
 
         [UnityTest]
@@ -756,8 +758,10 @@ namespace Atlantis.Tests.PlayMode
             var titles = rows.Cast<object>()
                 .Select(row => (string)row.GetType().GetProperty("Title").GetValue(row))
                 .Where(title => !string.IsNullOrEmpty(title));
-            // ATL-C02 adds an extra creature offer for each owned species.
-            Assert.That(titles, Is.EquivalentTo(new[] { crab.displayName, snail.displayName, carry.displayName, $"Yeni {crab.displayName}" }));
+            var whale = inventory.Content.FindGrowth(FleetCreature.WhaleSpeciesId);
+            Assert.That(whale, Is.Not.Null, "Run Atlantis > Setup Whale.");
+            Assert.That(titles, Is.EquivalentTo(new[] { crab.displayName, snail.displayName, carry.displayName,
+                $"Yeni {crab.displayName}", $"Yeni {whale.displayName}" }));
             reader.CloseMenu(PlayerMenu.Terminal);
             Assert.That(shop.Buy(inventory, inventory.Content.FindUpgrade(UpgradeStat.DetectorRange)),
                 Is.EqualTo(EconomyResult.UnknownItem));

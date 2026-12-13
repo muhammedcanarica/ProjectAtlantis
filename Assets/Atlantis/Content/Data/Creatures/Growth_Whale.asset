@@ -1,0 +1,109 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3c3bedeaab829cc4495ab120caddf74a, type: 3}
+  m_Name: Growth_Whale
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.CreatureGrowthDefinition
+  id: creature.whale
+  displayName: Balina
+  shortName: Balina
+  role: 1
+  fleetPrice: 8000
+  haulFillThreshold: 0.5
+  haulWaitSeconds: 20
+  workVerb: kaz
+  rideTurnSpeed: 95
+  rideBodyRadius: 1.25
+  deployOnLeft: 1
+  workMarkerColor: {r: 1, g: 0.47, b: 0.14, a: 1}
+  kind: 0
+  ownership: {fileID: 0}
+  levels:
+  - name: Yavru Balina
+    price: 0
+    power: 1
+    width: 1
+    speed: 1
+    size: 1.2
+    prefab: {fileID: 7917387569692192177, guid: 6db5589b51fae7344a471bb083142478, type: 3}
+    icon: {fileID: 2800000, guid: 75eb65d411c04c040910a00c087bc78b, type: 3}
+    commandable: 0
+    rideable: 0
+    multiPickup: 0
+    autoHaul: 0
+    swimSpeed: 5
+    walkSpeed: 0
+    digInterval: 0
+    companionCapacityLitres: 4000
+  - name: "Gen\xE7 Balina"
+    price: 4000
+    power: 1
+    width: 1
+    speed: 1
+    size: 2.2
+    prefab: {fileID: 6489736751358900342, guid: 9633f6c59d338bb4b8d1ce9385e55462, type: 3}
+    icon: {fileID: 2800000, guid: cb64042351d1f694da9e220fbe4ef46f, type: 3}
+    commandable: 0
+    rideable: 0
+    multiPickup: 0
+    autoHaul: 0
+    swimSpeed: 6
+    walkSpeed: 0
+    digInterval: 0
+    companionCapacityLitres: 8000
+  - name: "Yeti\u015Fkin Balina"
+    price: 8000
+    power: 1
+    width: 1
+    speed: 1
+    size: 3.5
+    prefab: {fileID: 389271004151117455, guid: f09f0c776e0160e479e1969020d34760, type: 3}
+    icon: {fileID: 2800000, guid: e3df6b11d3af9b440be423878f1eb28c, type: 3}
+    commandable: 0
+    rideable: 0
+    multiPickup: 1
+    autoHaul: 0
+    swimSpeed: 7
+    walkSpeed: 0
+    digInterval: 0
+    companionCapacityLitres: 14000
+  - name: "B\xFCy\xFCk Balina"
+    price: 15000
+    power: 1
+    width: 1
+    speed: 1
+    size: 5
+    prefab: {fileID: 8725250128715086076, guid: fa0836ed145c6ec4c9a66842828a8006, type: 3}
+    icon: {fileID: 2800000, guid: eeb298ce0b3b1de47ae0af4b1d48bd32, type: 3}
+    commandable: 0
+    rideable: 0
+    multiPickup: 1
+    autoHaul: 1
+    swimSpeed: 8
+    walkSpeed: 0
+    digInterval: 0
+    companionCapacityLitres: 24000
+  - name: Dev Balina
+    price: 30000
+    power: 1
+    width: 1
+    speed: 1
+    size: 7.5
+    prefab: {fileID: 1094045109706807690, guid: d071fe774e006924b90dfb1b10719193, type: 3}
+    icon: {fileID: 2800000, guid: c9ce2146b78191c40a42c988d183eddf, type: 3}
+    commandable: 0
+    rideable: 1
+    multiPickup: 1
+    autoHaul: 1
+    swimSpeed: 9
+    walkSpeed: 0
+    digInterval: 0
+    companionCapacityLitres: 40000

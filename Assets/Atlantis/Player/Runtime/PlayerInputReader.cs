@@ -331,7 +331,7 @@ namespace Atlantis.Player
             if (HasMenu)
                 return;
 
-            bool riding = excavation != null && excavation.ExistingCompanions?.Mounted != null;
+            bool riding = excavation?.IsMounted == true;
             if (UpdateEquipmentWheel(canOpen: !riding))
                 return;
             if (Pressed(creatureCommands) && excavation != null && excavation.Companions.OpenMenu())

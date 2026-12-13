@@ -184,6 +184,76 @@ namespace Atlantis.Tests.EditMode
                 Assert.That(validator.Validate(SaveData.ParseJson(JsonUtility.ToJson(save))).Count == 0, Is.EqualTo(valid));
         }
 
+        [TestCase(1, "creature.whale.1", false, 4000, true)]
+        [TestCase(1, "creature.whale", false, 4000, false)]
+        [TestCase(1, "creature.whale.1", true, 4000, false)]
+        [TestCase(4, "creature.whale.1", true, 24000, true)]
+        [TestCase(4, "creature.whale.1", true, 24001, false)]
+        [TestCase(6, "creature.whale.1", true, 24000, false)]
+        public void WhaleFleetSaveValidatesNumberLevelTaskAndStock(int level, string id, bool auto, int litres, bool valid)
+        {
+            const string whale = FleetCreature.WhaleSpeciesId, region = "region.test";
+            var validator = Validator();
+            validator.FleetSpeciesMaxLevels = new Dictionary<string, int> { [whale] = 5 };
+            validator.CompanionCapacities = new Dictionary<(string, int), long>
+                { [(whale, 1)] = 4_000_000, [(whale, 4)] = 24_000_000 };
+            var save = Snapshot();
+            save.fleet = new FleetSaveData
+            {
+                creatures = new[] { new FleetCreatureSaveData
+                {
+                    id = id, speciesId = whale, number = 1, level = level, position = new SavePosition(),
+                    whalePhase = WhalePhase.GoingToShip, autoHaul = auto, autoHaulRound = auto
+                } }
+            };
+            long grams = litres * 1000L;
+            save.excavationRegions = new[] { new ExcavationSaveData { regionId = region, gridVersion = 1,
+                removedGrams = grams, chunks = Array.Empty<ExcavationChunkSaveData>(), exposed = Array.Empty<string>() } };
+            save.playerStates[0].companionSediment = new[] { new CompanionSedimentSaveData
+            {
+                creatureId = id, grams = grams,
+                regions = new[] { new SedimentRegionMass { regionId = region, grams = grams } }
+            } };
+
+            var reloaded = SaveData.ParseJson(JsonUtility.ToJson(save));
+            Assert.That(reloaded.schemaVersion, Is.EqualTo(7));
+            Assert.That(validator.Validate(reloaded).Count == 0, Is.EqualTo(valid));
+        }
+
+        [TestCase("digger", true)]
+        [TestCase("missing", false)]
+        [TestCase("whale", false)]
+        [TestCase("duplicate", false)]
+        public void WhaleFleetSaveRequiresExclusiveSavedDiggerTargets(string target, bool valid)
+        {
+            const string diggerId = "creature.crab.2";
+            const string whale = FleetCreature.WhaleSpeciesId;
+            var validator = Validator();
+            validator.FleetSpeciesMaxLevels = new Dictionary<string, int> { [whale] = 5, ["creature.crab"] = 5 };
+            var digger = new FleetCreatureSaveData
+            {
+                id = diggerId, speciesId = "creature.crab", number = 2, level = 4,
+                position = new SavePosition(), state = (int)CompanionState.Waiting
+            };
+            var first = Pickup(1, target == "whale" ? $"{whale}.2" : target == "missing" ? "creature.crab.9" : diggerId);
+            var second = Pickup(2, diggerId);
+            var save = Snapshot();
+            save.fleet = new FleetSaveData
+            {
+                creatures = target is "duplicate" or "whale" ? new[] { first, second, digger } : new[] { first, digger }
+            };
+
+            var restored = SaveData.ParseJson(JsonUtility.ToJson(save));
+            Assert.That(validator.Validate(restored).Contains("Invalid creature fleet"), Is.EqualTo(!valid));
+
+            static FleetCreatureSaveData Pickup(int number, string diggerTarget) => new()
+            {
+                id = FleetCreature.MakeId(FleetCreature.WhaleSpeciesId, number), speciesId = FleetCreature.WhaleSpeciesId,
+                number = number, level = 4, position = new SavePosition(), whalePhase = WhalePhase.Collecting,
+                targetDiggerId = diggerTarget
+            };
+        }
+
         [TestCase("valid", true)]
         [TestCase("duplicate area", false)]
         [TestCase("bad geometry", false)]

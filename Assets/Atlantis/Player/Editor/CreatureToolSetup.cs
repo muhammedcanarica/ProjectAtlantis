@@ -2,9 +2,11 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text;
+using Atlantis.Core;
 using Atlantis.Presentation;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using UnityEditor.Animations;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
@@ -106,9 +108,12 @@ namespace Atlantis.Player.Editor
                     AssetDatabase.SaveAssetIfDirty(growth);
                 }
             }
-            if (content.creatureGrowth == null || !content.creatureGrowth.SequenceEqual(tracks))
+            var otherSpecies = (content.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>())
+                .Where(growth => growth != null && growth.id != crab.id && growth.id != snail.id);
+            var allTracks = tracks.Concat(otherSpecies).ToArray();
+            if (content.creatureGrowth == null || !content.creatureGrowth.SequenceEqual(allTracks))
             {
-                content.creatureGrowth = tracks;
+                content.creatureGrowth = allTracks;
                 EditorUtility.SetDirty(content);
                 AssetDatabase.SaveAssetIfDirty(content);
             }
@@ -185,6 +190,162 @@ namespace Atlantis.Player.Editor
 
         [MenuItem("Atlantis/Setup Rideable Creature Tools")]
         public static void SetupRideable() => Setup(CreatureGrowthDefinition.RideLevel);
+
+        [MenuItem("Atlantis/Setup Whale")]
+        public static void SetupWhale()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode || PrefabStageUtility.GetCurrentPrefabStage() != null)
+                throw new InvalidOperationException("Set up whales in Edit Mode with Prefab Mode closed.");
+
+            const string growthPath = "Assets/Atlantis/Content/Data/Creatures/Growth_Whale.asset";
+            var content = AssetDatabase.LoadAssetAtPath<GameContent>(EquipmentIconBaker.ContentPath);
+            var lit = Shader.Find("Universal Render Pipeline/Lit");
+            var sand = AssetDatabase.LoadAssetAtPath<Material>("Assets/Atlantis/Content/Models/Materials/Fx_Sediment.mat");
+            if (content == null || lit == null || sand == null)
+                throw new InvalidOperationException("Whale setup requires GameContent, URP Lit and Fx_Sediment.");
+
+            var growth = AssetDatabase.LoadAssetAtPath<CreatureGrowthDefinition>(growthPath);
+            bool newGrowth = growth == null;
+            if (newGrowth)
+            {
+                growth = ScriptableObject.CreateInstance<CreatureGrowthDefinition>();
+                growth.id = FleetCreature.WhaleSpeciesId;
+                growth.role = CreatureRole.Hauler;
+                growth.displayName = growth.shortName = "Balina";
+                growth.fleetPrice = 8000;
+                growth.levels = new[]
+                {
+                    Level(1, "Yavru Balina", 0, 4000, 5f, 1.2f),
+                    Level(2, "Genç Balina", 4000, 8000, 6f, 2.2f),
+                    Level(3, "Yetişkin Balina", 8000, 14000, 7f, 3.5f),
+                    Level(4, "Büyük Balina", 15000, 24000, 8f, 5f),
+                    Level(5, "Dev Balina", 30000, 40000, 9f, 7.5f)
+                };
+            }
+
+            var preview = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                for (int level = 1; level <= CreatureGrowthDefinition.RideLevel; level++)
+                {
+                    const string basePath = Content + "Whale/Creature_Whale";
+                    string path = level == 1 ? basePath : basePath + $"_L{level}";
+                    ConfigureModel(path + ".fbx", "Turn");
+                    growth.At(level).prefab = BuildWhalePrefab(path, preview, SetUpMaterial(path, lit), sand, level);
+                }
+                if (newGrowth)
+                    AssetDatabase.CreateAsset(growth, growthPath);
+                EditorUtility.SetDirty(growth);
+                AssetDatabase.SaveAssetIfDirty(growth);
+                var tracks = content.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>();
+                if (content.FindGrowth(growth.id) != growth)
+                {
+                    content.creatureGrowth = tracks.Where(track => track != null && track.id != growth.id)
+                        .Append(growth).ToArray();
+                    EditorUtility.SetDirty(content);
+                    AssetDatabase.SaveAssetIfDirty(content);
+                }
+                Debug.Log("Whale prefabs and Growth_Whale are ready for icon baking.", growth);
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(preview);
+            }
+
+            static CreatureGrowthLevel Level(int level, string name, int price, int capacity, float speed, float length) => new()
+            {
+                name = name, price = price, companionCapacityLitres = capacity, swimSpeed = speed, size = length,
+                multiPickup = level >= 3, autoHaul = level >= 4, rideable = level == 5
+            };
+        }
+
+        private static GameObject BuildWhalePrefab(string path, UnityEngine.SceneManagement.Scene preview,
+            Material bodyMaterial, Material sandMaterial, int level)
+        {
+            var clips = AssetDatabase.LoadAllAssetsAtPath(path + ".fbx").OfType<AnimationClip>().ToArray();
+            string controllerPath = path + ".controller";
+            var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(controllerPath);
+            if (controller == null)
+                controller = AnimatorController.CreateAnimatorControllerAtPath(controllerPath);
+            var machine = controller.layers[0].stateMachine;
+            foreach (string name in new[] { "Idle", "Swim", "Turn", "Collect", "Deliver" })
+            {
+                var state = machine.states.FirstOrDefault(child => child.state.name == name).state;
+                if (state == null)
+                    state = machine.AddState(name);
+                state.motion = clips.Single(clip => clip.name == name);
+                if (name == "Idle")
+                    machine.defaultState = state;
+                EditorUtility.SetDirty(state);
+            }
+            EditorUtility.SetDirty(machine);
+            EditorUtility.SetDirty(controller);
+            AssetDatabase.SaveAssetIfDirty(controller);
+
+            var root = new GameObject(Path.GetFileNameWithoutExtension(path));
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(root, preview);
+            try
+            {
+                var asset = AssetDatabase.LoadAssetAtPath<GameObject>(path + ".fbx");
+                var model = (GameObject)PrefabUtility.InstantiatePrefab(asset, root.transform);
+                if (!model.TryGetComponent(out Animator animator))
+                    animator = model.AddComponent<Animator>();
+                animator.runtimeAnimatorController = controller;
+                animator.applyRootMotion = false;
+                animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                animator.fireEvents = false;
+
+                var skin = model.GetComponentsInChildren<SkinnedMeshRenderer>().Single();
+                if (skin.sharedMesh.GetBlendShapeIndex("BellyFull") < 0)
+                    throw new InvalidOperationException($"Missing BellyFull on {path}.");
+                skin.sharedMaterial = bodyMaterial;
+                skin.shadowCastingMode = ShadowCastingMode.Off;
+                skin.receiveShadows = false;
+
+                var bones = model.GetComponentsInChildren<Transform>();
+                var mouth = bones.Single(bone => bone.name == "MouthTip");
+                var grip = bones.Single(bone => bone.name == "Grip");
+                if (level == CreatureGrowthDefinition.RideLevel)
+                    _ = bones.Single(bone => bone.name == "Seat");
+                Vector3 forward = Vector3.ProjectOnPlane(mouth.position - grip.position, Vector3.up);
+                model.transform.rotation = Quaternion.Inverse(Quaternion.LookRotation(forward, Vector3.up)) * model.transform.rotation;
+
+                var socket = new GameObject("Sand Stream").transform;
+                socket.SetParent(mouth, false);
+                socket.rotation = Quaternion.LookRotation(Vector3.ProjectOnPlane(mouth.position - grip.position, Vector3.up),
+                    Vector3.up);
+                var streamRoot = new GameObject("Sand Particles").transform;
+                streamRoot.SetParent(socket, false);
+                var stream = streamRoot.gameObject.AddComponent<ParticleSystem>();
+                stream.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                var main = stream.main;
+                main.playOnAwake = false;
+                main.loop = true;
+                main.startSpeed = 0f;
+                main.startLifetime = 0.5f;
+                main.startSize = new ParticleSystem.MinMaxCurve(0.025f, 0.08f);
+                main.startColor = new Color(0.72f, 0.55f, 0.32f, 0.85f);
+                main.maxParticles = 35;
+                var shape = stream.shape;
+                shape.shapeType = ParticleSystemShapeType.Sphere;
+                shape.radius = 0.13f;
+                var emission = stream.emission;
+                emission.rateOverTime = 55f;
+                var flow = stream.velocityOverLifetime;
+                flow.enabled = true;
+                flow.z = 3f;
+                streamRoot.GetComponent<ParticleSystemRenderer>().sharedMaterial = sandMaterial;
+
+                var prefab = PrefabUtility.SaveAsPrefabAsset(root, path + ".prefab");
+                if (prefab == null)
+                    throw new InvalidOperationException($"Could not save {path}.prefab.");
+                return prefab;
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
 
         private static void Setup(int firstLevel)
         {

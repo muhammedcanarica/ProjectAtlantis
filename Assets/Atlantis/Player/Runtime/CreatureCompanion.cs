@@ -82,6 +82,7 @@ namespace Atlantis.Player
         private RaycastHit[] hits = new RaycastHit[16];
 
         private CreatureCompanionCommands owner;
+        private double whaleWaitUntil;
         private FleetCreature creature;
         private CreatureDigArea workArea;
         private (CompanionState Phase, Vector3 Position, float Yaw)? suspendedArea;
@@ -170,7 +171,9 @@ namespace Atlantis.Player
         private float CollisionHeight => IsRideable ? 2.6f : BodyHeight;
         private string Species => creature.IsPrimary && !string.IsNullOrEmpty(Growth.shortName) ? Growth.shortName : DisplayName;
         public string FillText => $"{Stock.Grams / 1000f:0.#}/{Stock.CapacityGrams / 1000f:0.#} L";
-        public string Status => suspendedArea.HasValue ? "Alan askıda" : State switch
+        internal bool WaitingForWhale => whaleWaitUntil > Time.timeAsDouble;
+        public string Status => suspendedArea.HasValue ? "Alan askıda" : WaitingForWhale ?
+            "Balina bekleniyor" : State switch
         {
             CompanionState.Following => "Takip ediyor",
             CompanionState.MovingToTarget => "Hedefe gidiyor",
@@ -323,6 +326,7 @@ namespace Atlantis.Player
                 return false;
             if (!CompanionOrders.TryResolve(State, order, inRange, out var next))
                 return false;
+            owner.CancelHaulFor(this);
             DetachArea();
             pickupOnArrival = order == CompanionOrder.PickUp && !inRange;
             site = digSite;
@@ -353,6 +357,7 @@ namespace Atlantis.Player
 
         internal void Hold()
         {
+            owner.CancelHaulFor(this);
             if (IsRidden)
                 TryDismount(force: true);
             pickupOnArrival = false;
@@ -421,7 +426,7 @@ namespace Atlantis.Player
             }
             AttachArea(area);
             if ((phase is CompanionState.GoingToDelivery or CompanionState.Delivering) && Stock.Grams > 0)
-                StartDelivery();
+                StartDelivery(allowHaulWait: false);
             else if (phase == CompanionState.ReturningToArea)
                 BeginBurrow(area.Centre, CompanionState.ReturningToArea);
         }
@@ -461,6 +466,7 @@ namespace Atlantis.Player
 
         internal void CancelArea()
         {
+            owner.CancelHaulFor(this);
             if (workArea == null)
                 return;
             DetachArea();
@@ -472,6 +478,7 @@ namespace Atlantis.Player
 
         private void DetachArea()
         {
+            whaleWaitUntil = 0d;
             if (workArea == null)
                 return;
             ReleaseCell();
@@ -483,9 +490,9 @@ namespace Atlantis.Player
             hopping = false;
         }
 
-        private void ReleaseCell(bool done = false)
+        private void ReleaseCell(bool done = false, bool worked = false)
         {
-            if (workArea.Grid.Release(CreatureId, claimedCell, done))
+            if (workArea.Grid.Release(CreatureId, claimedCell, done, worked))
                 owner.AreaCompleted(workArea);
             claimedCell = -1;
         }
@@ -515,6 +522,7 @@ namespace Atlantis.Player
                 StartDelivery();
                 return;
             }
+            whaleWaitUntil = 0d;
             if (now < nextClaim)
                 return;
             claimedCell = workArea.Grid.ClaimNearest(CreatureId, transform.position.x, transform.position.z);
@@ -528,9 +536,22 @@ namespace Atlantis.Player
             ChangeState(CompanionState.MovingToTarget);
         }
 
-        private void StartDelivery()
+        private void StartDelivery(bool allowHaulWait = true)
         {
-            ReleaseCell();
+            if (allowHaulWait && Stock.Grams > 0 && owner.TryGetHaulWait(this, out float waitSeconds))
+            {
+                if (whaleWaitUntil == 0d)
+                    whaleWaitUntil = Time.timeAsDouble + waitSeconds;
+                if (Time.timeAsDouble < whaleWaitUntil)
+                {
+                    idleSince = Time.timeAsDouble;
+                    return;
+                }
+            }
+            whaleWaitUntil = 0d;
+            owner.CancelHaulFor(this);
+            // A cell dug until the stock filled counts as a worked pass, so the return trip picks a fresher cell.
+            ReleaseCell(worked: workTicks > 0);
             if (Stock.Grams == 0)
             {
                 BeginBurrow(workArea.Centre, CompanionState.ReturningToArea);
@@ -743,7 +764,7 @@ namespace Atlantis.Player
                         ChangeState(phase);
                     }
                     else
-                        StartDelivery();
+                        StartDelivery(allowHaulWait: false);
                 }
                 return;
             }
@@ -826,7 +847,7 @@ namespace Atlantis.Player
         {
             message = "Canlı şu anda binmeye hazır değil";
             // A hop in progress owns the creature's position until it lands or returns.
-            if (!IsRideable || IsRidden || IsBurrowing || hopping || !isActiveAndEnabled || owner.Mounted != null ||
+            if (!IsRideable || IsRidden || IsBurrowing || hopping || !isActiveAndEnabled || owner.IsMounted ||
                 (IsHeld && !fromDeveloper))
                 return false;
 
@@ -890,6 +911,7 @@ namespace Atlantis.Player
             hopping = false;
             pickupOnArrival = false;
             site = null;
+            owner.CancelHaulFor(this);
             owner.Mounted = this;
             riderVitals.Died += ExitOnDeath;
             riderVitals.Respawned += ExitAtCheckpoint;
@@ -1793,6 +1815,7 @@ namespace Atlantis.Player
                 StopAtFullStock();
                 return;
             }
+            whaleWaitUntil = 0d;
             if (workArea != null && now - idleSince >= MaxIdleSeconds)
             {
                 FinishCell();
@@ -1844,13 +1867,15 @@ namespace Atlantis.Player
                     idleSince = now;
                 else if (now - idleSince >= MaxIdleSeconds)
                 {
-                    if (!AdvanceWorkPoint())
+                    if (workArea != null)
+                        FinishCell();
+                    else if (!AdvanceWorkPoint())
                         ChangeState(CompanionState.Waiting, "Çalışma alanı tamamlandı");
                     return;
                 }
                 if (!site.State.HasDigCapacity(Stock))
                     StopAtFullStock();
-                else if (!crab && workTicks >= 3)
+                else if (!crab && workTicks >= (workArea != null ? 12 : 3))
                     AdvanceWorkPoint();
                 return;
             }
@@ -1887,7 +1912,12 @@ namespace Atlantis.Player
         private bool AdvanceWorkPoint()
         {
             if (workArea != null)
-                return false;
+            {
+                // Move on after a few strokes so the area deepens evenly instead of one steep pit per creature.
+                ReleaseCell(worked: true);
+                ChangeState(CompanionState.Assigned);
+                return true;
+            }
             while (sample < WorkPoints - 1)
             {
                 Vector3 offset = Quaternion.AngleAxis(sample++ * 90f, Vector3.up) * Vector3.forward;
@@ -1999,6 +2029,8 @@ namespace Atlantis.Player
 
         private void OnDisable()
         {
+            whaleWaitUntil = 0d;
+            owner?.CancelHaulFor(this);
             if (IsRidden)
                 TryDismount(force: true);
             if (workArea != null && claimedCell >= 0)

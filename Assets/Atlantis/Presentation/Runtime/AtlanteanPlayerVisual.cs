@@ -198,14 +198,15 @@ namespace Atlantis.Presentation
         {
             if (Character == null)
                 return;
-            var mount = excavation?.ExistingCompanions?.Mounted;
+            var commands = excavation?.ExistingCompanions;
+            var mount = commands?.MountedWhale?.transform ?? commands?.Mounted?.transform;
             var settings = vitals != null ? vitals.Vitals?.Settings : null;
             bool submerged = mount == null && settings != null && vitals.Depth > settings.surfaceRefillDepth;
             var motion = Character.Nerisi;
             if (motion?.IsPreviewing == true && (mount != null || vitals?.Vitals?.IsDead == true))
                 motion.Preview(null);
             Character.transform.localRotation = mount != null
-                ? Quaternion.Euler(0f, Mathf.DeltaAngle(transform.eulerAngles.y, mount.transform.eulerAngles.y), 0f)
+                ? Quaternion.Euler(0f, Mathf.DeltaAngle(transform.eulerAngles.y, mount.eulerAngles.y), 0f)
                 : bodyRotation;
             bool firstPerson = mount == null && ReviewCamera == null && firstPersonCamera != null;
             if (motion != null)
