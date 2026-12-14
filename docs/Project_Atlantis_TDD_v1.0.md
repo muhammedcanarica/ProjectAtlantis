@@ -957,7 +957,7 @@ Durum: kullanıcı görsel revizyonu kabul etti (14.12.2026), push edildi. Kayna
 Bilinen sorunlar: build performans ölçümü gürültülü; yüzme hız testi tam koşuda aralıklı (bu turda geçti); oyun kolu sağ çubuk ile alet döngüsü yeni rehber testinde doğrulanamadı (klavye R'nin de bu test kurulumunda döngü yapmadığı görüldü; rehberin basışı tükettiği doğrulandı).
 
 ## 37 | ATL-C04: gemi gelişimi ve filo kapasitesi (13.12.2026)
-Durum: uygulandı, manuel kabul bekliyor (14.12.2026; push yok). Kaynak: kullanıcı görevi 13.12.2026, GDD §05.
+Durum: kullanıcı manuel kabul verdi (14.12.2026), push edildi. Kaynak: kullanıcı görevi 13.12.2026, GDD §05.
 
 **Veri.** Yeni `ShipGrowthDefinition` (ScriptableObject): beş seviye; her seviyede ad, fiyat, filo kapasitesi, prefab, ikon. Taslak: Sv 1 Küçük Tekne (başlangıç, 3), Sv 2 Balıkçı Teknesi (8), Sv 3 Araştırma Gemisi (16), Sv 4 Okyanus Gemisi (32), Sv 5 Atlantis Sefer Gemisi (64). Fiyatlar taslak ve veride. Gemi seviyesi `OperationEconomy` seviye kaydında (`ship.expedition`, kayıt doğrulamasında bilinen kimlik); satın alma mevcut atomik `TryPurchase` ile, tek ücret.
 
