@@ -469,7 +469,10 @@ namespace Atlantis.DevTools
             x += playerWidth + gap;
             Place(crab.At(5).prefab, "Crab L5\n4.3 m");
             Place(snail.At(5).prefab, "Snail L5\n4 m");
-            Place(boat.gameObject, "Boat\n10.5 m", boatModel: true);
+            // The ship of the current level replaces the authored boat model (ATL-C04).
+            var shipModel = processor.ShipVisual?.Model;
+            Place(shipModel != null ? shipModel : boat.gameObject,
+                shipModel != null ? $"Ship L{processor.ShipVisual.ShownLevel}" : "Boat\n10.5 m", boatModel: true);
             for (int level = 1; level <= 5; level++)
             {
                 var whale = whales.At(level);
@@ -497,11 +500,13 @@ namespace Atlantis.DevTools
                     collider.enabled = false;
                 foreach (Animator animator in model.GetComponentsInChildren<Animator>())
                     animator.enabled = false;
-                model.transform.SetPositionAndRotation(start, Quaternion.Euler(0f, 90f, 0f));
+                // Keep each model root's import rotation (the ship FBX carries its axis conversion there).
+                Quaternion import = prefab.transform.rotation;
+                model.transform.SetPositionAndRotation(start, Quaternion.Euler(0f, 90f, 0f) * import);
                 Bounds bounds = ModelBounds(model);
                 if (boatModel && bounds.size.z > bounds.size.x)
                 {
-                    model.transform.rotation = Quaternion.identity;
+                    model.transform.rotation = import;
                     bounds = ModelBounds(model);
                 }
                 float centre = x + bounds.size.x * 0.5f;

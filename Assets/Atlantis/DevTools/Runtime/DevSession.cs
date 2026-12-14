@@ -254,6 +254,11 @@ namespace Atlantis.DevTools
                 StartWhaleCapture(args);
                 return;
             }
+            if (Array.IndexOf(args, DevLaunchOptions.ShipCaptureArgument) >= 0)
+            {
+                StartShipCapture(args);
+                return;
+            }
             // A successful lookAt already sets the camera for this capture.
             if (companionCapturePose)
                 args = Array.FindAll(args, arg => arg != "-atlantisCaptureFixed");

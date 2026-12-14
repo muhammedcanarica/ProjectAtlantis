@@ -378,6 +378,7 @@ namespace Atlantis.DevTools
         private const string PanelArgument = "-atlantisDevPanel";
         private const string CommandArgument = "-atlantisDevCommand";
         internal const string WhaleCaptureArgument = "-atlantisWhaleCapture";
+        internal const string ShipCaptureArgument = "-atlantisShipCapture";
 
         private DevLaunchOptions(string[] args, DevTab? tab, List<string> commands, bool capture)
         {
@@ -394,7 +395,7 @@ namespace Atlantis.DevTools
 
         internal static bool Requested(string[] args) =>
             args.Any(arg => IsArgument(arg, PanelArgument) || IsArgument(arg, CommandArgument) ||
-                arg == WhaleCaptureArgument);
+                arg == WhaleCaptureArgument || arg == ShipCaptureArgument);
 
         internal static bool TryParse(string[] args, out DevLaunchOptions options, out string error)
         {
@@ -438,10 +439,10 @@ namespace Atlantis.DevTools
             }
 
             int capture = Array.IndexOf(args, SceneArgument.CaptureArgument);
-            bool whaleCapture = Array.IndexOf(args, WhaleCaptureArgument) >= 0;
+            bool whaleCapture = Array.IndexOf(args, WhaleCaptureArgument) >= 0 || Array.IndexOf(args, ShipCaptureArgument) >= 0;
             if (whaleCapture && (tab.HasValue || !SceneArgument.RequestsCaptureMarks(args)))
             {
-                error = $"{WhaleCaptureArgument} requires -atlantisCapture <directory> marks without an open panel.";
+                error = $"{WhaleCaptureArgument} and {ShipCaptureArgument} require -atlantisCapture <directory> marks without an open panel.";
                 return false;
             }
             if (!whaleCapture && SceneArgument.RequestsCaptureMarks(args))

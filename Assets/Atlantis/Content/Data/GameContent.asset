@@ -84,6 +84,7 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 3a3c0c7ce5426de448bcf010fab92f5a, type: 2}
   - {fileID: 11400000, guid: 59c188d11b6505a4c9b6e678dec0d478, type: 2}
   - {fileID: 11400000, guid: 8b8fcca75292a624fb93852f912ed18c, type: 2}
+  ship: {fileID: 11400000, guid: 56460ef1d1f6d8d438f07d8b5973ba2e, type: 2}
   equipmentIcons:
   - {fileID: 2800000, guid: a9fb4ac12ebcd524aadf2ebd419d8800, type: 3}
   - {fileID: 2800000, guid: 031bef84b121e664d9888e5e6beb8d09, type: 3}

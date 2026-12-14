@@ -148,6 +148,16 @@ namespace Atlantis.DevTools
             Register(DevTab.Economy, "Bakiyeyi sıfırla", ClearMoney, () => HasEconomy && Balance > 0, () => true);
             Register(DevTab.Economy, "Tüm ekipmanları aç", UnlockEquipment, () => HasEconomy);
             Register(DevTab.Economy, "Tüm yükseltmeleri en yüksek seviyeye çıkar", MaxUpgrades, () => HasEconomy);
+            // ATL-C04: ship level for captures and capacity checks; creatures, stores and tasks are untouched.
+            for (int level = 1; level <= (Content?.ship?.MaxLevel ?? 0); level++)
+            {
+                int target = level;
+                RegisterResult(DevTab.Economy, $"Gemi · Sv {target}", () =>
+                    Economy.SetDeveloperLevel(Content.ship.id, target, Content.ship.MaxLevel)
+                        ? DevResult.Ok($"Gemi Sv {target} · {Content.ship.At(target).name}")
+                        : DevResult.Failed("Gemi seviyesi değiştirilemedi"),
+                    () => HasEconomy, automationId: $"ship.level.{target}");
+            }
 
             foreach (var growth in Content?.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>())
                 if (growth != null && !string.IsNullOrWhiteSpace(growth.id))
@@ -177,7 +187,8 @@ namespace Atlantis.DevTools
                 () => world != null && LargeDig != null, saves: false, automationId: "world.teleport.largeDig");
             RegisterResult(DevTab.World, "Büyük kazı alanı ortasına ışınlan", TeleportLargeDigCenter,
                 () => LargeDig?.State != null, saves: false, automationId: "world.teleport.largeDigCenter");
-            foreach (int count in new[] { 1, 5, 10, 25, 50 })
+            // 54 diggers + 8 whales + the starter crab and snail fill the Sv5 ship (64, ATL-C04).
+            foreach (int count in new[] { 1, 5, 10, 25, 50, 54 })
                 RegisterResult(DevTab.World, $"Filo testi ×{count}", () =>
                 {
                     int assigned = excavation?.Companions.DeveloperAssignFleet(LargeDig, count) ?? 0;

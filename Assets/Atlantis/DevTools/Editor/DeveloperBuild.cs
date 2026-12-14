@@ -17,6 +17,22 @@ namespace Atlantis.DevTools
         private const string CozyOutput = "Builds/ATL-C01/ProjectAtlantis.exe";
         private const string FleetOutput = "Builds/ATL-C02/ProjectAtlantis.exe";
         private const string WhaleOutput = "Builds/ATL-C03/ProjectAtlantis.exe";
+        private const string ShipOutput = "Builds/ATL-C04/ProjectAtlantis.exe";
+        private const string ShipLauncher = @"@echo off
+setlocal
+rem Gemi Gelisimi Testi - ATL-C04 (gemi seviyesi filo kapasitesini belirler: 3 / 8 / 16 / 32 / 64)
+rem Gemi gemideki magazadan yukseltilir (Gemi satiri). G (kumanda LB+Y): canli filosu, ustte gemi ve Canli sayi/kapasite.
+rem Kapasite doluyken yeni canli alinamaz; gemiyi yukselt. F10 gelistirici paneli > Ekonomi: Gemi Sv 1-5.
+rem Temiz baslangic icin oyun kapaliyken GemiKayit klasorunun adini degistir.
+pushd ""%~dp0"" || exit /b 1
+if not exist ""%~dp0ProjectAtlantis.exe"" (
+    echo ProjectAtlantis.exe bulunamadi. Once ATL-C04 gelistirici build'ini alin.
+    popd
+    exit /b 1
+)
+start """" ""%~dp0ProjectAtlantis.exe"" -atlantisSaveRoot ""%~dp0GemiKayit""
+popd
+";
         private const string WhaleLauncher = @"@echo off
 setlocal
 rem Balina Tasima Testi - ATL-C03 (balina kazicilardan kum toplar, gemiye teslim eder)
@@ -195,6 +211,14 @@ popd
             BuildWindows64(WhaleOutput, "ATL-C03");
             string launcher = Path.Combine(Path.GetDirectoryName(WhaleOutput), "Balina_Tasima_Testi.cmd");
             File.WriteAllText(launcher, WhaleLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+        }
+
+        [MenuItem("Atlantis/Build Developer Build (C04 Ship)")]
+        public static void BuildWindows64C04()
+        {
+            BuildWindows64(ShipOutput, "ATL-C04");
+            string launcher = Path.Combine(Path.GetDirectoryName(ShipOutput), "Gemi_Gelisimi_Testi.cmd");
+            File.WriteAllText(launcher, ShipLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
         }
 
         private static void BuildWindows64(string output, string task)

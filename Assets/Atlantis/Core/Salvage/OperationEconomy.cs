@@ -7,7 +7,7 @@ namespace Atlantis.Core
     public enum EconomyResult
     {
         Success, UnknownItem, NotSellable, InvalidAmount, InsufficientFunds, AlreadyOwned, RequiresPreviousLevel,
-        MissingRequirement, MaxLevel
+        MissingRequirement, MaxLevel, CapacityFull
     }
 
     public sealed class CargoEntry

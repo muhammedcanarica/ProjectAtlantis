@@ -34,9 +34,13 @@ namespace Atlantis.Player.Editor
         [MenuItem("Atlantis/Bake Whale Icons")]
         public static void BakeWhale() => Bake(rideOnly: false, whaleOnly: true);
 
-        private static string WhaleIconPath(int level) => $"{IconFolder}/Whale_L{level}.png";
+        [MenuItem("Atlantis/Bake Ship Icons")]
+        public static void BakeShips() => Bake(rideOnly: false, shipOnly: true);
 
-        private static void Bake(bool rideOnly, bool whaleOnly = false)
+        private static string WhaleIconPath(int level) => $"{IconFolder}/Whale_L{level}.png";
+        private static string ShipIconPath(int level) => $"{IconFolder}/Ship_L{level}.png";
+
+        private static void Bake(bool rideOnly, bool whaleOnly = false, bool shipOnly = false)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 throw new InvalidOperationException("Bake Equipment Icons in Edit Mode.");
@@ -46,13 +50,16 @@ namespace Atlantis.Player.Editor
                 throw new InvalidOperationException($"Missing {ContentPath}.");
 
             int firstLevel = rideOnly ? CreatureGrowthDefinition.RideLevel : 1;
-            var crab = whaleOnly ? null : RequireGrowth(ExcavationToolKind.Shovel);
-            var snail = whaleOnly ? null : RequireGrowth(ExcavationToolKind.Vacuum);
+            var crab = whaleOnly || shipOnly ? null : RequireGrowth(ExcavationToolKind.Shovel);
+            var snail = whaleOnly || shipOnly ? null : RequireGrowth(ExcavationToolKind.Vacuum);
+            var ship = shipOnly ? content.ship : null;
+            if (shipOnly && (ship == null || ship.MaxLevel == 0 || ship.levels.Any(level => level?.prefab == null)))
+                throw new InvalidOperationException("Run Atlantis > Setup Ships before baking the ship icons.");
             var whale = whaleOnly ? content.FindGrowth(FleetCreature.WhaleSpeciesId) : null;
             if (whaleOnly && (whale == null || Enumerable.Range(1, CreatureGrowthDefinition.RideLevel)
                 .Any(level => whale.At(level)?.prefab == null)))
                 throw new InvalidOperationException("Run Atlantis > Setup Whale before baking the whale icons.");
-            var kinds = whaleOnly ? Array.Empty<EquipmentKind>() : rideOnly ? new[] { EquipmentKind.Shovel, EquipmentKind.Vacuum } :
+            var kinds = whaleOnly || shipOnly ? Array.Empty<EquipmentKind>() : rideOnly ? new[] { EquipmentKind.Shovel, EquipmentKind.Vacuum } :
                 (EquipmentKind[])Enum.GetValues(typeof(EquipmentKind));
             var pngs = new Dictionary<string, byte[]>();
             var preview = new PreviewRenderUtility();
@@ -98,6 +105,20 @@ namespace Atlantis.Player.Editor
                         {
                             Object.DestroyImmediate(model);
                         }
+                    }
+                }
+
+                for (int level = 1; shipOnly && level <= ship.MaxLevel; level++)
+                {
+                    GameObject model = preview.InstantiatePrefabInScene(ship.At(level).prefab);
+                    try
+                    {
+                        Frame(camera, model);
+                        pngs.Add(ShipIconPath(level), Encode($"Ship L{level}", Render(Color.black), Render(Color.white)));
+                    }
+                    finally
+                    {
+                        Object.DestroyImmediate(model);
                     }
                 }
 
@@ -199,6 +220,15 @@ namespace Atlantis.Player.Editor
                 EditorUtility.SetDirty(whale);
                 AssetDatabase.SaveAssetIfDirty(whale);
                 Debug.Log($"Baked {pngs.Count} whale icons in {IconFolder}.", whale);
+                return;
+            }
+            if (shipOnly)
+            {
+                for (int level = 1; level <= ship.MaxLevel; level++)
+                    ship.At(level).icon = imported[ShipIconPath(level)];
+                EditorUtility.SetDirty(ship);
+                AssetDatabase.SaveAssetIfDirty(ship);
+                Debug.Log($"Baked {pngs.Count} ship icons in {IconFolder}.", ship);
                 return;
             }
             if (!rideOnly)

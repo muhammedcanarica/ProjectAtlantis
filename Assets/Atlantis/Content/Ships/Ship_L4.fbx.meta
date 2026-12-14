@@ -1,0 +1,33 @@
+fileFormatVersion: 2
+guid: 46484dc1544657d9ac3f586500640589
+ModelImporter:
+  serializedVersion: 24600
+  internalIDToNameTable: []
+  externalObjects:
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Ship_Palette
+    second: {fileID: 2100000, guid: 57d04f66fa75534ab18d2b57daf9e6d1, type: 2}
+  materials:
+    materialImportMode: 1
+    materialName: 0
+    materialSearch: 1
+    materialLocation: 0
+  meshes:
+    globalScale: 1
+    meshCompression: 0
+    addColliders: 0
+    importBlendShapes: 0
+    importCameras: 0
+    importLights: 0
+    isReadable: 0
+    weldVertices: 1
+    bakeAxisConversion: 0
+    useFileScale: 1
+    useFileUnits: 1
+  tangentSpace:
+    normalImportMode: 0
+    tangentImportMode: 3
+  importAnimation: 0
+  animationType: 0

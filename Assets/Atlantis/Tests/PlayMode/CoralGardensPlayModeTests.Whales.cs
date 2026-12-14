@@ -918,7 +918,8 @@ namespace Atlantis.Tests.PlayMode
         private const double EfficiencySeconds = 600d;
 
         private IEnumerator RunWhaleFleet(int count, int whaleCount,
-            Action<(double LitresPerMinute, double WorkFraction, int Deliveries, int WhaleDeliveries, int Served, double DugPerMinute)> result, double seconds = 280d)
+            Action<(double LitresPerMinute, double WorkFraction, int Deliveries, int WhaleDeliveries, int Served, double DugPerMinute)> result, double seconds = 280d,
+            Func<IEnumerator> midRun = null)
         {
             // Measured in Coral Gardens: a Sv4 crab in a shared area fills about 4.4 L/s, so 500 L takes
             // about 2 minutes, clearly longer than a whale round trip, and each digger still fills during the run.
@@ -969,8 +970,16 @@ namespace Atlantis.Tests.PlayMode
             int whaleDeliveries = 0;
             int working = 0;
             double end = Time.timeAsDouble + seconds;
+            double midpoint = Time.timeAsDouble + seconds * 0.5d;
             while (Time.timeAsDouble < end)
             {
+                if (midRun != null && Time.timeAsDouble >= midpoint)
+                {
+                    // An operation in the middle of the run (ATL-C04 ship upgrade); its frames are not timed.
+                    IEnumerator step = midRun();
+                    midRun = null;
+                    yield return step;
+                }
                 double frameStart = Time.realtimeSinceStartupAsDouble;
                 double simulatedStart = Time.timeAsDouble;
                 yield return null;

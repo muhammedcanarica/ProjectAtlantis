@@ -157,8 +157,12 @@ namespace Atlantis.Player
             int current = ShopLevel(actor, economy, upgrade);
             int next = current + 1;
             UpgradeLevel level = upgrade.At(next);
+            // Unlocking a creature species adds it to the fleet, so the ship must have room (ATL-C04).
+            bool addsCreature = next == CreatureGrowthDefinition.OwnershipLevel &&
+                Array.Exists(content.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>(), growth => growth?.ownership == upgrade);
             EconomyResult result = level == null
                 ? EconomyResult.MaxLevel
+                : addsCreature && FleetFull(actor) ? EconomyResult.CapacityFull
                 : economy.TryPurchase(upgrade.id, next, upgrade.MaxLevel, level.price, upgrade.requiredUpgradeId,
                     upgrade.requiredLevel, current);
             if (result == EconomyResult.Success && upgrade.grantsItem != null)
@@ -173,6 +177,7 @@ namespace Atlantis.Player
                 EconomyResult.InsufficientFunds => $"Yetersiz para · {level.price} gerekli",
                 EconomyResult.MaxLevel => $"{upgrade.displayName} en yüksek seviyede",
                 EconomyResult.MissingRequirement => "Önce gereken ekipmanı al",
+                EconomyResult.CapacityFull => FleetFullMessage(actor),
                 _ => "Satın alma reddedildi"
             }, result);
             return result;
@@ -214,14 +219,45 @@ namespace Atlantis.Player
                 growth == null || content.FindGrowth(growth.id) != growth || !actor.TryGetComponent(out ExcavationTool excavation))
                 return EconomyResult.UnknownItem;
 
-            var result = excavation.Companions.TryBuyExtra(growth, number);
+            var commands = excavation.Companions;
+            var result = FleetFull(actor) ? EconomyResult.CapacityFull : commands.TryBuyExtra(growth, number);
             Report(actor, result switch
             {
                 EconomyResult.Success => $"Satın alındı: {growth.displayName} {number} · Sv {growth.FleetStartLevel}",
+                EconomyResult.CapacityFull => FleetFullMessage(actor),
                 EconomyResult.InsufficientFunds => $"Yetersiz para · {growth.fleetPrice} gerekli",
                 EconomyResult.MissingRequirement => $"Önce {growth.displayName} satın al",
                 _ => "Satın alma reddedildi"
             }, result);
+            return result;
+        }
+
+        private static bool FleetFull(PlayerInventory actor) => !GameplayRules.LegacySystems &&
+            actor.TryGetComponent(out ExcavationTool excavation) && excavation.Companions.FleetFull;
+
+        private static string FleetFullMessage(PlayerInventory actor)
+        {
+            var commands = actor.GetComponent<ExcavationTool>().Companions;
+            return $"Filo kapasitesi dolu ({commands.FleetCount}/{commands.FleetCapacity}) · Gemiyi yükselt";
+        }
+
+        public EconomyResult BuyShip(PlayerInventory actor)
+        {
+            if (!TryEconomy(actor, out OperationEconomy economy, out GameContent content) || kind != BoatTerminalKind.Shop ||
+                content.ship == null || GameplayRules.LegacySystems)
+                return EconomyResult.UnknownItem;
+            ShipGrowthDefinition ship = content.ship;
+            ShipGrowthLevel next = ship.At(ship.Level(economy) + 1);
+            var result = ship.TryUpgrade(economy);
+            Report(actor, result switch
+            {
+                EconomyResult.Success => $"Yeni gemi: {next.name} · Filo kapasitesi {next.fleetCapacity}",
+                EconomyResult.InsufficientFunds => $"Yetersiz para · {next?.price} gerekli",
+                EconomyResult.MaxLevel => "Gemi en büyük seviyede",
+                _ => "Gemi yükseltilemedi"
+            }, result);
+            if (result == EconomyResult.Success)
+                sedimentProcessor?.ShipVisual?.MovePlayerOutOfHull(actor);
             return result;
         }
 
@@ -388,10 +424,32 @@ namespace Atlantis.Player
                     () => { SellAll(actor); return null; }));
         }
 
+        private void AddShipRow(OperationEconomy economy, PlayerInventory actor, ShipGrowthDefinition ship,
+            CreatureCompanionCommands commands)
+        {
+            int level = ship.Level(economy);
+            ShipGrowthLevel current = ship.At(level);
+            ShipGrowthLevel next = ship.At(level + 1);
+            string fleet = $"Canlı {commands.FleetCount}/{commands.FleetCapacity}";
+            if (next == null)
+            {
+                rows.Add(new Row("ship", $"Gemi · {current?.name} (Sv {level})", fleet + "\nEn büyük gemi", null, null, current?.icon));
+                return;
+            }
+            bool affordable = economy.Balance >= next.price;
+            rows.Add(new Row("ship", $"Gemi · {current?.name} (Sv {level})",
+                $"{fleet}\nSıradaki: {next.name} · kapasite {next.fleetCapacity} · {next.price}",
+                affordable ? "Yükselt" : "Yetersiz para",
+                affordable ? () => { BuyShip(actor); return null; } : null, current?.icon, next.icon));
+        }
+
         private void BuildShop(OperationEconomy economy, GameContent content)
         {
             PlayerInventory actor = activeInventory;
             actor.TryGetComponent(out ExcavationTool excavation);
+            if (!GameplayRules.LegacySystems && content.ship != null && excavation != null)
+                AddShipRow(economy, actor, content.ship, excavation.Companions);
+            bool fleetFull = !GameplayRules.LegacySystems && excavation != null && excavation.Companions.FleetFull;
             var creatureOwnership = new HashSet<EquipmentUpgradeDefinition>();
             foreach (var growth in content.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>())
             {
@@ -402,10 +460,10 @@ namespace Atlantis.Player
                 if (!GameplayRules.LegacySystems && excavation != null && growth.IsOwned(economy) && growth.HasFleetOffer)
                 {
                     int number = excavation.ExistingCompanions?.NextFleetNumber(growth) ?? FleetCreature.FirstFleetNumber(growth.id);
-                    bool affordable = number > 0 && economy.Balance >= growth.fleetPrice;
+                    bool affordable = number > 0 && economy.Balance >= growth.fleetPrice && !fleetFull;
                     rows.Add(new Row("fleet:" + growth.id, $"Yeni {growth.displayName}",
                         $"Sv {growth.FleetStartLevel} · {growth.fleetPrice}",
-                        affordable ? "Satın al" : "Yetersiz para",
+                        fleetFull ? "Kapasite dolu" : affordable ? "Satın al" : "Yetersiz para",
                         affordable ? () => { BuyFleetCreature(actor, growth, number); return null; } : null,
                         nextIcon: GrowthIcon(growth, growth.FleetStartLevel)));
                 }
@@ -453,9 +511,10 @@ namespace Atlantis.Player
                 if (unlock == null)
                     return;
                 int price = unlock.price;
-                bool affordable = economy.Balance >= price;
+                bool full = FleetFull(actor);
+                bool affordable = economy.Balance >= price && !full;
                 string offer = $"Kilitli · Sahip değilsin\n{GrowthSummary(growth, 1, baseWidth)} · {price}";
-                rows.Add(new Row(growth.id, growth.displayName, offer, affordable ? "Satın al" : "Yetersiz para",
+                rows.Add(new Row(growth.id, growth.displayName, offer, full ? "Kapasite dolu" : affordable ? "Satın al" : "Yetersiz para",
                     affordable ? () => { Buy(actor, ownership); return null; } : null, nextIcon: growth.At(1).icon));
                 return;
             }

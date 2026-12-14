@@ -10,7 +10,7 @@ namespace Atlantis.Core
 
     public static class CompanionCapacity
     {
-        // C04 will connect deployment capacity to the boat.
+        // ATL-C04 limits fleet purchases by the ship level (ShipGrowthDefinition); deployment stays unlimited.
         public static int Current => int.MaxValue;
         public static bool CanDeploy(int active) => true;
     }

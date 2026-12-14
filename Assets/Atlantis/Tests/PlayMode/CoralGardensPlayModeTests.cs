@@ -760,8 +760,9 @@ namespace Atlantis.Tests.PlayMode
                 .Where(title => !string.IsNullOrEmpty(title));
             var whale = inventory.Content.FindGrowth(FleetCreature.WhaleSpeciesId);
             Assert.That(whale, Is.Not.Null, "Run Atlantis > Setup Whale.");
+            var ship = inventory.Content.ship;
             Assert.That(titles, Is.EquivalentTo(new[] { crab.displayName, snail.displayName, carry.displayName,
-                $"Yeni {crab.displayName}", $"Yeni {whale.displayName}" }));
+                $"Yeni {crab.displayName}", $"Yeni {whale.displayName}", $"Gemi · {ship.At(1).name} (Sv 1)" }));
             reader.CloseMenu(PlayerMenu.Terminal);
             Assert.That(shop.Buy(inventory, inventory.Content.FindUpgrade(UpgradeStat.DetectorRange)),
                 Is.EqualTo(EconomyResult.UnknownItem));

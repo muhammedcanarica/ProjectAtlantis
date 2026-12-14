@@ -69,7 +69,9 @@ Başlangıç (ATL-C01): oyuncu gemide 0 parayla ve elinde Sv 1 Kazıcı Yengeçl
 - Eski manta ve köpek balığı prototipleri (bağ kurma mini oyunu, sonar, eyer) aktif oynanışta değildir; kodu arşiv/referanstır.
 
 ## 05 | Gemi
-Gemi oyunun merkezidir: kum teslim noktası, canlı mağazası ve operasyon merkezi. Eski satış terminali, eleme istasyonları ve ekipman mağazası aktif oynanışta yoktur. Gemi yükseltmeleri (canlı kapasitesi, taşıma hızı) ve gemi değiştirme taslaktır.
+Gemi oyunun merkezidir: kum teslim noktası, canlı mağazası ve operasyon merkezi. Eski satış terminali, eleme istasyonları ve ekipman mağazası aktif oynanışta yoktur.
+
+**Gemi gelişimi (C04, 13.12.2026):** Beş gemi seviyesi filo kapasitesini belirler: Sv 1 Küçük Tekne 3, Sv 2 Balıkçı Teknesi 8, Sv 3 Araştırma Gemisi 16, Sv 4 Okyanus Gemisi 32, Sv 5 Atlantis Sefer Gemisi 64 canlı (taslak). Satın alınan bütün kazıcı ve taşıyıcı canlılar ortak kapasiteye sayılır; kapasite doluysa yeni canlı alınamaz ve oyuncuya söylenir. Gemi gemideki mağazadan sıradaki seviyeye yükseltilir; mevcut canlılar, seviyeleri, depoları, görevleri ve kazı alanları korunur. Eski kayıtta kapasiteyi aşan filo silinmez, yalnız yeni alım durur. Her seviye gövde ve güverte olarak değişir (yalnız ölçek değil), low poly ve cozy; kazı makinesi veya mekanik kazı ekipmanı yoktur. Yakıt, bakım, hasar ve gemi sürüşü yoktur. Fiyat ve kapasite veridedir.
 
 ## 06 | Otomasyon
 Otomasyon makine, boru veya pompa değil, canlı davranışıdır:

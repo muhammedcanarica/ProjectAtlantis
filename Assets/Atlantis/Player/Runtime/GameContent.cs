@@ -21,6 +21,7 @@ namespace Atlantis.Player
         public SalvageDefinition[] salvage;
         public EquipmentUpgradeDefinition[] upgrades;
         public CreatureGrowthDefinition[] creatureGrowth;
+        public ShipGrowthDefinition ship;
         [SerializeField] private Texture2D[] equipmentIcons;
 
         public Texture2D EquipmentIcon(EquipmentKind kind) => equipmentIcons != null &&
@@ -152,6 +153,8 @@ namespace Atlantis.Player
                 foreach (CreatureGrowthDefinition growth in creatureGrowth)
                     if (growth is { role: Atlantis.Core.CreatureRole.Digger })
                         levels.Add(growth.id, growth.MaxLevel);
+            if (ship != null && ship.MaxLevel > 0)
+                levels.Add(ship.id, ship.MaxLevel);
             return levels;
         }
 

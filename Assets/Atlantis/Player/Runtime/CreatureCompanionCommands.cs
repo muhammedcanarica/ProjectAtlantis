@@ -501,6 +501,26 @@ namespace Atlantis.Player
 
         internal void Report(string message) => inventory?.Report(message);
 
+        public ShipGrowthDefinition Ship => inventory?.Content?.ship;
+        public int ShipLevel => Ship != null ? Ship.Level(Tool.Economy) : 1;
+        public int FleetCapacity => Ship != null ? Ship.Capacity(Tool.Economy) : int.MaxValue;
+        public bool FleetFull => FleetCount >= FleetCapacity;
+
+        // Every owned creature counts: the starter crab, an owned snail, purchased diggers and whales.
+        public int FleetCount
+        {
+            get
+            {
+                int count = 0;
+                foreach (var _ in OwnedCreatures())
+                    count++;
+                return count;
+            }
+        }
+
+        public string ShipSummary => Ship == null ? "" :
+            $"{Ship.At(ShipLevel)?.name} · Sv {ShipLevel} · Canlı {FleetCount}/{FleetCapacity}";
+
         private IEnumerable<(FleetCreature Creature, CreatureGrowthDefinition Growth)> OwnedCreatures()
         {
             var content = inventory?.Content;
@@ -802,11 +822,14 @@ namespace Atlantis.Player
                 return;
 
             float width = Mathf.Min(690f, Screen.width - 24f);
-            float height = ListHeight + 232f;
+            float height = ListHeight + 240f;
             GUILayout.BeginArea(new Rect((Screen.width - width) * 0.5f, Mathf.Max(8f, (Screen.height - height) * 0.5f),
                 width, height), GUI.skin.box);
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Canlı filosu");
+            bool showShip = !GameplayRules.LegacySystems && Ship != null;
+            if (showShip && Ship.At(ShipLevel)?.icon is Texture2D shipIcon)
+                GUILayout.Label(shipIcon, GUILayout.Width(30f), GUILayout.Height(30f));
+            GUILayout.Label(showShip ? $"Canlı filosu · {ShipSummary}" : "Canlı filosu");
             if (!GameplayRules.LegacySystems && whales.Count > 0)
             {
                 string label = WhaleCompanion.ShowStatusLabels ? "Balina etiketleri: Açık" : "Balina etiketleri: Kapalı";

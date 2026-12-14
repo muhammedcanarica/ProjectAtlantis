@@ -62,10 +62,21 @@ namespace Atlantis.Player
                 economy.Changed -= ApplyCarryCapacity;
         }
 
+        public ShipGrowthVisual ShipVisual { get; private set; }
+
         private void Start()
         {
-            if (!GameplayRules.LegacySystems)
-                TryGetDeliveryPoint(out _);
+            if (GameplayRules.LegacySystems)
+                return;
+            TryGetDeliveryPoint(out _);
+            // The authored boat model becomes the anchor for the ship of the current level (ATL-C04).
+            Transform boat = transform.Find("Salvage Boat");
+            ShipGrowthDefinition ship = player != null ? player.Content?.ship : null;
+            if (boat != null && ship != null && economy != null)
+            {
+                ShipVisual = gameObject.AddComponent<ShipGrowthVisual>();
+                ShipVisual.Initialize(boat, ship, economy);
+            }
         }
 
         public bool TryGetDeliveryPoint(out Vector3 position)
