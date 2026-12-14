@@ -245,8 +245,9 @@ namespace Atlantis.Tests.EditMode
         [TestCase(1, false, false, false, 4000, 5f)]
         [TestCase(2, false, false, false, 8000, 6f)]
         [TestCase(3, true, false, false, 14000, 7f)]
-        [TestCase(4, true, true, false, 24000, 8f)]
-        [TestCase(5, true, true, true, 40000, 9f)]
+        // R01 cruise tuning for the 14 m and 23 m hulls.
+        [TestCase(4, true, true, false, 24000, 10f)]
+        [TestCase(5, true, true, true, 40000, 11f)]
         public void WhaleAbilitiesAndCapacityComeFromGrowthData(int level, bool multi, bool auto, bool ride, int litres, float speed)
         {
             var growth = LoadContent().FindGrowth(FleetCreature.WhaleSpeciesId);

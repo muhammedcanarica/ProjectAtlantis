@@ -18,6 +18,7 @@ namespace Atlantis.Player
         public WhaleCompanion MountedWhale { get; internal set; }
         public bool IsMounted => Mounted != null || MountedWhale != null;
         internal float WaterSurfaceY => vitals?.Vitals?.Settings.waterSurfaceY ?? 0f;
+        internal void ApplyWhaleLabelMaterial(TextMesh label) => AreaSettings?.ApplyWorldLabelMaterial(label);
         public WhaleCompanion GetWhale(string id) =>
             id != null && whales.TryGetValue(id, out var whale) && whale != null ? whale : null;
 
@@ -89,28 +90,31 @@ namespace Atlantis.Player
                         seconds = Mathf.Max(seconds, whale.Growth.haulWaitSeconds);
             return seconds > 0f;
 
-            static bool HasRoom(WhaleCompanion whale) => whale != null && whale.isActiveAndEnabled && whale.Stock.Free > 0;
+            static bool HasRoom(WhaleCompanion whale) =>
+                whale != null && whale.isActiveAndEnabled && whale.CanReachWater && whale.Stock.Free > 0;
         }
 
         internal CreatureCompanion FindHaulTarget(WhaleCompanion whale, CreatureCompanion preferred,
-            bool byFill, float minimumFill, bool preferWaiting = false, bool inServiceRange = false, bool newRound = false)
+            bool byFill, float minimumFill, bool preferWaiting = false, bool inServiceRange = false, bool newRound = false,
+            bool requireClearance = false)
         {
-            if (Eligible(preferred))
+            if (Eligible(preferred) && (!requireClearance || whale.CanServiceDigger(preferred.transform.position)))
                 return preferred;
             CreatureCompanion best = null;
+            Vector3 origin = inServiceRange ? whale.MouthPosition : whale.transform.position;
             float bestFill = -1f;
             float bestDistance = float.PositiveInfinity;
             foreach (var digger in companions.Values)
             {
                 if (!Eligible(digger))
                     continue;
-                float distance = (digger.transform.position - whale.transform.position).sqrMagnitude;
+                float distance = (digger.transform.position - origin).sqrMagnitude;
                 float fill = Fill(digger);
                 bool waiting = preferWaiting && digger.WaitingForWhale;
                 bool bestWaiting = preferWaiting && best != null && best.WaitingForWhale;
                 bool better = waiting != bestWaiting ? waiting :
                     HaulReservations<CreatureCompanion, WhaleCompanion>.PreferTarget(byFill, fill, distance, bestFill, bestDistance);
-                if (!better)
+                if (!better || requireClearance && !whale.CanServiceDigger(digger.transform.position))
                     continue;
                 best = digger;
                 bestDistance = distance;
@@ -125,6 +129,22 @@ namespace Atlantis.Player
                 whale.CanVisit(digger, newRound);
             static float Fill(CreatureCompanion digger) =>
                 (float)digger.Stock.Grams / Math.Max(1L, digger.Stock.CapacityGrams);
+        }
+
+        internal int NextWhalePaymentSlot(WhaleCompanion source, BoatSedimentProcessor processor)
+        {
+            int slot = 0;
+            while (SlotInUse(slot))
+                slot++;
+            return slot;
+
+            bool SlotInUse(int candidate)
+            {
+                foreach (var whale in whales.Values)
+                    if (whale != null && whale != source && whale.UsesWhalePaymentSlot(processor, candidate))
+                        return true;
+                return false;
+            }
         }
 
         internal void Unregister(WhaleCompanion whale)

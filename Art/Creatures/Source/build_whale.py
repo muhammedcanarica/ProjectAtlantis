@@ -1,6 +1,7 @@
-"""Build the five ATL-C03 whale carriers with Blender 5.3."""
+"""Build the five ATL-C03 whale carriers for ATL-C03-R01 with Blender 5.3."""
 
 import argparse
+from hashlib import sha256
 from math import cos, exp, pi, sin, sqrt
 from pathlib import Path
 import sys
@@ -22,23 +23,27 @@ from creature_pipeline import (
 NAME = "Creature_Whale"
 DESTINATION = PROJECT / "Assets/Atlantis/Content/Creatures/Whale"
 RENDERS = ART / "Renders/Whale"
-LENGTHS = (1.2, 2.2, 3.5, 5.0, 7.5)
+LENGTHS = (3.0, 5.0, 8.0, 14.0, 23.0)
 BODY = (0, 0, 2, 2, "U")
 FIN = (2, 0, 1, 2, "U")
 FLUKE = (3, 0, 1, 2, "U")
 JAW = (0, 2, 2, 1, "U")
 EYE, LID, SADDLE = 10, 11, 12
-TAIL_CHAIN = tuple(f"Spine.{index:02}" for index in range(1, 6))
+SPINE = tuple(f"Spine.{index:02}" for index in range(1, 8))
 CLIP_ENDS = {"Idle": 121, "Swim": 49, "Turn": 49, "Collect": 37, "Deliver": 46}
-BLINK_FRAME, SWIM_FRAME, OPEN_FRAME, RELEASE_FRAME = 60, 13, 19, 23
+BLINK_FRAME, SWIM_FRAME = 60, 19
+OPEN_START, OPEN_FRAME, HOLD_END, CLOSE_FRAME = 4, 12, 29, 36
+RELEASE_START, RELEASE_FRAME, RELEASE_END = 21, 24, 29
+PLEATS = (.611, .652, .699, .750, .801, .848, .889)
 
-# Body widths, tail spans, dorsal rise, eye radius, flank and crown colours.
+# Half-girth, tail span radius, pectoral span radius, dorsal rise, rostrum origin,
+# eye radius, mid-flank and back colour. Geometry is specified per metre of length.
 GROWTH = (
-    (.234, .275, .045, .060, (.48, .76, .77), (.45, .65, .78)),
-    (.209, .300, .060, .050, (.36, .73, .62), (.38, .66, .57)),
-    (.207, .320, .079, .045, (.29, .62, .65), (.33, .50, .69)),
-    (.235, .351, .086, .042, (.21, .43, .52), (.32, .31, .53)),
-    (.249, .372, .098, .037, (.27, .51, .58), (.49, .38, .65)),
+    (.129, .164, .180, .020, .264, .027, (.37, .66, .76), (.22, .45, .65)),
+    (.124, .178, .190, .024, .240, .024, (.27, .65, .58), (.13, .41, .46)),
+    (.119, .186, .200, .027, .224, .021, (.23, .56, .65), (.15, .34, .52)),
+    (.115, .196, .206, .033, .208, .019, (.22, .45, .58), (.19, .28, .46)),
+    (.113, .201, .217, .036, .192, .017, (.28, .49, .63), (.28, .28, .50)),
 )
 
 
@@ -54,41 +59,42 @@ def atlas_charts(level):
     def body(u, v):
         angle = u * TAU
         back = np.sin(angle)
-        scallop = .043 * np.sin(13*v + .8) + .029 * np.sin(31*v)
-        dorsal = color(flank, crown, smooth(-.20, .99, back))
-        pale_edge = color(cream, (.72, .85, .80), smooth(.48, .74, back + .88))
-        light = 1 - smooth(-.67, -.44, back + scallop)
-        base = color(dorsal, pale_edge, light)
+        _, _, _, _, corner, _, *_ = GROWTH[level - 1]
+        scallop = .04*np.sin(19*v + .6) + .025*np.sin(52*v)
+        dorsal = color(flank, crown, smooth(-.24, .91, back))
+        light = 1 - smooth(-.67, -.40, back + scallop)
+        base = color(dorsal, color(cream, (.66, .82, .80), smooth(-.98, -.43, back)), light)
 
-        # Bilaterally arranged pearlescent spots taper from shoulder to tail.
-        side = np.abs(np.cos(angle))
-        shoulder = smooth(.10, .37, v) * (1 - smooth(.77, .90, v))
-        spots = flecks(v, (back + 1) * .5, 9 + level, 9, .66)
-        base = color(base, pearl, spots * shoulder * smooth(.65, .95, side) * (.17 + .05*level))
-        if level >= 2:
-            for i in range(level + 1):
-                center = .42 + i * .057
-                sweep = .12 + .11 * sin(i * .95) + .18 * np.cos((v-center) * 22)
-                dash = band(center, .029, v) * band(sweep, .049, back)
-                base = color(base, pearl, dash * (.35 if level < 4 else .59))
+        # Young animals are lightly freckled. Adults have swept flank markings
+        # and the eldest has an additional pearlescent ribbon along the back.
+        fade = smooth(.23, .46, v) * (1 - smooth(.87, .97, v))
+        spots = flecks(v, (back + 1)*.5, 19, 17, .57)
+        base = color(base, pearl, spots * fade * smooth(.70, .96, np.abs(np.cos(angle))) * .25)
+        for index in range(level - 1):
+            center = .48 + index*.072
+            sweep = .04 + .11*sin(index*.8) + .22*np.cos((v-center)*22)
+            stroke = band(center, .036, v) * band(sweep, .076, back)
+            base = color(base, pearl, stroke * (.26 + .08*level))
         if level >= 4:
-            ribbon = .52 + .17 * np.sin(18 * v) + .079 * np.sin(32 * v + .5)
-            fade = smooth(.17, .34, v) * (1 - smooth(.68, .87, v))
-            base = color(base, (.69, .83, .79), fade * band(ribbon, .032, back) * .73)
+            ribbon = .55 + .16*np.sin(17*v) + .068*np.sin(37*v)
+            base = color(base, (.63, .83, .86), fade*band(ribbon, .061, back)*.60)
             if level == 5:
-                base = color(base, (.79, .71, .57), fade * band(ribbon + .12, .023, back) * .68)
-                crest_spots = flecks(v, (back + 1) * .5, 22, 12, .49)
-                base = color(base, (.84, .81, .91), fade * crest_spots * smooth(.65, .97, back) * .55)
+                base = color(base, (.85, .75, .59), fade * band(ribbon + .16, .045, back) * .68)
+                stars = flecks(v, (back + 1)*.5, 32, 15, .54)
+                base = color(base, (.85, .81, .92), fade*stars*smooth(.35, .88, back)*.65)
 
-        # Pleats belong to the skin, with shallow surface relief and rounded ends.
-        pleats = sum(band(center, .0058, u) for center in (.633, .678, .725, .775, .822, .867))
-        length = smooth(.32, .46, v) * (1 - smooth(.60, .72, v))
-        groove = pleats * length * (.38 if level < 3 else .83)
-        base = color(base, (.66, .70, .64), groove * .42)
-        palate = (1 - smooth(-.67, -.46, back)) * smooth(.61, .74, v)
-        base = color(base, (.38, .23, .30), palate * .92)
-        grain = flecks(v, u, 62, 46, .76)
-        return base * (1 - .026*grain[..., None]), -.046*groove + .008*grain, .53 + .08*light
+        groove = sum(band(center, .009, u) for center in PLEATS)
+        groove *= smooth(.53, .63, v) * (1 - smooth(corner+.48, corner+.57, v))
+        base = color(base, (.46, .58, .61), groove*.43)
+
+        # The dark underside of the maxilla becomes the upper palate as the jaw opens.
+        mouth = smooth(corner+.49, corner+.58, v) * (1 - smooth(-.31, .01, back))
+        base = color(base, (.20, .093, .16), mouth*.89)
+        notch = (band(.230, .012, u) + band(.270, .012, u)) * band(corner+.585, .019, v)
+        base = color(base, (.075, .17, .22), notch*.89)
+        grain = flecks(v, u, 72, 48, .72)
+        return base * (1 - .026*grain[..., None]), -.045*groove - .085*notch + .006*grain, .53 + .08*light
+
 
     def appendage(u, v, tail):
         top = np.sin(TAU * u)
@@ -103,17 +109,17 @@ def atlas_charts(level):
         return color(base, pearl, spots*.16), .016*spots, .54
 
     def jaw(u, v):
-        upper = np.sin(TAU * u)
-        lower = color(cream, (.86, .76, .65), smooth(-.75, .16, upper))
-        lip = color(flank, (.52, .37, .46), .37)
-        base = color(lower, lip, smooth(-.12, .12, upper))
-        interior = color((.28, .125, .20), (.64, .35, .43),
-                         band(.61, .26, v) * smooth(.4, .98, upper))
-        base = color(base, interior, smooth(.12, .46, upper))
-        grooves = sum(band(center, .007, u) for center in (.637, .687, .736, .764, .813, .863))
-        grooves *= smooth(.09, .30, v) * (1 - smooth(.72, .89, v))
-        grooves *= .35 if level < 3 else .87
-        return color(base, (.65, .63, .56), grooves*.34), -.037*grooves, .53 - .15*smooth(.04, .8, upper)
+        upper = np.sin(TAU*u)
+        skin = color(cream, (.65, .79, .79), smooth(-.93, .16, upper))
+        lip = color(flank, (.32, .20, .28), .58)
+        base = color(skin, lip, smooth(-.12, .08, upper))
+        interior = color((.21, .085, .14), (.53, .27, .35),
+                         band(.65, .30, v) * smooth(.15, .94, upper))
+        base = color(base, interior, smooth(.05, .40, upper))
+        groove = sum(band(center, .012, u) for center in PLEATS)
+        groove *= smooth(.02, .17, v) * (1 - smooth(.70, .93, v))
+        return color(base, (.48, .59, .61), groove*.49), -.048*groove, .55 - .17*smooth(.05, .8, upper)
+
 
     def eye(u, v):
         base, relief, roughness = eye_paint(u, v)
@@ -130,7 +136,7 @@ def atlas_charts(level):
         edge = .5 + .5 * np.cos(TAU * u)
         seam = band(.65 + .10 * np.cos(8*TAU*u), .029, v)
         grain = flecks(u, v, 28, 18, .62)
-        base = color((.58, .31, .39), (.84, .60, .48), smooth(.19, .69, v))
+        base = color((.41, .23, .35), (.71, .44, .47), smooth(.19, .69, v))
         base = color(base, (.92, .77, .60), seam * (.41 + .26*edge))
         return base * (1 - .05*grain[..., None]), .021*grain, .67
 
@@ -144,84 +150,92 @@ def atlas_charts(level):
     return charts
 
 
-def hull(creature, width, crest):
-    level = creature.level
-    calf = (5 - level) / 4
-    breadth = width / .234
-    # Y, height of the section centre, half width, dorsal depth, ventral depth.
-    cage = [
-        (-.465, .202, .024, .016, .015),
-        (-.409, .205, .055, .030, .028),
-        (-.326, .219, .071, .049, .041),
-        (-.227, .243, (.131 - .018*calf)*breadth, .088, .073),
-        (-.108, .251, .178*breadth, .140, .125),
-        (.018, .257, .223*breadth, .174 + .021*calf, .162),
-        (.151, .260, width, .177 + .030*calf, .172 + .017*calf),
-        (.264, .254, (.221 + .014*calf)*breadth, .156 + .031*calf, .122),
-        (.365, .244, (.186 + .020*calf)*breadth, .117 + .026*calf, .065),
-        (.445, .232, .129*breadth, .078 + .014*calf, .042),
-        (.483, .224, .067*breadth, .047, .025),
-        (.498, .220, .020, .018, .009),
-        (.500, .220, .0035, .004, .0025),
-    ]
-    rings = list(spline(cage, (4, 5, 6, 7, 8)[level - 1]))
-
-    def shape(row, angle, v):
-        y, center, half_width, high, low = rings[row]
-        side, height = cos(angle), sin(angle)
-        fin = crest * exp(-((y + .118) / (.080 if y < -.118 else .126))**2)
-        fin *= max(0, height)**(25 if level < 4 else 17)
-        bumps = 0.0
-        if level >= 4:
-            bumps = sum(.012*exp(-((y-y_bump)/.031)**2) for y_bump in (-.257, -.303, -.349))
-            bumps *= max(0, height)**21
-        groove = 0.0
-        if level >= 3 and height < 0:
-            groove = sum(exp(-((angle/TAU-center_u)/.006)**2)
-                         for center_u in (.633, .678, .725, .775, .822, .867))
-            groove *= .0037*float(smooth(.32, .46, v) * (1 - smooth(.60, .72, v)))
-        depth = height * (low if height < 0 else high)
-        return side*max(.0025, half_width), y, center + depth + fin + bumps + groove
-
-    # Independent fore and aft blends keep the eyes and maxilla solid on the head.
-    aft = chain_weights((*TAIL_CHAIN, "Tail"), (.045, .125, .214, .303, .408), .047)
-
-    def skin(v, _u):
-        section = min(v*(len(rings)-1), len(rings)-1)
-        row = min(int(section), len(rings)-2)
-        t = section - row
-        y = (1-t)*rings[row][0] + t*rings[row+1][0]
-        if y > .035:
-            weight = float(smooth(.035, .202, y))
-            return {"Spine.01": 1-weight, "Head": weight}
-        return aft(-y, 0)
-
-    creature.surface(BODY, (48, 48, 64, 68, 72)[level - 1], len(rings), shape, skin)
-
-
-def lower_jaw(creature, width):
-    sections = [
-        (0, .134, .140, .100, .020),
-        (0, .209, .136, width*.78, .042),
-        (0, .283, .148, width*.89, .051),
-        (0, .365, .167, width*.80, .049),
-        (0, .434, .189, width*.59, .034),
-        (0, .476, .202, width*.30, .021),
-        (0, .489, .209, .014, .009),
-    ]
-    # The dorsal side is flatter to leave a broad inner lip shelf.
-    rings = list(spline(sections, 4 if creature.level >= 3 else 3))
+def hull(creature, width, crest, corner):
+    calf = (5 - creature.level) / 4
+    # Tail stock to shoulder and across the flattened rostrum.
+    # Y, centre/lip height, half-girth, dorsal depth, ventral depth.
+    rings = list(spline([
+        (-.476, .098, .011, .007, .007),
+        (-.442, .103, .018, .014, .013),
+        (-.380, .111, .024, .023, .019),
+        (-.292, .119, .041, .037, .035),
+        (-.200, .120, .068, .051, .051),
+        (-.100, .118, width*.84, .067, .071),
+        (.012, .116, width*.98, .081, .091),
+        (.113, .113, width, .092, .105),
+        (corner-.045, .109, width*.96, .090 + .005*calf, .100),
+        (corner+.019, .093, width*.87, .087 + .008*calf, .051),
+        (.349, .076, width*.77, .079 + .006*calf, .007),
+        (.423, .082, width*.62, .056, .006),
+        (.471, .090, width*.36, .034, .004),
+        (.490, .093, width*.18, .019, .003),
+        (.500, .094, .002, .004, .0015),
+    ], 3))
 
     def shape(row, angle, _v):
-        _, y, z, span, height = rings[row]
+        y, center, half_width, high, low = rings[row]
+        side, height = cos(angle), sin(angle)
+        dorsal = crest * exp(-((y+.190)/(.058 if y < -.190 else .045))**2)
+        dorsal *= max(0, height)**28
+        depth = height * (max(.0015, low) if height < 0 else high)
+        u = angle/TAU
+        blowholes = sum(exp(-((u-center_u)/.015)**2) for center_u in (.23, .27))
+        depth -= .0020 * blowholes * exp(-((y-corner-.085)/.020)**2)
+        if height < 0:
+            pleats = sum(exp(-((u-center_u)/.011)**2) for center_u in PLEATS)
+            depth += .0016*pleats*float(smooth(.025, .13, y)*(1-smooth(corner-.018, corner+.041, y)))
+        return side*half_width, y, center + depth + dorsal
+
+    aft = chain_weights((*SPINE, "Tail"), (.026, .095, .173, .248, .324, .378, .429), .035)
+
+    def skin(v, u):
+        y = rings[round(v*(len(rings)-1))][0]
+        if y > -.025:
+            head = float(smooth(-.025, corner-.018, y))
+            throat = float(band(corner-.045, .063, y) * smooth(.30, .92, -sin(TAU*u)))
+            return {"Spine.01": (1-head)*(1-throat), "Head": head*(1-throat), "Throat": throat}
+        return aft(-y, 0)
+
+    # Use axial position for atlas patterns, independent of ring density.
+    def uv_map(u, v):
+        index = v * (len(rings)-1)
+        a = min(int(index), len(rings)-2)
+        y = rings[a][0] + (index-a)*(rings[a+1][0]-rings[a][0])
+        return u, y+.5
+
+    creature.surface(BODY, 40, len(rings), shape, skin, uv_map)
+    return rings
+
+
+def lower_jaw(creature, width, corner):
+    # The first section is buried under the cheek; the arc meets the snout
+    # under the maxilla. The shallower upper side is the visible oral floor.
+    rings = list(spline([
+        (corner-.056, .082, width*.65, .059),
+        (corner-.004, .087, width*.82, .063),
+        (corner+.057, .079, width*.84, .054),
+        (.360, .067, width*.75, .035),
+        (.426, .074, width*.60, .030),
+        (.472, .084, width*.34, .023),
+        (.490, .088, width*.17, .013),
+        (.498, .090, .002, .003),
+    ], 3))
+
+    def shape(row, angle, v):
+        y, lip, span, depth = rings[row]
         wave = sin(angle)
-        return span*cos(angle), y, z + height*wave*(.56 if wave > 0 else 1)
+        if wave < 0:
+            u = angle/TAU
+            pleats = sum(exp(-((u-center_u)/.014)**2) for center_u in PLEATS)
+            lip += .0017*pleats*float(smooth(.02, .17, v)*(1-smooth(.70, .93, v)))
+        return span*cos(angle), y, lip + wave*(.004 if wave > 0 else depth)
 
     def skin(v, _u):
-        blend = float(smooth(.03, .37, v))
+        y = rings[round(v*(len(rings)-1))][0]
+        blend = float(smooth(corner-.045, corner+.075, y))
         return {"Head": 1-blend, "Jaw": blend}
 
-    creature.surface(JAW, 40 if creature.level >= 3 else 32, len(rings), shape, skin)
+    creature.surface(JAW, 32, len(rings), shape, skin)
 
 
 def paddle(creature, chart, side, suffix, name, parent, sections):
@@ -232,13 +246,14 @@ def paddle(creature, chart, side, suffix, name, parent, sections):
     tip = (side*distal[0], *distal[1:3])
     base = creature.bone(f"{name}.{suffix}", root, hinge, parent, (0, 0, 1))
     end = creature.bone(f"{name}.Tip.{suffix}", hinge, tip, base, (0, 0, 1))
-    rings = list(spline(sections, 5 if creature.level >= 3 else 4))
+    rings = list(spline(sections, 3))
 
     def shape(row, angle, v):
         x, y, z, chord, thickness = rings[row]
         edge = cos(angle)
         bevel = 1 - .37*edge
-        return side*x, y + chord*edge, z + thickness*(bevel*sin(angle) + .17*edge) + .009*sin(pi*v)
+        return (side*min(x, distal[0]), max(-.5, y + chord*edge),
+                z + thickness*(bevel*sin(angle) + .12*edge) + .004*sin(pi*v))
 
     blade = chain_weights((base, end), (.45,), .23)
 
@@ -248,15 +263,15 @@ def paddle(creature, chart, side, suffix, name, parent, sections):
         weights[parent] = 1-move
         return weights
 
-    creature.surface(chart, 28 if creature.level >= 3 else 22, len(rings), shape, skin)
+    creature.surface(chart, 18, len(rings), shape, skin)
 
 
-def build_eye(creature, side, suffix, width, radius):
-    center = Vector((side*(width*.815), .318, .272 + radius*.21))
-    outward = Vector((side*.85, .52, 0)).normalized()
+def build_eye(creature, side, suffix, width, corner, radius):
+    center = Vector((side*width*.875, corner+.010, .114))
+    outward = Vector((side*.98, .20, .10)).normalized()
     across = outward.cross(Vector((0, 0, 1)))
     up = Vector((0, 0, 1))
-    blink = creature.bone(f"Blink.{suffix}", center, center + outward*.045, "Head", up)
+    blink = creature.bone(f"Blink.{suffix}", center, center + outward*.022, "Head", up)
 
     def eyeball(_row, angle, v):
         polar = pi*(.995*v + .0025)
@@ -271,105 +286,112 @@ def build_eye(creature, side, suffix, width, radius):
         return (center + across*(radius*1.16*x)
                 + thickness*(outward*sin(sweep) + up*cos(sweep)))
 
-    creature.surface(EYE, 28, 18, eyeball, "Head")
-    creature.surface(LID, 22, 16, eyelid, blink)
+    creature.surface(EYE, 20, 14, eyeball, "Head")
+    creature.surface(LID, 16, 12, eyelid, blink)
 
 
 def build_geometry(creature):
     level = creature.level
-    width, span, crest, eye_radius, *_ = GROWTH[level - 1]
+    width, span, fin, crest, corner, eye_radius, *_ = GROWTH[level - 1]
     creature.bone("Grip", (0, 0, 0), (0, .10, 0), roll_up=(0, 0, 1))
-    joints = ((0, .07, .25), (0, -.045, .249), (0, -.125, .246), (0, -.214, .238),
-              (0, -.303, .220), (0, -.408, .205))
+    joints = ((0, .063, .116), (0, -.026, .117), (0, -.095, .118), (0, -.173, .120),
+              (0, -.248, .120), (0, -.324, .116), (0, -.378, .111), (0, -.429, .104))
     parent = "Grip"
-    for name, start, end in zip(TAIL_CHAIN, joints, joints[1:]):
+    for name, start, end in zip(SPINE, joints, joints[1:]):
         parent = creature.bone(name, start, end, parent, (0, 0, 1))
-    creature.bone("Tail", joints[-1], (0, -.495, .199), parent, (0, 0, 1))
-    creature.bone("Head", joints[0], (0, .35, .247), TAIL_CHAIN[0], (0, 0, 1))
-    creature.bone("Jaw", (0, .206, .161), (0, .483, .193), "Head", (0, 0, 1))
+    creature.bone("Tail", joints[-1], (0, -.482, .099), parent, (0, 0, 1))
+    creature.bone("Head", joints[0], (0, .345, .116), SPINE[0], (0, 0, 1))
+    creature.bone("Jaw", (0, corner-.012, .089), (0, .483, .089), "Head", (0, 0, 1))
 
-    hull(creature, width, crest)
+    creature.bone("Throat", (0, corner-.086, .055), (0, corner+.015, .050), "Head", (0, 0, 1))
+    rings = hull(creature, width, crest, corner)
     belly_end = len(creature.vertices)
-    lower_jaw(creature, width)
-    cheek_end = len(creature.vertices)
+    lower_jaw(creature, width, corner)
+    sweep = .014*(5-level)/4
     for side, suffix in ((1, "R"), (-1, "L")):
-        build_eye(creature, side, suffix, width, eye_radius)
-        fin_tip = (.358, .393, .424, .453, .491)[level - 1]
-        paddle(creature, FIN, side, suffix, "Pectoral", TAIL_CHAIN[0], [
-            (width*.67, .110, .175, .069, .031),
-            (width*.97, .090, .147, .087, .028),
-            (fin_tip*.69, .030, .109, .079, .022),
-            (fin_tip*.85, -.055, .080, .058, .015),
-            (fin_tip*.96, -.127, .070, .033, .010),
-            (fin_tip, -.164, .080, .004, .003),
+        build_eye(creature, side, suffix, width, corner, eye_radius)
+        paddle(creature, FIN, side, suffix, "Pectoral", SPINE[0], [
+            (width*.70, .189, .068, .036, .015),
+            (width*.94, .153, .058, .043, .013),
+            (fin*.71, .080, .047, .038, .010),
+            (fin*.87, -.018+sweep, .040, .025, .007),
+            (fin*.97, -.111+sweep, .039, .013, .004),
+            (fin, -.166+2*sweep, .043, .002, .0015),
         ])
         paddle(creature, FLUKE, side, suffix, "Fluke", "Tail", [
-            (0, -.413, .206, .033, .012),
-            (.065, -.412, .207, .078, .018),
-            (span*.45, -.415, .216, .091, .018),
-            (span*.71, -.456, .223, .069, .014),
-            (span*.91, -.489, .236, .035, .009),
-            (span, -.525, .253, .005, .003),
+            (0, -.431, .103, .025, .010),
+            (span*.19, -.438, .102, .047, .012),
+            (span*.49, -.453, .105, .047, .009),
+            (span*.74, -.452, .111, .036, .007),
+            (span*.93, -.459, .118, .022, .004),
+            (span, -.475, .124, .002, .0017),
         ])
 
-    # Grip is the fixed origin. Side grips are compatibility landmarks for the asset conventions.
+    # Grip remains at the bottom-centre origin; side grips keep their names.
     for side, suffix in ((-1, "L"), (1, "R")):
-        creature.socket(f"Grip_{suffix}", (side*width*.69, .025, .141), TAIL_CHAIN[0])
-    creature.socket("MouthTip", (0, .504, .188), "Head")
+        creature.socket(f"Grip_{suffix}", (side*width*.72, .063, .067), SPINE[0])
+    creature.socket("MouthTip", (0, .502, .091), "Head")
     if level == 5:
-        first_pad_vertex = len(creature.vertices)
-        creature.rider_seat(SADDLE, (0, .138, .451), (.122, .109), TAIL_CHAIN[0])
-        for index in range(first_pad_vertex, len(creature.vertices)):
-            x, y, z = creature.vertices[index]
-            offset = (y-.138)/.109
-            creature.vertices[index] = (x, y, z - .025*(x/.122)**2 - .019*offset**2 - .016*offset)
+        # Fit the small organic pad to the forward back above the swim pivot.
+        y = .105
+        above = next(index for index, ring in enumerate(rings) if ring[0] >= y)
+        before, after = rings[above-1:above+1]
+        t = (y-before[0])/(after[0]-before[0])
+        z = (1-t)*(before[1]+before[3]) + t*(after[1]+after[3])
+        seat = (0, y, z+.005)
+        profile = ((.07, -.004), (.61, -.006), (.89, -.004), (1, 0),
+                   (.88, .005), (.60, .003), (.025, 0))
 
-    length = max(v[1] for v in creature.vertices) - min(v[1] for v in creature.vertices)
-    size = LENGTHS[level - 1] / length
-    # The rest-pose ventral skin sets the floating reference plane.
-    belly_bottom = min(v[2] for v in creature.vertices[:belly_end])
-    creature.rescale(size, -belly_bottom*size)
-    return belly_end, cheek_end, size, belly_bottom
+        def pad(row, angle, _v):
+            radius, rise = profile[row]
+            x, fore = radius*cos(angle), radius*sin(angle)
+            x *= 1 + .08*cos(3*angle) + .045*cos(5*angle)
+            return .034*x, y+.037*fore, seat[2]+rise-.006*x*x-.002*fore*fore
+
+        creature.surface(SADDLE, 32, len(profile), pad, SPINE[0])
+        creature.socket("Seat", seat, SPINE[0])
+
+    # All profiles are authored against the same one-metre snout-to-fluke datum.
+    # Convert to actual metres here, placing the rest-pose ventral skin at Z=0.
+    floor = min(v[2] for v in creature.vertices[:belly_end])
+    length = LENGTHS[level-1]
+    creature.rescale(length, -floor*length)
+    return belly_end, length, floor
 
 
-def add_capacity_shape(mesh, belly_end, cheek_end, size, belly_bottom):
+def add_capacity_shape(mesh, belly_end, length, floor):
     mesh.shape_key_add(name="Basis")
     full = mesh.shape_key_add(name="BellyFull")
-    for index in range(cheek_end):
-        x, y, z = mesh.data.vertices[index].co / size
-        z += belly_bottom
-        flank = exp(-((y - .094) / .225)**4) * float(1 - smooth(.20, .30, z))
-        cheek = exp(-((y - .323) / .103)**4) * float(smooth(.10, .17, abs(x)))
-        if index < belly_end:
-            cheek *= float(smooth(.15, .20, z) * (1 - smooth(.223, .257, z)))
-            dx, dz = x*(.19*flank + .13*cheek), -.057*flank - .006*cheek
-        else:
-            dx, dz = x*(.13*flank + .13*cheek), -.024*flank - .006*cheek
-        full.data[index].co += Vector((dx*size, 0, dz*size))
+    height = max(v.co.z for v in mesh.data.vertices)
+    for index in range(belly_end):
+        _, y, z = mesh.data.vertices[index].co / length
+        mask = float(smooth(-.18, -.06, y) * (1-smooth(.135, .214, y))
+                     * (1-smooth(.024-floor, .087-floor, z)))
+        full.data[index].co.z -= .055*height*mask
 
 
 def make_clips(rig, length):
-    def motion(phase, amplitude, bank=0, yaw=0, hover=0, blink=0, jaw=0, breath=0):
-        # The spine points aft, so its local pitch produces the opposite world rotation to the head.
+    def motion(phase, stroke, bank=0, bend=0, hover=0, blink=0,
+               head_lift=0, jaw=0, throat=0, steer=0):
+        # Each spine joint turns by the difference between adjacent segment
+        # pitches. The delayed segment peaks carry a wave toward the fluke.
+        pitch = [stroke*(3 + 2.4*i)*sin(phase - .43*i) for i in range(len(SPINE)+1)]
         poses = {
-            "Spine.01": ((-1.7*amplitude*sin(phase), -bank, -yaw),
-                         (0, 0, length*hover), (1+breath*.025, 1, 1+breath*.049)),
-            "Head": ((-1.1*amplitude*sin(phase) + .11*jaw, 0, -yaw*.19), (0, 0, 0), (1, 1, 1)),
+            SPINE[0]: ((pitch[0], -bank, -.32*bend), (0, 0, hover*length), (1, 1, 1)),
+            "Head": ((pitch[0]+head_lift, 0, .19*bend), (0, 0, 0), (1, 1, 1)),
             "Jaw": ((-jaw, 0, 0), (0, 0, 0), (1, 1, 1)),
-            "Tail": ((9*amplitude*sin(phase - 1.94), 0, -yaw*.09), (0, 0, 0), (1, 1, 1)),
+            "Throat": ((0, 0, 0), (0, 0, throat*length), (1, 1, 1)),
         }
-        for index, bone in enumerate(TAIL_CHAIN[1:], 1):
-            poses[bone] = ((amplitude*(2.0 + index)*sin(phase - .44*index), 0, -yaw*.17),
-                           (0, 0, 0), (1, 1, 1))
+        for index, bone in enumerate((*SPINE[1:], "Tail"), 1):
+            poses[bone] = ((pitch[index]-pitch[index-1], 0, -.16*bend), (0, 0, 0), (1, 1, 1))
         for sign, side in ((1, "R"), (-1, "L")):
-            stroke = sin(phase + .72)
+            fin = 6*stroke*sin(phase + .72)
             for bone, rotation in (
                 ("Blink", (-blink, 0, 0)),
-                ("Pectoral", (15*amplitude*stroke + .20*bank*sign, -7*amplitude*stroke*sign,
-                              9*amplitude*stroke*sign)),
-                ("Pectoral.Tip", (8*amplitude*sin(phase + .21), 5*amplitude*stroke*sign, 0)),
-                ("Fluke", (0, 10*amplitude*sin(phase-2.2)*sign, 3*amplitude*cos(phase)*sign)),
-                ("Fluke.Tip", (0, 7*amplitude*sin(phase-2.6)*sign, 0)),
+                ("Pectoral", (fin + 4*steer*sign, -fin*.65*sign, 4*steer*sign)),
+                ("Pectoral.Tip", (fin*.55, 2*steer*sign, 0)),
+                ("Fluke", (0, 4*stroke*sin(phase-3.5)*sign, 0)),
+                ("Fluke.Tip", (0, 3*stroke*sin(phase-3.8)*sign, 0)),
             ):
                 poses[f"{bone}.{side}"] = (rotation, (0, 0, 0), (1, 1, 1))
         return poses
@@ -380,47 +402,59 @@ def make_clips(rig, length):
 
     def idle(frame):
         t = phase(frame, "Idle")
-        blink = curve(frame, ((1, 0), (55, 0), (BLINK_FRAME, 108), (66, 0), (121, 0)))
-        return motion(t, .18, bank=1.9*sin(t), hover=.017*sin(t), blink=blink,
-                      breath=.16*sin(2*t))
+        blink = curve(frame, ((1, 0), (55, 0), (BLINK_FRAME, 101), (66, 0), (121, 0)))
+        return motion(t, .17, bank=1.5*sin(t), hover=.009*sin(t), blink=blink,
+                      steer=.22*sin(t))
 
     def swim(frame):
         t = phase(frame, "Swim")
-        return motion(t, 1, bank=3.3*sin(t+.3), hover=.022*sin(t-.51), jaw=1.1)
+        return motion(t, 1, bank=3.5*sin(t+.3), hover=.012*sin(t-.51), steer=.56*sin(t+.65))
 
     def turn(frame):
         t = phase(frame, "Turn")
         lean = (1-cos(t))*.5
-        return motion(t, .62, bank=24*lean, yaw=20*lean, hover=.017*sin(t))
+        return motion(t, .65, bank=25*lean, bend=27*lean, hover=.009*sin(t), steer=lean)
 
     def collect(frame):
-        jaw = curve(frame, ((1, 0), (7, 2), (OPEN_FRAME, 30), (24, 22), (31, 4), (37, 0)))
-        inhale = curve(frame, ((1, 0), (12, 0), (22, .95), (33, .72), (37, 0)))
-        return motion(.14*frame, .15, hover=-.018*inhale, blink=22*inhale, jaw=jaw, breath=inhale)
+        open_amount = curve(frame, ((1, 0), (OPEN_START, 0), (OPEN_FRAME, 1),
+                                    (HOLD_END, 1), (CLOSE_FRAME, 0), (37, 0)))
+        # A low head and wide, still gape give gameplay a holdable intake pose.
+        return motion(0, 0, hover=-.014*open_amount, head_lift=-7*open_amount,
+                      jaw=38*open_amount, throat=-.003*open_amount, steer=-.3*open_amount)
 
     def deliver(frame):
-        jaw = curve(frame, ((1, 0), (15, 6), (RELEASE_FRAME, 35), (31, 19), (41, 0), (46, 0)))
-        release = curve(frame, ((1, 0), (17, -.28), (RELEASE_FRAME, .6), (35, -.29), (46, 0)))
-        return motion(.12*frame, .22, hover=.025*release, jaw=jaw, breath=-release)
+        lift = curve(frame, ((1, 0), (11, -.22), (RELEASE_START, .95),
+                             (RELEASE_FRAME, 1), (RELEASE_END, .75), (46, 0)))
+        jaw = curve(frame, ((1, 0), (17, 0), (RELEASE_START, 13), (RELEASE_FRAME, 19),
+                            (RELEASE_END, 10), (35, 0), (46, 0)))
+        pulse = curve(frame, ((1, 0), (16, -.24), (RELEASE_START, .40),
+                              (RELEASE_FRAME, 1), (RELEASE_END, .48), (36, 0)))
+        return motion(0, 0, hover=.011*lift, head_lift=15*lift, jaw=jaw,
+                      throat=.014*pulse, blink=27*pulse, steer=.45*lift)
 
     samples = (idle, swim, turn, collect, deliver)
-    markers = {"Idle": (("Blink", BLINK_FRAME),), "Collect": (("Mouth open", OPEN_FRAME),),
-               "Deliver": (("Sand release", RELEASE_FRAME),)}
+    markers = {
+        "Idle": (("Blink", BLINK_FRAME),),
+        "Collect": (("Open start", OPEN_START), ("Hold start", OPEN_FRAME),
+                    ("Hold end", HOLD_END), ("Closed", CLOSE_FRAME)),
+        "Deliver": (("Release start", RELEASE_START), ("Release peak", RELEASE_FRAME),
+                    ("Release end", RELEASE_END)),
+    }
     return {name: make_action(rig, name, end, sample, markers.get(name, ()))
             for (name, end), sample in zip(CLIP_ENDS.items(), samples)}
 
 
 def review_studio(length):
-    target = Vector((0, 0, length*.16))
+    target = Vector((0, 0, length*.115))
     camera, floor = studio(target, -length*.12)
     scale_studio(camera, floor, target, length*2.7)
     return camera
 
 
 def frame_camera(camera, label, length):
-    target = Vector((0, -.035*length, .151*length))
-    position = target + length*Vector((1.22, .95, .58))
-    aim_camera(camera, label, position, target, 1.40*length)
+    target = Vector((0, -.005*length, .105*length))
+    position = target + length*Vector((1.45, .78, .62))
+    aim_camera(camera, label, position, target, 1.13*length)
 
 
 def export_level(level):
@@ -468,8 +502,7 @@ def export_level(level):
 
     mesh.data.calc_loop_triangles()
     triangles = len(mesh.data.loop_triangles)
-    low, high = (8000, 15000) if level <= 2 else (15000, 40000)
-    assert low <= triangles <= high, triangles
+    assert 4000 <= triangles <= 12000, triangles
     print(f"ASSET {name} triangles={triangles} bones={len(rig.data.bones)}")
     print("BIND_SIZE " + " ".join(f"{max(axis)-min(axis):.6f}" for axis in zip(*creature.vertices)))
     for socket in sorted(creature.sockets):
@@ -512,11 +545,13 @@ def action_sand(rig, length, release):
                  (2, 0, 5), (1, 2, 5), (3, 1, 5), (0, 3, 5))
     for index in range(124):
         t, angle, scatter, size = rng.random(4)
-        distance = (.021 + .246*t) * length
-        spread = (.014 + .075*t)*scatter*length
-        drop = length*(.15*t*t if release else .11*t)
+        distance = (.008 + (.267 if release else .218)*t)*length
+        width = .008 + (.04*t if release else .093*t*t)
+        spread = width*scatter*length
+        drop = length*(.012 + (.13*t*t if release else .205*t))
         center = tip + Vector((cos(angle)*spread, distance, sin(angle)*spread - drop))
-        radius = float((.0015 + .0052*size)*length)
+        taper = (.95-.55*t) if release else (.49+.55*t)
+        radius = float((.0012 + .0053*size)*length*taper)
         points.extend(center + radius*Vector(point) for point in template)
         faces.extend(tuple(6*index + corner for corner in face) for face in triangles)
     data = bpy.data.meshes.new("Sand cue")
@@ -525,7 +560,6 @@ def action_sand(rig, length, release):
     bpy.context.scene.collection.objects.link(obj)
     material = bpy.data.materials.new("Warm sediment")
     material.diffuse_color = (.66, .40, .16, 1)
-    material.use_nodes = True
     shader = material.node_tree.nodes.get("Principled BSDF")
     shader.inputs["Base Color"].default_value = (.64, .41, .18, 1)
     shader.inputs["Roughness"].default_value = .81
@@ -552,7 +586,7 @@ def seat_marker(camera, rig):
 
 def render_level(level, rig, actions, camera, preview):
     scene = bpy.context.scene
-    scene.render.resolution_x = scene.render.resolution_y = 1280
+    scene.render.resolution_x, scene.render.resolution_y = 1280, 880
     render_settings(scene, preview)
     RENDERS.mkdir(parents=True, exist_ok=True)
     length = LENGTHS[level - 1]
@@ -564,13 +598,14 @@ def render_level(level, rig, actions, camera, preview):
         views.append(("Seat", "Idle", 1))
     for label, clip, frame in views:
         set_pose(rig, actions[clip], frame)
+        bpy.data.objects["Backdrop"].location.z = -.10*length if clip == "Collect" else 0
         frame_camera(camera, label, length)
         if clip in ("Collect", "Deliver"):
-            target = Vector((0, .118*length, .122*length))
-            aim_camera(camera, label, target + length*Vector((1.25, 1, .28)), target, 1.50*length)
+            target = Vector((0, .140*length, .073*length))
+            aim_camera(camera, label, target + length*Vector((1.55, .74, .37)), target, 1.42*length)
         if label == "Seat":
-            target = Vector((0, -.034*length, .16*length))
-            aim_camera(camera, label, target + length*Vector((.81, .91, 1.16)), target, 1.40*length)
+            target = Vector((0, .085*length, .192*length))
+            aim_camera(camera, label, target + length*Vector((.80, .52, .88)), target, .43*length)
         # Keep the entire orthographic camera plane above the backdrop.
         camera.location += camera.rotation_euler.to_matrix().col[2] * (4*length)
         bpy.context.view_layer.update()
@@ -584,42 +619,219 @@ def render_level(level, rig, actions, camera, preview):
             bpy.data.objects.remove(marker, do_unlink=True)
 
 
-def render_lineups(last_level, preview):
+def lineup_scene(preview):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
-    camera = review_studio(LENGTHS[last_level - 1])
-    scene.render.resolution_x, scene.render.resolution_y = 2400, 1000
+    camera = review_studio(23)
+    bpy.data.objects["Backdrop"].location.z = 23*.12 - .55
+    scene.render.resolution_x, scene.render.resolution_y = 2400, 880
     render_settings(scene, preview)
-    models = [load_level(level) for level in range(1, last_level + 1)]
-    ink = review_ink("Growth labels", (.76, .88, .84))
-    labels = [review_label(camera, ink, f"L{level}    /    {LENGTHS[level-1]:g} m", .27)
-              for level in range(1, last_level + 1)]
-    for rig, _, actions in models:
-        set_pose(rig, actions["Idle"], 1)
-    target = Vector((0, 0, 1.32))
-    framing = 28 if last_level == 5 else 4.2 + sum(LENGTHS[:last_level])*1.26
-    for label, offset in (("Front", (0, 24, 1.6)), ("Side", (24, 0, 1.6)),
-                          ("ThreeQuarter", (20, 19, 8.2))):
-        aim_camera(camera, label, target + Vector(offset), target, framing)
-        camera.location += camera.rotation_euler.to_matrix().col[2] * (2.1*framing)
-        right = camera.rotation_euler.to_matrix().col[0]
-        bounds = []
-        for rig, _, _ in models:
-            rig.location = (0, 0, 0)
-        bpy.context.view_layer.update()
-        for _, mesh, _ in models:
-            evaluated = mesh.evaluated_get(bpy.context.evaluated_depsgraph_get())
-            projection = [right.dot(evaluated.matrix_world @ vertex.co) for vertex in evaluated.data.vertices]
-            bounds.append((min(projection), max(projection)))
-        gap = .76
-        occupied = sum(high-low for low, high in bounds) + gap*(len(bounds)-1)
-        assert occupied < .95*framing, (label, occupied, framing)
-        edge = -.5*occupied
-        for (rig, _, _), caption, (low, high) in zip(models, labels, bounds):
-            rig.location = right*(edge-low)
-            caption.location = (edge + .5*(high-low), -framing*.125, -.36)
-            edge += high-low+gap
-        render_still(scene, RENDERS / f"Whale_Growth_Lineup_L1-L{last_level}_{label}.png")
+    return scene, camera
+
+
+def render_lineup(scene, camera, models, labels, label, offset, framing, output):
+    target = Vector((0, 0, 1.1))
+    aim_camera(camera, label, target + Vector(offset), target, framing)
+    camera.location += camera.rotation_euler.to_matrix().col[2] * (2.1*framing)
+    right = camera.rotation_euler.to_matrix().col[0]
+    for root, _ in models:
+        root.location.x = root.location.y = 0
+    bpy.context.view_layer.update()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    bounds = []
+    for _, meshes in models:
+        projection = [right.dot(mesh.matrix_world @ vertex.co)
+                      for obj in meshes for mesh in (obj.evaluated_get(depsgraph),)
+                      for vertex in mesh.data.vertices]
+        bounds.append((min(projection), max(projection)))
+    gap = framing*.024
+    occupied = sum(high-low for low, high in bounds) + gap*(len(bounds)-1)
+    assert occupied < .96*framing, (label, occupied, framing)
+    edge = -.5*occupied
+    for (root, _), caption, (low, high) in zip(models, labels, bounds):
+        root.location += right*(edge-low)
+        caption.location = (edge + .5*(high-low), -framing*.102, -.36)
+        edge += high-low+gap
+    render_still(scene, RENDERS / output)
+
+
+def import_scale_reference(fbx, atlas):
+    known = set(bpy.data.objects)
+    bpy.ops.import_scene.fbx(filepath=str(fbx), use_anim=False)
+    objects = set(bpy.data.objects)-known
+    meshes = [obj for obj in objects if obj.type == "MESH"]
+    assert meshes, f"No geometry in {fbx.name}"
+    root = bpy.data.objects.new(fbx.stem + " scale reference", None)
+    bpy.context.scene.collection.objects.link(root)
+    for obj in objects:
+        if obj.parent not in objects:
+            bind = obj.matrix_world.copy()
+            obj.parent = root
+            obj.matrix_world = bind
+
+    # Use the shipped palette with the existing UVs. No imported data is saved.
+    image = bpy.data.images.load(str(fbx.with_name(atlas)), check_existing=True)
+    for material in {material for obj in meshes for material in obj.data.materials if material}:
+        nodes, links = material.node_tree.nodes, material.node_tree.links
+        shader = nodes.get("Principled BSDF")
+        if "bubble" in material.name.lower():
+            # The Unity oxygen shader has no FBX equivalent. Recreate the clear film in the studio.
+            rim = nodes.new("ShaderNodeFresnel")
+            rim.inputs["IOR"].default_value = 1.12
+            clear = nodes.new("ShaderNodeBsdfTransparent")
+            mix = nodes.new("ShaderNodeMixShader")
+            links.new(rim.outputs[0], mix.inputs[0])
+            links.new(clear.outputs[0], mix.inputs[1])
+            links.new(shader.outputs[0], mix.inputs[2])
+            links.new(mix.outputs[0], nodes.get("Material Output").inputs["Surface"])
+        elif shader and not shader.inputs["Base Color"].is_linked and "glass" not in material.name.lower():
+            node = nodes.new("ShaderNodeTexImage")
+            node.image = image
+            links.new(node.outputs["Color"], shader.inputs["Base Color"])
+    return root, meshes
+
+
+def lineup_whale(level):
+    rig, mesh, actions = load_level(level)
+    set_pose(rig, actions["Idle"], 1)
+    return rig, [mesh]
+
+
+def render_lineups(last_level, preview):
+    scene, camera = lineup_scene(preview)
+    models = [lineup_whale(level) for level in range(1, last_level+1)]
+    ink = review_ink("Growth labels", (.018, .049, .055))
+    framing = 63 if last_level == 5 else max(7, sum(LENGTHS[:last_level])*1.21)
+    labels = [review_label(camera, ink, f"L{level}  /  {LENGTHS[level-1]:g} m", framing*.0105)
+              for level in range(1, last_level+1)]
+    for label, offset in (("Front", (0, 24, 2)), ("Side", (24, 0, 1.7)),
+                          ("ThreeQuarter", (24, 16, 8))):
+        render_lineup(scene, camera, models, labels, label, offset, framing,
+                      f"Whale_Growth_Lineup_L1-L{last_level}_{label}.png")
+
+    if last_level != 5:
+        return
+    scene, camera = lineup_scene(preview)
+    content = DESTINATION.parent.parent
+    references = (
+        ("Characters/Nerisi/Nerisi_Explorer.fbx", "Nerisi_BaseColor.png"),
+        ("Creatures/Crab/Creature_DiggerCrab_L5.fbx", "Creature_DiggerCrab_L5_BaseColor.png"),
+        ("Creatures/Snail/Creature_SuctionSnail_L5.fbx", "Creature_SuctionSnail_L5_BaseColor.png"),
+    )
+    character, crab, snail = [import_scale_reference(content / path, atlas) for path, atlas in references]
+    character[0].rotation_euler.z = 1.95
+    pawns = [character, lineup_whale(1), crab, snail, lineup_whale(5)]
+    # The character and work animals share the same ground height as the whale bind origin.
+    bpy.context.view_layer.update()
+    for root, meshes in (character, crab, snail):
+        root.location.z -= min((obj.matrix_world @ v.co).z for obj in meshes for v in obj.data.vertices)
+    ink = review_ink("Scale labels", (.018, .049, .055))
+    captions = ("ATLANTEAN", "WHALE L1", "CRAB L5", "SNAIL L5", "WHALE L5  /  23 m")
+    labels = [review_label(camera, ink, caption, .38) for caption in captions]
+    render_lineup(scene, camera, pawns, labels, "Scale", (24, 10, 6), 43, "Whale_Scale_Comparison.png")
+
+
+
+def matrix_difference(a, b):
+    return max(abs(x-y) for row_a, row_b in zip(a, b) for x, y in zip(row_a, row_b))
+
+
+def verify_model(level, mode):
+    scene = bpy.context.scene
+    rig = bpy.data.objects[NAME]
+    mesh = bpy.data.objects[NAME+"_Mesh"]
+    name = asset_name(level)
+    actions = {action.name.rsplit("|", 1)[-1]: action for action in bpy.data.actions}
+    assert set(actions) == set(CLIP_ENDS), actions.keys()
+    assert scene.render.fps / scene.render.fps_base == 30
+    assert len(mesh.data.materials) == len(mesh.data.uv_layers) == 1
+    mesh.data.calc_loop_triangles()
+    triangles, bones = len(mesh.data.loop_triangles), rig.data.bones
+    assert 4000 <= triangles <= 12000
+    assert all(bones[child].parent == bones[parent]
+               for parent, child in zip(("Grip", *SPINE), (*SPINE, "Tail")))
+    socket_parents = {"Grip_L": SPINE[0], "Grip_R": SPINE[0], "MouthTip": "Head"}
+    if level == 5:
+        socket_parents["Seat"] = SPINE[0]
+    assert ("Seat" in bones) == (level == 5)
+    assert bones["Grip"].parent is None and bones["Grip"].head_local.length < 1e-5
+    for socket, parent in socket_parents.items():
+        assert bones[socket].parent == bones[parent], socket
+    assert all(name in bones for name in ("Blink.L", "Blink.R", "Jaw", "Throat",
+                                          "Pectoral.L", "Pectoral.R", "Fluke.L", "Fluke.R"))
+
+    def location(bone):
+        return rig.matrix_world @ bone.head_local
+
+    bpy.context.view_layer.update()
+    vertices = np.array([mesh.matrix_world @ vertex.co for vertex in mesh.data.vertices])
+    width, length, height = np.ptp(vertices, axis=0)
+    assert abs(length-LENGTHS[level-1]) < .001 and width/length <= .45
+    assert .18 <= height/length <= .22
+    mouth = location(bones["MouthTip"])
+    assert abs(mouth.x) < 1e-5 and abs(mouth.y-vertices[:, 1].max()) < .003*length
+    keys = mesh.data.shape_keys
+    assert set(keys.key_blocks.keys()) == {"Basis", "BellyFull"} and not keys.animation_data
+    basis, full = keys.key_blocks["Basis"], keys.key_blocks["BellyFull"]
+    displacement = max((mesh.matrix_world.to_3x3() @ (a.co-b.co)).length
+                       for a, b in zip(basis.data, full.data))
+    assert 0 < displacement <= .06*height
+
+    if mode == "BLEND":
+        images = {node.label: node.image for node in mesh.data.materials[0].node_tree.nodes
+                  if node.type == "TEX_IMAGE"}
+        for label in ("BaseColor", "Normal", "Roughness"):
+            image = images[label]
+            filename = f"{name}_{label}.png"
+            assert tuple(image.size) == (2048, 2048)
+            assert image.filepath.replace("\\", "/") == "//textures/"+filename
+            expected = sha256(image.packed_file.data).digest()
+            assert expected == sha256((DESTINATION / filename).read_bytes()).digest()
+            assert expected == sha256((SOURCE / "textures" / filename).read_bytes()).digest()
+
+    def pose(action, frame):
+        set_pose(rig, actions[action], frame)
+        return {bone.name: bone.matrix.copy() for bone in rig.pose.bones}
+
+    loop_error = 0
+    for clip, end in CLIP_ENDS.items():
+        assert tuple(actions[clip].frame_range) == (1, end), (clip, actions[clip].frame_range)
+        start, finish = pose(clip, 1), pose(clip, end)
+        for frame in range(1, end+1):
+            set_pose(rig, actions[clip], frame)
+            assert matrix_difference(start["Grip"], rig.pose.bones["Grip"].matrix) < 1e-5, (clip, frame)
+        if clip in ("Idle", "Swim", "Turn"):
+            loop_error = max(loop_error, *(matrix_difference(start[b], finish[b]) for b in start))
+    assert loop_error < 1e-5
+
+    collect = pose("Collect", OPEN_FRAME)
+    for frame in range(OPEN_FRAME+1, HOLD_END+1):
+        hold = pose("Collect", frame)
+        assert all(matrix_difference(collect[b], hold[b]) < 1e-5 for b in collect)
+    closed = pose("Collect", CLOSE_FRAME)
+    deliver = pose("Deliver", RELEASE_FRAME)
+    # Local jaw pitch, and the tip height relative to the common hold origin.
+    jaw_angle = (closed["Head"].inverted() @ closed["Jaw"]).to_quaternion().rotation_difference(
+        (collect["Head"].inverted() @ collect["Jaw"]).to_quaternion()).angle
+    assert jaw_angle > .60 and deliver["MouthTip"].translation.z > collect["MouthTip"].translation.z+.06*length
+
+    print(f"VERIFY {mode} L{level} triangles={triangles} bones={len(bones)} "
+          f"length/width/height={length:.6f}/{width:.6f}/{height:.6f} m "
+          f"span={width/length:.3%} BellyFull={displacement:.6f} m ({displacement/height:.3%}) "
+          f"loop_error={loop_error:.2g} hold={OPEN_FRAME}-{HOLD_END} jaw={jaw_angle*180/pi:.1f} deg")
+    for socket in ("Grip", *socket_parents):
+        coords = " ".join(f"{axis:.6f}" for axis in location(bones[socket]))
+        print(f"SOCKET {mode} L{level} {socket} {coords}")
+
+
+def verify_exports(levels):
+    for level in levels:
+        name = asset_name(level)
+        bpy.ops.wm.open_mainfile(filepath=str(SOURCE / (name + ".blend")))
+        verify_model(level, "BLEND")
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.import_scene.fbx(filepath=str(DESTINATION / (name + ".fbx")))
+        verify_model(level, "FBX")
 
 
 def main():
@@ -627,11 +839,14 @@ def main():
     parser.add_argument("--level", type=int, choices=range(1, 6))
     parser.add_argument("--preview", action="store_true", help="Render review images at 40 percent.")
     output = parser.add_mutually_exclusive_group()
+    output.add_argument("--verify", action="store_true", help="Reopen and reimport saved assets and check their contracts.")
     output.add_argument("--no-render", action="store_true", help="Export the source and Unity assets only.")
     output.add_argument("--growth-renders", action="store_true", help="Review saved sources through the given level (default 5).")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    if args.growth_renders:
+    if args.verify:
+        verify_exports((args.level,) if args.level else range(1, 6))
+    elif args.growth_renders:
         level = args.level or 5
         for current in range(1, level + 1):
             bpy.ops.wm.read_factory_settings(use_empty=True)

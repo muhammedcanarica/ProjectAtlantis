@@ -339,6 +339,10 @@ namespace Atlantis.Player
 
             ApplyLocomotionInputs();
 
+            bool gamepadGuidePress = Gamepad.current?.rightStickButton.wasPressedThisFrame == true;
+            bool guideDismissed = (gamepadGuidePress || Keyboard.current?.f1Key.wasPressedThisFrame == true) &&
+                exploration?.TryDismissWhaleGuide() == true;
+
             if (riding)
             {
                 if (Pressed(interact))
@@ -350,7 +354,9 @@ namespace Atlantis.Player
 
             if (Pressed(interact))
                 interactor?.Interact();
-            else if (Pressed(cycleExcavationTool) && excavation != null && excavation.SwitchTool())
+            else if (Pressed(cycleExcavationTool) &&
+                !(gamepadGuidePress && guideDismissed && cycleExcavationTool.activeControl?.device is Gamepad) &&
+                excavation != null && excavation.SwitchTool())
             {
                 // A fresh press can arrive alongside the cycle and belongs to the newly selected tool.
                 // A button that was already held still has to be released after switching.

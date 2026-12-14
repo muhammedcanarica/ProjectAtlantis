@@ -18,6 +18,8 @@ namespace Atlantis.Core
         [DataMember(IsRequired = true)] public int crystal;
         [DataMember(IsRequired = true)] public bool recoverBag;
         [DataMember] public bool resultPending;
+        [DataMember(EmitDefaultValue = false)] public bool whaleGuideSeen;
+        [DataMember(EmitDefaultValue = false)] public bool whaleGuidePending;
     }
 
     public sealed class TutorialState
@@ -35,6 +37,8 @@ namespace Atlantis.Core
         private readonly HashSet<string> completed = new();
 
         public bool Skipped { get; set; }
+        public bool WhaleGuideSeen { get; set; }
+        public bool WhaleGuidePending { get; set; }
         public bool Underway { get; private set; }
         public bool PrototypeGoalCompleted => HasCompleted("tablet");
         public bool Finished => HasCompleted(LastReturn);
@@ -144,7 +148,8 @@ namespace Atlantis.Core
         {
             completed = Steps.Where(HasCompleted).ToArray(), skipped = Skipped, underway = Underway,
             seconds = Seconds, collected = Collected, scrap = scrap, fiber = fiber, crystal = crystal,
-            recoverBag = RecoverBag, resultPending = ResultPending
+            recoverBag = RecoverBag, resultPending = ResultPending, whaleGuideSeen = WhaleGuideSeen,
+            whaleGuidePending = WhaleGuidePending
         };
 
         public static TutorialState FromSaveData(TutorialSaveData data)
@@ -153,7 +158,8 @@ namespace Atlantis.Core
             {
                 Skipped = data.skipped, Underway = data.underway, Seconds = data.seconds,
                 Collected = data.collected, scrap = data.scrap, fiber = data.fiber, crystal = data.crystal,
-                RecoverBag = data.recoverBag, ResultPending = data.resultPending
+                RecoverBag = data.recoverBag, ResultPending = data.resultPending, WhaleGuideSeen = data.whaleGuideSeen,
+                WhaleGuidePending = data.whaleGuidePending && !data.whaleGuideSeen
             };
             state.completed.UnionWith(data.completed);
             return state;

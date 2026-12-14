@@ -51,6 +51,7 @@ namespace Atlantis.Player
                 return null;
             }
         }
+        internal Material BurrowMoundMaterial => AreaSettings?.deliveryShellMaterial;
         public float MaxDigAreaSize => AreaSettings?.maxDigAreaSize ?? DigArea.DefaultMaxSize;
         private float MinDigAreaSize => AreaSettings?.minDigAreaSize ?? DigArea.DefaultMinSize;
         private float AreaSpacing(ExcavationSite site)
@@ -318,7 +319,11 @@ namespace Atlantis.Player
                 return EconomyResult.MissingRequirement;
             var result = fleet.TryBuy(Tool.Economy, growth.id, number, price);
             if (result == EconomyResult.Success && growth.role == CreatureRole.Hauler)
+            {
                 CreateWhale(growth, fleet.Get(FleetCreature.MakeId(growth.id, number)));
+                if (price > 0 && !GameplayRules.LegacySystems)
+                    GetComponent<PlayerExploration>()?.StartWhaleGuide();
+            }
             return result;
         }
 
@@ -546,9 +551,15 @@ namespace Atlantis.Player
         private int SelectedOrderCount()
         {
             int manual = ManualOrderCount();
-            return GameplayRules.LegacySystems ? manual :
-                manual + (int)(manual == 1 ? FleetAction.RecallAll : FleetAction.Upgrade) + 1;
+            if (GameplayRules.LegacySystems)
+                return manual;
+            return WhaleLabelsRow(manual) + (whales.Count > 0 ? 1 : 0);
         }
+
+        private static int WhaleLabelsRow(int manual) =>
+            manual + (int)(manual == 1 ? FleetAction.RecallAll : FleetAction.Upgrade) + 1;
+
+        private static void ToggleWhaleLabels() => WhaleCompanion.ShowStatusLabels = !WhaleCompanion.ShowStatusLabels;
 
         private string FleetLabel(FleetAction action, string label) => GameplayRules.LegacySystems ? label :
             input.RowLabel(ManualOrderCount() + (int)action, label);
@@ -558,6 +569,11 @@ namespace Atlantis.Player
             var (creature, growth) = menuCreatures[selectedCreature];
             int level = creature.ResolveLevel(Tool.Economy);
             int manual = ManualOrderCount();
+            if (!GameplayRules.LegacySystems && whales.Count > 0 && row == WhaleLabelsRow(manual))
+            {
+                ToggleWhaleLabels();
+                return;
+            }
             if (row >= manual)
             {
                 var actor = Get(creature.Id);
@@ -791,6 +807,12 @@ namespace Atlantis.Player
                 width, height), GUI.skin.box);
             GUILayout.BeginHorizontal();
             GUILayout.Label("Canlı filosu");
+            if (!GameplayRules.LegacySystems && whales.Count > 0)
+            {
+                string label = WhaleCompanion.ShowStatusLabels ? "Balina etiketleri: Açık" : "Balina etiketleri: Kapalı";
+                if (GUILayout.Button(input.RowLabel(WhaleLabelsRow(ManualOrderCount()), label), GUILayout.ExpandWidth(false)))
+                    menuClick = ToggleWhaleLabels;
+            }
             GUI.enabled = ActiveCount > 0 || menuCreatures.Exists(row => Get(row.Creature.Id)?.AreaId != null);
             if (GUILayout.Button(FleetLabel(FleetAction.RecallAll, "Tümünü geri çağır"), GUILayout.ExpandWidth(false)))
                 menuClick = RecallAll;

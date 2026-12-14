@@ -79,6 +79,14 @@ namespace Atlantis.Presentation
                 exploration.MarkExpeditionResultShown();
         }
 
+        private bool CanShowWhaleGuide => input != null && !input.HasMenu && !input.IsEquipmentWheelOpen;
+
+        private void LateUpdate()
+        {
+            if (CanShowWhaleGuide && inventory != null && inventory.State != null)
+                exploration?.ShowPendingWhaleGuide();
+        }
+
         private void ScrollInventory(float offset)
         {
             if (input.Menu == PlayerMenu.Inventory)
@@ -337,6 +345,20 @@ namespace Atlantis.Presentation
 
         private void DrawGoal(float margin)
         {
+            if (exploration != null && exploration.WhaleGuideStep >= 0 && CanShowWhaleGuide)
+            {
+                string tip = exploration.WhaleGuideStep switch
+                {
+                    0 => "Balina kazıcıların biriktirdiği kumu alıp gemiye taşır.",
+                    1 => $"{Hint("G", "Y")} Canlı filosunda balinayı seç. Kum topla veya Teslim et komutunu ver.",
+                    2 => "Sv 4'te Otomatik taşıma komutuyla balina kendi toplama turlarını yapar.",
+                    _ => $"Sv 5'te balinaya bin. Yüzerek kazıcıya ve teslim kabuğuna yaklaş. {Hint("E", "A")} Etkileşim"
+                };
+                string text = $"Balina · {exploration.WhaleGuideStep + 1}/4\n{tip}\n{Hint("F1", "Sağ çubuk bas")} Atla";
+                float tipWidth = Mathf.Min(620f * HudStyle.Scale, Screen.width * 0.72f);
+                GUI.Box(new Rect((Screen.width - tipWidth) * 0.5f, margin, tipWidth, 82f * HudStyle.Scale), text, prompt);
+                return;
+            }
             if (hideGoal || exploration == null)
                 return;
             // The salvage prototype guides with operation goals; the creature tutorial stays for Test_Traversal.

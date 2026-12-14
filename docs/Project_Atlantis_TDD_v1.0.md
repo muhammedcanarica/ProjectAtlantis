@@ -885,7 +885,7 @@ Bilinen sorunlar: (1) Yükleme anında devre dışı olan, sonra etkinleşen gem
 
 
 ## 36 | ATL-C03: balina taşıma ve lojistik (13.12.2026)
-Durum: uygulandı, kullanıcı kabulü bekliyor. Kaynak: kullanıcı görevi 13.12.2026, GDD v2.0 §04 ve §06.
+Durum: ilk görsel kabul başarısız (13.12.2026), ATL-C03-R01 revizyonu kabul edildi (14.12.2026), push edildi. Kaynak: kullanıcı görevi 13.12.2026, GDD v2.0 §04 ve §06.
 
 **Tür.** `Growth_Whale` (`creature.whale`, `role = Hauler`, kazı aleti yok). Balinanın elde aşaması ve "ana canlısı" yoktur: her balina filo canlısıdır (`creature.whale.1`, `.2`…; numara tekrar kullanılmaz), kendi seviyesiyle gelir. İlk ve sonraki balinalar `fleetPrice` ile alınır ve Sv 1 başlar; seviye geliştirme seviye fiyatıyla. Seviye verisi (`CreatureGrowthLevel`): fiyat, depo litresi, yüzme hızı, boy, prefab, ikon, `rideable`, yeni `multiPickup` (Sv 3+) ve `autoHaul` (Sv 4+). Taslak değerler: alış 8.000; Sv 2 4.000, Sv 3 8.000, Sv 4 15.000, Sv 5 30.000; depo 4.000 / 8.000 / 14.000 / 24.000 / 40.000 L; hız 5 / 6 / 7 / 8 / 9 m/s.
 
@@ -927,4 +927,32 @@ Balina kazıyı %121, gemiye teslimi %105 artırdı; kazıcıların kazıda geç
 Süreç: Codex Developer `developer-194dcf` (Blender, 1 tur), `developer-19e595` (oynanış, 3 tur); Codex Reviewer `reviewer-5b92a8` (8 bulgu) ve `reviewer-0f6661` (3 bulgu; biri Claude'un katmanlı kazı değişikliğinde, Claude düzeltti). Claude: derleme hatası (`using Atlantis.Persistence`), verimlilik testinin teslim sayacı ve kapasitesi, katmanlı kazı, bekleme kuralı.
 
 Bilinen sorunlar: (1) Stres koşularında tek tük 70–190 ms kare (birleştirilmiş kayıt yazımı ve balina teslimi anı; p99 8 ms altında). (2) Balinanın oyun içi görünümü build'de ekran görüntüsüyle doğrulanmadı (yalnız Blender render ve ikon). (3) Kuyruk yüzgeci yandan ince görünüyor. (4) `SwimPlayModeTests` zamanlama duyarlılığı. (5) Fiyat, kapasite, hız ve bekleme süresi taslak.
+
+### 36.1 | ATL-C03-R01: balina görsel ve lojistik revizyonu (13.12.2026)
+Durum: kullanıcı görsel revizyonu kabul etti (14.12.2026), push edildi. Kaynak: kullanıcı geri bildirimi 13.12.2026.
+
+**Ölçü referansları (Unity, Coral Gardens).** Oyuncu kapsülü 1,8 m; tekne 10,5 m boy, 3,5 m en; yengeç L5 4,3 m, salyangoz L5 4,0 m. Önceki balina L5 7,9 m en × 8,2 m boy (yüzgeç açıklığı boyla eşit, ay balığı görünümü). Yeni hedef boylar: Sv 1 ≈ 3 m (oyuncunun ~1,7 katı), Sv 2 ≈ 5 m (yengeç L5'ten uzun), Sv 3 ≈ 8 m (teknenin ~0,8'i), Sv 4 ≈ 14 m (teknenin ~1,3 katı), Sv 5 ≈ 23 m (teknenin ~2,2 katı, oyuncunun ~13 katı). Yüzgeç açıklığı boyun en çok %45'i, gövde yüksekliği ~%20'si.
+
+**Model.** Kambur ve mavi balina anatomisinden esinli, özgün, sevimli, low poly: uzun yatay gövde, belirgin kuyruk sapı, geniş yatay kuyruk yüzgeci, uzun göğüs yüzgeçleri, gövdeye orantılı kafa, gerçek balinaya benzeyen ağız çizgisi ve karın olukları. `BellyFull` etkisi siluet bozmayacak kadar azaltılır. Rig, soket ve klip adları korunur (Unity kurulumu ve kod aynı adları kullanır).
+
+**Animasyon.** Kuyruk yukarı-aşağı (dikey) vuruşu ve gövde boyunca yumuşak dalga; ağır, akıcı dönüş; beklerken yüzgeçlerde hafif hareket; belirgin ağız açılan `Collect`; ondan farklı, anlaşılır `Deliver`.
+
+**Görsel anlatım.** Toplama: balina kazıcıya yüzer, toplama konumunda durur, başını kazıcıya çevirir, ağzını açar; kum parçacıkları kazıcıdan ağza akar; parçacık miktarı ve animasyon gerçek aktarım adımlarıyla eşzamanlıdır; kazıcı doluluğu azalır, balinanınki artar; bitince ağız kapanır ve yeni hedefe döner. Teslim: kabuğa yüzer, kum balinadan kabuğa akar, para bildirimi gerçek ödeme anında gösterilir. Aktarım yoksa efekt yoktur; efekt kum veya para üretmez. İsteğe bağlı, sade durum etiketi (Kum toplamaya gidiyor / Kum topluyor / Teslimata gidiyor / Kum teslim ediyor / Bekliyor) ve doluluk çubuğu. İlk balina satın alımında kısa öğretici.
+
+**Doğrulama.** Blender: beş seviyenin ön/yan/üç çeyrek renderı. Unity (build, oyun kamerası): ölçek karşılaştırması (oyuncu, yengeç, salyangoz, tekne, balinalar), toplama aşamaları, teslim, Sv 5 binme. Büyük balinanın dönüş, çarpışma, kamera ve binek kontrolleri yeni boylarla test edilir; performans C03 build'iyle karşılaştırılır; aralıklı yüzme testi ayrıca izlenir.
+
+
+
+**R01 uygulama.** Model: `build_whale.py` yeniden (kambur/mavi balina esinli, uzun gövde, kuyruk sapı, yatay kuyruk yüzgeci, süpürülmüş göğüs yüzgeçleri, ağız çizgisi, boğaz olukları, soluk deliği), L1–L5 3/5/8/14/23 m, 9.040–9.488 üçgen, `BellyFull` gövde yüksekliğinin %5,5'i, `Collect` açık tutma k.12–29, `Deliver` bırakma k.21–29. Oynanış: boylara göre `Growth_Whale` verisi (`UpdateWhaleGrowthSizes`, Sv 4/5 hız 10/11 m/s taslak), ağız-önde servis pozu ve açık çene dahil gövde taraması, uzun yolculukta yüzeye yakın seyir ve hedefe yakın iniş, engelde alternatif yön/derinlik ve kurtarılabilir bekleme, gerçek aktarımla eşzamanlı kum akışı (aktarım başına en çok 128 parçacık) ve ödeme anında `+para` (üst üste binmeyen), durum etiketi ve doluluk çubuğu (G'den açılıp kapanır), ilk balina rehberi (kayıtta bekleyen/görüldü), Sv 5 binek kamerası ve geri vites, yüksek kare hızında dönüş, teslim kabuğu ve kum tümseği için build'de var olan URP malzemesi (önce magenta görünüyordu), dev çekim senaryosu (`-atlantisWhaleCapture`, 13 PNG). Codex: developer-78762a (Blender), developer-d38ab3 (4 tur), developer-b1df20 (1 tur + kredi bitti); reviewer-78610f. Son dört test hatasını Claude düzeltti (test kurulumları: çekim öncesi nişan nedeniyle kamera dönüşü, su sütunu dışı başlangıç noktaları, dar geçidin taban/tavanı, kazı aleti döngüsü kontrolü).
+
+| Kontrol | Sonuç |
+|---|---|
+| EditMode | 482/483 PASS (1 açık atlama) |
+| PlayMode | 482/483: 477 batchmode + 5 `Cursor.lockState` pencereli PASS, 1 açık atlama |
+| Verimlilik (10 kazıcı, 600 sn) | Balinasız 4.400 L/dk kazı, 4.350 teslim · 2 balina 8.729 kazı (+%98), 8.212 teslim (+%89) |
+| Stres (PlayMode, 280 sn) | 10+2: ort. 2,30 / p99 4,42 ms · 25+4: 4,08 / 6,45 · 50+8: 5,56 / 8,74 ms (C03: 5,10 / 7,64) |
+| Build | `Builds/ATL-C03/Balina_Tasima_Testi.cmd` PASS; 13 oyun içi görüntü `Builds/Reports/C03-R01` |
+| Build performansı | Makine yükü yüksekti (Chrome/ChatGPT), iki koşu arası sapma büyük: 50 kazıcı + 8 balina 177–236 FPS, p99 7,9–9,9 ms; C03 build 202 FPS p99 7,8 ms. Güvenilir karşılaştırma PlayMode stres sonuçlarıdır. |
+
+Bilinen sorunlar: build performans ölçümü gürültülü; yüzme hız testi tam koşuda aralıklı (bu turda geçti); oyun kolu sağ çubuk ile alet döngüsü yeni rehber testinde doğrulanamadı (klavye R'nin de bu test kurulumunda döngü yapmadığı görüldü; rehberin basışı tükettiği doğrulandı).
 

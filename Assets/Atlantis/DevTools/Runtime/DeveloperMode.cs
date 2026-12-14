@@ -377,6 +377,7 @@ namespace Atlantis.DevTools
     {
         private const string PanelArgument = "-atlantisDevPanel";
         private const string CommandArgument = "-atlantisDevCommand";
+        internal const string WhaleCaptureArgument = "-atlantisWhaleCapture";
 
         private DevLaunchOptions(string[] args, DevTab? tab, List<string> commands, bool capture)
         {
@@ -392,7 +393,8 @@ namespace Atlantis.DevTools
         internal bool Capture { get; }
 
         internal static bool Requested(string[] args) =>
-            args.Any(arg => IsArgument(arg, PanelArgument) || IsArgument(arg, CommandArgument));
+            args.Any(arg => IsArgument(arg, PanelArgument) || IsArgument(arg, CommandArgument) ||
+                arg == WhaleCaptureArgument);
 
         internal static bool TryParse(string[] args, out DevLaunchOptions options, out string error)
         {
@@ -436,7 +438,13 @@ namespace Atlantis.DevTools
             }
 
             int capture = Array.IndexOf(args, SceneArgument.CaptureArgument);
-            if (SceneArgument.RequestsCaptureMarks(args))
+            bool whaleCapture = Array.IndexOf(args, WhaleCaptureArgument) >= 0;
+            if (whaleCapture && (tab.HasValue || !SceneArgument.RequestsCaptureMarks(args)))
+            {
+                error = $"{WhaleCaptureArgument} requires -atlantisCapture <directory> marks without an open panel.";
+                return false;
+            }
+            if (!whaleCapture && SceneArgument.RequestsCaptureMarks(args))
             {
                 error = "developer capture expects a directory name, fps and seconds, not marks.";
                 return false;

@@ -5,16 +5,16 @@ using UnityEngine;
 
 namespace Atlantis.Player
 {
-    public sealed class WhaleCompanion : MonoBehaviour, IInteractable
+    public sealed partial class WhaleCompanion : MonoBehaviour, IInteractable
     {
-        private const float CollectSeconds = 1.2f;
-        private const float DeliverSeconds = 1.5f;
         private const float TransferInterval = 0.12f;
-        private const float ServiceCheckInterval = 3f * TransferInterval;
-        private const float ServicePortHeight = 0.35f;
         private const float RouteStallSeconds = 8f;
         private const float RouteRetrySeconds = 24f;
         private const float Arrival = 0.8f;
+        private const float DockHeadingTolerance = 14f;
+        private const float CruiseSurfaceMargin = 0.35f;
+        private const float RiderReverseSpeedFraction = 0.35f;
+        private const string BlockedDelivery = "Teslim rotası kapalı";
         private static readonly int IdleClip = Animator.StringToHash("Base Layer.Idle");
         private static readonly int SwimClip = Animator.StringToHash("Base Layer.Swim");
         private static readonly int TurnClip = Animator.StringToHash("Base Layer.Turn");
@@ -23,6 +23,26 @@ namespace Atlantis.Player
         private readonly HashSet<CreatureCompanion> visited = new();
         private readonly RaycastHit[] groundHits = new RaycastHit[12];
         private readonly RaycastHit[] solidHits = new RaycastHit[12];
+        private readonly Collider[] overlaps = new Collider[12];
+        // Normalized envelopes sampled from the full-belly Swim and Turn takes in Blender.
+        private static readonly Bounds[] HullSections =
+        {
+            new(new Vector3(0f, 0.122f, 0.35f), new Vector3(0.34f, 0.30f, 0.34f)),
+            new(new Vector3(0f, 0.100f, -0.06f), new Vector3(0.63f, 0.37f, 0.51f)),
+            new(new Vector3(0f, 0.146f, -0.435f), new Vector3(0.65f, 0.29f, 0.27f))
+        };
+        private static readonly Bounds OpenJaw = new(new Vector3(0f, -0.105f, 0.318f),
+            new Vector3(0.31f, 0.162f, 0.27f));
+        private static readonly float[] ServiceAngles = { 0f, 45f, -45f, 90f, -90f, 135f, -135f, 180f };
+        // X is the heading offset in degrees. Y selects a vertical escape.
+        private static readonly Vector2[] Detours =
+        {
+            new(30f, 0f), new(-30f, 0f), new(60f, 0f), new(-60f, 0f),
+            Vector2.down, Vector2.up,
+            new(90f, 0f), new(-90f, 0f), new(135f, 0f), new(-135f, 0f), new(180f, 0f)
+        };
+        private static readonly float[] DiggerGaps = { 1.45f, 2.3f, 3f };
+        private static readonly float[] ShellGaps = { 1.6f, 3f, 4.3f };
         private readonly Dictionary<string, double> diggerCooldowns = new(StringComparer.Ordinal);
         private readonly Dictionary<BoatSedimentProcessor, double> shellCooldowns = new();
         private static readonly Vector2[] PlacementDirections =
@@ -35,11 +55,12 @@ namespace Atlantis.Player
         private CreatureGrowthLevel stats;
         private CreatureCompanion target;
         private BoatSedimentProcessor boat;
-        private double phaseAt, retryAt, nextTransfer, nextServiceCheck, stalledAt;
+        private double phaseAt, retryAt, nextTransfer, stalledAt;
         private string routeIssue;
         private float remainingDistance;
         private long pickupBudget, movedInPickup;
         private bool autoRound;
+        private bool retriedPickupPose;
         private GameObject model;
         private Animator animator;
         private SkinnedMeshRenderer skin;
@@ -48,7 +69,17 @@ namespace Atlantis.Player
         private Transform seat;
         private BoxCollider interaction;
         private Vector3 velocity;
-        private float yaw, bank, turnRate, pitch;
+        private float yaw, turnRate, turnVelocity;
+        private Vector3 detourDirection, detourOrigin;
+        private int nextDetour;
+        private double lastSwimAt;
+        private bool payoutAttempted;
+        private bool placementValid, hasServicePose;
+        private bool cruising;
+        private int serviceAlternative;
+        private double nextPoseSearch;
+        private Vector3 serviceTarget, servicePosition;
+        private float serviceYaw;
         private PlayerInteractor riderInteractor;
         private PlayerInputReader riderInput;
         private PlayerVitals riderVitals;
@@ -68,11 +99,15 @@ namespace Atlantis.Player
         public SedimentStock Stock { get; private set; }
         public WhalePhase Phase { get; private set; }
         public bool AutoHaul { get; private set; }
+        internal bool CanReachWater => placementValid;
         public bool CanAutoHaul => stats.autoHaul;
         public string TargetDiggerId => target != null ? target.CreatureId : null;
         public string TargetName => target != null ? target.DisplayName :
             Phase is WhalePhase.GoingToShip or WhalePhase.Delivering ? "Gemi" : null;
         public string FillText => $"{Stock.Grams / 1000f:0.#}/{Stock.CapacityGrams / 1000f:0.#} L";
+#if UNITY_EDITOR
+        internal (int PoseSearches, int Detours, int InterruptedPickups, int ShellRetries) RouteMetrics { get; private set; }
+#endif
         public string Status => routeIssue ?? (Phase switch
         {
             WhalePhase.Following => "Takip ediyor",
@@ -86,10 +121,10 @@ namespace Atlantis.Player
         });
 
         private bool Ridden => riderCapsule != null;
-        private float PickupRange => Mathf.Max(2.5f, stats.size * 0.65f);
-        private float SurfaceLimit => owner.WaterSurfaceY - Mathf.Max(0.75f, stats.size * 0.6f);
-        private float CollisionRadius => Mathf.Clamp(stats.size * 0.14f, 0.18f, 0.9f);
-        private float FloorClearance => 0.65f + stats.size * 0.12f;
+        private float SurfaceLimit => owner.WaterSurfaceY - (0.35f + stats.size * 0.292f);
+        private float CruiseHeight => SurfaceLimit - CruiseSurfaceMargin;
+        private float FloorClearance => 0.25f + stats.size * 0.046f;
+        private float TurnSpeed => Mathf.Lerp(115f, 36f, Mathf.InverseLerp(3f, 23f, stats.size));
         private Vector3 FollowPoint => owner.transform.position - owner.transform.forward * (2.4f + stats.size * 0.5f);
         private static double Now => Time.timeAsDouble;
 
@@ -114,7 +149,6 @@ namespace Atlantis.Player
                 TryDismount(force: true);
             stats = level;
             Stock.CapacityGrams = level.CompanionCapacityGrams;
-            PlaceInWater(transform.position);
             if (model != null)
             {
                 model.SetActive(false);
@@ -123,9 +157,13 @@ namespace Atlantis.Player
             animator = null;
             skin = null;
             sand = null;
+            mouth = null;
+            head = null;
             seat = null;
             animationState = 0;
-            interaction.size = new Vector3(level.size * 0.75f, level.size * 0.48f, level.size);
+            collectJawMayBeOpen = false;
+            interruptedJawClosedAt = 0d;
+            interaction.size = new Vector3(level.size * 0.38f, level.size * 0.22f, level.size);
             interaction.center = new Vector3(0f, interaction.size.y * 0.5f, 0f);
             if (level.prefab == null)
                 return;
@@ -138,7 +176,14 @@ namespace Atlantis.Player
             foreach (var socket in model.GetComponentsInChildren<Transform>())
                 if (socket.name == "Seat")
                     seat = socket;
+                else if (socket.name == "MouthTip")
+                    mouth = socket;
+                else if (socket.name == "Head")
+                    head = socket;
             sand = model.GetComponentInChildren<ParticleSystem>();
+            ConfigurePresentation();
+            hasServicePose = false;
+            PlaceInWater(transform.position);
         }
 
         internal bool CanVisit(CreatureCompanion digger, bool newRound) =>
@@ -225,27 +270,30 @@ namespace Atlantis.Player
             if (digger == null || !owner.TryReserveDigger(digger, this))
                 return false;
             target = digger;
-            nextServiceCheck = 0d;
+            hasServicePose = false;
+            nextPoseSearch = 0d;
+            serviceAlternative = 0;
             movedInPickup = 0L;
+            retriedPickupPose = false;
             SetPhase(WhalePhase.GoingToDigger);
             return true;
         }
 
-        private void StartCollecting(bool restartAnimation = false)
+        private void StartCollecting()
         {
             SetPhase(WhalePhase.Collecting);
-            nextTransfer = Now + TransferInterval;
-            nextServiceCheck = Now + ServiceCheckInterval;
+            nextTransfer = Now + CollectOpen;
             pickupBudget = Math.Min(target.Stock.Grams, Stock.Free);
             movedInPickup = 0;
-            if (restartAnimation)
-                animationState = 0;
         }
 
         private void BeginDelivery()
         {
             boat = null;
-            retryAt = nextServiceCheck = 0d;
+            retryAt = 0d;
+            hasServicePose = false;
+            nextPoseSearch = 0d;
+            serviceAlternative = 0;
             SetPhase(WhalePhase.GoingToShip);
         }
 
@@ -253,10 +301,16 @@ namespace Atlantis.Player
         {
             Phase = phase;
             routeIssue = null;
+            if (phase == WhalePhase.Delivering)
+                payoutAttempted = false;
+            if (phase == WhalePhase.Collecting)
+                pickupClosingAt = -1d;
             if (phase is WhalePhase.Collecting or WhalePhase.Delivering or WhalePhase.Ridden or WhalePhase.Waiting)
                 velocity = Vector3.zero;
-            phaseAt = stalledAt = Now;
+            phaseAt = stalledAt = lastSwimAt = Now;
             remainingDistance = float.PositiveInfinity;
+            detourDirection = Vector3.zero;
+            cruising = false;
         }
 
         private void ReleaseTarget()
@@ -310,13 +364,25 @@ namespace Atlantis.Player
         {
             if (owner == null || stats == null)
                 return;
+            if (!placementValid)
+            {
+                if (Now >= retryAt)
+                    PlaceInWater(transform.position);
+                if (!placementValid)
+                    return;
+                routeIssue = null;
+            }
             float dt = Time.deltaTime;
             turnRate = 0f;
             Vector3 start = transform.position;
-            if (Ridden && Phase == WhalePhase.Ridden)
-                Drive(dt);
-            else
-                TickRoute(dt);
+            // On cancellation Present starts blending out of the last sampled Collect pose.
+            if (Phase == WhalePhase.Collecting || !collectJawMayBeOpen && Now >= interruptedJawClosedAt)
+            {
+                if (Ridden && Phase == WhalePhase.Ridden)
+                    Drive(dt);
+                else
+                    TickRoute(dt);
+            }
             Present(dt, transform.position - start);
         }
 
@@ -335,13 +401,20 @@ namespace Atlantis.Player
                     }
                     break;
                 case WhalePhase.Following:
-                    SwimTo(FollowPoint, dt);
+                    if (SwimTo(FollowPoint, dt) || Now - lastSwimAt < 1d)
+                        routeIssue = null;
+                    else if (Now - lastSwimAt > RouteStallSeconds)
+                        routeIssue = "Takip rotası kapalı";
                     break;
                 case WhalePhase.Recalling:
                     Vector3 destination = FollowPoint;
-                    if (SwimTo(destination, dt))
+                    bool cruise = NeedsCruise(destination);
+                    if (!cruise)
+                        FinishCruiseLeg();
+                    Vector3 progressPoint = cruise ? CruiseToward(destination, dt) : destination;
+                    if (!cruise && SwimTo(destination, dt))
                         ResetRoute();
-                    else if (RouteStalled(destination))
+                    else if (RouteStalled(progressPoint))
                     {
                         ResetRoute();
                         routeIssue = "Geri çağırma rotası kapalı";
@@ -359,44 +432,178 @@ namespace Atlantis.Player
             }
         }
 
-        private Vector3 ServicePoint(Vector3 point) => point + Vector3.up * (FloorClearance + 0.35f);
+        private static Vector3 ServicePort(Vector3 point, bool shell) =>
+            point + Vector3.up * (shell ? 0.36f : 0.65f);
 
-        internal bool InServiceRange(Vector3 point)
+        // Relative to the bind socket, measured at Collect frame 12 and Deliver frame 24.
+        private Vector3 ServiceMouthOffset(bool shell) => mouthOffset + stats.size *
+            (shell ? new Vector3(0f, 0.126f, -0.008f) : new Vector3(0f, -0.067f, -0.006f));
+
+        internal bool InServiceRange(Vector3 point, bool shell = false)
         {
-            if (point.y > owner.WaterSurfaceY)
-                return false;
-            Vector3 approach = ServicePoint(point);
-            approach.y = Mathf.Min(approach.y, SurfaceLimit);
-            Vector3 offset = approach - transform.position;
-            return Mathf.Abs(offset.y) <= 2f && offset.sqrMagnitude <= PickupRange * PickupRange;
+            Vector3 port = ServicePort(point, shell);
+            Vector3 fromBow = port - transform.TransformPoint(ServiceMouthOffset(shell));
+            Vector3 flat = Vector3.ProjectOnPlane(port - transform.position, Vector3.up);
+            // Use the expected service socket so the prompt does not flicker as the head moves.
+            return point.y < owner.WaterSurfaceY && fromBow.magnitude <= ServiceReach(shell) &&
+                Vector3.Dot(transform.forward, flat) >= mouthOffset.z + (shell ? 0.9f : 0.65f) &&
+                Vector3.Angle(transform.forward, flat) <= 25f;
         }
 
-        private bool CanStartService(Vector3 point)
+        private float ServiceReach(bool shell) => (shell ? 4.1f : 2.5f) + stats.size * (shell ? 0.11f : 0.09f);
+
+        private bool CanService(Vector3 point, bool shell, bool animated = false)
         {
-            if (Now < nextServiceCheck || !InServiceRange(point))
+            if (!placementValid || !InServiceRange(point, shell) ||
+                !HullFits(transform.position, yaw) ||
+                !shell && !SectionFits(OpenJaw, transform.position, transform.rotation))
                 return false;
-            nextServiceCheck = Now + ServiceCheckInterval;
-            return ClearServicePath(point);
+            Vector3 mouthTip = animated ? MouthPosition : transform.TransformPoint(ServiceMouthOffset(shell));
+            Vector3 port = ServicePort(point, shell);
+            return Vector3.Distance(mouthTip, port) <= ServiceReach(shell) + stats.size * 0.025f &&
+                ClearServicePath(mouthTip, port);
         }
 
-        private bool ClearServicePath(Vector3 point)
+        private bool ClearServicePath(Vector3 origin, Vector3 port)
         {
-            // Diggers and shells are anchored at the seabed. Check between their service heights.
-            Vector3 origin = transform.position + Vector3.up * ServicePortHeight;
-            Vector3 path = point + Vector3.up * ServicePortHeight - origin;
-            float distance = path.magnitude;
-            if (distance < 0.001f)
+            Vector3 delta = port - origin;
+            float distance = delta.magnitude;
+            return distance < 0.001f || !HasSolidHit(Physics.RaycastNonAlloc(origin, delta / distance, solidHits, distance,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore));
+        }
+
+        private bool ApproachService(Vector3 point, bool shell, float dt, out bool blocked)
+        {
+            blocked = false;
+            if (Now - phaseAt > 90d)
+            {
+                blocked = true;
+                return false;
+            }
+            Vector3 towardPort = Vector3.ProjectOnPlane(point - transform.position, Vector3.up);
+            // The sampled pose guides the swim. The live mouth, clearance and line of sight decide
+            // whether we can stop, even if a working digger has moved away from that sampled point.
+            if (Vector3.Angle(transform.forward, towardPort) < DockHeadingTolerance && CanService(point, shell))
                 return true;
-            int count = Physics.RaycastNonAlloc(origin, path / distance, solidHits, distance,
-                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-            for (int i = 0; i < count; i++)
-                if (!solidHits[i].transform.IsChildOf(owner.transform))
+
+            // Long legs run above the seabed. Pick the precise service pose once we're close
+            // enough to descend, using the bearing we actually arrived from.
+            if (!hasServicePose && point.y < owner.WaterSurfaceY && NeedsCruise(point))
+            {
+                blocked = RouteStalled(CruiseToward(point, dt));
+                return false;
+            }
+            FinishCruiseLeg();
+
+            if (!hasServicePose || (point - serviceTarget).sqrMagnitude > 1f && Now >= nextPoseSearch)
+            {
+                if (Now < nextPoseSearch)
                     return false;
-            return true;
+                if (TryGetServicePose(point, shell, serviceAlternative, out Vector3 revised, out float revisedYaw))
+                {
+                    if (hasServicePose && float.IsFinite(remainingDistance))
+                        remainingDistance = Mathf.Max(0f, remainingDistance +
+                            Vector3.Distance(transform.position, revised) - Vector3.Distance(transform.position, servicePosition));
+                    hasServicePose = true;
+                    serviceTarget = point;
+                    servicePosition = revised;
+                    serviceYaw = revisedYaw;
+                }
+                nextPoseSearch = Now + (hasServicePose ? 0.30d : 0.75d);
+                if (!hasServicePose)
+                {
+                    blocked = Now - stalledAt > RouteStallSeconds;
+                    return false;
+                }
+            }
+            Vector3 offset = servicePosition - transform.position;
+            if (offset.magnitude < Mathf.Max(2.6f, stats.size * 0.55f))
+            {
+                Vector3 approach = offset;
+                if (shell && Level == CreatureGrowthDefinition.RideLevel && offset.y < 0f &&
+                    (offset.x * offset.x + offset.z * offset.z > 0.75f * 0.75f ||
+                        Mathf.Abs(Mathf.DeltaAngle(yaw, serviceYaw)) > 8f))
+                    approach.y = 0f; // Align the long hull before descending into the shell's lower water column.
+                Swim(Vector3.ClampMagnitude(approach * 2.5f, Mathf.Max(3f, stats.swimSpeed * 0.6f)),
+                    dt, serviceYaw);
+            }
+            else
+                SwimTo(servicePosition, dt);
+            if (RouteStalled(servicePosition))
+            {
+                hasServicePose = false;
+                detourDirection = Vector3.zero;
+                nextPoseSearch = 0d;
+                // A different dock pose can help during the final approach, but serves no purpose
+                // when the obstruction is still out on the route.
+                blocked = offset.magnitude > Mathf.Max(5f, stats.size * 0.85f) || ++serviceAlternative >= 3;
+                if (!blocked)
+                {
+                    stalledAt = Now;
+                    remainingDistance = float.PositiveInfinity;
+                }
+            }
+            return false;
+        }
+
+        internal bool TryGetServicePose(Vector3 point, bool shell, int alternate, out Vector3 position, out float heading)
+        {
+#if UNITY_EDITOR
+            var metrics = RouteMetrics;
+            metrics.PoseSearches++;
+            RouteMetrics = metrics;
+#endif
+            position = default;
+            heading = 0f;
+            if (point.y >= owner.WaterSurfaceY)
+                return false;
+            Vector3 toward = Vector3.ProjectOnPlane(point - transform.position, Vector3.up);
+            float preferred = toward.sqrMagnitude > 0.01f ? Mathf.Atan2(toward.x, toward.z) * Mathf.Rad2Deg : yaw;
+            Vector3 port = ServicePort(point, shell);
+            Vector3 serviceMouth = ServiceMouthOffset(shell);
+            int available = 0;
+            foreach (float gap in shell ? ShellGaps : DiggerGaps)
+            {
+                foreach (float angle in ServiceAngles)
+                {
+                    heading = preferred + angle;
+                    var rotation = Quaternion.Euler(0f, heading, 0f);
+                    Vector3 root = port - rotation * (serviceMouth + Vector3.forward * gap);
+                    if (!TryClampDepth(root, out Vector3 candidate) ||
+                        Vector3.ProjectOnPlane(candidate - root, Vector3.up).sqrMagnitude > 0.01f)
+                        continue;
+                    for (int step = 0; step < 9; step++, candidate.y += Mathf.Max(0.35f, stats.size * 0.024f))
+                    {
+                        Vector3 tip = candidate + rotation * serviceMouth;
+                        if (candidate.y > SurfaceLimit || Vector3.Distance(port, tip) > ServiceReach(shell))
+                            break;
+                        if (!HullFits(candidate, heading) || !shell && !SectionFits(OpenJaw, candidate, rotation) ||
+                            !ClearServicePath(tip, port))
+                            continue;
+                        if (available++ == alternate)
+                        {
+                            position = candidate;
+                            return true;
+                        }
+                        break;
+                    }
+                }
+            }
+            return false;
         }
 
         private void UpdatePickup(float dt)
         {
+            double elapsed = Now - phaseAt;
+            if (Phase == WhalePhase.Collecting && pickupClosingAt >= 0d)
+            {
+                if (Now - pickupClosingAt >= CollectCloseSeconds)
+                {
+                    PoseServiceAnimation(CollectClip, CollectClipSeconds, CollectClipSeconds);
+                    FinishPickup();
+                }
+                return;
+            }
             if (!CreatureCompanionCommands.CanHaulFrom(target))
             {
                 SkipTarget();
@@ -404,53 +611,77 @@ namespace Atlantis.Player
             }
             if (target.Stock.Grams == 0 || Stock.Free == 0)
             {
-                FinishPickup();
+                if (Phase == WhalePhase.Collecting)
+                    pickupClosingAt = Now;
+                else
+                    FinishPickup();
                 return;
             }
 
             Vector3 point = target.transform.position;
             if (Phase == WhalePhase.GoingToDigger)
             {
-                if (CanStartService(point))
+                if (ApproachService(point, false, dt, out bool blocked))
                     StartCollecting();
-                else
+                else if (blocked)
                 {
-                    SwimTo(ServicePoint(point), dt);
-                    if (RouteStalled(ServicePoint(point)))
-                        SkipTarget();
+                    SkipTarget();
+                    if (Phase == WhalePhase.Waiting)
+                    {
+                        routeIssue = "Toplama rotası kapalı";
+                        owner.Report($"{DisplayName} · {routeIssue}");
+                    }
                 }
                 return;
             }
 
-            double elapsed = Now - phaseAt;
-            bool transferDue = Now >= nextTransfer || elapsed >= CollectSeconds;
-            bool clear = InServiceRange(point);
-            if (clear && transferDue && Now >= nextServiceCheck)
+            if (Now < nextTransfer)
+                return;
+            PoseServiceAnimation(CollectClip, CollectOpen, CollectClipSeconds);
+            if (!CanService(point, false, animated: true))
             {
-                clear = ClearServicePath(point);
-                nextServiceCheck = Now + ServiceCheckInterval;
-            }
-            if (!clear)
-            {
+#if UNITY_EDITOR
+                var metrics = RouteMetrics;
+                metrics.InterruptedPickups++;
+                RouteMetrics = metrics;
+#endif
                 if (Ridden)
                     FinishPickup();
+                else if (movedInPickup > 0)
+                    pickupClosingAt = Now; // Keep the collected load and service another digger.
+                else if (retriedPickupPose)
+                    SkipTarget();
                 else
+                {
+                    retriedPickupPose = true;
+                    hasServicePose = false;
+                    nextPoseSearch = 0d;
                     SetPhase(WhalePhase.GoingToDigger);
+                }
                 return;
             }
 
-            if (transferDue)
-            {
-                long intended = (long)(pickupBudget * Math.Min(1d, elapsed / CollectSeconds));
-                movedInPickup += target.Stock.TransferTo(Stock, intended - movedInPickup);
-                nextTransfer = Now + TransferInterval;
-            }
-            if (elapsed >= CollectSeconds || Stock.Free == 0 || movedInPickup >= pickupBudget)
-                FinishPickup();
+            long intended = (long)(pickupBudget * Math.Clamp((elapsed - CollectOpen) / CollectTransferSeconds, 0d, 1d));
+            long moved = target.Stock.TransferTo(Stock, intended - movedInPickup);
+            movedInPickup += moved;
+            EmitSand(ServicePort(point, false), MouthPosition, moved);
+            nextTransfer = Now + TransferInterval;
+            if (movedInPickup >= pickupBudget || Stock.Free == 0 || target.Stock.Grams == 0)
+                pickupClosingAt = Now;
         }
 
         private void UpdateDelivery(float dt)
         {
+            if (payoutAttempted && Phase == WhalePhase.Delivering)
+            {
+                if (Now - phaseAt < DeliverSeconds)
+                    return;
+                if (Stock.Grams == 0 || Ridden)
+                    ResetRoute();
+                else
+                    SkipShell();
+                return;
+            }
             if (Stock.Grams == 0)
             {
                 ResetRoute();
@@ -467,67 +698,61 @@ namespace Atlantis.Player
                 }
                 if (!owner.TrySelectDeliveryTarget(transform.position, out boat, out point, CanVisitShell))
                 {
-                    routeIssue = shellCooldowns.Count > 0 ? "Teslim rotası kapalı" : "Teslim kabuğu bekleniyor";
+                    routeIssue = shellCooldowns.Count > 0 ? BlockedDelivery : "Teslim kabuğu bekleniyor";
                     retryAt = Now + 1d;
                     return;
                 }
-                nextServiceCheck = 0d;
+                hasServicePose = false;
+                nextPoseSearch = 0d;
+                serviceAlternative = 0;
+                bool retryingBlockedRoute = routeIssue == BlockedDelivery;
                 SetPhase(WhalePhase.GoingToShip);
+                if (retryingBlockedRoute)
+                    routeIssue = BlockedDelivery;
             }
             if (Phase == WhalePhase.GoingToShip)
             {
-                if (CanStartService(point))
+                if (ApproachService(point, true, dt, out bool blocked))
                     SetPhase(WhalePhase.Delivering);
+                else if (blocked)
+                    SkipShell();
+                return;
+            }
+
+            if (Now - phaseAt < DeliverRelease)
+                return;
+            PoseServiceAnimation(DeliverClip, DeliverRelease, DeliverSeconds);
+            if (!CanService(point, true, animated: true))
+            {
+                hasServicePose = false;
+                if (Ridden)
+                    SetPhase(WhalePhase.Ridden);
                 else
-                {
-                    SwimTo(ServicePoint(point), dt);
-                    if (RouteStalled(ServicePoint(point)))
-                    {
-                        SkipShell();
-                    }
-                }
+                    SkipShell();
                 return;
             }
-            if (!InServiceRange(point))
-            {
-                SetPhase(Ridden ? WhalePhase.Ridden : WhalePhase.GoingToShip);
-                return;
-            }
-            if (Now - phaseAt < DeliverSeconds * 0.5f)
-                return;
-            // The animation can outlast an open route. Check again before paying out.
-            if (!ClearServicePath(point))
-            {
-                nextServiceCheck = Now + ServiceCheckInterval;
-                SetPhase(Ridden ? WhalePhase.Ridden : WhalePhase.GoingToShip);
-                return;
-            }
-            long moved = boat.DeliverCompanion(Stock);
-            if (Stock.Grams == 0)
-            {
-                // Keep the delivery pose visible through the second half of the clip.
-                retryAt = phaseAt + DeliverSeconds;
-                visited.Clear();
-                autoRound = false;
-                Phase = Ridden ? WhalePhase.Ridden : WhalePhase.Waiting;
-                return;
-            }
-            if (moved == 0 && !Ridden)
-            {
-                SkipShell();
-                return;
-            }
-            SetPhase(Ridden ? WhalePhase.Ridden : WhalePhase.GoingToShip);
-            retryAt = Now + 1d;
+            payoutAttempted = true;
+            var result = boat.DeliverFleetStock(Stock);
+            EmitSand(MouthPosition, ServicePort(point, true), result.MovedGrams);
+            if (result.Earned > 0)
+                ShowPayment(point, result.Earned);
         }
 
         private void SkipShell()
         {
+#if UNITY_EDITOR
+            var metrics = RouteMetrics;
+            metrics.ShellRetries++;
+            RouteMetrics = metrics;
+#endif
+            bool alreadyReported = routeIssue == BlockedDelivery;
             shellCooldowns[boat] = Now + RouteRetrySeconds;
             boat = null;
             SetPhase(WhalePhase.GoingToShip);
             velocity = Vector3.zero;
-            routeIssue = "Teslim rotası kapalı";
+            routeIssue = BlockedDelivery;
+            if (!alreadyReported)
+                owner.Report($"{DisplayName} · {routeIssue}");
         }
 
         private bool RouteStalled(Vector3 destination)
@@ -535,15 +760,51 @@ namespace Atlantis.Player
             float distance = Vector3.Distance(transform.position, destination);
             if (remainingDistance - distance > 0.35f)
             {
+                if (float.IsFinite(remainingDistance) && routeIssue == BlockedDelivery)
+                    routeIssue = null;
                 remainingDistance = distance;
                 stalledAt = Now;
             }
-            return Now - stalledAt > RouteStallSeconds;
+            // A detour can spend a few seconds moving away from the destination. Bound both
+            // a complete stop and a detour that never improves on the best distance reached.
+            double stalledFor = Now - stalledAt;
+            return stalledFor > 2d * RouteStallSeconds ||
+                stalledFor > RouteStallSeconds && Now - lastSwimAt > 2d;
+        }
+
+        private bool NeedsCruise(Vector3 destination)
+        {
+            float descentRange = Mathf.Max(5f, 1.5f * stats.size);
+            return Vector3.ProjectOnPlane(destination - transform.position, Vector3.up).sqrMagnitude >
+                descentRange * descentRange;
+        }
+
+        private Vector3 CruiseToward(Vector3 destination, float dt)
+        {
+            cruising = true;
+            Vector3 goal = new(destination.x, CruiseHeight, destination.z);
+            if (owner.Boundary != null)
+                goal = owner.Boundary.ClampInside(goal, BodyMargin);
+            float climb = goal.y - transform.position.y;
+            if (climb > 0.85f)
+                Swim(Vector3.up * Mathf.Min(stats.swimSpeed, climb * 3f), dt);
+            else
+                SwimTo(goal, dt);
+            return goal;
+        }
+
+        private void FinishCruiseLeg()
+        {
+            if (!cruising)
+                return;
+            cruising = false;
+            remainingDistance = float.PositiveInfinity;
+            stalledAt = Now;
         }
 
         private bool SwimTo(Vector3 destination, float dt)
         {
-            Vector3 goal = owner.Boundary != null ? owner.Boundary.ClampInside(destination, 0.5f) : destination;
+            Vector3 goal = owner.Boundary != null ? owner.Boundary.ClampInside(destination, BodyMargin) : destination;
             goal.y = Mathf.Min(goal.y, SurfaceLimit);
             Vector3 offset = goal - transform.position;
             bool arrived = offset.sqrMagnitude <= Arrival * Arrival;
@@ -554,72 +815,116 @@ namespace Atlantis.Player
                 offset.y = reachable.y - transform.position.y;
                 arrived = offset.sqrMagnitude <= Arrival * Arrival;
             }
+            if (arrived)
+                detourDirection = Vector3.zero;
             Swim(arrived ? Vector3.zero : offset.normalized * Mathf.Min(stats.swimSpeed, offset.magnitude * 3f), dt);
             return arrived;
         }
 
-        private void Swim(Vector3 desired, float dt)
+        private void Swim(Vector3 desired, float dt, float? serviceHeading = null)
+        {
+            if (dt <= 0f)
+                return;
+            // A ridden whale also has one camera sphere sweep in LateUpdate.
+            int sweepsLeft = Ridden ? 1 : 2;
+            if (detourDirection.sqrMagnitude > 0f)
+            {
+                SwimDetour(dt, ref sweepsLeft);
+                return;
+            }
+
+            Vector3 flat = Vector3.ProjectOnPlane(desired, Vector3.up);
+            float previousYaw = yaw;
+            float heading = serviceHeading ?? (flat.sqrMagnitude > 0.01f
+                ? Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg : yaw);
+            float angularVelocity = turnVelocity;
+            float nextYaw = Mathf.SmoothDampAngle(yaw, heading, ref angularVelocity, 0.22f, TurnSpeed, dt);
+            if (serviceHeading == null && flat.sqrMagnitude > 0.01f)
+            {
+                float headingError = Mathf.Abs(Mathf.DeltaAngle(nextYaw, heading));
+                float alignment = Mathf.Max(0f, Mathf.Cos(headingError * Mathf.Deg2Rad));
+                desired = Quaternion.Euler(0f, nextYaw, 0f) * Vector3.forward * (flat.magnitude * alignment) +
+                    Vector3.up * desired.y;
+                // Leave room for the tail to swing before committing to a descent on a new course.
+                if (!Ridden && headingError > 65f)
+                    desired = Vector3.zero;
+            }
+            velocity = Vector3.MoveTowards(velocity, desired, dt * stats.swimSpeed * 4f);
+            if (TrySwimStep(velocity * dt, nextYaw, ref sweepsLeft))
+                turnVelocity = angularVelocity;
+            else
+            {
+                velocity = Vector3.zero;
+                turnVelocity = 0f;
+                float smallTurn = Mathf.LerpAngle(yaw, nextYaw, 0.5f);
+                if (Mathf.DeltaAngle(yaw, smallTurn) != 0f &&
+                    TrySwimStep(Vector3.zero, smallTurn, ref sweepsLeft))
+                    turnVelocity = Mathf.DeltaAngle(previousYaw, yaw) / dt;
+                else if (!Ridden && (flat.sqrMagnitude > 0.01f || Mathf.Abs(desired.y) > 0.1f))
+                {
+#if UNITY_EDITOR
+                    var metrics = RouteMetrics;
+                    metrics.Detours++;
+                    RouteMetrics = metrics;
+#endif
+                    // Try one direction per frame. Keep the hull aligned as it backs or moves sideways
+                    // out of the obstruction, then resume turning toward the original destination.
+                    Vector2 detour = Detours[nextDetour];
+                    nextDetour = (nextDetour + 1) % Detours.Length;
+                    detourDirection = detour.y == 0f ?
+                        Quaternion.Euler(0f, heading + detour.x, 0f) * Vector3.forward : Vector3.up * detour.y;
+                    detourOrigin = transform.position;
+                    SwimDetour(dt, ref sweepsLeft);
+                }
+            }
+            turnRate = Mathf.DeltaAngle(previousYaw, yaw) / dt;
+        }
+
+        private void SwimDetour(float dt, ref int sweepsLeft)
+        {
+            Vector3 step = detourDirection * (stats.swimSpeed * 0.55f * dt);
+            float distance = Mathf.Abs(detourDirection.y) > 0.5f ?
+                Mathf.Max(1.2f, stats.size * 0.12f) : Mathf.Max(2f, stats.size * 0.42f);
+            if (!TrySwimStep(step, yaw, ref sweepsLeft) ||
+                Vector3.Dot(transform.position - detourOrigin, detourDirection) >= distance)
+                detourDirection = Vector3.zero;
+        }
+
+        private bool TrySwimStep(Vector3 step, float heading, ref int sweepsLeft)
         {
             Vector3 start = transform.position;
-            Vector3 flat = new(desired.x, 0f, desired.z);
-            float previousYaw = yaw;
-            if (flat.sqrMagnitude > 0.01f)
-            {
-                float heading = Mathf.Atan2(flat.x, flat.z) * Mathf.Rad2Deg;
-                yaw = Mathf.MoveTowardsAngle(yaw, heading, 115f * dt);
-                float alignment = Mathf.Max(0f, Mathf.Cos(Mathf.DeltaAngle(yaw, heading) * Mathf.Deg2Rad));
-                Vector3 forward = Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
-                desired = forward * (flat.magnitude * alignment) + Vector3.up * desired.y;
-            }
-            turnRate = dt > 0f ? Mathf.DeltaAngle(previousYaw, yaw) / dt : 0f;
-            velocity = Vector3.MoveTowards(velocity, desired, dt * stats.swimSpeed * 4f);
-            Vector3 desiredPoint = start + velocity * dt;
-            if (!TryClampDepth(desiredPoint, out Vector3 next) || !ClearSwimPath(start, next))
-            {
-                next = start;
-                // Only consider a climb for autonomous horizontal travel, and sweep that step as well.
-                if (!Ridden && flat.sqrMagnitude > 0.01f &&
-                    TryClampDepth(start + Vector3.up * (stats.swimSpeed * dt * 0.85f), out Vector3 rise) &&
-                    rise.y > start.y && ClearSwimPath(start, rise))
-                    next = rise;
-                velocity = Vector3.zero;
-            }
-            transform.SetPositionAndRotation(next, Quaternion.Euler(0f, yaw, 0f));
-        }
-
-        private bool ClearSwimPath(Vector3 start, Vector3 end)
-        {
-            Vector3 travel = end - start;
-            float distance = travel.magnitude;
-            if (distance < 0.001f)
-                return true;
-            SwimCapsule(start, out Vector3 lower, out Vector3 upper, out float radius);
-            int count = Physics.CapsuleCastNonAlloc(lower, upper, radius, travel / distance, solidHits,
-                distance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-            for (int i = 0; i < count; i++)
-                if (!solidHits[i].transform.IsChildOf(owner.transform))
-                    return false;
+            Vector3 end = start;
+            if (step.sqrMagnitude > 0f && !TryClampDepth(start + step, out end))
+                return false;
+            // Keep accelerating through a rounded-off step, including the first frame of a turn.
+            if ((end - start).sqrMagnitude < 0.00000001f && Mathf.DeltaAngle(yaw, heading) == 0f)
+                return step.sqrMagnitude < 0.00000001f;
+            if (!ClearHullMove(start, end, heading, ref sweepsLeft))
+                return false;
+            lastSwimAt = Now;
+            yaw = heading;
+            transform.SetPositionAndRotation(end, Quaternion.Euler(0f, yaw, 0f));
             return true;
-        }
-
-        private void SwimCapsule(Vector3 root, out Vector3 lower, out Vector3 upper, out float radius)
-        {
-            radius = CollisionRadius;
-            float bottom = radius + 0.1f;
-            lower = root + Vector3.up * bottom;
-            upper = root + Vector3.up * Mathf.Max(bottom, stats.size * 0.48f - radius);
         }
 
         private void PlaceInWater(Vector3 preferred)
         {
-            if (!TryPlaceNear(preferred) && owner.TrySelectDeliveryTarget(preferred, out _, out Vector3 shell))
-                TryPlaceNear(ServicePoint(shell));
+            placementValid = TryPlaceNear(preferred) ||
+                owner.TrySelectDeliveryTarget(preferred, out _, out Vector3 shell) && TryPlaceNear(shell);
+            if (model != null)
+                model.SetActive(placementValid);
+            interaction.enabled = placementValid;
+            if (!placementValid)
+            {
+                retryAt = Now + 1d;
+                routeIssue = "Balina için yeterli su derinliği yok";
+            }
 
             bool TryPlaceNear(Vector3 centre)
             {
+                float spacing = Mathf.Max(2f, stats.size * 0.45f);
                 if (TryPlace(centre))
                     return true;
-                float spacing = Mathf.Max(2f, stats.size * 0.75f);
                 for (int ring = 1; ring <= 4; ring++)
                     foreach (Vector2 direction in PlacementDirections)
                         if (TryPlace(centre + ring * spacing * new Vector3(direction.x, 0f, direction.y)))
@@ -629,21 +934,107 @@ namespace Atlantis.Player
 
             bool TryPlace(Vector3 point)
             {
-                if (!TryClampDepth(point, out var adjusted))
+                if (!TryClampDepth(point, out Vector3 adjusted))
                     return false;
-                SwimCapsule(adjusted, out Vector3 lower, out Vector3 upper, out float radius);
-                if (Physics.CheckCapsule(lower, upper, radius, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
-                    return false;
-                transform.position = adjusted;
-                velocity = Vector3.zero;
-                return true;
+                for (int step = 0; step < 5; step++, adjusted.y += Mathf.Max(0.65f, stats.size * 0.055f))
+                {
+                    if (adjusted.y > SurfaceLimit)
+                        break;
+                    if (!HullFits(adjusted, yaw))
+                        continue;
+                    transform.position = adjusted;
+                    velocity = Vector3.zero;
+                    turnVelocity = 0f;
+                    return true;
+                }
+                return false;
             }
+        }
+
+        private bool IsSolid(Collider collider) => collider.gameObject.scene == gameObject.scene &&
+            !collider.transform.IsChildOf(owner.transform);
+
+        private bool HasSolidHit(int count)
+        {
+            for (int i = 0; i < count; i++)
+                if (IsSolid(solidHits[i].collider))
+                    return true;
+            return count == solidHits.Length;
+        }
+
+        private bool HullFits(Vector3 root, float heading, float turnPadding = 0f)
+        {
+            if (root.y > SurfaceLimit || owner.Boundary != null && !owner.Boundary.Contains(root, BodyMargin))
+                return false;
+            var rotation = Quaternion.Euler(0f, heading, 0f);
+            foreach (Bounds section in HullSections)
+                if (!SectionFits(section, root, rotation, turnPadding))
+                    return false;
+            return true;
+        }
+
+        private bool SectionFits(Bounds section, Vector3 root, Quaternion rotation, float turnPadding = 0f)
+        {
+            Vector3 center = root + rotation * (section.center * stats.size);
+            Vector3 half = section.extents * stats.size + new Vector3(turnPadding, 0f, turnPadding);
+            return !OverlapsSolidBox(center, half, rotation);
+        }
+
+        private bool OverlapsSolidBox(Vector3 center, Vector3 half, Quaternion rotation)
+        {
+            int count = Physics.OverlapBoxNonAlloc(center, half, overlaps, rotation, Physics.DefaultRaycastLayers,
+                QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++)
+                if (IsSolid(overlaps[i]))
+                    return true;
+            return count == overlaps.Length;
+        }
+
+        private float BodyMargin => stats.size * 0.66f;
+
+        private bool ClearHullMove(Vector3 start, Vector3 end, float heading, ref int sweepsLeft)
+        {
+            if (end.y > SurfaceLimit || owner.Boundary != null && !owner.Boundary.Contains(end, BodyMargin))
+                return false;
+
+            float halfAngle = Mathf.Abs(Mathf.DeltaAngle(yaw, heading)) * Mathf.Deg2Rad * 0.5f;
+            float sin = Mathf.Sin(halfAngle);
+            float arc = 1f - Mathf.Cos(halfAngle);
+            var rotation = Quaternion.Euler(0f, Mathf.LerpAngle(yaw, heading, 0.5f), 0f);
+            Vector3 delta = end - start;
+            float distance = delta.magnitude;
+            Vector3 localTravel = Quaternion.Inverse(rotation) * delta;
+            Vector3 travelExtent = new(Mathf.Abs(localTravel.x) * 0.5f, Mathf.Abs(localTravel.y) * 0.5f,
+                Mathf.Abs(localTravel.z) * 0.5f);
+
+            foreach (Bounds section in HullSections)
+            {
+                Vector3 localCenter = section.center * stats.size;
+                Vector3 center = start + rotation * localCenter;
+                Vector3 half = section.extents * stats.size;
+                // Enclose each section's entire angular sweep around the middle heading.
+                // The bow and stern need more padding than the box around the pivot.
+                half += new Vector3(sin * (Mathf.Abs(localCenter.z) + half.z) + arc * Mathf.Abs(localCenter.x), 0f,
+                    sin * (Mathf.Abs(localCenter.x) + half.x) + arc * Mathf.Abs(localCenter.z));
+                if (!OverlapsSolidBox(center + delta * 0.5f, half + travelExtent, rotation))
+                    continue;
+                // The box above includes diagonal corners the whale may never occupy.
+                // Refine only those candidates and share the cast budget across both movement attempts.
+                if (distance < 0.0001f || sweepsLeft == 0 || OverlapsSolidBox(center, half, rotation) ||
+                    OverlapsSolidBox(center + delta, half, rotation))
+                    return false;
+                sweepsLeft--;
+                if (HasSolidHit(Physics.BoxCastNonAlloc(center, half, delta / distance, solidHits, rotation,
+                    distance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)))
+                    return false;
+            }
+            return true;
         }
 
         private bool TryClampDepth(Vector3 point, out Vector3 adjusted)
         {
             if (owner.Boundary != null)
-                point = owner.Boundary.ClampInside(point, 0.5f);
+                point = owner.Boundary.ClampInside(point, BodyMargin);
             adjusted = point;
             float surface = owner.WaterSurfaceY;
             Vector3 origin = new(point.x, surface + 0.1f, point.z);
@@ -663,41 +1054,7 @@ namespace Atlantis.Player
             return true;
         }
 
-        private void Present(float dt, Vector3 travel)
-        {
-            if (model == null)
-                return;
-            float speed = dt > 0f ? travel.magnitude / dt : 0f;
-            bool delivering = Phase == WhalePhase.Delivering ||
-                Stock.Grams == 0 && Now < retryAt && animationState == DeliverClip;
-            int state = Phase == WhalePhase.Collecting ? CollectClip : delivering ? DeliverClip :
-                Mathf.Abs(turnRate) > 70f ? TurnClip : speed > 0.25f ? SwimClip : IdleClip;
-            if (animator != null && state != animationState)
-            {
-                animator.CrossFadeInFixedTime(state, 0.12f, 0);
-                animationState = state;
-            }
-            if (bellyIndex >= 0)
-                skin.SetBlendShapeWeight(bellyIndex, 100f * (float)Stock.Grams / Math.Max(1L, Stock.CapacityGrams));
-            bank = Mathf.MoveTowards(bank, Mathf.Clamp(-turnRate * 0.16f, -20f, 20f), 75f * dt);
-            float angle = speed > 0.25f ? -Mathf.Asin(Mathf.Clamp(travel.y / travel.magnitude, -1f, 1f)) * Mathf.Rad2Deg : 0f;
-            pitch = Mathf.MoveTowards(pitch, Mathf.Clamp(angle, -22f, 22f), 75f * dt);
-            model.transform.localRotation = Quaternion.Euler(pitch, 0f, bank);
 
-            if (sand != null)
-            {
-                bool collecting = Phase == WhalePhase.Collecting;
-                bool streaming = (collecting && Now - phaseAt >= 0.25d) ||
-                    (delivering && Now - phaseAt >= DeliverSeconds * 0.45f);
-                sand.transform.localPosition = Vector3.forward * (collecting ? 1.4f : 0f);
-                var velocityModule = sand.velocityOverLifetime;
-                velocityModule.z = collecting ? -3f : 3f;
-                if (streaming && !sand.isPlaying)
-                    sand.Play();
-                else if (!streaming && sand.isPlaying)
-                    sand.Stop(true, ParticleSystemStopBehavior.StopEmitting);
-            }
-        }
 
         public FleetCreatureSaveData Capture()
         {
@@ -718,9 +1075,9 @@ namespace Atlantis.Player
         internal void Restore(FleetCreatureSaveData saved)
         {
             ResetRoute();
+            transform.rotation = Quaternion.Euler(0f, yaw = saved.yaw, 0f);
             if (saved.position is SavePosition point)
                 PlaceInWater(new Vector3(point.x, point.y, point.z));
-            transform.rotation = Quaternion.Euler(0f, yaw = saved.yaw, 0f);
             AutoHaul = saved.autoHaul && CanAutoHaul;
             autoRound = saved.autoHaulRound && AutoHaul;
             switch (saved.whalePhase)
@@ -737,7 +1094,7 @@ namespace Atlantis.Player
                             BeginDelivery();
                         break;
                     }
-                    if (saved.whalePhase == WhalePhase.Collecting && CanStartService(target.transform.position))
+                    if (saved.whalePhase == WhalePhase.Collecting && CanService(target.transform.position, false))
                         StartCollecting();
                     break;
                 case WhalePhase.GoingToShip:
@@ -771,46 +1128,55 @@ namespace Atlantis.Player
                 return;
             if (TryNearbyShell(out var processor, out var point))
             {
-                if (CanServiceFromSeat(point))
+                if (CanServiceFromSeat(point, true))
                 {
                     boat = processor;
                     SetPhase(WhalePhase.Delivering);
                 }
                 return;
             }
-            var digger = NearbyDigger();
-            if (digger == null)
+            var digger = NearbyDigger(requireClearance: true);
+            if (digger != null)
+            {
+                if (BeginPickup(digger))
+                    StartCollecting();
+                return;
+            }
+            if (NearbyDigger() != null)
+                owner.Report("Kum aktarımının önü kapalı");
+            else
                 TryDismount();
-            else if (CanServiceFromSeat(digger.transform.position) && BeginPickup(digger))
-                StartCollecting(restartAnimation: true);
         }
 
-        private bool CanServiceFromSeat(Vector3 point)
+        private bool CanServiceFromSeat(Vector3 point, bool shell)
         {
-            if (ClearServicePath(point))
+            if (CanService(point, shell))
                 return true;
             owner.Report("Kum aktarımının önü kapalı");
             return false;
         }
 
-        private CreatureCompanion NearbyDigger()
+        private CreatureCompanion NearbyDigger(bool requireClearance = false)
         {
             if (Stock.Free == 0)
                 return null;
-            return owner.FindHaulTarget(this, null, byFill: false, minimumFill: 0f, inServiceRange: true);
+            return owner.FindHaulTarget(this, null, byFill: false, minimumFill: 0f, inServiceRange: true,
+                requireClearance: requireClearance);
         }
+
+        internal bool CanServiceDigger(Vector3 point) => CanService(point, shell: false);
 
         private bool TryNearbyShell(out BoatSedimentProcessor processor, out Vector3 point)
         {
             processor = null;
             point = default;
-            return Stock.Grams > 0 && owner.TrySelectDeliveryTarget(transform.position, out processor, out point) &&
-                InServiceRange(point);
+            return Stock.Grams > 0 && owner.TrySelectDeliveryTarget(MouthPosition, out processor, out point) &&
+                InServiceRange(point, shell: true);
         }
 
         public bool TryMount()
         {
-            if (stats?.rideable != true || seat == null || !isActiveAndEnabled || owner.IsMounted)
+            if (stats?.rideable != true || seat == null || !placementValid || !isActiveAndEnabled || owner.IsMounted)
                 return false;
             var player = owner.gameObject;
             var interactor = player.GetComponent<PlayerInteractor>();
@@ -860,14 +1226,23 @@ namespace Atlantis.Player
             if (!riderInput.isActiveAndEnabled || riderInput.HasMenu)
                 return;
             Vector2 move = riderInput.MoveInput;
+            Vector3 vertical = Vector3.up * riderInput.VerticalInput;
+            if (move.y < -Mathf.Abs(move.x))
+            {
+                turnVelocity = 0f;
+                Vector3 reverse = transform.forward * (move.y * RiderReverseSpeedFraction);
+                Swim(Vector3.ClampMagnitude(reverse + vertical, 1f) * stats.swimSpeed, dt, serviceHeading: yaw);
+                return;
+            }
             Vector3 steer = riderLook.transform.forward * move.y + riderLook.transform.right * move.x;
-            Swim(Vector3.ClampMagnitude(steer + Vector3.up * riderInput.VerticalInput, 1f) * stats.swimSpeed, dt);
+            Swim(Vector3.ClampMagnitude(steer + vertical, 1f) * stats.swimSpeed, dt);
         }
 
         private void LateUpdate()
         {
             if (Ridden)
                 SyncRider();
+            PresentLabels();
         }
 
         private void SyncRider()
@@ -877,10 +1252,15 @@ namespace Atlantis.Player
             riderLook.transform.position = seat.position;
             var camera = riderCamera.transform;
             Vector3 focus = seat.position + Vector3.up * seatedEyeHeight;
-            Vector3 offset = camera.parent.rotation * new Vector3(0f, 0.8f, -stats.size * 0.75f);
-            if (Physics.Raycast(focus, offset.normalized, out var hit, offset.magnitude, Physics.DefaultRaycastLayers,
-                QueryTriggerInteraction.Ignore))
-                offset = offset.normalized * Mathf.Max(0f, hit.distance - 0.2f);
+            Vector3 offset = camera.parent.rotation * new Vector3(0f, stats.size * 0.21f, -stats.size * 0.80f);
+            offset.y = Mathf.Min(offset.y, owner.WaterSurfaceY - 0.28f - focus.y);
+            int hits = Physics.SphereCastNonAlloc(focus, 0.24f, offset.normalized, solidHits, offset.magnitude,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            float distance = offset.magnitude;
+            for (int i = 0; i < hits; i++)
+                if (IsSolid(solidHits[i].collider))
+                    distance = Mathf.Min(distance, Mathf.Max(0f, solidHits[i].distance - 0.12f));
+            offset = offset.normalized * distance;
             Vector3 eye = focus + offset;
             if (offset.sqrMagnitude > 0.01f)
                 camera.SetPositionAndRotation(eye, Quaternion.LookRotation(focus - eye, Vector3.up));
@@ -892,11 +1272,11 @@ namespace Atlantis.Player
         {
             if (!Ridden)
                 return false;
-            float reach = stats.size * 0.4f + riderCapsule.radius;
+            float reach = stats.size * 0.24f + riderCapsule.radius;
             Vector3 side = transform.right * reach;
             Physics.SyncTransforms();
-            if (!TryExit(seat.position + side, checkPath: true) && !TryExit(seat.position - side, checkPath: true) &&
-                !TryExit(seat.position + Vector3.up * 1.2f, checkPath: true))
+            if (!TryExit(seat.position + Vector3.up * 1.2f, checkPath: true) &&
+                !TryExit(seat.position + side, checkPath: true) && !TryExit(seat.position - side, checkPath: true))
             {
                 if (!force)
                 {
@@ -932,6 +1312,14 @@ namespace Atlantis.Player
         }
 
         private void ForceDismount() => TryDismount(force: true);
+
+#if UNITY_EDITOR || ATLANTIS_DEV
+        internal void DeveloperPlace(Vector3 position, float heading)
+        {
+            transform.rotation = Quaternion.Euler(0f, yaw = heading, 0f);
+            PlaceInWater(position);
+        }
+#endif
 
         private void ReleaseRider()
         {

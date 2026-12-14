@@ -32,7 +32,7 @@ MonoBehaviour:
     power: 1
     width: 1
     speed: 1
-    size: 1.2
+    size: 3
     prefab: {fileID: 7917387569692192177, guid: 6db5589b51fae7344a471bb083142478, type: 3}
     icon: {fileID: 2800000, guid: 75eb65d411c04c040910a00c087bc78b, type: 3}
     commandable: 0
@@ -48,7 +48,7 @@ MonoBehaviour:
     power: 1
     width: 1
     speed: 1
-    size: 2.2
+    size: 5
     prefab: {fileID: 6489736751358900342, guid: 9633f6c59d338bb4b8d1ce9385e55462, type: 3}
     icon: {fileID: 2800000, guid: cb64042351d1f694da9e220fbe4ef46f, type: 3}
     commandable: 0
@@ -64,7 +64,7 @@ MonoBehaviour:
     power: 1
     width: 1
     speed: 1
-    size: 3.5
+    size: 8
     prefab: {fileID: 389271004151117455, guid: f09f0c776e0160e479e1969020d34760, type: 3}
     icon: {fileID: 2800000, guid: e3df6b11d3af9b440be423878f1eb28c, type: 3}
     commandable: 0
@@ -80,14 +80,14 @@ MonoBehaviour:
     power: 1
     width: 1
     speed: 1
-    size: 5
+    size: 14
     prefab: {fileID: 8725250128715086076, guid: fa0836ed145c6ec4c9a66842828a8006, type: 3}
     icon: {fileID: 2800000, guid: eeb298ce0b3b1de47ae0af4b1d48bd32, type: 3}
     commandable: 0
     rideable: 0
     multiPickup: 1
     autoHaul: 1
-    swimSpeed: 8
+    swimSpeed: 10
     walkSpeed: 0
     digInterval: 0
     companionCapacityLitres: 24000
@@ -96,14 +96,14 @@ MonoBehaviour:
     power: 1
     width: 1
     speed: 1
-    size: 7.5
+    size: 23
     prefab: {fileID: 1094045109706807690, guid: d071fe774e006924b90dfb1b10719193, type: 3}
     icon: {fileID: 2800000, guid: c9ce2146b78191c40a42c988d183eddf, type: 3}
     commandable: 0
     rideable: 1
     multiPickup: 1
     autoHaul: 1
-    swimSpeed: 9
+    swimSpeed: 11
     walkSpeed: 0
     digInterval: 0
     companionCapacityLitres: 40000

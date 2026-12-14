@@ -117,16 +117,20 @@ namespace Atlantis.Player
             var text = new GameObject("Teslim etiketi").AddComponent<TextMesh>();
             text.transform.SetParent(deliveryShell, worldPositionStays: false);
             text.transform.localPosition = Vector3.up * 1.25f;
+            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             text.anchor = TextAnchor.MiddleCenter;
             text.text = "Canlı teslim kabuğu";
             text.fontSize = 44;
             text.characterSize = 0.055f;
+            definition.ApplyWorldLabelMaterial(text);
             deliveryLabel = text.GetComponent<Renderer>();
             deliveryLabel.enabled = false;
         }
 
         private void AddShellHalf(Vector3 offset, float pitch)
         {
+            if (definition.deliveryShellMaterial == null)
+                return;
             GameObject half = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             half.transform.SetParent(deliveryShell, worldPositionStays: false);
             half.transform.localPosition = offset;
@@ -139,7 +143,9 @@ namespace Atlantis.Player
             var properties = new MaterialPropertyBlock();
             properties.SetColor("_BaseColor", colour);
             properties.SetColor("_Color", colour);
-            half.GetComponent<Renderer>().SetPropertyBlock(properties);
+            var renderer = half.GetComponent<Renderer>();
+            renderer.sharedMaterial = definition.deliveryShellMaterial;
+            renderer.SetPropertyBlock(properties);
         }
 
         private void LateUpdate()
@@ -157,7 +163,9 @@ namespace Atlantis.Player
                 deliveryLabel.transform.rotation = Quaternion.LookRotation(direction);
         }
 
-        internal long DeliverCompanion(SedimentStock stock)
+        internal long DeliverCompanion(SedimentStock stock) => DeliverFleetStock(stock).MovedGrams;
+
+        internal (long MovedGrams, long PaidLitres, long Earned) DeliverFleetStock(SedimentStock stock)
         {
             var result = State.DeliverCreatureStock(stock, home.Stock, Density, definition.pricePerLitre, economy);
             if (result.MovedGrams > 0 || result.Earned > 0)
@@ -166,7 +174,7 @@ namespace Atlantis.Player
                 // A whole fleet delivering would write the world every few frames; batch them (one snapshot keeps it consistent).
                 fleetSavePending = true;
             }
-            return result.MovedGrams;
+            return result;
         }
 
         private void ApplyCarryCapacity()

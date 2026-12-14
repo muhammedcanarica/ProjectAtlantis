@@ -141,44 +141,44 @@ $atlantisBlender = 'C:\Program Files (x86)\Steam\steamapps\common\Blender\blende
 
 `--level 1` is the default and rebuilds the original filenames. Use `--no-render` for asset export alone. Removing it on a level 2–5 build also renders that level's stills. `--growth-renders` reads the saved Blender sources and regenerates the L1–L3 review set by default. With `--level 4` or `--level 5`, it reads the sources through that level and writes the corresponding lineups and highest-level stills. The scripts use Blender 5.3.0 and select OptiX for Cycles when available.
 
-## ATL-C03 · Whale carrier
+## ATL-C03-R01 · Whale carrier
 
-| Level | FBX | Triangles | Bones | Bind size X × Y × Z (m) | Growth details |
-| --- | --- | ---: | ---: | --- | --- |
-| L1 · Yavru Balina | `Creature_Whale.fbx` | 13,040 | 22 | 0.834 × 1.200 × 0.471 | Round calf, larger eyes and pale blue skin |
-| L2 · Genç Balina | `Creature_Whale_L2.fbx` | 14,192 | 22 | 1.679 × 2.200 × 0.859 | Longer body, seafoam skin and first flank markings |
-| L3 · Yetişkin Balina | `Creature_Whale_L3.fbx` | 20,592 | 22 | 2.882 × 3.500 × 1.403 | Adult proportions, throat pleats and fin-edge bands |
-| L4 · Büyük Balina | `Creature_Whale_L4.fbx` | 22,808 | 22 | 4.398 × 5.000 × 2.027 | Broader fins and head, deep blue-green skin, organic ridge bumps |
-| L5 · Dev Balina | `Creature_Whale_L5.fbx` | 27,016 | 23 | 7.150 × 7.500 × 3.112 | Lavender crown, double wave markings and an organic rider pad |
+| Level | FBX | Triangles | Bones | Length × width × height (m) | Fin span | Max BellyFull (m) | Growth details |
+| --- | --- | ---: | ---: | --- | ---: | ---: | --- |
+| L1 · Yavru Balina | `Creature_Whale.fbx` | 9,040 | 25 | 3.000000 × 1.080000 × 0.596831 | 36.0% | 0.032826 | Round shoulders, short rostrum, large eyes and pale blue skin |
+| L2 · Genç Balina | `Creature_Whale_L2.fbx` | 9,040 | 25 | 5.000000 × 1.900000 × 0.993005 | 38.0% | 0.054615 | Seafoam skin, a longer muzzle and the first swept flank mark |
+| L3 · Yetişkin Balina | `Creature_Whale_L3.fbx` | 9,040 | 25 | 8.000000 × 3.200001 × 1.586068 | 40.0% | 0.087234 | Slate-blue back, longer fins and paired flank markings |
+| L4 · Büyük Balina | `Creature_Whale_L4.fbx` | 9,040 | 25 | 14.000000 × 5.768001 × 2.772767 | 41.2% | 0.152502 | Slimmer front body, deeper blue back, longer flukes and a pale ribbon |
+| L5 · Dev Balina | `Creature_Whale_L5.fbx` | 9,488 | 26 | 23.000000 × 9.982000 × 4.740004 | 43.4% | 0.260700 | Longest rostrum, lavender back, pearlescent and gold ribbons, small organic rider pad |
 
-The whale floats. In the bind pose, the fixed `Grip` origin sits on the centre line at the belly-bottom height. Blender uses +Y forward and Z up. Length includes the tail flukes. Each level uses one material and its own three packed 2048 × 2048 atlases, also supplied beside the FBX in `Assets/Atlantis/Content/Creatures/Whale/`. The Blender source uses relative `//textures/` paths. BaseColor is sRGB, Normal is tangent space (+Y), and Roughness is linear.
+Measurements include the full flukes, pectoral fins and L5 pad in the bind pose. Blender uses +Y forward and Z up. Width is the full pectoral span. The whale flanks taper to a narrow peduncle, and the upper jaw, lower jaw and ventral pleats continue the mouth line into the throat. The rig has seven spine bones, a tail joint, a head, a jaw, a throat, two-stage pectoral fins and flukes, and two hinged lids. The `BellyFull` shape moves the ventral skin down by up to 5.5% of bind height at full cargo. Unity drives the shape from 0 to 100 and the five takes leave its weight available.
 
-The FBXs use the export settings above and contain five separate takes. The rig has five spine bones followed by the tail, two-stage pectoral fins and flukes, a head, a jaw and two hinged eyelids. The `BellyFull` shape swells the belly and cheek pouches. It starts at 0 (empty) and extends to 1 (full) in Blender. In Unity, set the blend shape weight on a 0–100 scale from the cargo fraction. The takes leave that weight available for gameplay.
+Each level uses one material and three packed 2048 × 2048 atlases. Relative `//textures/` paths link the source PNGs. Identical PNGs ship beside the FBX in `Assets/Atlantis/Content/Creatures/Whale/`. BaseColor is sRGB, Normal is tangent space (+Y), and Roughness is linear. The FBXs follow the shared export rules above, with metre units and five separate takes.
 
 ### Whale clips
 
-Frame ranges are inclusive at 30 fps. Frame 1 is time 0. All clips are in place. The three loops repeat their first pose at the final frame.
+Frame ranges are inclusive at 30 fps. Frame 1 is time zero. In-place loops have equal first and last poses on all bones.
 
-| Clip | Frames | Playback | Key frame |
+| Clip | Frames | Playback | Timing |
 | --- | --- | --- | --- |
-| `Idle` | 1–121 | Loop | Gentle hover, blink closes at **60** (1.967 s) |
-| `Swim` | 1–49 | Loop | Review pose at **13** (0.400 s), with spine wave, pectoral stroke and fluke follow-through |
-| `Turn` | 1–49 | Loop | Peak bank and body curve at **25** (0.800 s) |
-| `Collect` | 1–37 | Once, 1.200 s | Mouth fully open at **19** (0.600 s). Cue the inward sand flow at `MouthTip`. |
-| `Deliver` | 1–46 | Once, 1.500 s | Mouth release at **23** (0.733 s). Cue the outward sand flow at `MouthTip`. |
+| `Idle` | 1–121 | Loop | Gentle hover and fin sway. Blink closes at **60** (1.967 s). |
+| `Swim` | 1–49 | Loop | The delayed spine wave drives vertical fluke beats. The pectorals steer through each stroke. Review frame **19** (0.600 s). |
+| `Turn` | 1–49 | Loop | The whale banks and bends along the body, peaking at **25** (0.800 s). |
+| `Collect` | 1–37 | Once, 1.200 s | The jaw starts opening at **4** (0.100 s), holds its full 38° rotation at **12–29** (0.367–0.933 s), then closes by **36** (1.167 s). Hold this pose during an extended transfer and aim the intake at `MouthTip`. |
+| `Deliver` | 1–46 | Once, 1.500 s | The head lifts and the throat contracts into a forward release. Cue the outward flow from `MouthTip` at **21–29** (0.667–0.933 s), with peak at **24** (0.767 s). |
 
 ### Whale sockets
 
 | Socket | Levels | Parent | Placement |
 | --- | --- | --- | --- |
-| `Grip` | L1–L5 | Root | Stationary at (0, 0, 0) |
-| `Grip_L`, `Grip_R` | L1–L5 | `Spine.01` | Paired side grip landmarks |
-| `MouthTip` | L1–L5 | `Head` | Centred at the lip opening, points +Y in the bind pose |
-| `Seat` | L5 | `Spine.01` | Rider pad centre at (0.000, 1.005, 2.661) m in Blender axes |
+| `Grip` | L1–L5 | Root | Stationary at (0, 0, 0), at the bind-pose belly plane. |
+| `Grip_L`, `Grip_R` | L1–L5 | `Spine.01` | Paired side grip landmarks. |
+| `MouthTip` | L1–L5 | `Head` | On the centreline at the front lip, pointing +Y in the bind pose. |
+| `Seat` | L5 | `Spine.01` | Pad centre at (0.000000, 2.415000, 4.660626) m in Blender axes. |
 
 ### Whale rebuild and review
 
-From the Unity project root, use Blender 5.3 with the existing creature pipeline.
+Run from the Unity project root with Blender 5.3.
 
 ```powershell
 $atlantisBlender = 'C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe'
@@ -186,9 +186,12 @@ foreach ($level in 1..5) {
     & $atlantisBlender --background --factory-startup --python-exit-code 1 --python Art/Creatures/Source/build_whale.py -- --level $level --no-render
     if ($LASTEXITCODE -ne 0) { throw "Whale L$level export failed" }
 }
+& $atlantisBlender --background --factory-startup --python-exit-code 1 --python Art/Creatures/Source/build_whale.py -- --verify
 & $atlantisBlender --background --factory-startup --python-exit-code 1 --python Art/Creatures/Source/build_whale.py -- --level 5 --growth-renders
 ```
 
-`--level 1` is the default for an export. Omit `--no-render` to also render that level's stills. `--growth-renders` uses the saved sources through the specified level and defaults to L5. The review in `Renders/Whale/` includes three common-scale 2400 × 1000 lineups, a three-quarter still for each level, Swim, Collect and Deliver stills for L3 and L5, and an L5 Seat marker. Sand and socket markers are studio elements. Unity integration uses the matching sockets and clip frames to place its effects.
+An export defaults to L1. Omit `--no-render` to render that level's stills. `--growth-renders` uses the saved sources through the specified level and defaults to L5. `--verify` reopens each source and reimports each FBX. It checks the mesh and rig, bind dimensions, named sockets, stationary root, loop endpoints, the Collect hold, the Deliver head lift, the cargo shape and packed atlas bytes.
 
-Blender 5.3.1 reopened all five sources and reimported all five FBXs. Two fresh exports per level matched on mesh, UVs, skin weights, rig, blend shape, sampled poses and atlas SHA-256. Loop endpoints and `Grip` transforms matched at every level. Unity import and gameplay setup are pending.
+The 16 review images are in `Renders/Whale/`. The front, side and three-quarter `Whale_Growth_Lineup_L1-L5_*.png` share a metres-per-pixel scale. `Whale_Scale_Comparison.png` uses the existing Nerisi Explorer Atlantean, L5 crab and L5 snail FBXs at their authored size alongside L1 and L5 whales. Each whale has a three-quarter still, and L3 and L5 have Swim, Collect and Deliver stills. `Whale_L5_Seat.png` shows the ride socket close up. Sand and socket markers are studio elements.
+
+Blender 5.3.1 verified all five sources and all five FBXs. Unity import, in-game scale, transfer effects and riding await the integration check.

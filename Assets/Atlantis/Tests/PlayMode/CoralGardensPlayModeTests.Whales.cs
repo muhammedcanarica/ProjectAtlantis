@@ -18,7 +18,201 @@ namespace Atlantis.Tests.PlayMode
     public sealed partial class CoralGardensPlayModeTests
     {
         private static readonly int[] WhaleStressCounts = { 10, 25, 50 };
+        private static readonly int[] WhaleServiceLevels = { 1, 3, 5 };
         private static readonly bool[] RiddenDeliverySaveCases = { false, true };
+
+        [UnityTest]
+        public IEnumerator WhaleMouthServicesDiggerAndEffectsMatchCargo([ValueSource(nameof(WhaleServiceLevels))] int level)
+        {
+            GameplayRules.LegacySystems = false;
+            Time.captureDeltaTime = 0.05f;
+            yield return Load(Prototype);
+            var site = RequireLargeDig();
+            var tool = player.GetComponent<ExcavationTool>();
+            var commands = tool.Companions;
+            var economy = SalvageWorld.Find(scene).Economy;
+            var boat = InScene<BoatSedimentProcessor>().Single();
+            Assert.That(boat.TryGetDeliveryPoint(out Vector3 shell), Is.True);
+            bool cruisedAboveSeabed = false;
+            PlaceForFleet(site, site.transform.position + new Vector3(8f, 0f, 51f));
+            var digger = BuyWaitingDigger(commands, economy);
+            var whale = BuyWhale(commands, economy, level);
+            var particles = whale.GetComponentInChildren<ParticleSystem>();
+            Assert.That(particles, Is.Not.Null);
+            Assert.That(whale.Growth.At(level).size, Is.EqualTo(level == 1 ? 3f : level == 3 ? 8f : 23f));
+            Assert.That(whale.StatusLabel, Is.EqualTo("Bekliyor"));
+            Assert.That(commands.TryWhaleOrder(whale.CreatureId, WhaleOrder.Collect, out _, digger.CreatureId), Is.False);
+            yield return null;
+            Assert.That(particles.particleCount, Is.Zero);
+            Assert.That(WhaleEffect(whale, "LastPayment"), Is.Zero);
+
+            LoadFleetSand(site, digger, 8f, 51f, 25_350);
+            long cargo = digger.Stock.Grams;
+            Vector3 point = digger.transform.position;
+            PlaceWhaleAtService(whale, point, shell: false);
+            // Start the real route behind the docked pose so the full-size hull has to swim into place.
+            PlaceWhale(whale, whale.transform.position - whale.transform.forward * 6f + Vector3.up * 2f,
+                whale.transform.eulerAngles.y);
+            Assert.That(commands.TryWhaleOrder(whale.CreatureId, WhaleOrder.Collect, out _, digger.CreatureId), Is.True);
+            Assert.That(whale.StatusLabel, Is.EqualTo("Kum toplamaya gidiyor"));
+            yield return FleetWait(() => ReachedWithoutHullOverlap(WhalePhase.Collecting), 22d,
+                "bow reaches a valid digger pose");
+            Assert.That(whale.StatusLabel, Is.EqualTo("Kum topluyor"));
+            Assert.That(particles.particleCount, Is.Zero, "opening the mouth alone emits nothing");
+            Vector3 port = point + Vector3.up * 0.65f;
+            Assert.That(Vector3.Dot(point - whale.MouthPosition, whale.transform.forward), Is.GreaterThan(0.65f),
+                "the digger is ahead of the nose");
+            Assert.That(whale.GetComponent<BoxCollider>().ClosestPoint(port), Is.Not.EqualTo(port),
+                "the digger stays outside the interaction hull");
+            Assert.That(WhaleHullFits(whale), Is.True);
+            yield return FleetWait(() => whale.Stock.Grams > 0, 4d, "stock moves into the whale");
+            // Compare the open animated socket. The L5 jaw drops roughly 4 m below its root.
+            Assert.That(Vector3.Distance(whale.MouthPosition, port), Is.LessThan(level == 5 ? 4.8f : 3.5f));
+            Assert.That(WhaleEffect(whale, "EmittedSandGrams"), Is.EqualTo(whale.Stock.Grams));
+            Assert.That(particles.particleCount, Is.Positive);
+            Assert.That(WhaleEffect(whale, "LastPayment"), Is.Zero);
+            yield return FleetWait(() => whale.Phase != WhalePhase.Collecting, 5d, "closes mouth after pickup");
+            Assert.That(whale.Stock.Grams, Is.EqualTo(cargo));
+            if (level == 1)
+                Assert.That(commands.TryWhaleOrder(whale.CreatureId, WhaleOrder.Deliver, out _), Is.True);
+            Assert.That(whale.StatusLabel, Is.EqualTo("Teslimata gidiyor"));
+            yield return FleetWait(() => ReachedWithoutHullOverlap(WhalePhase.Delivering), 75d,
+                "reaches the real Coral Gardens shell");
+            if (level == 5)
+            {
+                Assert.That(cruisedAboveSeabed, Is.True, "L5 cruises near its surface clearance between the dig and shell");
+                var shellRenderers = boat.transform.Find("Canlı teslim kabuğu").GetComponentsInChildren<MeshRenderer>();
+                var shellHalves = shellRenderers.Where(renderer => renderer.GetComponent<MeshFilter>() != null).ToArray();
+                Assert.That(shellHalves.Length, Is.EqualTo(2));
+                Assert.That(shellHalves.All(renderer => renderer.sharedMaterial.shader.name == "Universal Render Pipeline/Lit"),
+                    Is.True, "both runtime shell halves use the serialized URP material");
+            }
+            Assert.That(whale.StatusLabel, Is.EqualTo("Kum teslim ediyor"));
+            Assert.That(WhaleHullFits(whale), Is.True);
+            Assert.That(WhaleEffect(whale, "LastPayment"), Is.Zero);
+            Assert.That(particles.particleCount, Is.Zero);
+            yield return FleetWait(() => economy.Balance > 0, 4d, "payment at release");
+            Assert.That(whale.Stock.Grams, Is.Zero);
+            Assert.That(WhaleEffect(whale, "EmittedSandGrams"), Is.EqualTo(cargo * 2));
+            Assert.That(WhaleEffect(whale, "LastPayment"), Is.EqualTo(economy.Balance));
+            var popup = whale.GetComponentsInChildren<TextMesh>().Single(text => text.name == "Whale delivery payment");
+            Assert.That(popup.text, Is.EqualTo($"+{economy.Balance:N0}"));
+            Assert.That(economy.Balance, Is.EqualTo(cargo / boat.Density * boat.PricePerLitre));
+            Assert.That(particles.particleCount, Is.Positive);
+            AssertFleetMass(tool, boat, economy);
+
+            string id = whale.CreatureId;
+            Saves.SaveOnExit();
+            yield return Load(Prototype);
+            whale = player.GetComponent<ExcavationTool>().Companions.GetWhale(id);
+            Assert.That(whale.Level, Is.EqualTo(level));
+            Assert.That(whale.Stock.Grams, Is.Zero);
+            Assert.That(WhaleHullFits(whale), Is.True, "reload places the full-size hull in water");
+
+            bool ReachedWithoutHullOverlap(WhalePhase phase)
+            {
+                if (level == 5)
+                {
+                    Assert.That(WhaleHullFits(whale), Is.True, $"L5 hull during {whale.Phase} at {whale.transform.position}");
+                    Vector3 pos = whale.transform.position;
+                    float surfaceLimit = vitals.Vitals.Settings.waterSurfaceY - (0.35f + 23f * 0.292f);
+                    cruisedAboveSeabed |= whale.Phase == WhalePhase.GoingToShip &&
+                        Vector3.ProjectOnPlane(pos - point, Vector3.up).magnitude > 30f &&
+                        Vector3.ProjectOnPlane(pos - shell, Vector3.up).magnitude > 40f &&
+                        pos.y > surfaceLimit - 1.0f;
+                }
+                return whale.Phase == phase;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator FirstWhaleGuideSurvivesSavingInTheShopAndConsumesTheGamepadShortcut()
+        {
+            GameplayRules.LegacySystems = false;
+            yield return Load(Prototype);
+            var commands = player.GetComponent<ExcavationTool>().Companions;
+            var economy = SalvageWorld.Find(scene).Economy;
+            Assert.That(reader.TryOpenMenu(PlayerMenu.Terminal), Is.True);
+            BuyWhale(commands, economy, 1);
+            yield return null;
+            Assert.That(exploration.WhaleGuideStep, Is.EqualTo(-1));
+            Assert.That(exploration.Tutorial.WhaleGuidePending, Is.True);
+            Assert.That(exploration.Tutorial.WhaleGuideSeen, Is.False);
+            Saves.SaveOnExit();
+            yield return Load(Prototype);
+            yield return null;
+            Assert.That(exploration.WhaleGuideStep, Is.Zero);
+            Assert.That(exploration.Tutorial.WhaleGuidePending, Is.False);
+            Assert.That(exploration.Tutorial.WhaleGuideSeen, Is.True);
+
+            // In v2 the right stick cycles the creature tools (crab and snail), so the snail must be owned.
+            var dig = player.GetComponent<ExcavationTool>();
+            var snail = inventory.Content.FindGrowth(ExcavationToolKind.Vacuum);
+            Assert.That(economy.TryPurchase(snail.ownership.id, 2, snail.ownership.MaxLevel, 0), Is.EqualTo(EconomyResult.Success));
+            FreezeForEquipment();
+            yield return null;
+            var pad = inputSettings.AddDevice<Gamepad>();
+            actions.devices = new InputDevice[] { keyboard, mouse, pad };
+            try
+            {
+                ExcavationToolKind selected = dig.ActiveTool.kind;
+                yield return PressRightStick();
+                Assert.That(exploration.WhaleGuideStep, Is.EqualTo(-1));
+                Assert.That(dig.ActiveTool.kind, Is.EqualTo(selected), "dismissal consumes the shared tool-cycle press");
+            }
+            finally
+            {
+                actions.devices = new InputDevice[] { keyboard, mouse };
+                InputSystem.RemoveDevice(pad);
+            }
+
+            Saves.SaveOnExit();
+            yield return Load(Prototype);
+            commands = player.GetComponent<ExcavationTool>().Companions;
+            economy = SalvageWorld.Find(scene).Economy;
+            Assert.That(exploration.Tutorial.WhaleGuideSeen, Is.True);
+            BuyWhale(commands, economy, 1);
+            yield return null;
+            Assert.That(exploration.WhaleGuideStep, Is.EqualTo(-1));
+
+            IEnumerator PressRightStick()
+            {
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.RightStick));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator WhaleSubLitreDeliveryEmitsSandWithoutAPaymentPopup()
+        {
+            GameplayRules.LegacySystems = false;
+            Time.captureDeltaTime = 0.05f;
+            yield return Load(Prototype);
+            var site = RequireLargeDig();
+            var tool = player.GetComponent<ExcavationTool>();
+            var commands = tool.Companions;
+            var boat = InScene<BoatSedimentProcessor>().Single();
+            var economy = SalvageWorld.Find(scene).Economy;
+            PlaceForFleet(site, site.transform.position + new Vector3(8f, 0f, 51f));
+            var digger = BuyWaitingDigger(commands, economy);
+            LoadFleetSand(site, digger, 8f, 51f, 6_350);
+            var whale = BuyWhale(commands, economy, 1);
+            long grams = digger.Stock.TransferTo(whale.Stock, boat.Density / 2);
+            Assert.That(grams, Is.Positive);
+            Assert.That(boat.TryGetDeliveryPoint(out Vector3 shell), Is.True);
+            PlaceWhaleAtService(whale, shell, shell: true);
+            Assert.That(commands.TryWhaleOrder(whale.CreatureId, WhaleOrder.Deliver, out _), Is.True);
+            yield return FleetWait(() => whale.Stock.Grams == 0, 8d, "partial litre reaches boat stock");
+            Assert.That(boat.State.RawGrams, Is.EqualTo(grams));
+            Assert.That(WhaleEffect(whale, "EmittedSandGrams"), Is.EqualTo(grams));
+            Assert.That(WhaleEffect(whale, "LastPayment"), Is.Zero);
+            Assert.That(whale.GetComponentsInChildren<TextMesh>(true).Any(text => text.name == "Whale delivery payment"),
+                Is.False);
+            Assert.That(economy.Balance, Is.Zero);
+            AssertFleetMass(tool, boat, economy);
+        }
 
         [UnityTest]
         public IEnumerator WhaleManualPickupAndDeliverySurviveTwoMidTaskSaves()
@@ -244,6 +438,65 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator WhaleRiderStartsTurningFromRestAt240Fps()
+        {
+            GameplayRules.LegacySystems = false;
+            Time.captureDeltaTime = 1f / 240f;
+            yield return Load(Prototype);
+            var site = RequireLargeDig();
+            var commands = player.GetComponent<ExcavationTool>().Companions;
+            var whale = BuyWhale(commands, SalvageWorld.Find(scene).Economy, 5);
+            // Placement keeps the hull inside the water column, so measure from where it settled.
+            PlaceWhale(whale, site.transform.position + new Vector3(36f, -12f, 32f), 0f);
+            Assert.That(WhaleHullFits(whale), Is.True);
+            yield return MountWhale(commands, whale);
+
+            float before = whale.transform.eulerAngles.y;
+            yield return HoldWhaleInput(Key.D, 48);
+            Assert.That(Mathf.DeltaAngle(before, whale.transform.eulerAngles.y), Is.GreaterThan(1f),
+                "small collision-checked turns build angular speed from rest");
+            Assert.That(WhaleHullFits(whale), Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator WhaleRiderEntersAndReversesOutOfANarrowDeadEnd()
+        {
+            GameplayRules.LegacySystems = false;
+            Time.captureDeltaTime = 0.05f;
+            yield return Load(Prototype);
+            var site = RequireLargeDig();
+            var commands = player.GetComponent<ExcavationTool>().Companions;
+            var whale = BuyWhale(commands, SalvageWorld.Find(scene).Economy, 5);
+            // Open water 7 m below the surface, above the seabed relief that stops the hull at y -12.
+            Vector3 requested = site.transform.position + new Vector3(36f, 0f, 12f);
+            requested.y = vitals.Vitals.Settings.waterSurfaceY - 7f;
+            PlaceWhale(whale, requested, 0f);
+            // Placement keeps the hull inside the water column, so build the passage around where it settled.
+            Vector3 start = whale.transform.position;
+            Assert.That(WhaleHullFits(whale), Is.True);
+            Vector3 middle = start + Vector3.forward * 28f;
+            // 20 m wide: too narrow to turn the 23 m hull, so it has to reverse out.
+            MakeWhaleObstacle("Dead end left wall", middle - Vector3.right * 10f, new Vector3(0.5f, 20f, 28f));
+            MakeWhaleObstacle("Dead end right wall", middle + Vector3.right * 10f, new Vector3(0.5f, 20f, 28f));
+            MakeWhaleObstacle("Dead end back wall", start + Vector3.forward * 42f + Vector3.up * 2f,
+                new Vector3(20.5f, 20f, 0.5f));
+            yield return MountWhale(commands, whale);
+
+            yield return HoldWhaleInput(Key.W, 85);
+            Vector3 inside = whale.transform.position;
+            Assert.That(inside.z, Is.InRange(start.z + 27.2f, start.z + 30f), "the entire aligned hull enters");
+            Assert.That(WhaleHullFits(whale), Is.True, "the bow stops at the back wall");
+
+            yield return HoldWhaleInput(Key.S, 185);
+            Vector3 outside = whale.transform.position;
+            Assert.That(outside.z, Is.LessThan(start.z + 1f), "the bow clears the same opening in reverse");
+            Assert.That(outside.x, Is.EqualTo(start.x).Within(0.1f));
+            Assert.That(outside.y, Is.EqualTo(start.y).Within(0.1f));
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(0f, whale.transform.eulerAngles.y)), Is.LessThan(0.1f));
+            Assert.That(WhaleHullFits(whale), Is.True);
+        }
+
+        [UnityTest]
         public IEnumerator WhaleRiderUsesSwimInputsAndInteractAtDiggerAndShell()
         {
             GameplayRules.LegacySystems = false;
@@ -258,8 +511,27 @@ namespace Atlantis.Tests.PlayMode
             var outOfRange = BuyWaitingDigger(commands, economy);
             LoadFleetSand(site, outOfRange, 10f, 51f, 6_350);
             var whale = BuyWhale(commands, economy, 5);
-            whale.transform.SetPositionAndRotation(digger.transform.position + Vector3.up * 3.5f, Quaternion.identity);
+            PlaceWhaleAtService(whale, digger.transform.position, shell: false);
+            // The 23 m hull tests depth changes in the open column above its service pose.
+            whale.transform.position += Vector3.up * 2.5f;
+            var camera = player.GetComponentInChildren<Camera>();
+            Vector3 originalCameraPosition = camera.transform.localPosition;
+            int originalCameraMask = camera.cullingMask;
             yield return MountWhale(commands, whale);
+
+            var seat = whale.GetComponentsInChildren<Transform>().Single(socket => socket.name == "Seat");
+            float eyeHeight = player.GetComponent<IRiderVisual>()?.SeatedEyeHeight ?? 0.45f;
+            Vector3 focus = seat.position + Vector3.up * eyeHeight;
+            Vector3 chase = camera.transform.parent.rotation * new Vector3(0f, 23f * 0.21f, -23f * 0.8f);
+            chase.y = Mathf.Min(chase.y, vitals.Vitals.Settings.waterSurfaceY - 0.28f - focus.y);
+            var ledge = MakeWhaleObstacle("Chase camera ledge", focus + chase * 0.5f, new Vector3(4f, 4f, 0.4f));
+            ledge.transform.rotation = Quaternion.LookRotation(chase);
+            Physics.SyncTransforms();
+            yield return null;
+            yield return null;
+            Assert.That(Vector3.Dot(camera.transform.position - focus, chase.normalized),
+                Is.LessThan(chase.magnitude * 0.5f - 0.25f), "the chase camera stops on the near side of the solid ledge");
+            ledge.enabled = false;
 
             float originalY = whale.transform.position.y;
             yield return HoldWhaleInput(Key.Space, 12);
@@ -267,17 +539,19 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(highY, Is.GreaterThan(originalY + 0.1f));
             yield return HoldWhaleInput(Key.LeftCtrl, 12);
             Assert.That(whale.transform.position.y, Is.LessThan(highY - 0.1f));
-            Vector3 shelfCentre = whale.transform.position - Vector3.up * 1.5f;
-            var shelf = MakeWhaleObstacle("Whale dive shelf", shelfCentre, new Vector3(12f, 0.2f, 12f));
+            Vector3 shelfCentre = whale.transform.position - Vector3.up * 3.1f;
+            var shelf = MakeWhaleObstacle("Whale dive shelf", shelfCentre, new Vector3(30f, 0.2f, 30f));
             float shelfTop = shelfCentre.y + 0.1f;
             yield return HoldWhaleInput(Key.LeftCtrl, 30);
-            Assert.That(whale.transform.position.y, Is.GreaterThan(shelfTop - 0.15f), "descent cannot cross a thin shelf");
+            Assert.That(whale.transform.position.y - 1.95f, Is.GreaterThan(shelfTop - 0.02f),
+                "the full fin sweep cannot cross a thin shelf");
             shelf.enabled = false;
 
-            Vector3 ceilingCentre = whale.transform.position + Vector3.up * 4.8f;
-            var ceiling = MakeWhaleObstacle("Whale ceiling", ceilingCentre, new Vector3(12f, 0.2f, 12f));
+            // Turn can extend the animated fins above the 4.74 m bind pose.
+            Vector3 ceilingCentre = whale.transform.position + Vector3.up * 7.7f;
+            var ceiling = MakeWhaleObstacle("Whale ceiling", ceilingCentre, new Vector3(30f, 0.2f, 30f));
             yield return HoldWhaleInput(Key.Space, 30);
-            Assert.That(whale.transform.position.y + 3.6f, Is.LessThanOrEqualTo(ceilingCentre.y - 0.05f),
+            Assert.That(whale.transform.position.y + 6.69f, Is.LessThanOrEqualTo(ceilingCentre.y - 0.05f),
                 "ascent cannot enter the underside of a shelf");
             ceiling.enabled = false;
 
@@ -286,11 +560,11 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(Vector3.ProjectOnPlane(whale.transform.position - beforeForward, Vector3.up).magnitude,
                 Is.GreaterThan(0.3f));
 
-            whale.transform.position = digger.transform.position + new Vector3(3f, 1.6f, 0f);
+            PlaceWhaleAtService(whale, digger.transform.position, shell: false);
             outOfRange.transform.position = whale.transform.position + Vector3.up;
             interactor.Interact();
             Assert.That(whale.TargetDiggerId, Is.EqualTo(digger.CreatureId),
-                "a closer digger outside the vertical envelope must not block pickup");
+                "a closer digger behind the mouth must not block pickup");
             yield return FleetWait(() => whale.Phase == WhalePhase.Collecting && whale.Stock.Grams > 0,
                 4d, "ridden pickup has moved part of the cargo");
             var riddenSnapshot = whale.Capture();
@@ -303,7 +577,7 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(economy.Balance, Is.Zero);
             var boat = InScene<BoatSedimentProcessor>().Single();
             Assert.That(boat.TryGetDeliveryPoint(out var shell), Is.True);
-            whale.transform.position = shell + Vector3.up * 1.6f;
+            PlaceWhaleAtService(whale, shell, shell: true);
             yield return Tap(Key.E);
             yield return FleetWait(() => whale.Phase == WhalePhase.Ridden && whale.Stock.Grams == 0,
                 8d, "rider delivers at the shell");
@@ -312,6 +586,11 @@ namespace Atlantis.Tests.PlayMode
             yield return Tap(Key.E);
             Assert.That(commands.IsMounted, Is.False);
             Assert.That(player.enabled && swim.enabled, Is.True);
+            Assert.That(Vector3.Distance(camera.transform.localPosition, originalCameraPosition), Is.LessThan(0.001f));
+            // MountWhale aims at the whale first, so the restored pose is the first-person pitch, not the pre-aim rotation.
+            Assert.That(Quaternion.Angle(camera.transform.localRotation, Quaternion.Euler(player.GetComponent<FirstPersonLook>().Pitch, 0f, 0f)),
+                Is.LessThan(0.1f));
+            Assert.That(camera.cullingMask, Is.EqualTo(originalCameraMask));
         }
 
         [UnityTest]
@@ -330,32 +609,37 @@ namespace Atlantis.Tests.PlayMode
             LoadFleetSand(site, digger, 8f, 51f, 24_350);
             long cargo = digger.Stock.Grams;
             var whale = BuyWhale(commands, economy, 5);
-            whale.transform.position = digger.transform.position + Vector3.up * 3.5f;
+            PlaceWhaleAtService(whale, digger.transform.position, shell: false);
             yield return MountWhale(commands, whale);
 
-            whale.transform.position = digger.transform.position + new Vector3(3f, 1.6f, 0f);
             var wall = MakeWhaleObstacle("Whale service wall",
-                digger.transform.position + new Vector3(1.5f, 1f, 0f), new Vector3(0.15f, 6f, 4f));
+                default, new Vector3(4f, 8f, 0.15f));
+            PutWallInServicePath(wall, whale, digger.transform.position + Vector3.up * 0.65f);
             interactor.Interact();
             Assert.That(whale.Phase, Is.EqualTo(WhalePhase.Ridden));
             Assert.That(whale.Stock.Grams, Is.Zero);
             Assert.That(digger.Stock.Grams, Is.EqualTo(cargo));
+            Assert.That(WhaleEffect(whale, "EmittedSandGrams"), Is.Zero);
 
             wall.enabled = false;
             interactor.Interact();
-            yield return FleetWait(() => whale.Phase == WhalePhase.Collecting && whale.Stock.Grams > 0,
-                4d, "pickup starts with a clear path");
+            // The first emission can carry a fraction of a litre. The delivery half of this
+            // test must attempt a payable load, while the pickup is still only partly complete.
+            yield return FleetWait(() => whale.Phase == WhalePhase.Collecting && whale.Stock.Grams >= boat.Density,
+                4d, "pickup moves a payable partial load before the wall is restored");
+            long interruptedLoad = whale.Stock.Grams;
             wall.enabled = true;
             Physics.SyncTransforms();
             yield return FleetWait(() => whale.Phase == WhalePhase.Ridden, 4d, "the active pickup stops when blocked");
+            Assert.That(whale.Stock.Grams, Is.EqualTo(interruptedLoad), "closing the path stops subsequent transfers");
             Assert.That(whale.Stock.Grams, Is.LessThan(cargo));
             Assert.That(digger.Stock.Grams + whale.Stock.Grams, Is.EqualTo(cargo));
             Assert.That(economy.Balance, Is.Zero);
 
             Assert.That(boat.TryGetDeliveryPoint(out var shell), Is.True);
-            whale.transform.position = shell + new Vector3(3f, 1.6f, 0f);
-            wall.transform.position = shell + new Vector3(1.5f, 1f, 0f);
-            Physics.SyncTransforms();
+            wall.enabled = false;
+            PlaceWhaleAtService(whale, shell, shell: true);
+            PutWallInServicePath(wall, whale, shell + Vector3.up * 0.36f);
             long loaded = whale.Stock.Grams;
             Assert.That(loaded, Is.GreaterThanOrEqualTo(boat.Density));
             interactor.Interact();
@@ -370,6 +654,8 @@ namespace Atlantis.Tests.PlayMode
             yield return FleetWait(() => whale.Phase == WhalePhase.Ridden, 4d, "a wall added before payout stops delivery");
             Assert.That(whale.Stock.Grams, Is.EqualTo(loaded));
             Assert.That(economy.Balance, Is.Zero);
+            Assert.That(WhaleEffect(whale, "EmittedSandGrams"), Is.EqualTo(loaded));
+            Assert.That(WhaleEffect(whale, "LastPayment"), Is.Zero);
 
             wall.enabled = false;
             interactor.Interact();
@@ -396,11 +682,11 @@ namespace Atlantis.Tests.PlayMode
             long cargo = digger.Stock.TransferTo(whale.Stock);
             Assert.That(cargo, Is.GreaterThan(boat.Density));
             string whaleId = whale.CreatureId;
-            whale.transform.position = digger.transform.position + Vector3.up * 3.5f;
+            PlaceWhaleAtService(whale, digger.transform.position, shell: false);
             yield return MountWhale(commands, whale);
 
             Assert.That(boat.TryGetDeliveryPoint(out var shell), Is.True);
-            whale.transform.position = shell + Vector3.up * 1.6f;
+            PlaceWhaleAtService(whale, shell, shell: true);
             interactor.Interact();
             Assert.That(whale.Phase, Is.EqualTo(WhalePhase.Delivering));
             if (afterPayout)
@@ -438,6 +724,38 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(commands.MountedWhale, Is.SameAs(whale));
         }
 
+        private static void PlaceWhaleAtService(WhaleCompanion whale, Vector3 point, bool shell)
+        {
+            Physics.SyncTransforms();
+            var pose = typeof(WhaleCompanion).GetMethod("TryGetServicePose", PrivateInstance);
+            object[] parameters = { point, shell, 0, Vector3.zero, 0f };
+            Assert.That(pose.Invoke(whale, parameters), Is.EqualTo(true), "fits a head-on service pose");
+            PlaceWhale(whale, (Vector3)parameters[3], (float)parameters[4]);
+        }
+
+        private static void PlaceWhale(WhaleCompanion whale, Vector3 position, float heading)
+        {
+            var place = typeof(WhaleCompanion).GetMethod("DeveloperPlace", PrivateInstance);
+            place.Invoke(whale, new object[] { position, heading });
+            Physics.SyncTransforms();
+        }
+
+        private static long WhaleEffect(WhaleCompanion whale, string property) =>
+            (long)typeof(WhaleCompanion).GetProperty(property, PrivateInstance).GetValue(whale);
+
+        private static bool WhaleHullFits(WhaleCompanion whale) =>
+            (bool)typeof(WhaleCompanion).GetMethod("HullFits", PrivateInstance)
+                .Invoke(whale, new object[] { whale.transform.position, whale.transform.eulerAngles.y, 0f });
+
+        private static void PutWallInServicePath(BoxCollider wall, WhaleCompanion whale, Vector3 port)
+        {
+            Vector3 bow = whale.MouthPosition;
+            Vector3 direction = Vector3.ProjectOnPlane(port - bow, Vector3.up).normalized;
+            wall.transform.SetPositionAndRotation(Vector3.Lerp(bow, port, 0.5f), Quaternion.LookRotation(direction));
+            wall.enabled = true;
+            Physics.SyncTransforms();
+        }
+
         [UnityTest]
         public IEnumerator WhaleShellPayoutsInsideFiveSecondsCoalesceThroughAutomaticSaves()
         {
@@ -464,7 +782,8 @@ namespace Atlantis.Tests.PlayMode
             long total = whales.Sum(whale => whale.Stock.Grams);
             for (int i = 0; i < whales.Length; i++)
             {
-                whales[i].transform.position = shell + Vector3.up * 1.5f + towardsDig * (i * 16f);
+                PlaceWhaleAtService(whales[i], shell, shell: true);
+                whales[i].transform.position += towardsDig * (i * 16f);
                 Assert.That(commands.TryWhaleOrder(whales[i].CreatureId, WhaleOrder.Deliver, out string message), Is.True, message);
             }
 
@@ -476,10 +795,10 @@ namespace Atlantis.Tests.PlayMode
             Assert.That(whales[1].Stock.Grams, Is.Positive);
             Assert.That(whales[2].Stock.Grams, Is.Positive);
 
-            whales[1].transform.position = shell + Vector3.up * 1.5f;
+            PlaceWhaleAtService(whales[1], shell, shell: true);
             yield return FleetWait(() => whales[1].Stock.Grams == 0, 3d, "second payout within the batch window");
             Assert.That(Saves.SaveSequence, Is.EqualTo(firstSave));
-            whales[2].transform.position = shell + Vector3.up * 1.5f;
+            PlaceWhaleAtService(whales[2], shell, shell: true);
             yield return FleetWait(() => whales[2].Stock.Grams == 0, 3d, "third payout within the batch window");
             Assert.That(Saves.SaveSequence, Is.EqualTo(firstSave));
             yield return WaitForAutomaticSave(firstSave);
@@ -582,7 +901,8 @@ namespace Atlantis.Tests.PlayMode
             Debug.Log(FormattableString.Invariant($"[WhaleEfficiency] mode=whales seconds={EfficiencySeconds:F0} dugLitresPerMinute={assisted.DugPerMinute:F2} litresPerMinute={assisted.LitresPerMinute:F2} diggerWorkFraction={assisted.WorkFraction:F4} deliveries={assisted.Deliveries}"));
             Assert.That(assisted.WhaleDeliveries, Is.GreaterThanOrEqualTo(3), "Measure several whale delivery trips.");
             Assert.That(assisted.Served, Is.GreaterThanOrEqualTo(2));
-            Assert.That(assisted.DugPerMinute, Is.GreaterThan(baseline.DugPerMinute));
+            Assert.That(assisted.DugPerMinute, Is.GreaterThan(baseline.DugPerMinute * 1.60d),
+                "Two whales should improve dug litres per minute by more than 60%.");
             Assert.That(assisted.LitresPerMinute, Is.GreaterThan(baseline.LitresPerMinute));
             Assert.That(assisted.WorkFraction, Is.GreaterThan(baseline.WorkFraction));
         }
@@ -640,6 +960,10 @@ namespace Atlantis.Tests.PlayMode
             var usedTargets = new HashSet<string>();
             var served = new HashSet<string>();
             var previousStocks = new long[count + whaleCount];
+            var phases = (WhalePhase[])Enum.GetValues(typeof(WhalePhase));
+            var phaseSeconds = new double[whaleCount, phases.Length];
+            var previousPositions = whales.Select(whale => whale.transform.position).ToArray();
+            var stationaryTravelSeconds = new double[whaleCount];
             long removedAtStart = site.State.RemovedGrams;
             int diggerDeliveries = 0;
             int whaleDeliveries = 0;
@@ -648,7 +972,9 @@ namespace Atlantis.Tests.PlayMode
             while (Time.timeAsDouble < end)
             {
                 double frameStart = Time.realtimeSinceStartupAsDouble;
+                double simulatedStart = Time.timeAsDouble;
                 yield return null;
+                double simulatedStep = Math.Min(Time.timeAsDouble, end) - simulatedStart;
                 frameTimes.Add((Time.realtimeSinceStartupAsDouble - frameStart) * 1_000d);
                 usedTargets.Clear();
                 for (int i = 0; i < diggers.Length; i++)
@@ -664,6 +990,15 @@ namespace Atlantis.Tests.PlayMode
                 {
                     var whale = whales[i];
                     int index = count + i;
+                    if (result != null)
+                    {
+                        phaseSeconds[i, (int)whale.Phase] += simulatedStep;
+                        Vector3 position = whale.transform.position;
+                        if (whale.Phase is WhalePhase.GoingToDigger or WhalePhase.GoingToShip &&
+                            (position - previousPositions[i]).sqrMagnitude < 0.01f * 0.01f)
+                            stationaryTravelSeconds[i] += simulatedStep;
+                        previousPositions[i] = position;
+                    }
                     string target = whale.TargetDiggerId;
                     if (target != null)
                     {
@@ -682,7 +1017,18 @@ namespace Atlantis.Tests.PlayMode
             int deliveries = diggerDeliveries + whaleDeliveries;
             double litres = (double)tool.Stock.DepositedGrams / boat.Density;
             if (result != null)
+            {
+                var metricsProperty = typeof(WhaleCompanion).GetProperty("RouteMetrics", PrivateInstance);
+                for (int i = 0; i < whales.Length; i++)
+                {
+                    var metrics = ((int PoseSearches, int Detours, int InterruptedPickups, int ShellRetries))
+                        metricsProperty.GetValue(whales[i]);
+                    string times = string.Join(" ", phases.Select(phase =>
+                        FormattableString.Invariant($"{phase}={phaseSeconds[i, (int)phase]:F1}s")));
+                    Debug.Log(FormattableString.Invariant($"[WhaleEfficiency] whale={whales[i].CreatureId} {times} stationaryTravel={stationaryTravelSeconds[i]:F1}s poseSearches={metrics.PoseSearches} detourAttempts={metrics.Detours} interruptedPickups={metrics.InterruptedPickups} shellRetries={metrics.ShellRetries}"));
+                }
                 result((litres * 60d / seconds, (double)working / (count * frameTimes.Count), deliveries, whaleDeliveries, served.Count, dug * 60d / seconds));
+            }
             else
             {
                 frameTimes.Sort();

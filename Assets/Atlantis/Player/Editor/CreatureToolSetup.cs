@@ -197,14 +197,13 @@ namespace Atlantis.Player.Editor
             if (EditorApplication.isPlayingOrWillChangePlaymode || PrefabStageUtility.GetCurrentPrefabStage() != null)
                 throw new InvalidOperationException("Set up whales in Edit Mode with Prefab Mode closed.");
 
-            const string growthPath = "Assets/Atlantis/Content/Data/Creatures/Growth_Whale.asset";
             var content = AssetDatabase.LoadAssetAtPath<GameContent>(EquipmentIconBaker.ContentPath);
             var lit = Shader.Find("Universal Render Pipeline/Lit");
             var sand = AssetDatabase.LoadAssetAtPath<Material>("Assets/Atlantis/Content/Models/Materials/Fx_Sediment.mat");
             if (content == null || lit == null || sand == null)
                 throw new InvalidOperationException("Whale setup requires GameContent, URP Lit and Fx_Sediment.");
 
-            var growth = AssetDatabase.LoadAssetAtPath<CreatureGrowthDefinition>(growthPath);
+            var growth = AssetDatabase.LoadAssetAtPath<CreatureGrowthDefinition>(WhaleGrowthPath);
             bool newGrowth = growth == null;
             if (newGrowth)
             {
@@ -215,11 +214,11 @@ namespace Atlantis.Player.Editor
                 growth.fleetPrice = 8000;
                 growth.levels = new[]
                 {
-                    Level(1, "Yavru Balina", 0, 4000, 5f, 1.2f),
-                    Level(2, "Genç Balina", 4000, 8000, 6f, 2.2f),
-                    Level(3, "Yetişkin Balina", 8000, 14000, 7f, 3.5f),
-                    Level(4, "Büyük Balina", 15000, 24000, 8f, 5f),
-                    Level(5, "Dev Balina", 30000, 40000, 9f, 7.5f)
+                    Level(1, "Yavru Balina", 0, 4000, 5f),
+                    Level(2, "Genç Balina", 4000, 8000, 6f),
+                    Level(3, "Yetişkin Balina", 8000, 14000, 7f),
+                    Level(4, "Büyük Balina", 15000, 24000, LargeWhaleSpeed),
+                    Level(5, "Dev Balina", 30000, 40000, GiantWhaleSpeed)
                 };
             }
 
@@ -234,9 +233,8 @@ namespace Atlantis.Player.Editor
                     growth.At(level).prefab = BuildWhalePrefab(path, preview, SetUpMaterial(path, lit), sand, level);
                 }
                 if (newGrowth)
-                    AssetDatabase.CreateAsset(growth, growthPath);
-                EditorUtility.SetDirty(growth);
-                AssetDatabase.SaveAssetIfDirty(growth);
+                    AssetDatabase.CreateAsset(growth, WhaleGrowthPath);
+                ApplyWhaleGrowthSizes(growth);
                 var tracks = content.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>();
                 if (content.FindGrowth(growth.id) != growth)
                 {
@@ -252,11 +250,39 @@ namespace Atlantis.Player.Editor
                 EditorSceneManager.ClosePreviewScene(preview);
             }
 
-            static CreatureGrowthLevel Level(int level, string name, int price, int capacity, float speed, float length) => new()
+            static CreatureGrowthLevel Level(int level, string name, int price, int capacity, float speed) => new()
             {
-                name = name, price = price, companionCapacityLitres = capacity, swimSpeed = speed, size = length,
+                name = name, price = price, companionCapacityLitres = capacity, swimSpeed = speed,
                 multiPickup = level >= 3, autoHaul = level >= 4, rideable = level == 5
             };
+        }
+
+        private const string WhaleGrowthPath = "Assets/Atlantis/Content/Data/Creatures/Growth_Whale.asset";
+        private const float LargeWhaleSpeed = 10f;
+        private const float GiantWhaleSpeed = 11f;
+
+        [MenuItem("Atlantis/Update Whale Growth Sizes")]
+        public static void UpdateWhaleGrowthSizes()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+                throw new InvalidOperationException("Update whale growth sizes in Edit Mode.");
+            var growth = AssetDatabase.LoadAssetAtPath<CreatureGrowthDefinition>(WhaleGrowthPath);
+            if (growth == null)
+                throw new InvalidOperationException("Run Setup Whale to create Growth_Whale first.");
+            ApplyWhaleGrowthSizes(growth);
+            Debug.Log($"Whale lengths updated. L4 cruise {LargeWhaleSpeed:0} m/s, L5 cruise {GiantWhaleSpeed:0} m/s.", growth);
+        }
+
+        private static void ApplyWhaleGrowthSizes(CreatureGrowthDefinition growth)
+        {
+            // Snout-to-fluke dimensions in Art/Creatures/README.md.
+            float[] lengths = { 3f, 5f, 8f, 14f, 23f };
+            for (int i = 0; i < lengths.Length; i++)
+                growth.At(i + 1).size = lengths[i];
+            growth.At(4).swimSpeed = LargeWhaleSpeed;
+            growth.At(5).swimSpeed = GiantWhaleSpeed;
+            EditorUtility.SetDirty(growth);
+            AssetDatabase.SaveAssetIfDirty(growth);
         }
 
         private static GameObject BuildWhalePrefab(string path, UnityEngine.SceneManagement.Scene preview,
@@ -320,20 +346,17 @@ namespace Atlantis.Player.Editor
                 stream.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
                 var main = stream.main;
                 main.playOnAwake = false;
-                main.loop = true;
+                main.loop = false;
+                main.simulationSpace = ParticleSystemSimulationSpace.World;
                 main.startSpeed = 0f;
                 main.startLifetime = 0.5f;
                 main.startSize = new ParticleSystem.MinMaxCurve(0.025f, 0.08f);
                 main.startColor = new Color(0.72f, 0.55f, 0.32f, 0.85f);
-                main.maxParticles = 35;
+                main.maxParticles = 2048;
                 var shape = stream.shape;
-                shape.shapeType = ParticleSystemShapeType.Sphere;
-                shape.radius = 0.13f;
+                shape.enabled = false;
                 var emission = stream.emission;
-                emission.rateOverTime = 55f;
-                var flow = stream.velocityOverLifetime;
-                flow.enabled = true;
-                flow.z = 3f;
+                emission.enabled = false;
                 streamRoot.GetComponent<ParticleSystemRenderer>().sharedMaterial = sandMaterial;
 
                 var prefab = PrefabUtility.SaveAsPrefabAsset(root, path + ".prefab");

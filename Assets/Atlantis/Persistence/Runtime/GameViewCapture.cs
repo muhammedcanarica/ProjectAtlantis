@@ -6,6 +6,10 @@ using System.Linq;
 using Atlantis.Player;
 using UnityEngine;
 
+#if UNITY_EDITOR || ATLANTIS_DEV
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Atlantis.DevTools")]
+#endif
+
 namespace Atlantis.Persistence
 {
     internal static class GameViewCapture

@@ -586,7 +586,7 @@ namespace Atlantis.Player
             retryPhase = null;
             burrowTarget = destination;
             hopping = false;
-            if (sandMound == null)
+            if (sandMound == null && owner.BurrowMoundMaterial is Material material && material != null)
             {
                 sandMound = GameObject.CreatePrimitive(PrimitiveType.Sphere);
                 sandMound.name = "Kum izi";
@@ -599,7 +599,9 @@ namespace Atlantis.Player
                 var properties = new MaterialPropertyBlock();
                 properties.SetColor("_BaseColor", colour);
                 properties.SetColor("_Color", colour);
-                sandMound.GetComponent<Renderer>().SetPropertyBlock(properties);
+                var renderer = sandMound.GetComponent<Renderer>();
+                renderer.sharedMaterial = material;
+                renderer.SetPropertyBlock(properties);
             }
             ChangeState(phase);
         }

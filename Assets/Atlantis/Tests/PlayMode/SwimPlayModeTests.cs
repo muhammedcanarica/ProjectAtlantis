@@ -366,8 +366,10 @@ namespace Atlantis.Tests.PlayMode
 
             Vector3 actualVelocity = capsule.velocity;
             var actualHorizontalVelocity = new Vector2(actualVelocity.x, actualVelocity.z);
+            // Intermittent in long full runs only (ATL-C03): the frame data helps tell a frame hitch from a collision.
             Assert.That(actualHorizontalVelocity.magnitude, Is.EqualTo(expectedSpeed).Within(tolerance),
-                "CharacterController velocity");
+                $"CharacterController velocity (dt {Time.deltaTime:F4}, unscaled dt {Time.unscaledDeltaTime:F4}, frame {Time.frameCount}, " +
+                $"swim {swim.Velocity}, capsule {actualVelocity}, grounded {capsule.isGrounded}, flags {capsule.collisionFlags})");
         }
 
         private void AssertCapsuleReachedSurface(float surfaceGap)
