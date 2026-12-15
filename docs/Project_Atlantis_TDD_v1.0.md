@@ -998,7 +998,7 @@ Performans: karma filo PlayMode (editör) 64 canlı ort. 6,7 ms, p99 10,1 ms; ka
 Bilinen sorunlar: saha ve binekte kol uçları rezerve hücrelere IK ile eşlenmez (hücreler kol erişimi içinde seçilir); ahtapot Sv 1–3 ve L4 öncesi biçim farkı küçük; ıstakoz L5 anteni kıskacın önünden geçebilir; elde nişan her karede çift ön izleme yapar (inceleme maddesi 7, yapılmadı); 64 canlıda build p99 ~20 ms; fiyatlar taslak.
 
 ### 38.1 | ATL-C05-A-R01: animasyon ve dokunaç revizyonu (15.12.2026)
-Durum: uygulandı, manuel kabul bekliyor (push yok). Kaynak: kullanıcı görsel geri bildirimi (animasyonlar eksik, ahtapot kolları kötü).
+Durum: kullanıcı manuel kabul verdi (15.12.2026), push edildi. Kaynak: kullanıcı görsel geri bildirimi (animasyonlar eksik, ahtapot kolları kötü).
 
 **Sanat.** Ahtapot kolları yeniden kuruldu: kol başına 10 deform kemiği (önce 5), 41–61 halka (önce 21–26), 2–3 komşu kemiğe ikinci derece B-spline ağırlık; kol boyunca ilerleyen dalga, dipte küçük uçta büyük genlik, kollar arası faz farkı, uç gecikmesi. Istakozda sekiz bacaklı ağır yürüyüş (yere basan ayak kayması Sv 5'te 6,3 m'den 1,3 mm'ye), kıskaçla destekli kazı, anten/ağız/kuyruk/göz ikincil hareketleri. Yeni klipler: iki türde `Wait` (L1–L5), L4/L5'te `Turn`, `TurnRight`, `Carry`. Temas kareleri değişmedi. Önce/sonra ve klip önizlemeleri `Art/Creatures/Renders/<Tür>/R01_Compare`, `Clips`.
 
