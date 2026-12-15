@@ -13,7 +13,7 @@ namespace Atlantis.Presentation
 
         private const float ContactBlendSeconds = CreatureDigStroke.BlendSeconds;
         private const float MotionHoldSeconds = 0.15f;
-        private const float TurnDegreesPerCycle = 100f;
+        private const float GaitBlendSeconds = 0.15f;
         private const float TransferSpeed = 0.65f;
         private const float StrikeContact = 11f / 30f;
         private const float HoldContact = 8f / 30f;
@@ -36,11 +36,12 @@ namespace Atlantis.Presentation
         [SerializeField] private string contactSpecies;
         [SerializeField] private Transform[] contactSockets;
         [SerializeField] private Transform mouthSocket;
-        [SerializeField] private AnimationClip multi2, multi4, multi8, transfer, wait, turn, carry, turnRight;
+        [SerializeField] private AnimationClip multi2, multi4, multi8, transfer, wait, turn, carry, turnRight, run;
 
         private PlayableGraph graph;
         private AnimationPlayableOutput output;
-        private AnimationMixerPlayable releaseMixer, rideBaseMixer, contactMixer;
+        private AnimationMixerPlayable releaseMixer, rideBaseMixer, contactMixer, locomotionMixer;
+        private AnimationClipPlayable runPlayable;
         private float[] blendFrom, contactRates;
         private float contactBlendAge, motionHold;
         private AnimationLayerMixerPlayable rideSuctionMixer;
@@ -54,6 +55,7 @@ namespace Atlantis.Presentation
         private double strokeStart = double.NegativeInfinity;
         private CrabLeg[] legs;
         private float gaitPhase;
+        private float contactGaitPhase, runWeight;
         private Transform snailNeck, snailHead, snailTail;
         private float snailBend, rideGlideWeight, rideRestTime;
         private Vector3 holdCenter, leftSupport, rightSupport;
@@ -82,6 +84,19 @@ namespace Atlantis.Presentation
         public Transform CompanionToolSocket => effectSocket;
         public bool FinishingCompanionSuction => IsSnail && FinishingSuction;
         public AnimationClip CurrentClip => poses != null ? poses[(int)pose].GetAnimationClip() : idle;
+        internal float CurrentRunWeight => runWeight;
+        internal float GaitPhase => contactGaitPhase;
+        internal bool HasLocomotionMixer => locomotionMixer.IsValid();
+        internal (float Walk, float Run, float Carry) GaitClipPhases =>
+            ((float)poses[(int)Pose.Walk].GetTime() / walk.length, (float)runPlayable.GetTime() / run.length,
+                (float)poses[(int)Pose.Carry].GetTime() / carry.length);
+        internal float TurnClipTime(bool right) => (float)poses[(int)(right ? Pose.TurnRight : Pose.Turn)].GetTime();
+        private float EffectiveRunWeight => HasLocomotionMixer
+            ? contactMixer.GetInputWeight((int)Pose.Walk) * locomotionMixer.GetInputWeight(1) : 0f;
+        float ICreatureCompanionVisual.ContactTurnSeconds => turn != null ? turn.length : 0f;
+        (string Clip, float RunWeight, float Phase) ICreatureCompanionVisual.ContactPlayback =>
+            (pose == Pose.Walk && EffectiveRunWeight >= 0.5f ? run.name : CurrentClip.name,
+                EffectiveRunWeight, contactGaitPhase);
         internal bool FinishingSuction => pose is Pose.Start or Pose.Loop or Pose.Stop;
         internal bool Equipping => !equipped || pose == Pose.Equip;
         internal float RideFootPhase(int index) => legs[index].RidePhase;
@@ -107,7 +122,7 @@ namespace Atlantis.Presentation
         public void ConfigureContacts(string species, Transform[] tips, Transform mouth,
             AnimationClip two, AnimationClip four, AnimationClip eight, AnimationClip transferClip,
             AnimationClip waitClip = null, AnimationClip turnClip = null, AnimationClip carryClip = null,
-            AnimationClip turnRightClip = null)
+            AnimationClip turnRightClip = null, AnimationClip runClip = null)
         {
             contactSpecies = species;
             contactSockets = tips;
@@ -120,6 +135,7 @@ namespace Atlantis.Presentation
             turn = turnClip;
             carry = carryClip;
             turnRight = turnRightClip;
+            run = runClip;
         }
 
         private void Awake()
@@ -174,6 +190,16 @@ namespace Atlantis.Presentation
                 for (int i = 0; i < poses.Length; i++)
                     if (poses[i].IsValid())
                         contactMixer.ConnectInput(i, poses[i], 0, 0f);
+                if (run != null && SupportsCompanion)
+                {
+                    runPlayable = AnimationClipPlayable.Create(graph, run);
+                    runPlayable.SetSpeed(0d);
+                    locomotionMixer = AnimationMixerPlayable.Create(graph, 2);
+                    graph.Disconnect(contactMixer, (int)Pose.Walk);
+                    locomotionMixer.ConnectInput(0, poses[(int)Pose.Walk], 0, 1f);
+                    locomotionMixer.ConnectInput(1, runPlayable, 0, 0f);
+                    contactMixer.ConnectInput((int)Pose.Walk, locomotionMixer, 0, 0f);
+                }
                 output.SetSourcePlayable(contactMixer);
             }
             graph.Play();
@@ -417,15 +443,18 @@ namespace Atlantis.Presentation
             SampleContact(Pose.Transfer, Mathf.Min(sample, transfer.length), Time.deltaTime, TransferSpeed);
         }
 
-        public void PoseContactMotion(ContactMotion intent, float distance, float yawDegrees, float stride, float deltaTime)
+        public void PoseContactMotion(ContactMotion intent, float distance, float speed, float yawDegrees,
+            CreatureGrowthLevel stats, float deltaTime)
         {
             SetModelFacing(transform.rotation);
-            if (intent is ContactMotion.Walk or ContactMotion.Carry)
+            float walkStride = Mathf.Max(0.001f, stats.walkStride > 0f ? stats.walkStride : stats.walkSpeed / 0.8f);
+            BlendRun(intent == ContactMotion.Walk ? speed : 0f, walkStride, stats.runStride, deltaTime);
+            if (intent is ContactMotion.Walk or ContactMotion.Carry or ContactMotion.Turn)
                 motionHold = MotionHoldSeconds;
             else if (intent == ContactMotion.Idle)
             {
                 motionHold -= deltaTime;
-                if (motionHold > 0f && pose is (Pose.Walk or Pose.Carry))
+                if (motionHold > 0f && pose is (Pose.Walk or Pose.Carry or Pose.Turn or Pose.TurnRight))
                 {
                     AdvanceContact(pose, deltaTime, 0f);
                     return;
@@ -444,14 +473,48 @@ namespace Atlantis.Presentation
                 ContactMotion.Turn or ContactMotion.Carry or ContactMotion.Walk when walk != null => Pose.Walk,
                 _ => Pose.Idle
             };
-            AnimationClip clip = poses[(int)next].GetAnimationClip();
-            float rate = intent switch
+            if ((next is Pose.Walk or Pose.Carry) && intent != ContactMotion.Turn)
             {
-                ContactMotion.Turn when next != Pose.Idle => Mathf.Abs(yawDegrees) * clip.length / (TurnDegreesPerCycle * deltaTime),
-                ContactMotion.Walk or ContactMotion.Carry when next != Pose.Idle => distance * clip.length / (stride * deltaTime),
-                _ => 1f
-            };
+                float stride = next == Pose.Walk && stats.runStride > 0f
+                    ? Mathf.Lerp(walkStride, stats.runStride, runWeight) : walkStride;
+                SampleGait(next, distance, stride, deltaTime);
+                return;
+            }
+            float rate = 1f;
+            if (intent == ContactMotion.Turn && next != Pose.Idle && deltaTime > 0f)
+            {
+                AnimationClip clip = poses[(int)next].GetAnimationClip();
+                rate = Mathf.Abs(yawDegrees) * clip.length / (stats.TurnDegrees * deltaTime);
+            }
             AdvanceContact(next, deltaTime, rate);
+        }
+
+        private void BlendRun(float speed, float walkStride, float runStride, float deltaTime)
+        {
+            if (!locomotionMixer.IsValid())
+                return;
+            float targetWeight = runStride > 0f ? Mathf.InverseLerp(walkStride / walk.length, runStride / run.length, speed) : 0f;
+            float weight = Mathf.Lerp(runWeight, targetWeight, 1f - Mathf.Exp(-deltaTime / GaitBlendSeconds));
+            if (Mathf.Abs(weight - targetWeight) < 0.001f)
+                weight = targetWeight;
+            if (weight == runWeight)
+                return;
+            runWeight = weight;
+            locomotionMixer.SetInputWeight(0, 1f - weight);
+            locomotionMixer.SetInputWeight(1, weight);
+        }
+
+        private void SampleGait(Pose next, float distance, float stride, float deltaTime)
+        {
+            contactGaitPhase = Mathf.Repeat(contactGaitPhase + distance / stride, 1f);
+            float walkTime = contactGaitPhase * walk.length;
+            if (runPlayable.IsValid())
+                runPlayable.SetTime(contactGaitPhase * run.length);
+            if (next == Pose.Carry)
+                poses[(int)Pose.Walk].SetTime(walkTime);
+            else if (carry != null)
+                poses[(int)Pose.Carry].SetTime(contactGaitPhase * carry.length);
+            SampleContact(next, next == Pose.Carry ? contactGaitPhase * carry.length : walkTime, deltaTime, 0f);
         }
 
         private void AdvanceContact(Pose next, float deltaTime, float rate) =>
@@ -486,8 +549,10 @@ namespace Atlantis.Presentation
                     contactBlendAge = ContactBlendSeconds;
                 for (int i = 0; i < poses.Length; i++)
                 {
-                    if (i != target && contactRates[i] != 0f && contactMixer.GetInputWeight(i) > 0f && weight < 1f)
-                        poses[i].SetTime(AdvanceClip((Pose)i, contactRates[i] * deltaTime));
+                    Pose source = (Pose)i;
+                    if (i != target && source is not (Pose.Turn or Pose.TurnRight) &&
+                        contactRates[i] != 0f && contactMixer.GetInputWeight(i) > 0f && weight < 1f)
+                        poses[i].SetTime(AdvanceClip(source, contactRates[i] * deltaTime));
                     contactMixer.SetInputWeight(i, Mathf.Lerp(blendFrom[i], i == target ? 1f : 0f, weight));
                 }
             }

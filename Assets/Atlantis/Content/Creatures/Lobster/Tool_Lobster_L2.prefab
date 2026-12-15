@@ -101,6 +101,7 @@ MonoBehaviour:
   turn: {fileID: 0}
   carry: {fileID: 0}
   turnRight: {fileID: 0}
+  run: {fileID: 0}
 --- !u!1001 &8019800084878544342
 PrefabInstance:
   m_ObjectHideFlags: 0

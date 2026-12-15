@@ -196,7 +196,7 @@ The 16 review images are in `Renders/Whale/`. The front, side and three-quarter 
 
 Blender 5.3.1 verified all five sources and all five FBXs. Unity import, in-game scale, transfer effects and riding await the integration check.
 
-## ATL-C05-A-R01 · Octopus (Ahtapot) and Lobster (Istakoz)
+## ATL-C05-A · Octopus (Ahtapot) and Lobster (Istakoz)
 
 L1–L3 are held with two hands, L4 works on the seabed, and L5 carries a rider. The model units are metres, +Y points forward in Blender, and the sand surface is Z = 0. All source actions and FBX takes run at 30 fps. Blender frame 1 corresponds to FBX time zero.
 
@@ -219,11 +219,12 @@ Arm numbering starts front-left (−X, +Y) and runs clockwise around the mantle 
 | MultiDig4 | L1–L5 | 1–43 | Loop | ArmTip.1–4 at **19** (0.600 s) |
 | MultiDig8 | L4–L5 | 1–49 | Loop | ArmTip.1–8 at **22** (0.700 s) |
 | Transfer | L1–L5 | 1–49 | Once | Gather at **22**, gush at **29**, finish at **38** (0.700 / 0.933 / 1.233 s) |
-| Walk | L4–L5 | 1–49 | Loop | Staggered reach, support and recovery on eight arms |
+| Walk | L4 / L5 | 1–33 / 1–41 | Loop | Slow crawl with six of eight tips planted |
+| Run | L4 / L5 | 1–17 / 1–25 | Loop | Longer, faster crawl with the same contact phases as Walk |
 | Swim | L4–L5 | 1–55 | Loop | Mantle contracts ahead of the trailing arms' recovery |
-| Turn | L4–L5 | 1–57 | Loop | Left turn with wider sweeps on the outside arms |
-| TurnRight | L4–L5 | 1–57 | Loop | Right turn with the wider sweeps and body motion mirrored |
-| Carry | L4–L5 | 1–61 | Loop | Front pair curl around the cargo during the crawl |
+| Turn | L4 / L5 | 1–33 / 1–41 | Loop | Left pivot on planted tips with longer outside steps |
+| TurnRight | L4 / L5 | 1–33 / 1–41 | Loop | Right pivot with mirrored step order and longer outside steps |
+| Carry | L4 / L5 | 1–33 / 1–41 | Loop | Front pair hold the cargo. The other six keep Walk timing, with four in contact |
 
 ### Lobster
 
@@ -240,33 +241,110 @@ The six tail segments and fan, the antennae and antennules, mouthparts, eye stal
 | DigHold | L1–L5 | 1–45 | Loop | Crusher hits at **20** (0.633 s) |
 | DualDig | L1–L5 | 1–55 | Loop | Staggered wind-up, both claws hit at **25** (0.800 s) |
 | Transfer | L1–L5 | 1–58 | Once | Gather at **26**, dump at **35**, finish at **45** (0.833 / 1.133 / 1.467 s) |
-| Walk | L4–L5 | 1–61 | Loop | L1/L3 and R2/R4 alternate with the opposite tetrapod. Planted toes move backward at constant speed. |
+| Walk | L4 / L5 | 1–33 / 1–45 | Loop | Left legs 1/3 and right legs 2/4 alternate with the opposite tetrapod |
+| Run | L4 / L5 | 1–17 / 1–25 | Loop | Longer stride, quicker recovery and forward lean at the same contact phases as Walk |
 | Swim | L4–L5 | 1–55 | Loop | Backward tail-flip propulsion with legs tucked |
-| Turn | L4–L5 | 1–65 | Loop | Left pivot with the outside tetrapods taking longer steps |
-| TurnRight | L4–L5 | 1–65 | Loop | Right pivot with the longer steps and body lean mirrored |
-| Carry | L4–L5 | 1–67 | Loop | Both claws gather around the cargo during the same tetrapod gait |
+| Turn | L4 / L5 | 1–33 / 1–37 | Loop | Left pivot on planted toes with longer outside steps |
+| TurnRight | L4 / L5 | 1–33 / 1–37 | Loop | Right pivot with mirrored step order and longer outside steps |
+| Carry | L4 / L5 | 1–33 / 1–45 | Loop | Both claws gather around the cargo at Walk timing |
 
 The anatomy references informed the mantle, arm and siphon layout and the lobster's tail fan and asymmetric claws. [Monterey Bay Aquarium](https://www.montereybayaquarium.org/animals-the-ocean/animals-a-to-z/giant-pacific-octopus) · [NOAA Fisheries](https://www.fisheries.noaa.gov/species/american-lobster)
 
-### Lobster stride and turn playback
+### ATL-C05-A-R02 locomotion playback
 
-Walk and Carry travel 0.352 body lengths per full cycle. On flat ground, the model advances by that full stride while each planted toe moves backward by half the stride during its half-cycle stance. The authored stride is **0.5632 m for L4** and **1.936 m for L5**. Use these values in Unity's `Growth_Lobster` `walkStride` fields to match the authored contacts. The current asset uses 3.25 m and 4 m respectively.
+Walk and Run share touchdown and lift-off phases. The octopus anchors six tips at a time during Walk, Run and turns. Its front two arms wrap around cargo in Carry, leaving four supports. Each lobster tetrapod supports the body for half a cycle. The turn takes use signed yaw about the root and a wider arc for the outside limbs. All takes play in place with stationary Grip. The translation and yaw in the table are the motion to apply externally to hold the contacts on flat ground.
 
-The table measures all eight toes over 61 samples per stance. World drift is the maximum 3D displacement from touchdown after adding constant forward ground travel at the authored stride in both versions. L1–L3 use in-memory Walk and Carry test takes. They ship no locomotion takes. L4–L5 include the saved actions and a check of the revised FBX takes.
+Cycle frames count the intervals between the first key and the repeated endpoint. Divide the cycle frames by 30 for the cycle duration. The Walk and Carry speeds are 45–47.4% of the respective field speeds. All four Run takes match their current `walkSpeed`, so R02 proposes no `walkSpeed` change.
 
-| Level | Before toe travel, Walk / Carry (m) | After toe travel, Walk / Carry (m) | Before peak world drift (mm) | After peak world drift (mm) | Full walk stride (m) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| L1 | +0.044 / +0.044 | -0.088 / -0.088 | 132.00 | 0.12 | 0.17600 |
-| L2 | +0.068 / +0.068 | -0.109 / -0.109 | 176.77 | 0.15 | 0.21824 |
-| L3 | +0.099 / +0.099 | -0.132 / -0.132 | 231.00 | 0.18 | 0.26400 |
-| L4 | +0.451 / +0.450 | -0.282 / -0.281 | 732.16 | 0.39 | 0.56320 |
-| L5 | +5.324 / +5.318 | -0.968 / -0.967 | 6292.00 | 1.34 | 1.93600 |
+| Creature | Level | Clip | Cycle frames | Stride (m) | Speed (m/s) | Yaw (°) | Peak drift (mm) | Min Z outside contact (mm) |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Octopus | L4 | Walk | 32 | 1.536 | 1.44 | 0 | 1.408 | 2.800 |
+| Octopus | L4 | Run | 16 | 1.707 | 3.20 | 0 | 7.173 | 15.045 |
+| Octopus | L4 | Carry | 32 | 1.536 | 1.44 | 0 | 1.408 | 2.853 |
+| Octopus | L4 | Turn | 32 | 0 | 0 | +45 | 0.205 | 2.919 |
+| Octopus | L4 | TurnRight | 32 | 0 | 0 | −45 | 0.196 | 2.732 |
+| Octopus | L5 | Walk | 40 | 2.400 | 1.80 | 0 | 0.605 | 5.576 |
+| Octopus | L5 | Run | 24 | 3.040 | 3.80 | 0 | 3.245 | 39.444 |
+| Octopus | L5 | Carry | 40 | 2.400 | 1.80 | 0 | 0.605 | 6.150 |
+| Octopus | L5 | Turn | 40 | 0 | 0 | +45 | 0.557 | 5.370 |
+| Octopus | L5 | TurnRight | 40 | 0 | 0 | −45 | 0.537 | 5.145 |
+| Lobster | L4 | Walk | 32 | 1.248 | 1.17 | 0 | 1.501 | 0.462 |
+| Lobster | L4 | Run | 16 | 1.387 | 2.60 | 0 | 8.060 | 4.177 |
+| Lobster | L4 | Carry | 32 | 1.248 | 1.17 | 0 | 1.501 | 0.462 |
+| Lobster | L4 | Turn | 32 | 0 | 0 | +42 | 0.379 | 2.667 |
+| Lobster | L4 | TurnRight | 32 | 0 | 0 | −42 | 0.311 | 2.620 |
+| Lobster | L5 | Walk | 44 | 2.200 | 1.50 | 0 | 0.906 | 6.236 |
+| Lobster | L5 | Run | 24 | 2.560 | 3.20 | 0 | 3.790 | 9.136 |
+| Lobster | L5 | Carry | 44 | 2.200 | 1.50 | 0 | 0.906 | 6.236 |
+| Lobster | L5 | Turn | 36 | 0 | 0 | +42 | 1.083 | 6.770 |
+| Lobster | L5 | TurnRight | 36 | 0 | 0 | −42 | 0.891 | 6.765 |
 
-The FBXs contain independent left `Turn` and right `TurnRight` takes. Unity needs to import the new take and select it for right yaw, advancing it forward at the corresponding turn rate.
+Each stance was sampled 81 times for each foot or tip in both the saved blend and the reimported FBX. Peak drift is the greatest 3D displacement from touchdown after applying the measured stride or yaw. The minimum clearance includes LOD0 and LOD1 at quarter frames, excluding the distal skin of limbs in stance. The six octopus Carry supports are measured for drift. Its two cargo arms were checked for clearance.
+
+The largest loop endpoint transform difference was 0.0000024 in absolute matrix components. Grip was stationary. The skinned tips can extend slightly below the plane while planted, up to 10.5 mm for Octopus and 4.5 mm for Lobster. The 36 untouched FBX takes matched the R01 animation key bytes. The source curves, meshes, weights, bind data, sockets, textures and both LODs also matched.
+
+<details>
+<summary>Per-limb stance drift in millimetres</summary>
+
+Octopus columns follow ArmTip.1–8. Lobster columns list left legs 1–4 followed by right legs 1–4. Each value is the greater of the blend and FBX measurements.
+
+| Creature | Clip | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Octopus L4 | Walk | 1.201 | 1.049 | 0.518 | 0.565 | 1.408 | 0.910 | 0.473 | 0.568 |
+| Octopus L4 | Run | 6.705 | 5.855 | 2.961 | 3.203 | 7.173 | 4.870 | 2.642 | 2.998 |
+| Octopus L4 | Carry | — | — | 0.518 | 0.565 | 1.408 | 0.910 | 0.473 | 0.568 |
+| Octopus L4 | Turn | 0.138 | 0.122 | 0.197 | 0.205 | 0.162 | 0.179 | 0.133 | 0.165 |
+| Octopus L4 | TurnRight | 0.113 | 0.144 | 0.143 | 0.143 | 0.156 | 0.164 | 0.196 | 0.181 |
+| Octopus L5 | Walk | 0.485 | 0.512 | 0.375 | 0.372 | 0.598 | 0.605 | 0.341 | 0.353 |
+| Octopus L5 | Run | 2.604 | 2.698 | 1.786 | 1.800 | 3.245 | 3.021 | 1.638 | 1.776 |
+| Octopus L5 | Carry | — | — | 0.375 | 0.372 | 0.598 | 0.605 | 0.341 | 0.353 |
+| Octopus L5 | Turn | 0.381 | 0.332 | 0.534 | 0.557 | 0.466 | 0.485 | 0.364 | 0.467 |
+| Octopus L5 | TurnRight | 0.296 | 0.395 | 0.404 | 0.388 | 0.422 | 0.469 | 0.537 | 0.484 |
+| Lobster L4 | Walk | 0.981 | 0.895 | 1.136 | 0.849 | 0.987 | 0.881 | 1.501 | 0.842 |
+| Lobster L4 | Run | 4.666 | 4.316 | 5.614 | 4.096 | 5.659 | 4.242 | 8.060 | 5.045 |
+| Lobster L4 | Carry | 0.981 | 0.895 | 1.136 | 0.849 | 0.987 | 0.881 | 1.501 | 0.842 |
+| Lobster L4 | Turn | 0.255 | 0.163 | 0.187 | 0.154 | 0.379 | 0.256 | 0.240 | 0.308 |
+| Lobster L4 | TurnRight | 0.300 | 0.256 | 0.243 | 0.311 | 0.259 | 0.163 | 0.186 | 0.154 |
+| Lobster L5 | Walk | 0.889 | 0.642 | 0.670 | 0.607 | 0.906 | 0.643 | 0.675 | 0.605 |
+| Lobster L5 | Run | 3.702 | 2.606 | 2.516 | 2.524 | 3.790 | 2.594 | 2.514 | 2.519 |
+| Lobster L5 | Carry | 0.889 | 0.642 | 0.670 | 0.607 | 0.906 | 0.643 | 0.675 | 0.605 |
+| Lobster L5 | Turn | 0.744 | 0.475 | 0.546 | 0.452 | 1.083 | 0.733 | 0.680 | 0.884 |
+| Lobster L5 | TurnRight | 0.848 | 0.733 | 0.688 | 0.891 | 0.755 | 0.474 | 0.543 | 0.451 |
+
+</details>
+
+<details>
+<summary>Protected files and L1–L3 FBX SHA-256</summary>
+
+These manifest digests match before and after R02. The manifests omit the two builders, eight L4/L5 exports and new reviews, and use the R01 README bytes for this document.
+
+| Directory | SHA-256 of the sorted path-to-file-hash manifest |
+| --- | --- |
+| `Art/` | `9452248bc115526c6bb2724b3b366ba9619985f2423f5b6a8d03d17831960931` |
+| `Assets/` | `cfd1d6643dc44756cc3c6024a039d22d19c0333c3a3a1c4caf6b2e64bdefb1c3` |
+| `Packages/` | `92828e4510a91b1e48414a20f9720eb115602bdad76362e3cd2d4d9a149aa90e` |
+| `ProjectSettings/` | `d884a23783cb3b501894b870cbb48c094f1574824eaa6e1f2f00fd6a07a66885` |
+
+| FBX | Matching SHA-256 before and after R02 |
+| --- | --- |
+| `Creature_Lobster.fbx` | `a0629027352b0251d8e914f2d4e5b0b012b04dec46d91c227be4f8c3b06cf8e8` |
+| `Creature_Lobster_L2.fbx` | `f3b0f339fdd01040f02b15395891f2a73e463fc924627e0c355382287d1ab24f` |
+| `Creature_Lobster_L3.fbx` | `c2c950941123bdc8caf533ef00b4a967e8d6908fdf72525836d0e8077b040de4` |
+| `Creature_Octopus.fbx` | `3f25492aa174eee9d3559c8736899cfc9eb4df7859d04ca0d16c8d870d66e372` |
+| `Creature_Octopus_L2.fbx` | `a52e9d38e79669911290f665a5996668cfee8d8830bb903beac1097f9b9b66b6` |
+| `Creature_Octopus_L3.fbx` | `a5f21d63389c01dc568de367013b0a9d27602c8865d968742df4f51f589717e6` |
+
+</details>
+
+Unity's explicit import lists need to expose `Run` and use the new end frames for the rebaked takes. The runtime should advance Walk and Run at a shared normalized phase and use the table stride and turn rates for playback. The Walk/Run pace values describe art playback and do not change the movement speed used by the field AI.
+
+The [Octopus](Renders/Octopus/R02_Locomotion/) and [Lobster](Renders/Lobster/R02_Locomotion/) reviews contain five videos per level and two side views per Walk and Run at phases 12.5% and 62.5%. The videos use a translating or rotating ground grid to show world-space planting at the authored speed. Each L4 folder also contains `Before_Walk.mp4` (R01 at the field playback speed) and `After_Walk_Run.mp4` (R02 at the authored speeds). The 640 × 480 videos are 4.8 s at 15 fps.
 
 ### Rebuild and review
 
 Run from the project root in Blender 5.3. The review renderer uses EEVEE on Vulkan. `--verify` reopens the five sources and reimports the five FBXs for each species. Add `--level N` to limit verification to one level. Use `--level 4 --clips --clip TurnRight` to render the L4 right turn. Repeat `--clip` to select multiple takes.
+
+For an R02-only pass, use `--level 4 --locomotion` or `--level 5 --locomotion` with each builder. The pass reads the existing blend and replaces the five locomotion actions. Use `--locomotion-preview` in place of `--locomotion` to render its moving-grid review set. To capture the L4 before video from an R01 source, use `--level 4 --locomotion-before` before the rebake.
 
 ```powershell
 $atlantisBlender = "C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe"
@@ -297,9 +375,9 @@ if ($LASTEXITCODE -ne 0) { throw "Octopus comparison export failed" }
 - [Octopus stills](Renders/Octopus/) · [L3 and L5 clips](Renders/Octopus/Clips/) · [Before captures](Renders/Octopus/R01_Before/) · [Side-by-side comparisons](Renders/Octopus/R01_Compare/)
 - [Lobster stills](Renders/Lobster/) · [L3 and L5 clips](Renders/Lobster/Clips/) · [Before captures](Renders/Lobster/R01_Before/)
 
-The 640 × 480 reviews play at 15 fps and preserve the action timing. Loop takes repeat for review and one-shot takes hold their final pose. The sand bundle, grains and backdrop belong to the review stage. In-game effects use the existing sockets and contact or transfer timing. The Unity FBX importer has explicit clip lists. The L4 and L5 review folders include right-turn previews for both species and the revised lobster Walk and Carry previews.
+The 640 × 480 reviews play at 15 fps and preserve the action timing. Loop takes repeat for review and one-shot takes hold their final pose. The sand bundle, grains and backdrop belong to the review stage. In-game effects use the existing sockets and contact or transfer timing.
 
-### Blender 5.3.1 verification
+### R01 Blender 5.3.1 verification
 
 The builders reopened all ten sources and reimported all ten FBXs. The checks passed for clip names and ranges, contact timing, socket placement, stationary Grip, loop endpoints, skin weights, triangle budgets and packed atlas SHA-256. The 102 documented socket bind positions match ATL-C05-A within 0.000002 m. The skin clearance column is the smallest vertex Z across Blender and FBX, including LOD1 when present, sampled at whole and half frames outside the declared dig-contact frames.
 

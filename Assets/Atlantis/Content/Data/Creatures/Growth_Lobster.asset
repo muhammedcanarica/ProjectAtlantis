@@ -44,6 +44,8 @@ MonoBehaviour:
     swimSpeed: 0
     walkSpeed: 0
     walkStride: 0
+    runStride: 0
+    turnDegreesPerCycle: 0
     digInterval: 0
     companionCapacityLitres: 0
     digPoints: 1
@@ -63,6 +65,8 @@ MonoBehaviour:
     swimSpeed: 0
     walkSpeed: 0
     walkStride: 0
+    runStride: 0
+    turnDegreesPerCycle: 0
     digInterval: 0
     companionCapacityLitres: 0
     digPoints: 1
@@ -82,6 +86,8 @@ MonoBehaviour:
     swimSpeed: 0
     walkSpeed: 0
     walkStride: 0
+    runStride: 0
+    turnDegreesPerCycle: 0
     digInterval: 0
     companionCapacityLitres: 0
     digPoints: 2
@@ -100,7 +106,9 @@ MonoBehaviour:
     autoHaul: 0
     swimSpeed: 0
     walkSpeed: 2.6
-    walkStride: 0.5632
+    walkStride: 1.248
+    runStride: 1.387
+    turnDegreesPerCycle: 42
     digInterval: 1.8
     companionCapacityLitres: 10000
     digPoints: 2
@@ -119,7 +127,9 @@ MonoBehaviour:
     autoHaul: 0
     swimSpeed: 0
     walkSpeed: 3.2
-    walkStride: 1.936
+    walkStride: 2.2
+    runStride: 2.56
+    turnDegreesPerCycle: 42
     digInterval: 1.8
     companionCapacityLitres: 28000
     digPoints: 2

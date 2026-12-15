@@ -11,11 +11,13 @@ from mathutils import Vector
 import numpy as np
 
 from creature_pipeline import TAU, band, chain_weights, color, curve, eye_paint, flecks, smooth, spline
-from build_octopus import UP, add_chain, blink_pose, chain_solver, dish, ellipsoid, eye, local_transform, pose, run, with_tip
+from build_octopus import (
+    GAITS, UP, add_chain, blink_pose, chain_solver, dish, ellipsoid, eye,
+    gait_specs, gait_timing, local_transform, pose, run, step_target, with_tip,
+)
 
 SPECIES = "Lobster"
 LENGTHS = (.50, .62, .75, 1.60, 5.50)
-WALK_STRIDE_RATIO = .352  # Full cycle distance as a fraction of body length.
 CRUSHER = (.265, .300, .338, .391, .443)
 CUTTER = (.230, .267, .301, .354, .404)
 ANTENNA = (1.34, 1.26, 1.19, 1.10, .99)
@@ -34,16 +36,12 @@ CLIPS = {
     "DigHold": (45, True, {20: (1,)}, ()),
     "DualDig": (55, True, {25: (1, 2)}, ()),
     "Transfer": (58, False, {}, (26, 35, 45)),
-    "Walk": (61, True, {}, ()),
     "Swim": (55, True, {}, ()),
-    "Turn": (65, True, {}, ()),
-    "TurnRight": (65, True, {}, ()),
-    "Carry": (67, True, {}, ()),
 }
 
 
 def clip_spec(level):
-    return {k: v for k, v in CLIPS.items() if level >= 4 or k not in ("Walk", "Swim", "Turn", "TurnRight", "Carry")}
+    return {k: v for k, v in CLIPS.items() if level >= 4 or k != "Swim"} | gait_specs(SPECIES, level)
 
 
 def palette(level):
@@ -310,21 +308,16 @@ def claw_joint(hip, neutral, target, upper, lower):
     return hip+axis*stride+pole*sqrt(max(0, upper**2-stride**2)), hip+axis*reach
 
 
-def walk_foot(wave):
-    """Return fore-aft offset in body lengths and normalized swing height."""
-    cycle = (wave/TAU+.25)%1
-    travel = WALK_STRIDE_RATIO*.25
-    if cycle < .5:
-        return travel*(1-4*cycle), 0
-    t = 2*cycle-1
-    # Match the linear stance velocity at both ends of the swing.
-    return travel*(-1-2*t+12*t*t-8*t*t*t), sin(pi*t)**2
+def lobster_foot_phase(cycle, index, yaw):
+    side = (index >= 4) ^ (yaw < 0)
+    return (cycle+.25+.5*((index%2)+side))%1
 
 
 def lobster_animation(rig, level, data):
     length = data["size"]
     legs, claws = data["legs"], data["claws"]
     solve_legs = {n: chain_solver(rig, n, path) for n, path in legs.items()}
+    leg_lengths = {n: tuple((b-a).length for a, b in zip(path, path[1:])) for n, path in legs.items()}
     solve_claws = {side: chain_solver(rig, row[0][:3]) for side, row in claws.items()}
 
     carapace_rest = rig.data.bones["Carapace"].matrix_local.copy()
@@ -333,22 +326,27 @@ def lobster_animation(rig, level, data):
 
     def sample(clip, frame):
         end, loop, contacts, transfer = specs[clip]
-        phase = TAU*(0 if loop and frame == end else (frame-1)/(end-1))
-        walk, carry, swim, wait = (clip == name for name in ("Walk", "Carry", "Swim", "Wait"))
+        cycle = 0 if loop and frame == end else (frame-1)/(end-1)
+        phase = TAU*cycle
+        carry, swim, wait = (clip == name for name in ("Carry", "Swim", "Wait"))
         turn = clip in ("Turn", "TurnRight")
         direction = -1 if clip == "TurnRight" else 1
-        gait = walk or turn or carry
+        gait, fast = clip in GAITS, clip == "Run"
         weight = sin(phase)
         effort = max((curve(frame, [(1, 0), (hit-7, -.42), (hit, 1), (hit+9, -.63), (end, 0)])
                       for hit in contacts), default=0)
         dump = curve(frame, [(1, 0), (transfer[0], -.43), (transfer[1], 1),
                              (transfer[2], 0)]) if transfer else 0
         jet = (.5+.5*cos(phase))**4 if swim else 0
-        body = pose((1.15*weight-8.5*effort-9.5*dump+7*jet,
-                     direction*(3.5*weight*gait+1.6*weight*wait), 8*direction if turn else 0),
-                    length*Vector((direction*.012*weight*(gait or wait), .035*effort-.041*jet,
-                                   .018*gait+.021*wait+.045*swim+
-                                   (.018 if gait else .004)*sin(phase)**2-.021*effort)))
+        body = pose((1.15*weight-8.5*effort-9.5*dump+7*jet, direction*1.6*weight*wait, 0),
+                    length*Vector((direction*.012*weight*wait, .035*effort-.041*jet,
+                                   .021*wait+.045*swim+.004*sin(phase)**2-.021*effort)))
+        if gait:
+            _, stride, yaw = gait_timing(SPECIES, level, clip)
+            body = pose((-(4.3 if fast else 1.8)+1.6*sin(2*phase),
+                         direction*(4.1 if fast else 3.0)*weight, yaw*.11),
+                        length*Vector((direction*.013*weight, .014*sin(2*phase),
+                                       .005+(.017 if fast else .014)*weight**2)))
         parent = local_transform(carapace_rest, body)
         movement = parent @ carapace_inverse
         poses = {"Carapace": body}
@@ -356,7 +354,8 @@ def lobster_animation(rig, level, data):
             flex = 2.5+2.0*sin(phase-i*.31)
             if swim:
                 flex += 14*jet+6*sin(phase-i*.37)
-            poses[f"Tail.{i}"] = pose((flex, direction*.9*sin(phase+i*.5), -direction*.65*weight*gait))
+            poses[f"Tail.{i}"] = pose((flex, direction*.9*sin(phase+i*.5),
+                                      -direction*(1.1 if fast else .65)*weight*gait))
         poses["TailFan"] = pose((2.5*sin(phase-.9)+14*jet, 0, direction*1.2*weight))
         for side, suffix in ((-1, "L"), (1, "R")):
             phase_side = side*direction
@@ -376,17 +375,27 @@ def lobster_animation(rig, level, data):
             side = -1 if j < 4 else 1
             i = j%4
             if gait:
-                if turn:
-                    inside = side*direction < 0
-                    wave = phase+(i%2+(not inside))*pi
-                    stride = .088*length*sin(wave)
-                    stride *= .26 if inside else -.87
-                    lift = max(0, -cos(wave))**2
-                    lift *= .40 if inside else 1.10
-                else:
-                    wave = phase+(i%2+(j>=4))*pi
-                    stride, lift = walk_foot(wave)
-                foot = path[-1]+length*Vector((side*.025*lift, stride, -.0015+.095*lift))
+                anchor = path[-1].copy()
+                # The foot centre is just above the sand so its skinned toe
+                # cap carries the load at ground level.
+                anchor.z = .0022*length
+                anchor.x *= (.94 if side == direction else .76) if turn else .85
+                if not turn:
+                    anchor.y = .36*anchor.y+.64*path[0].y
+                foot, _ = step_target(anchor, lobster_foot_phase(cycle, j, yaw), .5, stride, yaw,
+                                      length*(.115 if fast else .086), Vector((side*.026*length, 0, 0)))
+                hip, knee, ankle = (movement @ p for p in path[:3])
+                upper, lower, distal = leg_lengths[names]
+                ankle += .60*(foot-path[-1])
+                ankle.z = max(ankle.z, foot.z+.053*length)
+                ankle = foot+distal*(ankle-foot).normalized()
+                if (ankle-hip).length >= upper+lower:
+                    # Reorient the distal link at full reach to keep the toe
+                    # on the sand without extending the thigh or shin.
+                    ankle, _ = claw_joint(hip, ankle, foot, .995*(upper+lower), distal)
+                knee, ankle = claw_joint(hip, knee, ankle, upper, lower)
+                solve_legs[names](poses, (hip, knee, ankle, foot), parent)
+                continue
             elif swim:
                 foot = path[-1]+length*Vector((-side*.089, -.047+.037*sin(phase-i*.65),
                                                .081+.030*cos(phase-i*.65)))
@@ -411,7 +420,8 @@ def lobster_animation(rig, level, data):
                 wrist_target += Vector((-sign*.061*length*rise, -.067*length*rise, .090*length*rise))
                 axis = axis.lerp(Vector((sign*.15, .93, .34)).normalized(), max(0, rise))
             if gait:
-                wrist_target += length*Vector((0, .031*sin(phase+phase_side*pi/2), .034+.012*sin(phase+phase_side)))
+                wrist_target += length*Vector((0, (.027 if fast else .019)*sin(phase+phase_side*pi/2),
+                                               .042+.012*sin(phase+phase_side)))
                 axis.z += .11
             if carry or wait:
                 wrist_target += length*Vector((-sign*(.108 if carry else .050), .022,

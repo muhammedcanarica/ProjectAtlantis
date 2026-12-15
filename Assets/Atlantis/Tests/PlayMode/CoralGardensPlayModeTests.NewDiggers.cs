@@ -494,6 +494,7 @@ namespace Atlantis.Tests.PlayMode
             LoadFleetSand(site, actor, 8f, 51f, 25_000);
             actor.Stock.CapacityGrams = actor.Stock.Grams * 2;
             yield return ClipAdvances(visual, "Carry");
+            AssertGaitClipPhases(visual);
 
             Assert.That(commands.TryOrder(species, CompanionOrder.Wait, out message), Is.True, message);
             yield return ClipAdvances(visual, "Wait");

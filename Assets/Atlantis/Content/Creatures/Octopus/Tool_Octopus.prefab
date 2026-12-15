@@ -77,7 +77,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 973ffa91ed3ae0e45ac6ee8d5d08e99d, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Atlantis.Presentation::Atlantis.Presentation.CreatureToolVisual
-  rig: {fileID: 2729995863308555798}
+  rig: {fileID: 1701921316862109437}
   effectSocket: {fileID: 6886634849559354514}
   leftGrip: {fileID: 7488689106091462131}
   rightGrip: {fileID: 6166266246272240010}
@@ -107,6 +107,7 @@ MonoBehaviour:
   turn: {fileID: 0}
   carry: {fileID: 0}
   turnRight: {fileID: 0}
+  run: {fileID: 0}
 --- !u!1001 &747425372661073753
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -177,14 +178,14 @@ PrefabInstance:
     m_AddedComponents:
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 514e7e682b132204e84fbbd52daac587, type: 3}
       insertIndex: -1
-      addedObject: {fileID: 2729995863308555798}
+      addedObject: {fileID: 1701921316862109437}
   m_SourcePrefab: {fileID: 100100000, guid: 514e7e682b132204e84fbbd52daac587, type: 3}
 --- !u!1 &476830410930584072 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: 514e7e682b132204e84fbbd52daac587, type: 3}
   m_PrefabInstance: {fileID: 747425372661073753}
   m_PrefabAsset: {fileID: 0}
---- !u!95 &2729995863308555798
+--- !u!95 &1701921316862109437
 Animator:
   serializedVersion: 7
   m_ObjectHideFlags: 0

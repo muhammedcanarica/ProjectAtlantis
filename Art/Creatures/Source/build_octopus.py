@@ -42,6 +42,54 @@ COLORS = (
 )
 ARM_ANGLES = tuple((-22.5 + 45 * i) * pi / 180 for i in range(8))
 
+# Cycle intervals at 30 fps, metres per cycle and degrees per cycle.
+# The pose at frame 1 is repeated at frame intervals + 1.
+LOCOMOTION = {
+    "Octopus": {
+        4: {"Walk": (32, 1.536, 0), "Run": (16, 3.2*16/30, 0), "Turn": (32, 0, 45)},
+        5: {"Walk": (40, 2.400, 0), "Run": (24, 3.040, 0), "Turn": (40, 0, 45)},
+    },
+    "Lobster": {
+        4: {"Walk": (32, 1.248, 0), "Run": (16, 2.6*16/30, 0), "Turn": (32, 0, 42)},
+        5: {"Walk": (44, 2.200, 0), "Run": (24, 2.560, 0), "Turn": (36, 0, 42)},
+    },
+}
+GAITS = ("Walk", "Run", "Carry", "Turn", "TurnRight")
+
+
+def gait_timing(species, level, clip):
+    base = {"Carry": "Walk", "TurnRight": "Turn"}.get(clip, clip)
+    frames, stride, yaw = LOCOMOTION[species][level][base]
+    return frames, stride, -yaw if clip == "TurnRight" else yaw
+
+
+def gait_specs(species, level):
+    return {clip: (gait_timing(species, level, clip)[0]+1, True, {}, ()) for clip in GAITS} if level >= 4 else {}
+
+
+def step_target(anchor, phase, stance, stride, yaw, height, outward):
+    """A fixed ground anchor viewed from the translating or rotating creature."""
+    def ground_point(time):
+        offset = time-stance/2
+        return Quaternion(UP, -yaw*offset*pi/180) @ anchor - Vector((0, stride*offset, 0))
+
+    if phase <= stance:
+        return ground_point(phase), 0
+    recovery = (phase-stance)/(1-stance)
+    # Blend the two anchors in the ground frame. Both endpoint velocities
+    # still match the ground during touchdown and lift-off.
+    lift = sin(pi*recovery)**2
+    return (ground_point(phase).lerp(ground_point(phase-1), smooth(0, 1, recovery))
+            + lift*(height*UP+outward)), lift
+
+
+def octopus_foot_phase(cycle, index, yaw):
+    arm = (1-index)%8 if yaw < 0 else index
+    # Keep the adjacent lateral arms on each side together so their paths
+    # cannot cross when one reaches and the other would be trailing.
+    return (cycle-(0, 2, 1, 1, 0, 2, 3, 3)[arm]/4)%1
+
+
 # frame end, loops, dig contacts, transfer window (start/peak/end)
 CLIPS = {
     "Idle": (121, True, {}, ()),
@@ -53,16 +101,12 @@ CLIPS = {
     "MultiDig4": (43, True, {19: (1, 2, 3, 4)}, ()),
     "MultiDig8": (49, True, {22: tuple(range(1, 9))}, ()),
     "Transfer": (49, False, {}, (22, 29, 38)),
-    "Walk": (49, True, {}, ()),
     "Swim": (55, True, {}, ()),
-    "Turn": (57, True, {}, ()),
-    "TurnRight": (57, True, {}, ()),
-    "Carry": (61, True, {}, ()),
 }
 
 
 def clip_spec(level):
-    return {k: v for k, v in CLIPS.items() if level >= 4 or k not in ("MultiDig8", "Walk", "Swim", "Turn", "TurnRight", "Carry")}
+    return {k: v for k, v in CLIPS.items() if level >= 4 or k not in ("MultiDig8", "Swim")} | gait_specs(SPECIES, level)
 
 
 def palette(level):
@@ -422,11 +466,12 @@ def octopus_animation(rig, level, data):
 
     def sample(clip, frame):
         end, loop, contacts, transfer = specs[clip]
-        phase = TAU*(0 if loop and frame == end else (frame-1)/(end-1))
+        cycle = 0 if loop and frame == end else (frame-1)/(end-1)
+        phase = TAU*cycle
         breath = sin(phase)
-        swim, walk, carry, wait = (clip == name for name in ("Swim", "Walk", "Carry", "Wait"))
-        turn = clip in ("Turn", "TurnRight")
-        direction = -1 if clip == "TurnRight" else 1
+        swim, carry, wait = (clip == name for name in ("Swim", "Carry", "Wait"))
+        crawl, fast = clip in GAITS, clip == "Run"
+        mirror = -1 if clip == "TurnRight" else 1
         pulse = (.5+.5*sin(phase))**4 if swim else 0
         settled = curve(frame, [(1, 1), (12, -.17), (22, 0)]) if clip == "Equip" else 0
         gather = gush = 0
@@ -436,10 +481,16 @@ def octopus_animation(rig, level, data):
             gush = curve(frame, [(1, 0), (start, 0), (peak, 1), (finish, 0)])
         effort = max((curve(frame, [(1, 0), (hit-5, .48), (hit, 1), (hit+5, .32), (end, 0)])
                       for hit in contacts), default=0)
-        crawl = walk or carry or turn
-        head = pose((2.8*breath+6*effort+9*pulse+3*gush, 0, direction*(10+6*breath) if turn else 0),
-                    radius*Vector((direction*.012*sin(phase), .045*pulse+.023*effort,
+        head = pose((2.8*breath+6*effort+9*pulse+3*gush, 0, 0),
+                    radius*Vector((.012*sin(phase), .045*pulse+.023*effort,
                                    .048*wait+.105*swim+.013*breath+.025*crawl-.014*effort)))
+        if crawl:
+            _, stride, yaw = gait_timing(SPECIES, level, clip)
+            roll = mirror*sin(2*phase)
+            pull = cos(2*phase-.5)
+            head = pose((-(7 if fast else 3)-3*pull, (1.8 if fast else 1.1)*roll, yaw*.09*pull),
+                        radius*Vector((.024*roll, (.047 if fast else .030)*sin(2*phase-.5),
+                                       .070+.023*pull)))
         parent = local_transform(head_rest, head)
         movement = parent @ head_inverse
         blink = (blink_pose(frame, 60 if clip == "Idle" else 74)
@@ -449,7 +500,7 @@ def octopus_animation(rig, level, data):
             poses[f"Blink.{side}"] = pose(blink)
             poses[f"Eye.{side}"] = pose((4*sin(phase+.4), 0, 16*sin(phase-.6))) if wait else pose()
         mantle_pulse = .034*breath-.14*pulse-.10*settled+.095*gather-.16*gush
-        poses["Mantle"] = pose((4*breath-6*pulse, 0, direction*2.7*sin(phase-.8)),
+        poses["Mantle"] = pose((4*breath-6*pulse, 0, mirror*2.7*sin(phase-.8)),
                                 scale=(1+mantle_pulse, 1+.7*mantle_pulse, 1-.41*mantle_pulse))
         poses["Siphon"] = pose((3.3*breath-19*pulse-23*gush, 0, 0))
 
@@ -458,8 +509,7 @@ def octopus_animation(rig, level, data):
             radial = Vector((sin(angle), cos(angle), 0))
             cross = Vector((cos(angle), -sin(angle), 0))
             sign = -1 if angle < 0 else 1
-            phase_arm = (1-i)%8 if direction < 0 else i
-            rhythm = phase-phase_arm*TAU/8
+            rhythm = phase-i*TAU/8
             work = next((hit for hit, active in contacts.items() if i+1 in active), 0)
             reach = scoop = press = 0
             if work:
@@ -468,6 +518,35 @@ def octopus_animation(rig, level, data):
                 press = curve(frame, [(1, 0), (work-4, .22), (work, 1),
                                       (work+1, .55), (work+4, 0)])
                 scoop = curve(frame, [(1, 0), (work, 0), (work+7, 1), (end, 0)])
+            stepping = crawl and not (carry and i < 2)
+            if stepping:
+                bearing = angle+mirror*.10
+                reach_radius = paths[(1-i)%8 if mirror < 0 else i][-1].xy.length
+                anchor = reach_radius*Vector((sin(bearing), cos(bearing), 0))
+                if abs(sin(angle)) < .8:
+                    anchor.x = sign*max(abs(anchor.x), .38*radius)
+                # Keep each arm in its own lane. Use a shorter radius on the
+                # inside of a pivot so those arms can step under the mantle.
+                if yaw:
+                    anchor *= 1.04 if anchor.x*yaw > 0 else .75
+                else:
+                    if abs(sin(angle)) > .8:
+                        anchor.x *= 1.18
+                    anchor.y *= .96
+                step_phase = octopus_foot_phase(cycle, i, yaw)
+                recovery_space = .065*radial
+                if level == 4 and fast and i < 2:
+                    recovery_space.x -= sign*.14
+                target, swing = step_target(anchor, step_phase, .75, stride, yaw,
+                                            radius*(.22 if fast else .16), radius*recovery_space)
+                shoulder = path[2].lerp(movement @ path[2], .64)
+                span = target-shoulder
+                approach = Vector((span.x, span.y, 0)).normalized()
+                tangent = (radial.lerp(approach, .65)-UP*.55).normalized()
+                reach_length = max(.18*radius, span.length)
+                push_off = shoulder+.32*reach_length*radial.lerp(approach, .45)
+                push_off += radius*(.028+.11*swing)*UP
+                touchdown = target-.30*reach_length*tangent
             tips = []
             for j, rest in enumerate(path):
                 u = j/ARM_BONES
@@ -476,28 +555,11 @@ def octopus_animation(rig, level, data):
                 out = .048*u*u*cos(lag+.4)
                 across = .064*u*u*sin(lag+.6)
                 front = 0
-                if crawl:
-                    support = cos(rhythm)
-                    pickup = max(0, -support)**2
-                    trailing = sin(rhythm-1.5*u*(1-pickup))
-                    z = (.19*pickup-.057*(1-pickup))*u**1.7+.028*u*sin(lag)
-                    front = .105*u*u*trailing
-                    if turn:
-                        front *= .32
-                        outside = sign*direction > 0
-                        sweep = (.103 if outside else .061)*u*u*(.5+.5*sin(rhythm-u))
-                        across = direction*(.60*across-sweep)
-                        out -= .017*u if outside else .17*u*u
                 if wait and i < 2:
                     tap = .5+.5*sin(phase*2-i*pi-4*u)
                     z += (.12+.25*tap)*u**2
                     out -= (.08+.115*tap)*u**2
                     across -= sign*.095*u**2
-                if carry and i < 2:
-                    z = (.18+.023*sin(phase-.4))*u**2
-                    out = -.41*u**2
-                    across = -sign*.14*u**2
-                    front = -.11*u**2
                 if transfer and i in (0, 1):
                     z += u**3*(.22*gather+.39*gush)
                     out -= u**3*(.56*gather+.36*gush)
@@ -507,6 +569,10 @@ def octopus_animation(rig, level, data):
                     z += .30*u*u*settled+.052*u
                     out -= .24*u*u*settled
                 point = rest+radius*(out*radial+across*cross+Vector((0, front, z)))
+                if carry and i < 2:
+                    cargo = radius*Vector((sign*(.08*u+.35*sin(pi*u*.91)), .06+.68*u,
+                                           .26+(.26+.02*sin(phase-.4))*u+.06*sin(pi*u)))
+                    point = point.lerp(cargo, smooth(.20, .64, u))
                 if swim:
                     target = sign*(1.76+.46*abs(angle))
                     bank = .14*sin(pi*u)**2 if level == 4 and i == 2 else 0
@@ -520,7 +586,15 @@ def octopus_animation(rig, level, data):
                     point = Vector((sin(a)*length, cos(a)*length,
                                     rest.z+radius*(.10*u+.09*u*u*sin(lag)+.035*u*pulse+bank)))
                 point += (movement @ rest-rest)*(1-u)**2
+                if stepping and j >= 2:
+                    # A smooth arch distributes the pull over the arm. The
+                    # terminal tangent angles down into the planted pad.
+                    t = (j-2)/(ARM_BONES-2)
+                    s = 1-t
+                    point = s**3*shoulder+3*s*s*t*push_off+3*s*t*t*touchdown+t**3*target
                 floor = radius*(.022+.105*(1-u)**1.2)
+                if stepping:
+                    floor = radius*.16*(1-u)**.72
                 point.z = max(floor, point.z)
                 tips.append(point)
             if work:
@@ -560,6 +634,12 @@ def octopus_animation(rig, level, data):
                 correction = tip-tips[-1]
                 for j in range(3, ARM_BONES+1):
                     tips[j] += correction*float(smooth(2, ARM_BONES-1, j))
+            elif stepping:
+                # Fit the last segment to its original length for exact pad
+                # placement. Distribute the correction into the taper.
+                correction = target-rig.data.bones[names[i][-1]].length*tangent-tips[-2]
+                for j in range(6, ARM_BONES):
+                    tips[j] += correction*smooth(5, ARM_BONES-1, j)
             elif not swim:
                 tips = with_tip(rig, names[i], tips, tips[-1])
             solve(poses, tips, parent, keep_up=swim)
@@ -655,6 +735,131 @@ def frame_mesh(camera, mesh, direction=(.68, 1, .52), margin=1.16, aim=None, fra
     camera.data.ortho_scale = frame_size or margin*max(np.ptp(local[:, 0]), ratio*np.ptp(local[:, 1]))
 
 
+def export_fbx(path, rig, mesh, lod):
+    bpy.ops.object.select_all(action="DESELECT")
+    if lod:
+        lod.hide_set(False)
+    for obj in (rig, mesh, lod):
+        if obj:
+            obj.select_set(True)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.export_scene.fbx(
+        filepath=str(path), use_selection=True,
+        object_types={"ARMATURE", "MESH"}, global_scale=1, apply_unit_scale=True,
+        apply_scale_options="FBX_SCALE_UNITS", use_space_transform=True,
+        axis_forward="-Z", axis_up="Y", bake_space_transform=False,
+        use_mesh_modifiers=True, mesh_smooth_type="FACE", use_tspace=True,
+        add_leaf_bones=False, use_armature_deform_only=False, armature_nodetype="NULL",
+        bake_anim=True, bake_anim_use_all_bones=True, bake_anim_use_nla_strips=False,
+        bake_anim_use_all_actions=True, bake_anim_force_startend_keying=True,
+        bake_anim_step=1, bake_anim_simplify_factor=0, path_mode="STRIP")
+    if lod:
+        lod.hide_set(True)
+
+
+def fbx_tangent_basis(root):
+    objects = next(node for node in root.elems if node.id == b"Objects")
+    return {
+        node.props[1]: {
+            layer.id: next(item.props[0] for item in layer.elems if item.id == field)
+            for layer in node.elems if (field := {
+                b"LayerElementTangent": b"Tangents", b"LayerElementBinormal": b"Binormals",
+            }.get(layer.id))
+        }
+        for node in objects.elems if node.id == b"Geometry"
+    }
+
+
+def export_locomotion_fbx(path, rig, mesh, lod, basis):
+    from io_scene_fbx import encode_bin
+
+    # MikkTSpace may round a few values differently after a .blend reload.
+    # Keep the shipped tangent space exactly when only animation was edited.
+    write = encode_bin.write
+
+    def write_with_basis(filename, root, version):
+        objects = next(node for node in root.elems if node.id == b"Objects")
+        for geometry in (node for node in objects.elems if node.id == b"Geometry"):
+            for layer in geometry.elems:
+                values = basis[geometry.props[1][4:]].get(layer.id)
+                if values is None:
+                    continue
+                field = b"Tangents" if layer.id == b"LayerElementTangent" else b"Binormals"
+                data = next(node for node in layer.elems if node.id == field)
+                data.props.clear()
+                data.props_type.clear()
+                data.add_float64_array(values)
+        write(filename, root, version)
+
+    encode_bin.write = write_with_basis
+    try:
+        export_fbx(path, rig, mesh, lod)
+    finally:
+        encode_bin.write = write
+
+
+def bake_action(rig, clip, spec, sample):
+    end, loop, contacts, transfer = spec
+    markers = [(f"Sand contact {','.join(map(str, active))}", frame)
+               for frame, active in contacts.items()]
+    markers.extend(zip(("Transfer start", "Transfer peak", "Transfer end"), transfer))
+    previous = {}
+
+    def sample_frame(frame):
+        poses = sample(clip, frame)
+        if clip in GAITS:
+            # Equivalent Euler representations can be a full revolution
+            # apart. Keep adjacent keys on the same rotation branch.
+            for name, (rotation, translation, scale) in poses.items():
+                euler = Euler(tuple(angle*pi/180 for angle in rotation))
+                if name in previous:
+                    euler = euler.to_quaternion().to_euler("XYZ", previous[name])
+                previous[name] = euler
+                poses[name] = pose(tuple(angle*180/pi for angle in euler), translation, scale)
+        return poses
+
+    action = make_action(rig, clip, end, sample_frame, markers)
+    channelbag = action.layers[0].strips[0].channelbag(action.slots[0])
+    for fc in channelbag.fcurves:
+        for key in fc.keyframe_points:
+            key.interpolation = "LINEAR"
+    action.use_cyclic = loop
+    return action
+
+
+def bake_locomotion(species, level, build_model, sample_poses):
+    # Read the same centreline recipe used by the rig builder without
+    # assembling replacement meshes, bones or textures.
+    creature = Creature(f"Creature_{species}", 4)
+    data = build_model(creature, level)
+    rig = bpy.data.objects[creature.name]
+    sample = sample_poses(rig, level, data)
+    actions = {}
+    for clip, spec in gait_specs(species, level).items():
+        if old := bpy.data.actions.get(clip):
+            bpy.data.actions.remove(old)
+        actions[clip] = bake_action(rig, clip, spec, sample)
+    return rig, actions
+
+
+def revise_locomotion(species, level, build_model, sample_poses):
+    from io_scene_fbx.parse_fbx import parse
+
+    name = asset_name(species, level)
+    path = SOURCE/(name+".blend")
+    bpy.ops.wm.open_mainfile(filepath=str(path))
+    bpy.context.preferences.filepaths.save_version = 0
+    active = bpy.data.objects[f"Creature_{species}"].animation_data.action.name
+    frame = bpy.context.scene.frame_current
+    rig, _ = bake_locomotion(species, level, build_model, sample_poses)
+    mesh = bpy.data.objects[rig.name+"_Mesh"]
+    pose_at(rig, bpy.data.actions[active], frame)
+    fbx = output_dir(species)/(name+".fbx")
+    basis = fbx_tangent_basis(parse(str(fbx))[0])
+    export_locomotion_fbx(fbx, rig, mesh, bpy.data.objects[mesh.name+"_LOD1"], basis)
+    bpy.ops.wm.save_as_mainfile(filepath=str(path), relative_remap=False, compress=True)
+
+
 def export_level(species, level, build_model, charts, specs, sample_poses):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.preferences.filepaths.save_version = 0
@@ -672,18 +877,7 @@ def export_level(species, level, build_model, charts, specs, sample_poses):
     assert max(map(len, creature.weights)) <= 4
     lod = lod_mesh(mesh) if level >= 4 else None
     sample = sample_poses(rig, level, data)
-    actions = {}
-    for clip, (end, loop, contacts, transfer) in specs(level).items():
-        markers = [(f"Sand contact {','.join(map(str, active))}", frame)
-                   for frame, active in contacts.items()]
-        markers.extend(zip(("Transfer start", "Transfer peak", "Transfer end"), transfer))
-        action = make_action(rig, clip, end, lambda frame: sample(clip, frame), markers)
-        channelbag = action.layers[0].strips[0].channelbag(action.slots[0])
-        for fc in channelbag.fcurves:
-            for key in fc.keyframe_points:
-                key.interpolation = "LINEAR"
-        action.use_cyclic = loop
-        actions[clip] = action
+    actions = {clip: bake_action(rig, clip, spec, sample) for clip, spec in specs(level).items()}
 
     size = max(np.ptp(points_world(mesh), axis=0))
     camera, _ = studio_for(size)
@@ -691,23 +885,7 @@ def export_level(species, level, build_model, charts, specs, sample_poses):
     scene.frame_start, scene.frame_end = 1, specs(level)["Idle"][0]
     set_pose(rig, actions["Idle"], 1)
     frame_mesh(camera, mesh)
-    bpy.ops.object.select_all(action="DESELECT")
-    for obj in (rig, mesh, lod):
-        if obj:
-            obj.select_set(True)
-    bpy.context.view_layer.objects.active = rig
-    bpy.ops.export_scene.fbx(
-        filepath=str(folder/(name+".fbx")), use_selection=True,
-        object_types={"ARMATURE", "MESH"}, global_scale=1, apply_unit_scale=True,
-        apply_scale_options="FBX_SCALE_UNITS", use_space_transform=True,
-        axis_forward="-Z", axis_up="Y", bake_space_transform=False,
-        use_mesh_modifiers=True, mesh_smooth_type="FACE", use_tspace=True,
-        add_leaf_bones=False, use_armature_deform_only=False, armature_nodetype="NULL",
-        bake_anim=True, bake_anim_use_all_bones=True, bake_anim_use_nla_strips=False,
-        bake_anim_use_all_actions=True, bake_anim_force_startend_keying=True,
-        bake_anim_step=1, bake_anim_simplify_factor=0, path_mode="STRIP")
-    if lod:
-        lod.hide_set(True)
+    export_fbx(folder/(name+".fbx"), rig, mesh, lod)
     for screen in bpy.data.screens:
         for view in screen.areas:
             if view.type == "VIEW_3D":
@@ -769,11 +947,54 @@ def octopus_overlaps(vertices, surfaces):
             for j, b in enumerate(trees[i+1:], i+1) if (matches := a.overlap(b))}
 
 
-def verify(species, level, specs, tip, measure):
+def distal_vertex_arms(mesh, species):
+    """Identify the distal skin that is allowed to touch down with its foot."""
+    indices = {}
+    for group in mesh.vertex_groups:
+        fields = group.name.split(".")
+        if species == "Octopus" and fields[0] == "Arm" and int(fields[2]) >= 7:
+            indices[group.index] = int(fields[1])-1
+        if species == "Lobster" and fields[0] == "Leg" and fields[-1] in ("Shin", "Foot"):
+            indices[group.index] = (4 if fields[1] == "R" else 0)+int(fields[2])-1
+    return np.array([indices.get(max(v.groups, key=lambda weight: weight.weight).group, -1)
+                     for v in mesh.data.vertices])
+
+
+def gait_contacts(species, rig, guides):
+    if species == "Octopus":
+        feet = [(rig.pose.bones[tip_name(i)], Vector((0, 0, 0))) for i in range(1, 9)]
+        return feet, octopus_foot_phase, .75
+    from build_lobster import lobster_foot_phase
+
+    feet = []
+    for names, path in guides["legs"].items():
+        bone = rig.pose.bones[names[-1]]
+        feet.append((bone, bone.bone.matrix_local.inverted() @ path[-1]))
+    return feet, lobster_foot_phase, .5
+
+
+def contact_drift(rig, action, feet, phase_at, stance, indices, timing):
+    intervals, stride, yaw = timing
+    drift = []
+    for i in indices:
+        bone, local = feet[i]
+        phase0 = (-phase_at(0, i, yaw))%1
+        trace = []
+        for tick in range(81):
+            cycle = phase0+stance*tick/80
+            pose_at(rig, action, 1+(cycle%1)*intervals)
+            point = rig.matrix_world @ bone.matrix @ local
+            trace.append(Quaternion(UP, yaw*cycle*pi/180) @ point + Vector((0, stride*cycle, 0)))
+        drift.append(max((point-trace[0]).length for point in trace))
+    return drift
+
+
+def verify(species, level, specs, tip, measure, build_model):
     name = asset_name(species, level)
     expected = None
     socket_positions = None
     failures = []
+    guides = build_model(Creature(f"Creature_{species}", 4), level) if level >= 4 else None
 
     for kind in ("BLEND", "FBX"):
         if kind == "BLEND":
@@ -846,6 +1067,9 @@ def verify(species, level, specs, tip, measure):
         pose_at(rig, actions["Idle"], 1)
         print(f"MEASURE {kind} L{level} {measure(rig, level)}")
         check_surfaces = octopus_surfaces(mesh) if kind == "BLEND" and species == "Octopus" else None
+        if guides:
+            feet, phase_at, stance = gait_contacts(species, rig, guides)
+            vertex_arms = [distal_vertex_arms(obj, species) for obj in (mesh, lod)]
         for clip, (end, loop, contacts, transfer) in specs(level).items():
             action = actions[clip]
             assert np.allclose(tuple(action.frame_range), (1, end), atol=.001), (clip, action.frame_range[:])
@@ -859,15 +1083,26 @@ def verify(species, level, specs, tip, measure):
             reaches = []
             contact_z = []
             overlaps = []
+            gait = clip in GAITS
+            if gait:
+                timing = gait_timing(species, level, clip)
+                intervals, stride, yaw = timing
+                active_feet = range(2 if species == "Octopus" and clip == "Carry" else 0, 8)
             for tick in range(2, 2*end+1):
                 frame = tick/2
                 pose_at(rig, action, frame)
                 grip = np.array(rig.matrix_world @ rig.pose.bones["Grip"].matrix)
                 assert np.max(abs(grip-origin["Grip"])) < .0001, (kind, level, clip, frame)
                 vertices = points_world(mesh, True)
-                z_values = [float(vertices[:, 2].min())]
+                skins = [vertices]
                 if lod:
-                    z_values.append(float(points_world(lod, True)[:, 2].min()))
+                    skins.append(points_world(lod, True))
+                if gait:
+                    planted = [i for i in active_feet if phase_at((frame-1)/intervals, i, yaw) <= stance]
+                    assert len(planted) >= 4
+                    z_values = [float(skin[~np.isin(arms, planted), 2].min()) for skin, arms in zip(skins, vertex_arms)]
+                else:
+                    z_values = [float(skin[:, 2].min()) for skin in skins]
                 if check_surfaces and (frame == 1 or frame % 3 == 0 or frame in contacts or frame in transfer):
                     pairs = octopus_overlaps(vertices, check_surfaces)
                     if pairs:
@@ -893,6 +1128,13 @@ def verify(species, level, specs, tip, measure):
                 loop_error = max(np.max(abs(np.array(rig.matrix_world @ p.matrix)-origin[p.name]))
                                  for p in rig.pose.bones)
                 assert loop_error < .0001, (kind, level, clip, loop_error)
+            if gait:
+                drift = contact_drift(rig, action, feet, phase_at, stance, active_feet, timing)
+                tolerance = .030 if species == "Octopus" else .015
+                if max(drift) > tolerance:
+                    failures.append((kind, level, clip, "stance drift", drift))
+                print(f"GAIT {kind} L{level} {clip} stride={stride:.6f} speed={30*stride/intervals:.6f} "
+                      f"steps={intervals} yaw={yaw:+g} drift_mm={fmt(1000*d for d in drift)}")
             print(f"CLIP {kind} L{level} {clip} 1-{end} loop={int(loop)} err={loop_error:.2g} "
                   f"minZ={worst[0]:.6f}@{worst[1]:g} contactZ={';'.join(contact_z) or '-'} "
                   f"reach={';'.join(reaches) or '-'} transfer={transfer or '-'}", flush=True)
@@ -1079,6 +1321,132 @@ def prepare_clip_stage(scene, mesh, species):
     scene.render.use_persistent_data = True
     preview_camera(scene, mesh, species)
 
+def locomotion_grid(scene, cell):
+    floor = bpy.data.objects["Backdrop"]
+    material = floor.data.materials[0].copy()
+    floor.data.materials[0] = material
+    reference = bpy.data.objects.new("Moving ground coordinates", None)
+    scene.collection.objects.link(reference)
+    reference.scale = (cell,)*3
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    tex = nodes.new("ShaderNodeTexCoord")
+    tex.object = reference
+    grid = nodes.new("ShaderNodeTexBrick")
+    grid.offset = 0
+    for name, value in (
+        ("Scale", 1), ("Brick Width", 1), ("Row Height", 1), ("Mortar Size", .012),
+        ("Mortar Smooth", .006), ("Color1", (.32, .24, .14, 1)),
+        ("Color2", (.27, .20, .12, 1)), ("Mortar", (.095, .075, .055, 1)),
+    ):
+        grid.inputs[name].default_value = value
+    links.new(tex.outputs["Object"], grid.inputs["Vector"])
+    links.new(grid.outputs["Color"], nodes.get("Principled BSDF").inputs["Base Color"])
+    return reference
+
+
+def locomotion_video(scene, rig, ground, segments, path):
+    """Review a cyclic action against the inverse of its advertised ground motion."""
+    animation = rig.animation_data
+    animation.action = None
+    track = animation.nla_tracks.new()
+    start, travel, angle = 1, 0, 0
+    for action, intervals, stride, yaw, length, rate in segments:
+        strip = track.strips.new(action.name, start, action)
+        strip.action_slot = action.slots[0]
+        strip.repeat = length*rate/intervals
+        strip.scale = 1/rate
+        strip.extrapolation = "NOTHING"
+        for frame, distance, bearing in ((start, travel, angle),
+                                        (start+length, travel+stride*length*rate/intervals,
+                                         angle+yaw*length*rate/intervals)):
+            ground.location.y = -distance
+            ground.rotation_euler.z = -bearing*pi/180
+            ground.keyframe_insert("location", index=1, frame=frame)
+            ground.keyframe_insert("rotation_euler", index=2, frame=frame)
+        travel, angle = distance, bearing
+        start += length
+    action = ground.animation_data.action
+    for fc in action.layers[0].strips[0].channelbag(action.slots[0]).fcurves:
+        for key in fc.keyframe_points:
+            key.interpolation = "LINEAR"
+    # Keep the 30 fps action and ground speeds in real time in the 15 fps review.
+    scene.frame_start, scene.frame_end, scene.frame_step = 1, start-1, 2
+    scene.render.fps = 15
+    video_output(scene.render, path)
+    try:
+        bpy.ops.render.render(animation=True)
+        path.with_name(f"{path.stem}0001-{scene.frame_end:04d}.mp4").replace(path)
+    finally:
+        animation.nla_tracks.remove(track)
+        bpy.data.actions.remove(action)
+        ground.location.y = ground.rotation_euler.z = 0
+        scene.frame_step = 1
+        scene.render.fps = 30
+        scene.render.image_settings.media_type = "IMAGE"
+        scene.render.image_settings.file_format = "PNG"
+
+
+def render_locomotion(species, level, clips, before=False):
+    name = asset_name(species, level)
+    bpy.ops.wm.open_mainfile(filepath=str(SOURCE/(name+".blend")))
+    rig = bpy.data.objects[f"Creature_{species}"]
+    mesh = bpy.data.objects[rig.name+"_Mesh"]
+    scene = bpy.context.scene
+    size = float(max(np.ptp(points_world(mesh), axis=0)))
+    prepare_clip_stage(scene, mesh, species)
+    scene.eevee.taa_render_samples = 8
+    aim = (0, .04*size, .14*size)
+    view = (1, .62, .54) if species == "Octopus" else (1, .66, .43)
+    frame_mesh(scene.camera, mesh, direction=view, aim=aim, frame_size=1.37*size)
+    ground = locomotion_grid(scene, size/8)
+    folder = ART/"Renders"/species/"R02_Locomotion"
+    folder.mkdir(parents=True, exist_ok=True)
+    prefix = f"{species}_L{level}"
+    ink = review_ink("Locomotion caption", (.91, .91, .81))
+    label = review_label(scene.camera, ink, "Locomotion caption", size*.032)
+    label.location = (0, -.449, -1)
+    label.location.y *= size
+    if before:
+        stride, field_speed, intervals = (4, 3.2, 48) if species == "Octopus" else (.5632, 2.6, 60)
+        assert bpy.data.actions["Walk"].frame_range[1] == intervals+1, "Load the R01 source for the before video"
+        label.data.body = f"R01 Walk   |   {field_speed:.2f} m/s field playback"
+        rate = field_speed*intervals/(30*stride)
+        segment = (bpy.data.actions["Walk"], intervals, stride, 0, 144, rate)
+        locomotion_video(scene, rig, ground, [segment], folder/f"{prefix}_Before_Walk.mp4")
+        return
+
+    def segment(clip, length):
+        return (bpy.data.actions[clip], *gait_timing(species, level, clip), length, 1)
+
+    for clip in clips:
+        if clip == "After":
+            walk = gait_timing(species, level, "Walk")[0]
+            split = round(72/walk)*walk
+            label.data.body = "R02   |   Walk to Run"
+            locomotion_video(scene, rig, ground, [segment("Walk", split), segment("Run", 144-split)],
+                             folder/f"{prefix}_After_Walk_Run.mp4")
+            continue
+        intervals, stride, yaw = gait_timing(species, level, clip)
+        movement = f"{yaw:+g}° / cycle" if yaw else f"{stride*30/intervals:.2f} m/s"
+        label.data.body = f"{prefix.replace('_', ' ')}   |   {clip}   |   {movement}"
+        props = carry_bundle(rig, species, size) if clip == "Carry" else []
+        locomotion_video(scene, rig, ground, [segment(clip, 144)], folder/f"{prefix}_{clip}.mp4")
+        for prop in props:
+            bpy.data.objects.remove(prop, do_unlink=True)
+        if clip in ("Walk", "Run"):
+            side_scale = 1.64 if species == "Octopus" else 1.43
+            frame_mesh(scene.camera, mesh, direction=(1, 0, .14), aim=aim, frame_size=side_scale*size)
+            scene.eevee.taa_render_samples = 24
+            for phase in (.125, .625):
+                pose_at(rig, bpy.data.actions[clip], 1+phase*intervals)
+                ground.location.y = -stride*phase
+                label.data.body = f"{prefix.replace('_', ' ')}   |   {clip}   |   phase {phase:.1%}"
+                render_still(scene, folder/f"{prefix}_{clip}_Side_{phase*1000:03.0f}.png")
+            scene.eevee.taa_render_samples = 8
+            ground.location.y = 0
+            frame_mesh(scene.camera, mesh, direction=view, aim=aim, frame_size=1.37*size)
+
+
 COMPARE_FRAMES = {"Idle": 38, "Walk": 15, "Swim": 18, "MultiDig8": 22}
 
 
@@ -1234,13 +1602,27 @@ def run(species, build_model, charts, specs, sample_poses, tip, measure):
     mode.add_argument("--verify", action="store_true")
     mode.add_argument("--growth-renders", action="store_true")
     mode.add_argument("--review", action="store_true", help="Render a level from its saved source.")
+    mode.add_argument("--locomotion", action="store_true", help="Replace only the five locomotion takes.")
+    mode.add_argument("--locomotion-preview", action="store_true", help="Render the R02 moving-grid reviews.")
+    mode.add_argument("--locomotion-before", action="store_true", help="Render the L4 R01 Walk before rebaking.")
     args = cli.parse_args(sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else [])
-    if args.clip and not args.clips:
-        cli.error("--clip requires --clips")
-    if args.verify:
+    if args.clip and not (args.clips or args.locomotion_preview):
+        cli.error("--clip requires --clips or --locomotion-preview")
+    if args.locomotion_before or args.locomotion_preview:
+        if args.level not in ((4,) if args.locomotion_before else (4, 5)):
+            cli.error("Before previews require --level 4. R02 previews require --level 4 or 5.")
+        clips = args.clip or (*GAITS, *(("After",) if args.level == 4 else ()))
+        if set(clips)-set((*GAITS, "After")) or ("After" in clips and args.level != 4):
+            cli.error("Choose a locomotion clip, or After for the L4 Walk/Run comparison.")
+        render_locomotion(species, args.level, clips, args.locomotion_before)
+    elif args.locomotion:
+        if args.level not in (4, 5):
+            cli.error("--locomotion requires --level 4 or 5")
+        revise_locomotion(species, args.level, build_model, sample_poses)
+    elif args.verify:
         failures = []
         for level in [args.level] if args.level else range(1, 6):
-            failures.extend(verify(species, level, specs, tip, measure))
+            failures.extend(verify(species, level, specs, tip, measure, build_model))
         assert not failures, failures
         print(f"PASS {species} source and FBX verification", flush=True)
     elif args.compare:

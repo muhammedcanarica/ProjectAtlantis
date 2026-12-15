@@ -6,6 +6,7 @@ using Atlantis.Core;
 using Atlantis.Persistence;
 using Atlantis.Player;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Atlantis.DevTools
 {
@@ -46,8 +47,8 @@ namespace Atlantis.DevTools
                 Economy.SetDeveloperLevel(Content.ship.id, Content.ship.MaxLevel, Content.ship.MaxLevel);
                 Vector3 areaCentre = site.transform.position + new Vector3(grid.CellsX * 0.5f, 0f, grid.CellsZ * 0.5f) * grid.Spacing;
                 string[] species = { CreatureGrowthDefinition.OctopusId, CreatureGrowthDefinition.LobsterId };
-                // Four hand, two field, one whale and two ride shots per species; a skipped step fails the run.
-                expected = species.Length * 9;
+                // Four hand, two field, one whale, two ride shots and five CSV bursts per species.
+                expected = species.Length * 14;
                 string area = null;
                 for (int s = 0; s < species.Length; s++)
                 {
@@ -141,11 +142,16 @@ namespace Atlantis.DevTools
                     // Short in-game clips (PNG sequences; Claude converts them to MP4): area digging, waiting for
                     // orders, and walking after the diver.
                     yield return Burst($"{s + 1}6_{name}_clip_field_dig_L4", 60, () => Frame(actor.transform, 3.2f, 0.55f));
+                    yield return LocomotionBurst($"{name}_loco_area_L4", actor, 90, areaWindowSeconds: 60d);
+
                     commands.TryOrder(growth.id, CompanionOrder.Wait, out _);
                     yield return Burst($"{s + 1}7_{name}_clip_wait_L4", 50, () => Frame(actor.transform, 3f, 0.45f));
                     Teleport(actor.transform.position + actor.transform.right * 9f + Vector3.up * 1.2f);
                     commands.TryOrder(growth.id, CompanionOrder.Follow, out _);
                     yield return Burst($"{s + 1}8_{name}_clip_walk_L4", 70, () => Frame(actor.transform, 4f, 0.4f));
+
+                    Vector3 runway = site.transform.position + new Vector3(10f, 0f, 48f + 4f * s);
+                    yield return CaptureFollowAndTurns(actor, name, runway);
 
                     // 3. A whale takes the creature's sand; the creature plays Transfer from its mouth.
                     var whaleGrowth = Content.FindGrowth(FleetCreature.WhaleSpeciesId);
@@ -188,12 +194,14 @@ namespace Atlantis.DevTools
                     for (int i = 0; i < 10; i++)
                         yield return null;
                     swim.enabled = true;
+                    if (!TryStageRunway(actor, runway - Vector3.forward * 6f, CompanionState.Waiting))
+                        continue;
                     if (!actor.DeveloperMount(out message))
                     {
                         Debug.LogError($"[DiggerCapture] {name} mount: {message}");
                         continue;
                     }
-                    actor.DeveloperAutoDrive(6f);
+                    actor.DeveloperAutoDrive(6f, capture: true);
                     for (int shot = 0; shot < 2; shot++)
                     {
                         for (double end = Time.timeAsDouble + 1.6d; Time.timeAsDouble < end;)
@@ -201,9 +209,29 @@ namespace Atlantis.DevTools
                         yield return new WaitForEndOfFrame();
                         written += Write($"{s + 1}5_{name}_ride_L5_{(char)('a' + shot)}") ? 1 : 0;
                     }
-                    actor.DeveloperAutoDrive(6f);
-                    yield return Burst($"{s + 1}9_{name}_clip_ride_L5", 70, null);
+                    actor.DeveloperAutoDrive(6f, capture: true);
+                    yield return LocomotionBurst($"{s + 1}9_{name}_clip_ride_L5", actor, 70, useRideCamera: true);
                     actor.TryDismount(force: true);
+                    for (double end = Time.timeAsDouble + 0.5d; actor.IsShortSwimming && Time.timeAsDouble < end;)
+                        yield return null;
+                    bool stagedRide = TryStageRunway(actor, runway + Vector3.forward * 6f, CompanionState.Waiting);
+                    if (stagedRide && actor.DeveloperMount(out message))
+                    {
+                        yield return LocomotionBurst($"{name}_loco_ride_L5", actor, 150, frame =>
+                        {
+                            if (frame == 0)
+                                actor.DeveloperAutoDrive(6f, Vector2.up, capture: true);
+                            else if (frame == 60)
+                                actor.DeveloperAutoDrive(6f, Vector2.left, capture: true);
+                            else if (frame == 90)
+                                actor.DeveloperAutoDrive(6f, Vector2.right, capture: true);
+                            else if (frame == 120)
+                                actor.DeveloperAutoDrive(6f, Vector2.zero, capture: true);
+                        }, unloaded: true);
+                        actor.TryDismount(force: true);
+                    }
+                    else if (stagedRide)
+                        Debug.LogError($"[DiggerCapture] {name} locomotion mount: {message}");
                     for (int i = 0; i < 5; i++)
                         yield return null;
                     commands.TryOrder(growth.id, CompanionOrder.Wait, out _);
@@ -240,6 +268,169 @@ namespace Atlantis.DevTools
 
             void Aim(Vector3 eye, Vector3 target) =>
                 camera.transform.SetPositionAndRotation(eye, Quaternion.LookRotation(target - eye, Vector3.up));
+
+            static Vector3 Bearing(CreatureCompanion actor) => Vector3.ProjectOnPlane(actor.transform.forward, Vector3.up).normalized;
+
+            bool TryStageRunway(CreatureCompanion actor, Vector3 point, CompanionState state)
+            {
+                if (site.TryGroundHeight(point, out point.y))
+                {
+                    actor.RestoreField(point, 90f, state);
+                    if ((actor.transform.position - point).sqrMagnitude <= 0.1f)
+                        return true;
+                }
+                Debug.LogError($"[DiggerCapture] Could not stage {actor.DisplayName} on the locomotion runway.");
+                return false;
+            }
+
+            void PlaceFollowGoal(Vector3 goal, Vector3 facing)
+            {
+                Teleport(goal + facing * 2.5f + Vector3.up * 1.3f);
+                look.SetView(Quaternion.LookRotation(facing).eulerAngles.y, 20f);
+            }
+
+            IEnumerator CaptureFollowAndTurns(CreatureCompanion actor, string name, Vector3 runway)
+            {
+                commands.TryOrder(actor.CreatureId, CompanionOrder.Wait, out _);
+                for (double end = Time.timeAsDouble + 0.5d; actor.IsShortSwimming && Time.timeAsDouble < end;)
+                    yield return null;
+                Vector3 previousPosition = actor.transform.position;
+                float previousYaw = actor.transform.eulerAngles.y;
+                Vector3 previousPlayer = Input.transform.position;
+                float previousLook = Input.transform.eulerAngles.y;
+                if (!TryStageRunway(actor, runway, CompanionState.Following))
+                    yield break;
+                PlaceFollowGoal(actor.transform.position, Vector3.right);
+                yield return LocomotionBurst($"{name}_loco_follow_L4", actor, 150, frame =>
+                {
+                    if (frame == 12)
+                        PlaceFollowGoal(actor.transform.position + Vector3.right * 5.8f, Vector3.right);
+                    else if (frame == 56)
+                    {
+                        Vector3 reverse = Quaternion.AngleAxis(-179f, Vector3.up) * Bearing(actor);
+                        PlaceFollowGoal(actor.transform.position + reverse * 3.15f, reverse);
+                    }
+                }, unloaded: true);
+                yield return LocomotionBurst($"{name}_loco_turn_L4", actor, 90, frame =>
+                {
+                    if (frame is 0 or 45)
+                    {
+                        Vector3 direction = Quaternion.AngleAxis(frame == 0 ? -140f : 140f, Vector3.up) * Bearing(actor);
+                        PlaceFollowGoal(actor.transform.position, direction);
+                    }
+                });
+                actor.RestoreField(previousPosition, previousYaw, CompanionState.Following);
+                Teleport(previousPlayer);
+                look.SetView(previousLook, 20f);
+            }
+
+            IEnumerator LocomotionBurst(string name, CreatureCompanion actor, int frames,
+                Action<int> beforeFrame = null, bool unloaded = false,
+                double areaWindowSeconds = 0d, bool useRideCamera = false)
+            {
+                string folder = Path.Combine(directory, name);
+                Directory.CreateDirectory(folder);
+                using var csv = new StreamWriter(Path.Combine(directory, name + ".csv"));
+                csv.WriteLine("time_s,state,clip,run_weight,speed_m_s,yaw_deg_s,gait_phase");
+                float captureStep = Time.captureDeltaTime;
+                Vector3 previous = actor.transform.position;
+                float yaw = actor.transform.eulerAngles.y;
+                double started = Time.timeAsDouble;
+                bool areaOnly = areaWindowSeconds > 0d, riding = actor.IsRidden;
+                double end = areaOnly ? started + areaWindowSeconds : double.PositiveInfinity;
+                int recorded = 0, walkFrames = 0, walks = 0;
+                bool moved = false, turnedLeft = false, turnedRight = false;
+                bool complete = true;
+                var stock = actor.Stock;
+                long carried = stock.Grams;
+                var regions = unloaded ? stock.CaptureRegions() : null;
+                if (unloaded)
+                    stock.Restore(0, stock.DepositedGrams, stock.DispersedGrams);
+                if (!useRideCamera)
+                {
+                    Time.captureDeltaTime = 1f / 30f;
+                    RenderPipelineManager.beginCameraRendering += FrameSide;
+                }
+                try
+                {
+                    while (recorded < frames && Time.timeAsDouble < end)
+                    {
+                        beforeFrame?.Invoke(recorded);
+                        yield return null;
+                        yield return new WaitForEndOfFrame();
+                        Vector3 position = actor.transform.position;
+                        float currentYaw = actor.transform.eulerAngles.y;
+                        float speed = Vector3.ProjectOnPlane(position - previous, Vector3.up).magnitude / Time.deltaTime;
+                        float yawSpeed = Mathf.DeltaAngle(yaw, currentYaw) / Time.deltaTime;
+                        previous = position;
+                        yaw = currentYaw;
+                        if (areaOnly)
+                        {
+                            if (Time.timeAsDouble >= end)
+                                break;
+                            if (actor.State != CompanionState.MovingToTarget)
+                            {
+                                walkFrames = 0;
+                                continue;
+                            }
+                            // Keep up to one second per walk so the burst spans multiple trips between cells.
+                            if (speed <= 0.01f || walkFrames >= 30)
+                                continue;
+                            if (walkFrames++ == 0)
+                                walks++;
+                        }
+                        if (!GameViewCapture.TryWriteFrame(Path.Combine(folder, $"frame_{recorded:000}.png")))
+                        {
+                            Debug.LogError($"[DiggerCapture] Failed locomotion frame {name} {recorded}.");
+                            complete = false;
+                        }
+                        var (clip, weight, phase) = actor.ContactPlayback;
+                        csv.WriteLine(FormattableString.Invariant(
+                            $"{Time.timeAsDouble - started:F4},{actor.State},{clip},{weight:F4},{speed:F4},{yawSpeed:F4},{phase:F4}"));
+                        recorded++;
+                        if (riding && actor.IsRidden)
+                        {
+                            moved |= speed > 0.1f;
+                            turnedLeft |= yawSpeed < -12f;
+                            turnedRight |= yawSpeed > 12f;
+                        }
+                    }
+                }
+                finally
+                {
+                    if (!useRideCamera)
+                        RenderPipelineManager.beginCameraRendering -= FrameSide;
+                    Time.captureDeltaTime = captureStep;
+                    if (unloaded)
+                        stock.Restore(carried, stock.DepositedGrams, stock.DispersedGrams, regions);
+                }
+                if (areaOnly && walks < 3)
+                {
+                    Debug.LogError($"[DiggerCapture] {name} recorded only {walks} area walks ({recorded} frames).");
+                    complete = false;
+                }
+                if (riding && (!moved || (!useRideCamera && !(turnedLeft && turnedRight))))
+                {
+                    Debug.LogError($"[DiggerCapture] {name} ride evidence: moving={moved}, left={turnedLeft}, right={turnedRight}.");
+                    complete = false;
+                }
+                if (complete)
+                {
+                    written++;
+                    string walkCount = areaOnly ? $" from {walks} walks" : "";
+                    Debug.Log($"[DiggerCapture] {folder} ({recorded} frames{walkCount} and CSV)");
+                }
+
+                void FrameSide(ScriptableRenderContext _, Camera rendered)
+                {
+                    if (rendered != camera)
+                        return;
+                    Vector3 centre = actor.transform.position + Vector3.up * (actor.IsRidden ? 1.2f : 0.55f);
+                    float distance = actor.IsRidden ? 6.5f : 4.1f;
+                    Vector3 side = Vector3.Cross(Vector3.up, Bearing(actor));
+                    Aim(centre + side * distance + Vector3.up * 1.25f, centre);
+                }
+            }
 
             void SetArmsHidden(bool hidden)
             {

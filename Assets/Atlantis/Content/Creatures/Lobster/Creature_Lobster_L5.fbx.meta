@@ -36,7 +36,7 @@ ModelImporter:
       takeName: Creature_Lobster|Carry
       internalID: 8717656216351741112
       firstFrame: 0
-      lastFrame: 66
+      lastFrame: 44
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -206,6 +206,35 @@ ModelImporter:
       maskSource: {instanceID: 0}
       additiveReferencePoseFrame: 0
     - serializedVersion: 16
+      name: Run
+      takeName: Creature_Lobster|Run
+      internalID: 1875590339680943234
+      firstFrame: 0
+      lastFrame: 24
+      wrapMode: 0
+      orientationOffsetY: 0
+      level: 0
+      cycleOffset: 0
+      loop: 0
+      hasAdditiveReferencePose: 0
+      loopTime: 1
+      loopBlend: 0
+      loopBlendOrientation: 0
+      loopBlendPositionY: 0
+      loopBlendPositionXZ: 0
+      keepOriginalOrientation: 0
+      keepOriginalPositionY: 1
+      keepOriginalPositionXZ: 0
+      heightFromFeet: 0
+      mirror: 0
+      bodyMask: 01000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000u
+      curves: []
+      events: []
+      transformMask: []
+      maskType: 3
+      maskSource: {instanceID: 0}
+      additiveReferencePoseFrame: 0
+    - serializedVersion: 16
       name: Swim
       takeName: Creature_Lobster|Swim
       internalID: 142318264232981908
@@ -268,7 +297,7 @@ ModelImporter:
       takeName: Creature_Lobster|Turn
       internalID: -3078399842097998278
       firstFrame: 0
-      lastFrame: 64
+      lastFrame: 36
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -297,7 +326,7 @@ ModelImporter:
       takeName: Creature_Lobster|TurnRight
       internalID: -5152273350727707897
       firstFrame: 0
-      lastFrame: 64
+      lastFrame: 36
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -355,7 +384,7 @@ ModelImporter:
       takeName: Creature_Lobster|Walk
       internalID: -3611425252763030560
       firstFrame: 0
-      lastFrame: 60
+      lastFrame: 44
       wrapMode: 0
       orientationOffsetY: 0
       level: 0

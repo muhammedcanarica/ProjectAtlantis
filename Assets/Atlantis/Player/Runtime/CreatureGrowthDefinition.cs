@@ -24,12 +24,15 @@ namespace Atlantis.Player
         [Min(0f)] public float swimSpeed;
         [Min(0f)] public float walkSpeed;
         [Min(0f)] public float walkStride;
+        [Min(0f)] public float runStride;
+        [Min(0f)] public float turnDegreesPerCycle;
         [Min(0f)] public float digInterval;
         [Min(0)] public int companionCapacityLitres;
         [Range(1, MaxDigPoints)] public int digPoints = 1;
         [Min(0f)] public float digReach;
 
         public int DigPoints => Mathf.Clamp(digPoints, 1, MaxDigPoints);
+        internal float TurnDegrees => turnDegreesPerCycle > 0f ? turnDegreesPerCycle : 100f;
 
         internal CreatureGrowthLevel WithPowerScale(float scale)
         {

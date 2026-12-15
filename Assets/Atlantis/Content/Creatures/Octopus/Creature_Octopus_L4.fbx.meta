@@ -36,7 +36,7 @@ ModelImporter:
       takeName: Creature_Octopus|Carry
       internalID: 7030828401296335704
       firstFrame: 0
-      lastFrame: 60
+      lastFrame: 32
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -264,6 +264,35 @@ ModelImporter:
       maskSource: {instanceID: 0}
       additiveReferencePoseFrame: 0
     - serializedVersion: 16
+      name: Run
+      takeName: Creature_Octopus|Run
+      internalID: 5131059581926143103
+      firstFrame: 0
+      lastFrame: 16
+      wrapMode: 0
+      orientationOffsetY: 0
+      level: 0
+      cycleOffset: 0
+      loop: 0
+      hasAdditiveReferencePose: 0
+      loopTime: 1
+      loopBlend: 0
+      loopBlendOrientation: 0
+      loopBlendPositionY: 0
+      loopBlendPositionXZ: 0
+      keepOriginalOrientation: 0
+      keepOriginalPositionY: 1
+      keepOriginalPositionXZ: 0
+      heightFromFeet: 0
+      mirror: 0
+      bodyMask: 01000000010000000100000001000000010000000100000001000000010000000100000001000000010000000100000001000000u
+      curves: []
+      events: []
+      transformMask: []
+      maskType: 3
+      maskSource: {instanceID: 0}
+      additiveReferencePoseFrame: 0
+    - serializedVersion: 16
       name: Swim
       takeName: Creature_Octopus|Swim
       internalID: -1187890238745585387
@@ -326,7 +355,7 @@ ModelImporter:
       takeName: Creature_Octopus|Turn
       internalID: -534812263136795728
       firstFrame: 0
-      lastFrame: 56
+      lastFrame: 32
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -355,7 +384,7 @@ ModelImporter:
       takeName: Creature_Octopus|TurnRight
       internalID: -1572498695475528132
       firstFrame: 0
-      lastFrame: 56
+      lastFrame: 32
       wrapMode: 0
       orientationOffsetY: 0
       level: 0
@@ -413,7 +442,7 @@ ModelImporter:
       takeName: Creature_Octopus|Walk
       internalID: -2565506482201080726
       firstFrame: 0
-      lastFrame: 48
+      lastFrame: 32
       wrapMode: 0
       orientationOffsetY: 0
       level: 0

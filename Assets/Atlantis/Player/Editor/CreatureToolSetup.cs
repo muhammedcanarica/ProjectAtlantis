@@ -558,7 +558,8 @@ namespace Atlantis.Player.Editor
                         clips.SingleOrDefault(clip => clip.name == "Wait"),
                         field ? clips.SingleOrDefault(clip => clip.name == "Turn") : null,
                         field ? clips.SingleOrDefault(clip => clip.name == "Carry") : null,
-                        field ? clips.SingleOrDefault(clip => clip.name == "TurnRight") : null);
+                        field ? clips.SingleOrDefault(clip => clip.name == "TurnRight") : null,
+                        runClip: field ? Clip("Run") : null);
                     var prefab = PrefabUtility.SaveAsPrefabAsset(root, prefabPath);
                     if (prefab == null)
                         throw new InvalidOperationException($"Could not save {prefabPath}.");
@@ -618,7 +619,7 @@ namespace Atlantis.Player.Editor
                 // The FBX takes already carry the inclusive ranges from the art README.
                 clip.name = clip.takeName.Split('|')[^1];
                 clip.loopTime = clip.name is "Idle" or "Walk" or "Swim" || clip.name == loop ||
-                    contactRig && clip.name is ("MultiDig2" or "MultiDig4" or "MultiDig8" or "DualDig" or "Wait" or "Turn" or "TurnRight" or "Carry");
+                    contactRig && clip.name is ("MultiDig2" or "MultiDig4" or "MultiDig8" or "DualDig" or "Wait" or "Turn" or "TurnRight" or "Carry" or "Run");
             }
             if (!configured.Select(ClipSettings).SequenceEqual(clips.Select(ClipSettings)))
             {

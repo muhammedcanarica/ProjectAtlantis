@@ -3,6 +3,11 @@ using System.Collections.Generic;
 using Atlantis.Core;
 using UnityEngine;
 
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Atlantis.Presentation")]
+#if UNITY_EDITOR
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Atlantis.Tests.PlayMode")]
+#endif
+
 namespace Atlantis.Player
 {
     public enum ContactMotion { Idle, Wait, Walk, Swim, Turn, Carry }
@@ -16,7 +21,10 @@ namespace Atlantis.Player
             (float forwardDistance, float yawDegrees)? rideMotion = null);
         void PoseCompanionMotion(float distance, bool swimming, float deltaTime);
         void PoseRideMotion(float forwardDistance, float yawDegrees, float deltaTime);
-        void PoseContactMotion(ContactMotion intent, float distance, float yawDegrees, float stride, float deltaTime);
+        void PoseContactMotion(ContactMotion intent, float distance, float speed, float yawDegrees,
+            CreatureGrowthLevel stats, float deltaTime);
+        internal float ContactTurnSeconds { get; }
+        internal (string Clip, float RunWeight, float Phase) ContactPlayback { get; }
         void PoseContactStroke(int points, float progress, bool field, float strokeSeconds, float deltaTime,
             bool recovering = false);
         float TransferSeconds { get; }
@@ -55,13 +63,20 @@ namespace Atlantis.Player
         private const float RecallDistance = 1.1f;
         private const float RecallRimReach = 1.65f;
         private const float RecallHeightTolerance = 0.05f;
-        private const double RouteTimeLimit = 14d;
+        internal const double RouteTimeLimit = 14d;
         private const string Unreachable = "Hedefe ulaşılamıyor";
         private const int WorkPoints = 5;
         private const float PlacementSeconds = 0.24f;
         private const float HopReach = 0.64f;
         private const float HopLift = 0.16f;
         private const float HopSeconds = 0.18f;
+        private const float ContactRampSeconds = 0.35f;
+        private const float ContactAreaRampSeconds = 0.12f;
+        private const float ContactShortAreaDistance = 2.5f;
+        private const float ContactSlowTurnAngle = 55f;
+        private const float ContactPivotAngle = 90f;
+        private const float ContactMaxTurnRate = 240f;
+        private const float ContactWorkAngle = 5f;
         private const float RideTurnAcceleration = 400f;
         private const float RideAccelerationTime = 0.45f;
         private const float RideBrakeTime = 0.25f;
@@ -126,6 +141,10 @@ namespace Atlantis.Player
         private bool hasRecallGround;
         private int sample, workTicks, detourSign;
         private double deadline, nextTick, strikeStart;
+        private double contactTurnTime, contactTurnSinceProgress;
+        private Vector3 contactProgressPosition;
+        private float contactSpeed;
+        private bool contactDigAligned;
         private bool contact, pickupOnArrival, posedWork;
         private double nextMarkerUpdate;
         private Collider[] overlaps = new Collider[8];
@@ -150,9 +169,20 @@ namespace Atlantis.Player
         private const double RideDemoDuration = 26d;
         private double developerRideUntil;
         private bool useRideDemo;
+        private Vector2? developerRideMove;
+        private bool developerCaptureDrive, developerRideReported;
 #endif
 
         public CreatureGrowthDefinition Growth { get; private set; }
+        internal (string Clip, float RunWeight, float Phase) ContactPlayback => visual.ContactPlayback;
+        private float ContactTurnRate => visual.ContactTurnSeconds > 0f
+            ? Mathf.Clamp(2.5f * stats.TurnDegrees / visual.ContactTurnSeconds, 90f, ContactMaxTurnRate) : 100f;
+        private bool IsShortContactAreaMove => workArea != null &&
+            (State is CompanionState.MovingToTarget or CompanionState.Digging) &&
+            Flat(workPoint - transform.position).sqrMagnitude <= ContactShortAreaDistance * ContactShortAreaDistance;
+        private Vector3 ContactWorkBearing => Flat(workPoint - transform.position);
+        private bool IsFacingContactWork => ContactWorkBearing.sqrMagnitude <= 0.0001f ||
+            Vector3.Angle(Flat(transform.forward), ContactWorkBearing) <= ContactWorkAngle;
         public string CreatureId => creature.Id;
         public string DisplayName { get; private set; }
         public int Level => creature.ResolveLevel(owner.Tool.Economy);
@@ -326,6 +356,8 @@ namespace Atlantis.Player
                 swimUntil = 0d;
                 PlaceOn(ground, player.forward);
                 placedAt = Time.timeAsDouble;
+                if (Growth.UsesContactRig)
+                    contactSpeed = 0f;
                 model.transform.localScale = modelScale * 0.72f;
                 return true;
             }
@@ -778,12 +810,15 @@ namespace Atlantis.Player
             double now = Time.timeAsDouble;
             nextGroundCheck = 0d;
             route.Reset(now);
+            contactTurnTime = contactTurnSinceProgress = contactSpeed = 0f;
+            contactProgressPosition = transform.position;
             deadline = now + RouteTimeLimit;
             detourSign = 1;
             followCheck = transform.position;
             followCheckAt = now;
             followStalls = 0;
             strikeStart = nextTick = now;
+            contactDigAligned = Growth.UsesContactRig && next == CompanionState.Digging && IsFacingContactWork;
             if (workArea != null && next == CompanionState.Digging)
                 idleSince = now;
             swimUntil = 0d;
@@ -881,9 +916,13 @@ namespace Atlantis.Player
                 Vector3 travelled = transform.position - previous;
                 bool swimming = wasHopping || IsShortSwimming;
                 if (Growth.UsesContactRig)
-                    PoseContactMotion(Flat(travelled).magnitude, Mathf.DeltaAngle(previousYaw, transform.eulerAngles.y), swimming,
+                {
+                    bool placed = placedAt == now;
+                    PoseContactMotion(placed ? 0f : Flat(travelled).magnitude,
+                        placed ? 0f : Mathf.DeltaAngle(previousYaw, transform.eulerAngles.y), swimming,
                         waiting: State is CompanionState.Waiting or CompanionState.Assigned || whaleWaitUntil > now ||
                             owner.IsCollectingFrom(this));
+                }
                 else
                     visual.PoseCompanionMotion(Flat(travelled).sqrMagnitude > 0.000001f ? travelled.magnitude : 0f,
                         swimming, Time.deltaTime);
@@ -930,20 +969,20 @@ namespace Atlantis.Player
         private void PoseContactMotion(float distance, float yaw, bool swimming, bool waiting = false)
         {
             float dt = Time.deltaTime;
+            float speed = dt > 0f ? Mathf.Abs(distance) / dt : 0f;
             ContactMotion intent;
             if (waiting)
                 intent = ContactMotion.Wait;
             else if (swimming)
                 intent = ContactMotion.Swim;
-            else if (Mathf.Abs(distance) <= 0.10f * dt && Mathf.Abs(yaw) >= 12f * dt)
+            else if (speed <= 0.10f && dt > 0f && Mathf.Abs(yaw) >= 12f * dt)
                 intent = ContactMotion.Turn;
             else if (Mathf.Abs(distance) > 0.0001f)
                 intent = Stock.Grams > 0 && Stock.Grams >= Stock.Free
                     ? ContactMotion.Carry : ContactMotion.Walk;
             else
                 intent = ContactMotion.Idle;
-            float stride = stats.walkStride > 0f ? stats.walkStride : stats.walkSpeed / 0.8f;
-            visual.PoseContactMotion(intent, distance, yaw, stride, dt);
+            visual.PoseContactMotion(intent, distance, speed, yaw, stats, dt);
         }
 
         private void UpdateGroundOrder(double now)
@@ -984,7 +1023,20 @@ namespace Atlantis.Player
             Vector3 facing = State == CompanionState.Digging && Flat(workPoint - transform.position).sqrMagnitude > 0.01f
                 ? workPoint - transform.position : transform.forward;
             if (TryGround(transform.position + Vector3.up * MaxStep, 120f, out var ground))
-                PlaceOn(ground, facing, preserveBearing: Growth.UsesContactRig && State == CompanionState.Following);
+            {
+                if (Growth.UsesContactRig && State == CompanionState.Digging)
+                {
+                    Vector3 bearing = ContactWorkBearing;
+                    if (bearing.sqrMagnitude > 0.0001f)
+                    {
+                        Vector3 forward = Flat(transform.forward).normalized;
+                        float turn = (IsShortContactAreaMove ? ContactMaxTurnRate : ContactTurnRate) * Time.deltaTime;
+                        float yaw = Vector3.SignedAngle(forward, bearing, Vector3.up);
+                        facing = Quaternion.AngleAxis(Mathf.Clamp(yaw, -turn, turn), Vector3.up) * forward;
+                    }
+                }
+                PlaceOn(ground, facing, preserveBearing: Growth.UsesContactRig);
+            }
             else if (State != CompanionState.Waiting)
             {
                 AbortRoute();
@@ -997,20 +1049,27 @@ namespace Atlantis.Player
             {
                 case CompanionState.Following:
                     // The follow goal moves with the player: no stall abort; a far-behind companion catches up near the player.
-                    route.Reset(now);
-                    deadline = now + RouteTimeLimit;
+                    route.Reset(Growth.UsesContactRig ? now - contactTurnTime : now);
+                    if (!Growth.UsesContactRig)
+                        deadline = now + RouteTimeLimit;
                     // If catch-up finds no free ground beside the player, keep walking instead of freezing.
                     bool far = Flat(owner.transform.position - transform.position).sqrMagnitude > CatchUpDistance * CatchUpDistance;
                     if (far && TryPlace())
+                    {
+                        if (Growth.UsesContactRig)
+                            deadline = now + RouteTimeLimit;
                         break;
+                    }
                     bool arrived = MoveTo(PlayerGroundGoal(FollowDistance), now);
+                    if (Growth.UsesContactRig && State != CompanionState.Following)
+                        break;
                     if (arrived && Growth.UsesContactRig)
                     {
                         Vector3 bearing = Flat(owner.transform.position - transform.position);
                         if (bearing.sqrMagnitude > 0.01f)
                         {
                             float yaw = Mathf.MoveTowardsAngle(transform.eulerAngles.y,
-                                Mathf.Atan2(bearing.x, bearing.z) * Mathf.Rad2Deg, 120f * Time.deltaTime);
+                                Mathf.Atan2(bearing.x, bearing.z) * Mathf.Rad2Deg, ContactTurnRate * Time.deltaTime);
                             PlaceOn(ground, Quaternion.Euler(0f, yaw, 0f) * Vector3.forward, preserveBearing: true);
                         }
                     }
@@ -1019,6 +1078,8 @@ namespace Atlantis.Player
                         followCheck = transform.position;
                         followCheckAt = now;
                         followStalls = 0;
+                        if (Growth.UsesContactRig)
+                            deadline = now + RouteTimeLimit;
                     }
                     else if (now - followCheckAt >= FollowStallSeconds)
                     {
@@ -1027,7 +1088,11 @@ namespace Atlantis.Player
                         followCheckAt = now;
                         detourSign *= -1;
                         if (++followStalls >= 2 && TryPlace())
+                        {
                             followStalls = 0;
+                            if (Growth.UsesContactRig)
+                                deadline = now + RouteTimeLimit;
+                        }
                     }
                     break;
                 case CompanionState.Returning:
@@ -1355,19 +1420,33 @@ namespace Atlantis.Player
                 return;
             }
             bool enabledInput = !rideInput.HasMenu && !rideInput.WheelCapturesInput;
-            if (!enabledInput)
-                rideSpeed = rideYawSpeed = 0f;
             Vector2 move = enabledInput ? rideInput.MoveInput : Vector2.zero;
             bool climb = enabledInput && rideInput.AscendPressed;
             bool sprint = enabledInput && riderSwim.SprintInput;
             bool held = enabledInput && rideInput.IsUseToolHeld;
             bool pressed = enabledInput && rideInput.RideToolPressed;
 #if UNITY_EDITOR || ATLANTIS_DEV
-            if (enabledInput && now < developerRideUntil)
+            if (now < developerRideUntil)
             {
-                if (move != Vector2.zero || climb || held || pressed)
+                bool liveInput = move != Vector2.zero || climb || held || pressed;
+                if (!developerRideReported && (!enabledInput || liveInput))
+                {
+                    string reason = rideInput.HasMenu ? $"menu {rideInput.Menu}" : rideInput.WheelCapturesInput
+                        ? $"equipment wheel input lock (focused={Application.isFocused})"
+                        : $"live input (move={move}, climb={climb}, toolHeld={held}, toolPressed={pressed})";
+                    ReportDeveloperRide(developerCaptureDrive ? "capture override" : liveInput ? "cancelled" : "ignored", reason);
+                }
+                if (developerCaptureDrive)
+                {
+                    // An unfocused capture can keep the wheel's release latch set for the entire burst.
+                    enabledInput = true;
+                    climb = sprint = false;
+                }
+                else if (liveInput)
                     developerRideUntil = 0d;
-                else if (useRideDemo)
+
+                bool driving = enabledInput && now < developerRideUntil;
+                if (driving && useRideDemo)
                 {
                     double elapsed = now - (developerRideUntil - RideDemoDuration);
                     // WASD uses 2DVector(mode=1) (Digital), so each diagonal component is still ±1.
@@ -1387,13 +1466,17 @@ namespace Atlantis.Player
                     pressed = held = elapsed >= 20d && elapsed < 23d;
                     sprint = false;
                 }
-                else
+                else if (driving)
                 {
-                    move = Vector2.up;
-                    pressed = held = true;
+                    move = developerRideMove ?? Vector2.up;
+                    pressed = held = !developerRideMove.HasValue;
                 }
+                if (driving && hopping)
+                    ReportDeveloperRide("ignored this frame", "hop in progress");
             }
 #endif
+            if (!enabledInput)
+                rideSpeed = rideYawSpeed = 0f;
             float previousYaw = transform.eulerAngles.y;
             Drive(move, climb, sprint, now);
             if (!IsRidden)
@@ -1412,7 +1495,7 @@ namespace Atlantis.Player
             if (!IsRidden || posedWork)
                 return;
             if (Growth.UsesContactRig)
-                PoseContactMotion(forwardDistance, yawDegrees, swimming);
+                PoseContactMotion(Vector3.Dot(travelled, groundForward.normalized), yawDegrees, swimming);
             else if (swimming)
                 visual.PoseCompanionMotion(0f, true, Time.deltaTime);
             else
@@ -1714,14 +1797,27 @@ namespace Atlantis.Player
         internal double DeveloperAutoDriveUntil => useRideDemo ? 0d : developerRideUntil;
         internal bool DeveloperRideSaturated { get; private set; }
 
-        internal void DeveloperAutoDrive(float seconds)
+        internal void DeveloperAutoDrive(float seconds, Vector2? move = null, bool capture = false)
         {
+            developerRideReported = false;
             if (IsRidden)
             {
                 useRideDemo = false;
+                developerCaptureDrive = capture && Growth.UsesContactRig;
+                developerRideMove = Growth.UsesContactRig ? move : null;
                 DeveloperRideSaturated = false;
                 developerRideUntil = Time.timeAsDouble + seconds;
             }
+            else
+                ReportDeveloperRide("ignored", "creature is not ridden");
+        }
+
+        private void ReportDeveloperRide(string outcome, string reason)
+        {
+            if (developerRideReported)
+                return;
+            developerRideReported = true;
+            Debug.Log($"[DeveloperAutoDrive] {DisplayName}: {outcome}, {reason}.");
         }
 
         internal void CancelDeveloperAutoDrive(double until)
@@ -1738,6 +1834,7 @@ namespace Atlantis.Player
             if (IsRidden)
             {
                 useRideDemo = true;
+                developerCaptureDrive = developerRideReported = false;
                 developerRideUntil = Time.timeAsDouble + RideDemoDuration;
             }
         }
@@ -1806,7 +1903,14 @@ namespace Atlantis.Player
             Vector3 motion = Flat(target - transform.position);
             float distance = motion.magnitude;
             if (distance <= arrival + 0.002f)
+            {
+                if (Growth.UsesContactRig)
+                    contactSpeed = 0f;
                 return true;
+            }
+            float remaining = distance - arrival;
+            if (Growth.UsesContactRig)
+                return MoveContactRig(motion / distance, distance, remaining, now);
             RouteStatus progress = route.Update(distance, now);
             if (progress == RouteStatus.Abort || now >= deadline)
             {
@@ -1816,7 +1920,6 @@ namespace Atlantis.Player
             if (progress == RouteStatus.Reorient)
                 detourSign *= -1;
 
-            float remaining = distance - arrival;
             float step = Mathf.Min(remaining, stats.walkSpeed * Mathf.Min(Time.deltaTime, 0.06f));
             foreach (float angle in Detours)
             {
@@ -1840,6 +1943,126 @@ namespace Atlantis.Player
                     break;
             }
             return false;
+        }
+
+        private bool MoveContactRig(Vector3 direction, float distance, float remaining, double now)
+        {
+            if (now >= deadline)
+            {
+                AbortRoute();
+                return false;
+            }
+
+            float frameTime = Time.deltaTime;
+            float dt = Mathf.Min(frameTime, 0.06f);
+            // Keep step clearance at the nominal walk distance while the stride ramps up or slows to turn.
+            float maxRise = Mathf.Max(0.035f, stats.walkSpeed * dt * 1.18f);
+            bool shortAreaMove = IsShortContactAreaMove;
+            float acceleration = stats.walkSpeed / (shortAreaMove ? ContactAreaRampSeconds : ContactRampSeconds);
+            float rampSpeed = Mathf.Min(Mathf.MoveTowards(contactSpeed, stats.walkSpeed, acceleration * dt),
+                Mathf.Sqrt(2f * acceleration * remaining));
+            float step = Mathf.Min(remaining, rampSpeed * dt);
+            Vector3 facing = Flat(transform.forward).normalized;
+            Vector3 desired = direction;
+            float turnRate = shortAreaMove ? ContactMaxTurnRate : ContactTurnRate;
+            float turnStep = turnRate * frameTime;
+            if (Vector3.Dot(Flat(transform.position - contactProgressPosition), direction) >= 0.05f)
+            {
+                contactProgressPosition = transform.position;
+                contactTurnSinceProgress = 0d;
+            }
+
+            bool direct = TryContactStep(direction, step, maxRise, out var landing);
+            float directBearing = Vector3.SignedAngle(facing, direction, Vector3.up);
+            bool checkedRoute = !direct && Mathf.Abs(directBearing) <= turnStep;
+            if (checkedRoute)
+            {
+                if (!ContinueContactRoute(distance, now))
+                    return false;
+                if (TryStartHop(direction, direction, Mathf.Min(remaining, HopReach), now))
+                {
+                    transform.Rotate(Vector3.up, directBearing, Space.World);
+                    contactSpeed = 0f;
+                    return false;
+                }
+            }
+
+            bool hasLanding = direct;
+            if (!hasLanding)
+            {
+                foreach (float angle in Detours)
+                {
+                    if (angle == 0f)
+                        continue;
+                    Vector3 detour = Quaternion.AngleAxis(angle * detourSign, Vector3.up) * direction;
+                    if (!TryContactStep(detour, step, maxRise, out landing))
+                        continue;
+                    desired = detour;
+                    hasLanding = true;
+                    break;
+                }
+            }
+
+            float bearing = Vector3.SignedAngle(facing, desired, Vector3.up);
+            float angleError = Mathf.Abs(bearing);
+            bool pivoting = angleError > ContactPivotAngle;
+            if (pivoting)
+            {
+                // A planted turn may pause the stall clocks for at most half a revolution per advance.
+                double pause = Math.Min(frameTime, Math.Max(0d, 180d / turnRate - contactTurnSinceProgress));
+                contactTurnSinceProgress += pause;
+                contactTurnTime += pause;
+                followCheckAt += pause;
+            }
+            if (!checkedRoute && !ContinueContactRoute(distance, now))
+                return false;
+
+            transform.Rotate(Vector3.up, Mathf.Clamp(bearing, -turnStep, turnStep), Space.World);
+            if (pivoting)
+            {
+                contactSpeed = 0f;
+                return false;
+            }
+            facing = Flat(transform.forward).normalized;
+            float steeringSpeed = 1f - 0.5f * Mathf.InverseLerp(ContactSlowTurnAngle, ContactPivotAngle, angleError);
+            step *= steeringSpeed;
+            // Reuse the probe once fully aligned and moving the full step.
+            bool reuseLanding = angleError <= turnStep && steeringSpeed == 1f;
+            if (step > 0f && (reuseLanding ? hasLanding : TryContactStep(facing, step, maxRise, out landing)))
+            {
+                if (Mathf.Abs(landing.point.y + FootClearance - transform.position.y) > 0.085f)
+                    swimUntil = now + 0.15d;
+                PlaceOn(landing, facing, preserveBearing: true);
+                contactSpeed = rampSpeed;
+            }
+            else
+                contactSpeed = 0f;
+            return false;
+        }
+
+        private bool ContinueContactRoute(float distance, double now)
+        {
+            RouteStatus progress = route.Update(distance, now - contactTurnTime);
+            if (progress == RouteStatus.Abort)
+            {
+                AbortRoute();
+                return false;
+            }
+            if (progress == RouteStatus.Reorient)
+                detourSign *= -1;
+            return true;
+        }
+
+        private bool TryContactStep(Vector3 heading, float step, float maxRise, out RaycastHit ground)
+        {
+            Vector3 next = transform.position + heading * step;
+            ground = default;
+            if (IsRideable && !InsideBoundary(next, CollisionRadius))
+                return false;
+            return TryGround(next + Vector3.up * MaxStep, MaxStep * 2f, out ground) &&
+                ground.normal.y >= MinWalkableNormalY &&
+                Mathf.Abs(ground.point.y + FootClearance - transform.position.y) <= maxRise &&
+                !Blocked(transform.position, ground.point);
         }
 
         private bool TryStartHop(Vector3 direction, Vector3 facing, float reach, double now)
@@ -2188,8 +2411,18 @@ namespace Atlantis.Player
             {
                 if (workTicks >= 3 && AdvanceWorkPoint())
                     return;
-                strikeStart = now;
                 contact = false;
+                contactDigAligned = false;
+            }
+            if (!contact && !IsFacingContactWork)
+            {
+                contactDigAligned = false;
+                return;
+            }
+            if (!contactDigAligned)
+            {
+                contactDigAligned = true;
+                strikeStart = now;
             }
             float progress = Mathf.Clamp01((float)((now - strikeStart) / duration));
             float bite = CreatureDigStroke.Bite(Growth.id, points, field: true);
