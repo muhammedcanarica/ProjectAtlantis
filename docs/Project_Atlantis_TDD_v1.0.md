@@ -975,7 +975,7 @@ Durum: kullanıcı manuel kabul verdi (14.12.2026), push edildi. Kaynak: kullan�
 Bilinen sorunlar: Sv5 mağaza görüntüsünde kamera terminal gövdesine yakın; Sv 1 teknesi platformdan dar olduğu için platform kenarları görünür; build performansı makine yüküne göre gürültülü; fiyatlar taslak.
 
 ## 38 | ATL-C05-A: Ahtapot ve Istakoz (14.12.2026)
-Durum: uygulandı, manuel kabul bekliyor (push yok). Kaynak: kullanıcı görevi ATL-C05-A, GDD §04.
+Durum: kullanıcı manuel kabul verdi (15.12.2026), push edildi. Kaynak: kullanıcı görevi ATL-C05-A, GDD §04.
 
 **Kimlik ve veri.** `creature.octopus` ve `creature.lobster` birer `Digger` büyüme tanımıdır (`Growth_Octopus.asset`, `Growth_Lobster.asset`); her birinin kendi sahiplik yükseltmesi vardır (eski kayıtlarda kilitli). İlk alım Sv 1 ana canlıyı açar; ek kopyalar Sv 4 başlar ve ayrı gelişir; hepsi gemi kapasitesine sayılır (§37). Canlı seçimi tür kimliğiyle yapılır; `Shovel` → yengeç, `Vacuum` → salyangoz eski kimlikleri korunur. `CreatureGrowthLevel` iki alan kazandı: `digPoints` (vuruş başına eş zamanlı temas; varsayılan 1) ve `digReach` (temas yerleşimi ve alan rezervasyon menzili). Ahtapot temasları 1/2/4/4/8, ıstakoz 1/1/2/2/2. Fiyat, güç, genişlik, hız, yürüyüş, vuruş aralığı ve depo veridedir (taslak): ahtapot sahiplik 8.000 / kopya 9.000, Sv 2–5 3.000/5.000/8.000/18.000; ıstakoz 9.000 / 10.000, 3.500/6.000/9.000/20.000; ıstakoz gücü yengecin 2 katı, genişliği 1,4 katı, el hızı 0,65–0,72, Sv 4/5 yürüyüş 2,6/3,2 m/sn (yengeç 3,6/4,5).
 
