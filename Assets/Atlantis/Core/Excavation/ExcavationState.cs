@@ -70,6 +70,7 @@ namespace Atlantis.Core
     public sealed class SedimentStock
     {
         private readonly Dictionary<string, long> regions = new(StringComparer.Ordinal);
+        private List<string> transferRegionIds;
         private readonly HashSet<string> registeredRegions = new(StringComparer.Ordinal);
         private HashSet<ExcavationState> savedRegions;
         public long Grams { get; private set; }
@@ -151,16 +152,41 @@ namespace Atlantis.Core
             long remaining = Math.Min(maxGrams, Math.Min(Grams, destination.Free));
             if (remaining == 0)
                 return 0;
-            long moved = 0;
-            foreach (var source in CaptureRegions())
+            if (regions.Count == 1)
             {
-                long amount = Math.Min(remaining, source.grams);
-                if (amount == 0)
-                    break;
-                destination.Add(source.regionId, Take(source.regionId, amount));
+                var source = regions.GetEnumerator();
+                source.MoveNext();
+                var entry = source.Current;
+                long amount = Math.Min(remaining, entry.Value);
+                destination.Add(entry.Key, Take(entry.Key, amount));
+                return amount;
+            }
+
+            // The stock mutates as it is transferred. Reuse a sorted list of keys to keep region order stable.
+            transferRegionIds ??= new List<string>(regions.Count);
+            foreach (var region in regions)
+            {
+                int index = transferRegionIds.Count;
+                transferRegionIds.Add(region.Key);
+                // A stock usually has one region. Insert the few remaining keys in ordinal order.
+                while (index > 0 && StringComparer.Ordinal.Compare(transferRegionIds[index - 1], region.Key) > 0)
+                {
+                    transferRegionIds[index] = transferRegionIds[index - 1];
+                    index--;
+                }
+                transferRegionIds[index] = region.Key;
+            }
+            long moved = 0;
+            foreach (string regionId in transferRegionIds)
+            {
+                long amount = Math.Min(remaining, regions[regionId]);
+                destination.Add(regionId, Take(regionId, amount));
                 moved += amount;
                 remaining -= amount;
+                if (remaining == 0)
+                    break;
             }
+            transferRegionIds.Clear();
             return moved;
         }
 

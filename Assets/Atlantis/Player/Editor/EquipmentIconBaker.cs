@@ -22,8 +22,10 @@ namespace Atlantis.Player.Editor
         public const string ContentPath = ContentFolder + "/Data/GameContent.asset";
 
         public static string IconPath(EquipmentKind kind) => $"{IconFolder}/Tool_{kind}.png";
-        public static string GrowthIconPath(EquipmentKind kind, int level) =>
-            level == 1 ? IconPath(kind) : $"{IconFolder}/Tool_{kind}_L{level}.png";
+        public static string GrowthIconPath(EquipmentKind kind, int level) => GrowthIconPath(kind.ToString(), level);
+
+        private static string GrowthIconPath(string name, int level) =>
+            level == 1 ? $"{IconFolder}/Tool_{name}.png" : $"{IconFolder}/Tool_{name}_L{level}.png";
 
         [MenuItem("Atlantis/Bake Equipment Icons")]
         public static void Bake() => Bake(rideOnly: false);
@@ -40,7 +42,9 @@ namespace Atlantis.Player.Editor
         private static string WhaleIconPath(int level) => $"{IconFolder}/Whale_L{level}.png";
         private static string ShipIconPath(int level) => $"{IconFolder}/Ship_L{level}.png";
 
-        private static void Bake(bool rideOnly, bool whaleOnly = false, bool shipOnly = false)
+        public static void BakeContactDiggers() => Bake(rideOnly: false, contactOnly: true);
+
+        private static void Bake(bool rideOnly, bool whaleOnly = false, bool shipOnly = false, bool contactOnly = false)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode)
                 throw new InvalidOperationException("Bake Equipment Icons in Edit Mode.");
@@ -50,8 +54,14 @@ namespace Atlantis.Player.Editor
                 throw new InvalidOperationException($"Missing {ContentPath}.");
 
             int firstLevel = rideOnly ? CreatureGrowthDefinition.RideLevel : 1;
-            var crab = whaleOnly || shipOnly ? null : RequireGrowth(ExcavationToolKind.Shovel);
-            var snail = whaleOnly || shipOnly ? null : RequireGrowth(ExcavationToolKind.Vacuum);
+            var crab = whaleOnly || shipOnly || contactOnly ? null : RequireGrowth(ExcavationToolKind.Shovel);
+            var snail = whaleOnly || shipOnly || contactOnly ? null : RequireGrowth(ExcavationToolKind.Vacuum);
+            var diggers = whaleOnly || shipOnly ? Array.Empty<CreatureGrowthDefinition>() :
+                content.creatureGrowth.Where(growth => growth is { UsesContactRig: true }).ToArray();
+            foreach (var growth in diggers)
+                for (int level = firstLevel; level <= CreatureGrowthDefinition.RideLevel; level++)
+                    if (growth.At(level)?.prefab == null)
+                        throw new InvalidOperationException($"Missing {growth.displayName} level {level} prefab. Run Atlantis > Setup Creature Growth.");
             var ship = shipOnly ? content.ship : null;
             if (shipOnly && (ship == null || ship.MaxLevel == 0 || ship.levels.Any(level => level?.prefab == null)))
                 throw new InvalidOperationException("Run Atlantis > Setup Ships before baking the ship icons.");
@@ -59,7 +69,7 @@ namespace Atlantis.Player.Editor
             if (whaleOnly && (whale == null || Enumerable.Range(1, CreatureGrowthDefinition.RideLevel)
                 .Any(level => whale.At(level)?.prefab == null)))
                 throw new InvalidOperationException("Run Atlantis > Setup Whale before baking the whale icons.");
-            var kinds = whaleOnly || shipOnly ? Array.Empty<EquipmentKind>() : rideOnly ? new[] { EquipmentKind.Shovel, EquipmentKind.Vacuum } :
+            var kinds = whaleOnly || shipOnly || contactOnly ? Array.Empty<EquipmentKind>() : rideOnly ? new[] { EquipmentKind.Shovel, EquipmentKind.Vacuum } :
                 (EquipmentKind[])Enum.GetValues(typeof(EquipmentKind));
             var pngs = new Dictionary<string, byte[]>();
             var preview = new PreviewRenderUtility();
@@ -122,11 +132,14 @@ namespace Atlantis.Player.Editor
                     }
                 }
 
+                foreach (var growth in diggers)
+                    BakeGrowth(growth.id == CreatureGrowthDefinition.OctopusId ? "Octopus" : "Lobster", growth);
+
                 foreach (EquipmentKind kind in kinds)
                 {
                     if (kind is EquipmentKind.Shovel or EquipmentKind.Vacuum)
                     {
-                        BakeGrowth(kind, kind == EquipmentKind.Shovel ? crab : snail);
+                        BakeGrowth(kind.ToString(), kind == EquipmentKind.Shovel ? crab : snail);
                         continue;
                     }
                     GameObject model = PlaceModel(preview, ModelName(kind));
@@ -147,7 +160,7 @@ namespace Atlantis.Player.Editor
                     }
                 }
 
-                void BakeGrowth(EquipmentKind kind, CreatureGrowthDefinition growth)
+                void BakeGrowth(string kind, CreatureGrowthDefinition growth)
                 {
                     var models = new GameObject[CreatureGrowthDefinition.RideLevel - firstLevel + 1];
                     try
@@ -183,6 +196,8 @@ namespace Atlantis.Player.Editor
 
                     static void SampleIdle(GameObject model)
                     {
+                        if (model.TryGetComponent(out LODGroup lod))
+                            lod.ForceLOD(0);
                         var creature = model.GetComponent<CreatureToolVisual>();
                         creature.IdleClip.SampleAnimation(creature.Rig.gameObject, 0f);
                     }
@@ -231,7 +246,7 @@ namespace Atlantis.Player.Editor
                 Debug.Log($"Baked {pngs.Count} ship icons in {IconFolder}.", ship);
                 return;
             }
-            if (!rideOnly)
+            if (!rideOnly && !contactOnly)
             {
                 using var serialized = new SerializedObject(content);
                 SerializedProperty icons = serialized.FindProperty("equipmentIcons");
@@ -241,8 +256,13 @@ namespace Atlantis.Player.Editor
                 serialized.ApplyModifiedPropertiesWithoutUndo();
                 AssetDatabase.SaveAssetIfDirty(content);
             }
-            SaveGrowthIcons(crab, EquipmentKind.Shovel);
-            SaveGrowthIcons(snail, EquipmentKind.Vacuum);
+            if (!contactOnly)
+            {
+                SaveGrowthIcons(crab, EquipmentKind.Shovel.ToString());
+                SaveGrowthIcons(snail, EquipmentKind.Vacuum.ToString());
+            }
+            foreach (var growth in diggers)
+                SaveGrowthIcons(growth, growth.id == CreatureGrowthDefinition.OctopusId ? "Octopus" : "Lobster");
             Debug.Log($"Baked {pngs.Count} equipment and creature icons in {IconFolder}.", content);
 
             CreatureGrowthDefinition RequireGrowth(ExcavationToolKind kind)
@@ -254,7 +274,7 @@ namespace Atlantis.Player.Editor
                 return growth;
             }
 
-            void SaveGrowthIcons(CreatureGrowthDefinition growth, EquipmentKind kind)
+            void SaveGrowthIcons(CreatureGrowthDefinition growth, string kind)
             {
                 for (int level = firstLevel; level <= CreatureGrowthDefinition.RideLevel; level++)
                     growth.At(level).icon = imported[GrowthIconPath(kind, level)];

@@ -49,13 +49,16 @@ namespace Atlantis.Player
         public float ArcadeIntervalSeconds => arcade.intervalSeconds;
         public int ArcadeTicksPerStage => arcade.ticksPerStage;
         internal CreatureGrowthLevel Growth { get; private set; }
+        public CreatureGrowthDefinition Species { get; private set; }
+        internal bool UsesContactRig => Species != null && Species.UsesContactRig;
         public float Reach(bool arcadeMasks) => arcadeMasks && arcade.reach > 0f ? arcade.reach : reach;
 
-        internal ExcavationToolDefinition CopyForGrowth(CreatureGrowthLevel level)
+        internal ExcavationToolDefinition CopyForGrowth(CreatureGrowthLevel level, CreatureGrowthDefinition species = null)
         {
             var copy = Instantiate(this);
             copy.hideFlags = HideFlags.HideAndDontSave;
             copy.Growth = level;
+            copy.Species = species;
             // Width scales footprint and falloff, power scales depth and mass, crab speed shortens the stroke, and size is visual.
             copy.radius *= level.width;
             copy.arcade.radius *= level.width;

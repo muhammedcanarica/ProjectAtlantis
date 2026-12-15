@@ -26,6 +26,7 @@ namespace Atlantis.Presentation
             int count = input.EquipmentSlotCount;
             int highlighted = input.HighlightedEquipmentSlot;
             EquipmentKind preview = tool.EquipmentSlotKind(highlighted);
+            CreatureGrowthDefinition species = tool.EquipmentSlotSpecies(highlighted);
             if (previewSlot != highlighted)
             {
                 previewSlot = highlighted;
@@ -55,7 +56,7 @@ namespace Atlantis.Presentation
             {
                 Vector2 direction = PlayerInputReader.EquipmentSlotDirection(slot, count);
                 Vector2 position = center + new Vector2(direction.x, -direction.y) * (231f * s);
-                DrawSlot(position, s, tool.EquipmentSlotKind(slot), slot == highlighted,
+                DrawSlot(position, s, tool.EquipmentSlotKind(slot), tool.EquipmentSlotSpecies(slot), slot == highlighted,
                     slot == tool.EquipmentSlot, tool.EquipmentSlotLockReason(slot), tool.EquipmentSlotIcon(slot));
             }
 
@@ -64,7 +65,13 @@ namespace Atlantis.Presentation
                 locked == null ? Color.white : DimIcon);
             // Creature names carry "· Sv n"; use the inner ring's full width so they stay on one line.
             Text(Area(center, -170f, -7f, 340f, 29f, s), tool.EquipmentSlotName(highlighted), 21f * s, TextColor, bold: true);
-            Text(Area(center, -130f, 25f, 260f, 22f, s), Purpose(preview), 15f * s, Muted);
+            string purpose = species?.id switch
+            {
+                CreatureGrowthDefinition.OctopusId => "Kollarıyla birden çok noktayı kazar",
+                CreatureGrowthDefinition.LobsterId => "Kıskaçlarıyla ağır kum kazısı yapar",
+                _ => Purpose(preview)
+            };
+            Text(Area(center, -130f, 25f, 260f, 22f, s), purpose, 15f * s, Muted);
             Text(Area(center, -116f, 52f, 232f, 23f, s), locked ?? Use(input, preview), 15f * s, locked == null ? Teal : Sand,
                 bold: true);
             if (locked == null && previewTarget != null)
@@ -107,7 +114,8 @@ namespace Atlantis.Presentation
             };
         }
 
-        private void DrawSlot(Vector2 center, float s, EquipmentKind kind, bool highlighted, bool equipped, string locked, Texture2D icon)
+        private void DrawSlot(Vector2 center, float s, EquipmentKind kind, CreatureGrowthDefinition species,
+            bool highlighted, bool equipped, string locked, Texture2D icon)
         {
             float size = (highlighted ? 98f : 86f) * s;
             Color edge = highlighted ? Teal : equipped ? Sand : Border;
@@ -118,7 +126,8 @@ namespace Atlantis.Presentation
             Icon(Area(center, -iconSize * 0.5f, -iconSize * 0.5f - 8f, iconSize, iconSize, s), icon,
                 locked != null ? DimIcon : highlighted ? Color.white : new Color(0.87f, 0.91f, 0.93f));
             bool creature = kind is EquipmentKind.Shovel or EquipmentKind.Vacuum;
-            Text(Area(center, -50f, 18f, 100f, 18f, s), ShortName(kind), (creature ? 11f : 12f) * s,
+            Text(Area(center, -50f, 18f, 100f, 18f, s), species is { UsesContactRig: true } ? species.shortName : ShortName(kind),
+                (creature ? 11f : 12f) * s,
                 locked != null ? Muted : highlighted ? Color.white : TextColor, bold: highlighted);
             if (locked != null)
             {

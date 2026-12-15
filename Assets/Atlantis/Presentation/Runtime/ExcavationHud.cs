@@ -21,6 +21,7 @@ namespace Atlantis.Presentation
         private bool hintGamepad;
         private EquipmentKind hintedKind, holdingKind;
         private PlayerVitals vitals;
+        private PlayerInteractor interactor;
         private DiverEquipment equipment;
         private DiverInstruments instruments;
         private (DiverTool Tool, int Value) displayedEquipmentStatus;
@@ -41,6 +42,7 @@ namespace Atlantis.Presentation
             input = GetComponent<PlayerInputReader>();
             content = GetComponent<PlayerInventory>()?.Content;
             vitals = GetComponent<PlayerVitals>();
+            interactor = GetComponent<PlayerInteractor>();
             equipment = GetComponent<DiverEquipment>();
             instruments = GetComponent<DiverInstruments>();
         }
@@ -206,29 +208,41 @@ namespace Atlantis.Presentation
             var snail = commands.Get(ExcavationToolKind.Vacuum);
             string crabText = Caption(crab);
             string snailText = Caption(snail);
+            var current = commands.Mounted ?? (interactor?.Current as CreatureCompanion) ?? commands.SelectedDigger;
+            if (current == null && tool.ActiveSpecies is { UsesContactRig: true } species)
+                current = commands.Get(species.id);
+            string currentText = current?.Growth is { UsesContactRig: true } ? Caption(current) : null;
+            if (crabText == null && snailText == null && currentText == null)
+                return;
             GUIStyle box = HudStyle.Panel;
             GUIStyle label = HudStyle.Label;
             float barWidth = 42f * scale;
             float gap = 8f * scale;
             // Size to the longest caption so "209/300 L" never wraps onto a second line.
-            float textWidth = Mathf.Max(Width(crabText), Width(snailText));
+            float textWidth = Mathf.Max(Mathf.Max(Width(crabText), Width(snailText)), Width(currentText));
             float width = Mathf.Min(Mathf.Max(equipmentPanel.width, textWidth + box.padding.horizontal + barWidth + gap + 2f),
                 Screen.width - 2f * equipmentPanel.x);
             float labelWidth = width - box.padding.horizontal - barWidth - gap;
             float crabHeight = Measure(crabText);
             float snailHeight = Measure(snailText);
-            float rowGap = crabHeight > 0f && snailHeight > 0f ? 4f * scale : 0f;
-            float height = box.padding.vertical + crabHeight + rowGap + snailHeight;
+            float currentHeight = Measure(currentText);
+            float rowGap = 4f * scale;
+            int rows = (crabHeight > 0f ? 1 : 0) + (snailHeight > 0f ? 1 : 0) + (currentHeight > 0f ? 1 : 0);
+            float height = box.padding.vertical + crabHeight + snailHeight + currentHeight + (rows - 1) * rowGap;
             var panel = new Rect(equipmentPanel.x, equipmentPanel.y - height - 10f * scale, width, height);
             GUI.Box(panel, GUIContent.none, box);
             float y = panel.y + box.padding.top;
             Draw(crab, crabText, crabHeight);
-            y += crabHeight + rowGap;
+            if (crabHeight > 0f)
+                y += crabHeight + rowGap;
             Draw(snail, snailText, snailHeight);
+            if (snailHeight > 0f)
+                y += snailHeight + rowGap;
+            Draw(current, currentText, currentHeight);
 
             string Caption(CreatureCompanion companion) =>
                 companion == null || companion.State == CompanionState.Held ? null :
-                    $"Sv {tool.CreatureLevel(companion.Growth)} · {companion.Summary}";
+                    companion.HudSummary;
 
             float Width(string text)
             {

@@ -107,6 +107,10 @@ namespace Atlantis.DevTools
             if (command == null && id?.StartsWith(whalePrefix, StringComparison.Ordinal) == true &&
                 int.TryParse(id.Substring(whalePrefix.Length), out int count) && count > 0)
                 command = AutoWhalesCommand(count);
+            const string mixedPrefix = "fleet.mixed.";
+            if (command == null && id?.StartsWith(mixedPrefix, StringComparison.Ordinal) == true &&
+                int.TryParse(id.Substring(mixedPrefix.Length), out int mixedCount))
+                command = MixedFleetCommand(mixedCount);
             if (command == null)
                 return DevResult.Failed("unknown command");
             if (command.Confirm?.Invoke() == true)
@@ -196,6 +200,8 @@ namespace Atlantis.DevTools
                         DevResult.Failed($"{assigned}/{count} canlı görevlendirildi");
                 }, () => !GameplayRules.LegacySystems && excavation != null && LargeDig?.State != null,
                     automationId: $"fleet.stress.{count}");
+            foreach (int count in new[] { 10, 25, 50, 64 })
+                commands.Add(MixedFleetCommand(count));
             foreach (int count in new[] { 2, 4, 8 })
                 commands.Add(AutoWhalesCommand(count));
             RegisterResult(DevTab.World, "Derin hazine (gömülü nokta)", TeleportDeepHoard,
@@ -220,13 +226,12 @@ namespace Atlantis.DevTools
 
         private DevResult HoldCreature(CreatureGrowthDefinition growth)
         {
-            EquipmentKind kind = growth.kind == ExcavationToolKind.Shovel ? EquipmentKind.Shovel : EquipmentKind.Vacuum;
-            for (int slot = 0; slot < excavation.EquipmentSlotCount; slot++)
-                if (excavation.EquipmentSlotKind(slot) == kind)
-                    return excavation.SelectEquipmentSlotForDeveloper(slot)
-                        ? DevResult.Ok($"{growth.displayName} · elde")
-                        : DevResult.Failed(excavation.EquipmentSlotLockReason(slot) ?? "Seçilemedi");
-            return DevResult.Failed("Canlı yuvası yok");
+            int slot = excavation.EquipmentSlotForSpecies(growth.id);
+            if (slot < 0)
+                return DevResult.Failed("Canlı yuvası yok");
+            return excavation.SelectEquipmentSlotForDeveloper(slot)
+                ? DevResult.Ok($"{growth.displayName} · elde")
+                : DevResult.Failed(excavation.EquipmentSlotLockReason(slot) ?? "Seçilemedi");
         }
 
         private DevResult LookDown(int degrees)
@@ -236,6 +241,16 @@ namespace Atlantis.DevTools
             look.SetView(Input.transform.eulerAngles.y, degrees);
             return DevResult.Ok($"Bakış {look.Pitch:0}°");
         }
+
+        private DevCommand MixedFleetCommand(int count) =>
+            new(DevTab.World, $"Karışık filo testi ×{count}", () =>
+            {
+                if (excavation == null)
+                    return DevResult.Failed("Bu sahnede kazı aracı yok");
+                return excavation.Companions.DeveloperAssignMixedFleet(LargeDig, count, out string message)
+                    ? DevResult.Ok(message) : DevResult.Failed(message);
+            }, () => !GameplayRules.LegacySystems && excavation != null && LargeDig?.State != null,
+                confirm: null, saves: true, automationId: $"fleet.mixed.{count}");
 
         private DevCommand AutoWhalesCommand(int count) =>
             new(DevTab.World, $"Otomatik balina testi ×{count}", () =>
@@ -303,7 +318,7 @@ namespace Atlantis.DevTools
                 return;
             string prefix = $"creatures.{species}.companion";
             bool CanCommand() => excavation != null && excavation.Companions.CanCommand(growth);
-            CreatureCompanion Actor() => excavation?.ExistingCompanions?.Get(growth.kind);
+            CreatureCompanion Actor() => excavation?.ExistingCompanions?.Get(growth.id);
             DevResult Order(CompanionOrder order) => excavation.Companions.TryOrder(growth, order, out string message)
                 ? DevResult.Ok(message) : DevResult.Failed(message);
 
@@ -346,7 +361,7 @@ namespace Atlantis.DevTools
                 () => CanCommand() && (excavation.ExistingCompanions?.Mounted is { } mount
                     ? mount.Growth != growth
                     : excavation.ActiveTool != null && excavation.ActiveTool.CollectsSediment &&
-                        excavation.ActiveTool.kind != growth.kind &&
+                        excavation.ActiveSpecies != growth &&
                         excavation.EquipmentSlotKind(excavation.EquipmentSlot) is EquipmentKind.Shovel or EquipmentKind.Vacuum),
                 saves: false, automationId: prefix + ".digTogether").Group = growth.id;
         }
@@ -356,7 +371,7 @@ namespace Atlantis.DevTools
             if (growth.At(CreatureGrowthDefinition.RideLevel)?.rideable != true)
                 return;
             string prefix = $"creatures.{species}.ride";
-            CreatureCompanion Actor() => excavation?.ExistingCompanions?.Get(growth.kind);
+            CreatureCompanion Actor() => excavation?.ExistingCompanions?.Get(growth.id);
             RegisterResult(DevTab.Creatures, "Binilebilir canlı oluştur", () =>
             {
                 if (excavation == null)
@@ -429,19 +444,19 @@ namespace Atlantis.DevTools
                         return $"{growth.displayName} · Kilitli";
                     int current = Economy.Level(growth.id);
                     string level = $"{growth.displayName} · Sv {current}/{growth.MaxLevel}";
-                    var companion = excavation?.ExistingCompanions?.Get(growth.kind);
+                    var companion = excavation?.ExistingCompanions?.Get(growth.id);
                     if (companion != null)
                         level += companion.IsHeld || !Enabled ? $" · {companion.Status} · {companion.FillText}" : $" · {companion.Status}";
                     if (growth.At(current) is { rideable: true } ride)
                     {
-                        float width = (excavation?.CreatureBaseWidth(growth.kind) ?? 0f) * ride.width;
+                        float width = (excavation?.CreatureBaseWidth(growth) ?? 0f) * ride.width;
                         string widthText = width > 0f ? $"{width:0.##} m" : $"×{ride.width:0.##}";
                         level += $"\n{ride.walkSpeed:0.##} m/sn · Güç ×{ride.power:0.##} · Genişlik {widthText} · " +
                             $"{ride.digInterval:0.##} sn · {ride.companionCapacityLitres} L";
                     }
                     if (Enabled && companion is { IsHeld: false })
                         level += $"\n{DigStockSummary(companion.Stock, 1000)}";
-                    else if (Enabled && Stock != null && excavation.ActiveTool?.kind == growth.kind &&
+                    else if (Enabled && Stock != null && excavation.ActiveSpecies == growth &&
                         excavation.EquipmentSlotKind(excavation.EquipmentSlot) is EquipmentKind.Shovel or EquipmentKind.Vacuum)
                         level += $"\n{DigStockSummary(Stock, excavation.DisplaySite?.State?.DensityKgPerM3 ?? 1000)}";
                     return level;

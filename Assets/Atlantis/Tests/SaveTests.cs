@@ -184,6 +184,52 @@ namespace Atlantis.Tests.EditMode
                 Assert.That(validator.Validate(SaveData.ParseJson(JsonUtility.ToJson(save))).Count == 0, Is.EqualTo(valid));
         }
 
+        [Test]
+        public void ContactDiggerSaveValidatesOldLocksAndNewInstanceOwnershipAndStocks()
+        {
+            var content = UnityEditor.AssetDatabase.LoadAssetAtPath<GameContent>("Assets/Atlantis/Content/Data/GameContent.asset");
+            var octopus = content.FindGrowth(CreatureGrowthDefinition.OctopusId);
+            var lobster = content.FindGrowth(CreatureGrowthDefinition.LobsterId);
+            var growths = new[] { octopus, lobster };
+            var validator = Validator();
+            validator.UpgradeMaxLevels = content.UpgradeMaxLevels();
+            validator.FleetSpeciesMaxLevels = growths.ToDictionary(growth => growth.id, growth => growth.MaxLevel);
+            validator.GrowthOwnershipRequirements = growths.ToDictionary(growth => growth.id,
+                growth => (growth.ownership.id, CreatureGrowthDefinition.OwnershipLevel));
+            validator.CompanionCapacities = growths.ToDictionary(growth => (growth.id, 4),
+                growth => growth.At(4).CompanionCapacityGrams);
+
+            var save = Snapshot();
+            Assert.That(validator.Validate(SaveData.ParseJson(JsonUtility.ToJson(save))), Is.Empty);
+            Assert.That(growths.All(growth => !growth.IsOwned(new OperationEconomy())), Is.True);
+
+            save.economy = new OperationEconomy().ToSaveData(null);
+            save.economy.upgrades = growths.Select(growth => new UpgradeLevelSaveData
+                { upgradeId = growth.ownership.id, level = 2 }).ToArray();
+            save.fleet = new FleetSaveData
+            {
+                creatures = growths.Select(growth => new FleetCreatureSaveData
+                {
+                    id = FleetCreature.MakeId(growth.id, 2), speciesId = growth.id, number = 2, level = 4,
+                    position = new SavePosition(), state = (int)CompanionState.Waiting
+                }).ToArray()
+            };
+            save.excavationRegions = new[] { new ExcavationSaveData
+            {
+                regionId = "region.test", gridVersion = 1, removedGrams = 2_000,
+                chunks = Array.Empty<ExcavationChunkSaveData>(), exposed = Array.Empty<string>()
+            } };
+            save.playerStates[0].companionSediment = save.fleet.creatures.Select(creature => new CompanionSedimentSaveData
+            {
+                creatureId = creature.id, grams = 1_000,
+                regions = new[] { new SedimentRegionMass { regionId = "region.test", grams = 1_000 } }
+            }).ToArray();
+            Assert.That(validator.Validate(SaveData.ParseJson(JsonUtility.ToJson(save))), Is.Empty);
+
+            save.economy.upgrades = save.economy.upgrades.Take(1).ToArray();
+            Assert.That(validator.Validate(save), Is.Not.Empty, "The lobster cannot exist in a save without its unlock.");
+        }
+
         [TestCase(1, "creature.whale.1", false, 4000, true)]
         [TestCase(1, "creature.whale", false, 4000, false)]
         [TestCase(1, "creature.whale.1", true, 4000, false)]

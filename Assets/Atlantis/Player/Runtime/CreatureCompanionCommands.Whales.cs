@@ -79,6 +79,10 @@ namespace Atlantis.Player
                 whale.OnDiggerUnavailable(digger);
         }
 
+        internal bool IsCollectingFrom(CreatureCompanion digger) =>
+            haulReservations.TryGet(digger, out var whale) && whale != null && whale.isActiveAndEnabled &&
+            whale.Phase == WhalePhase.Collecting;
+
         internal bool TryGetHaulWait(CreatureCompanion digger, out float seconds)
         {
             seconds = 0f;

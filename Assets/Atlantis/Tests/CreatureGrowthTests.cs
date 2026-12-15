@@ -105,6 +105,96 @@ namespace Atlantis.Tests.EditMode
             Assert.That(CompanionCapacity.CanDeploy(50), Is.True);
         }
 
+        [TestCase(CreatureGrowthDefinition.OctopusId)]
+        [TestCase(CreatureGrowthDefinition.LobsterId)]
+        public void ContactDiggerGrowthHasFiveDistinctAuthoredLevels(string species)
+        {
+            var content = LoadContent();
+            var growth = content.FindGrowth(species);
+            var crab = content.FindGrowth(ExcavationToolKind.Shovel);
+            bool octopus = species == CreatureGrowthDefinition.OctopusId;
+            Assert.That(crab.id, Is.EqualTo("creature.crab"));
+            Assert.That(growth, Is.Not.Null);
+            Assert.That(growth.role, Is.EqualTo(CreatureRole.Digger));
+            Assert.That(growth.kind, Is.EqualTo(ExcavationToolKind.Shovel));
+            Assert.That(growth.MaxLevel, Is.EqualTo(5));
+            Assert.That(growth.IsOwned(new OperationEconomy()), Is.False);
+            Assert.That(content.upgrades.Count(upgrade => upgrade.id == growth.ownership.id), Is.EqualTo(1));
+            Assert.That(growth.ownership.At(2).price, Is.EqualTo(octopus ? 8000 : 9000));
+            Assert.That(growth.fleetPrice, Is.EqualTo(octopus ? 9000 : 10000));
+            Assert.That(growth.levels.Select(level => level.price),
+                Is.EqualTo(octopus ? new[] { 0, 3000, 5000, 8000, 18000 } : new[] { 0, 3500, 6000, 9000, 20000 }));
+            Assert.That(growth.levels.Select(level => level.DigPoints),
+                Is.EqualTo(octopus ? new[] { 1, 2, 4, 4, 8 } : new[] { 1, 1, 2, 2, 2 }));
+            Assert.That(growth.At(4).digReach, Is.GreaterThan(growth.At(3).digReach));
+            Assert.That(growth.At(5).digReach, Is.GreaterThan(growth.At(4).digReach));
+            Assert.That(growth.At(4).walkSpeed, Is.EqualTo(octopus ? 3.2f : 2.6f));
+            Assert.That(growth.At(5).walkSpeed, Is.EqualTo(octopus ? 3.8f : 3.2f));
+            Assert.That(growth.At(4).digInterval, Is.EqualTo(octopus ? 0.8f : 1.3f));
+            Assert.That(growth.At(5).digInterval, Is.EqualTo(octopus ? 0.9f : 1.5f));
+            Assert.That(growth.At(4).companionCapacityLitres, Is.EqualTo(octopus ? 9000 : 10000));
+            Assert.That(growth.At(5).companionCapacityLitres, Is.EqualTo(octopus ? 24000 : 28000));
+            Assert.That(growth.levels.Select(level => level.commandable), Is.EqualTo(new[] { false, false, false, true, true }));
+            Assert.That(growth.levels.Select(level => level.rideable), Is.EqualTo(new[] { false, false, false, false, true }));
+
+            for (int level = 1; level <= growth.MaxLevel; level++)
+            {
+                var stats = growth.At(level);
+                Assert.That(stats.prefab, Is.Not.Null, "Run Atlantis > Setup Creature Growth.");
+                Assert.That(stats.icon, Is.Not.Null, "Run Atlantis > Bake Equipment Icons.");
+                var visual = stats.prefab.GetComponent<CreatureToolVisual>();
+                Assert.That(visual.ContactSockets.Count, Is.EqualTo(octopus ? 8 : 2));
+                Assert.That(visual.ContactSockets.All(socket => socket != null), Is.True);
+                Assert.That(visual.MouthSocket.name, Is.EqualTo("MouthTip"));
+                Assert.That(visual.LeftGrip.name, Is.EqualTo("Grip_L"));
+                Assert.That(visual.RightGrip.name, Is.EqualTo("Grip_R"));
+                Assert.That(visual.Rig.runtimeAnimatorController, Is.Not.Null);
+                if (level >= 4)
+                    Assert.That(stats.prefab.GetComponent<LODGroup>().lodCount, Is.EqualTo(2));
+                if (level == 5)
+                    Assert.That(stats.prefab.GetComponentsInChildren<Transform>().Count(bone => bone.name == "Seat"), Is.EqualTo(1));
+            }
+        }
+
+        [Test]
+        public void DigAreaGroupsAreBoundedPartialAndExclusiveAcrossActors()
+        {
+            var area = new DigArea(new DigAreaSaveData { id = "area.1", sizeX = 4f, sizeZ = 2f }, 1f);
+            var octopus = new int[8];
+            var lobster = new int[2];
+            int octopusCount = area.ClaimGroup("octopus", -1.5f, -0.5f, 8, 1.01f, octopus);
+            int lobsterCount = area.ClaimGroup("lobster", -1.5f, -0.5f, 2, 1.01f, lobster);
+
+            Assert.That(octopusCount, Is.EqualTo(3), "Corner anchor has only two neighbours within reach.");
+            Assert.That(lobsterCount, Is.EqualTo(2));
+            var claims = octopus.Take(octopusCount).Concat(lobster.Take(lobsterCount)).ToArray();
+            Assert.That(claims.Distinct().Count(), Is.EqualTo(claims.Length));
+            Assert.That(area.ClaimCount, Is.EqualTo(claims.Length));
+
+            var sameActor = new int[8];
+            int otherCount = area.ClaimGroup("octopus", -1.5f, -0.5f, 8, 1.01f, sameActor);
+            Assert.That(sameActor.Take(otherCount).Intersect(claims), Is.Empty);
+            Assert.That(area.Release("lobster", octopus[0]), Is.False);
+            for (int i = 0; i < octopusCount; i++)
+                area.Release("octopus", octopus[i]);
+            Assert.That(area.ClaimNearest("crab", -1.5f, -0.5f), Is.EqualTo(octopus[0]));
+            Assert.That(area.ClaimCount, Is.EqualTo(lobsterCount + otherCount + 1));
+        }
+
+        // A contact blocked by a movable collider releases its cell unfinished; it is retried, not retired.
+        [Test]
+        public void DigAreaObstructedCellIsRetriedAfterItsDelayAndNeverCompleted()
+        {
+            var area = new DigArea(new DigAreaSaveData { id = "area.1", sizeX = 2f, sizeZ = 1f }, 1f);
+            var claims = new int[2];
+            Assert.That(area.ClaimGroup("octopus", -0.5f, 0f, 2, 1.01f, claims, now: 10d), Is.EqualTo(2));
+            Assert.That(area.Release("octopus", claims[0], done: true), Is.False);
+            Assert.That(area.Release("octopus", claims[1], retryAt: 16d), Is.False);
+            Assert.That(area.IsComplete, Is.False, "Sand under the obstruction is still owed.");
+            Assert.That(area.ClaimNearest("octopus", -0.5f, 0f, now: 12d), Is.EqualTo(-1));
+            Assert.That(area.ClaimNearest("octopus", -0.5f, 0f, now: 16d), Is.EqualTo(claims[1]));
+        }
+
         [Test]
         public void DigAreaClaimsAreUniqueAndCancellationReopensTheNearestCell()
         {
@@ -367,10 +457,11 @@ namespace Atlantis.Tests.EditMode
             for (int level = 1; level <= 3; level++)
             {
                 var stats = growth.At(level);
-                var copy = (ExcavationToolDefinition)copyForGrowth.Invoke(original, new object[] { stats });
+                var copy = (ExcavationToolDefinition)copyForGrowth.Invoke(original, new object[] { stats, growth });
                 try
                 {
                     Assert.That(copy, Is.Not.SameAs(original));
+                    Assert.That(copy.Species, Is.SameAs(growth));
                     Assert.That((copy.id, copy.kind, copy.displayName), Is.EqualTo((original.id, original.kind, original.displayName)));
                     float tolerance = level == 1 ? 0f : 0.000001f;
                     Assert.That(copy.radius, Is.EqualTo(original.radius * stats.width).Within(tolerance));
@@ -454,50 +545,39 @@ namespace Atlantis.Tests.EditMode
                 scene = EditorSceneManager.OpenScene(CoralGardens, OpenSceneMode.Additive);
             try
             {
-                var roots = scene.GetRootGameObjects();
                 var createState = typeof(ExcavationSite).GetMethod("CreateState", InstanceMethod);
-                long minerals = 0;
-                long shallowIncome = 0;
-                foreach (var site in roots.SelectMany(root => root.GetComponentsInChildren<ExcavationSite>(true)))
+                int deliveryDensity = settings.defaultRegion.profile.DensityKgPerM3;
+                long totalGrams = 0;
+                long shallowGrams = 0;
+                foreach (var site in scene.GetRootGameObjects()
+                    .SelectMany(root => root.GetComponentsInChildren<ExcavationSite>(true)))
                 {
-                    var grid = ((ExcavationState)createState.Invoke(site, null)).Grid;
-                    var distribution = settings.otherRegions.FirstOrDefault(region => region.regionId == site.RegionId)
-                        ?? settings.defaultRegion;
-                    long value = MineralValue(distribution, SedimentMass(grid, distribution));
-                    minerals += value;
-                    TestContext.WriteLine($"{site.RegionId}: {value} minimum mineral value at the authored floor.");
-                    if (!site.IsLargeDig)
-                        continue;
-
-                    // West outer third, first 10 cm only. This avoids central buried loads and needs only the starter crab.
-                    long available = SedimentMass(grid, distribution, 100, grid.CellsX / 3);
-                    const long sampleLitres = 100_000;
-                    long sampleMass = sampleLitres * distribution.profile.DensityKgPerM3;
-                    Assert.That(available, Is.GreaterThanOrEqualTo(sampleMass));
-                    shallowIncome = MineralValue(distribution, sampleMass);
+                    var state = (ExcavationState)createState.Invoke(site, null);
+                    long grams = SedimentMass(state);
+                    totalGrams += grams;
+                    TestContext.WriteLine($"{site.RegionId}: {grams / deliveryDensity:N0} L of authored sand above hard ground.");
+                    if (site.IsLargeDig)
+                    {
+                        // West outer third, first 10 cm only. This is accessible with the starter crab.
+                        shallowGrams = SedimentMass(state, 100, state.Grid.CellsX / 3);
+                    }
                 }
 
-                var fixedLoot = roots.SelectMany(root => root.GetComponentsInChildren<SalvageObject>(true))
-                    .Where(item => item.Definition != null && !item.Definition.isStoryItem).ToArray();
-                Assert.That(fixedLoot.Select(item => item.SalvageId), Is.Unique);
-                long salvage = fixedLoot.Sum(item => (long)item.Definition.baseValue);
+                const long starterSampleLitres = 100_000;
+                var crab = content.FindGrowth(ExcavationToolKind.Shovel);
+                var snail = content.FindGrowth(ExcavationToolKind.Vacuum);
+                long starterCost = crab.At(2).price + snail.ownership.At(2).price;
+                long shallowLitres = shallowGrams / deliveryDensity;
+                long starterIncome = starterSampleLitres * settings.pricePerLitre;
+                TestContext.WriteLine($"Shallow sand: {shallowLitres:N0} L. Starter sample: {starterSampleLitres:N0} L, " +
+                    $"income {starterIncome:N0}, tutorial purchases {starterCost:N0}, margin {starterIncome - starterCost:N0}.");
+                Assert.That(shallowLitres, Is.GreaterThanOrEqualTo(starterSampleLitres));
+                Assert.That(starterIncome, Is.GreaterThanOrEqualTo(starterCost));
 
-                var reserves = content.recipes.SelectMany(recipe => recipe.costs).ToLookup(cost => cost.itemId);
-                long resources = 0;
-                foreach (var nodes in roots.SelectMany(root => root.GetComponentsInChildren<ResourceNode>(true))
-                    .GroupBy(node => node.ItemId))
-                {
-                    int price = content.FindSalvageForItem(nodes.Key)?.baseValue ?? content.FindItem(nodes.Key).salePrice;
-                    int surplus = Math.Max(0, nodes.Sum(node => node.Stock) - reserves[nodes.Key].Sum(cost => cost.amount));
-                    resources += (long)price * surplus;
-                }
-
-                TestContext.WriteLine($"Finite income: minerals {minerals}, fixed salvage {salvage}, resource surplus {resources}.");
+                long litres = totalGrams / deliveryDensity;
+                long income = litres * settings.pricePerLitre;
                 Assert.That(content.creatureGrowth.Select(growth => growth.MaxLevel), Is.All.EqualTo(CreatureGrowthDefinition.RideLevel));
-                // The shallow budget is accessible before any purchase and excludes fixed loot and all respawns.
-                // Spending any subset of the budget cannot block a remaining prerequisite or growth payment.
-                TestContext.WriteLine($"Finite total margin: {SpendBudget(content, minerals + salvage + resources)}.");
-                TestContext.WriteLine($"Shallow starter budget margin: {SpendBudget(content, shallowIncome)}.");
+                SpendBudget(content, litres, income);
             }
             finally
             {
@@ -506,33 +586,43 @@ namespace Atlantis.Tests.EditMode
             }
         }
 
-        private static long SedimentMass(ExcavationGrid grid, SedimentRegionDefinition distribution,
-            int depthLimit = int.MaxValue, int xLimit = int.MaxValue)
+        private static long SedimentMass(ExcavationState state, int depthLimit = int.MaxValue, int xLimit = int.MaxValue)
         {
+            var grid = state.Grid;
             long corners = grid.CornerDropSum(0, 0, grid.CellsX, grid.CellsZ, index =>
             {
                 int x = index % grid.SamplesX, z = index / grid.SamplesX;
                 return x < xLimit ? Math.Min(depthLimit, grid.BaseMm(x, z) - grid.HardTopMm(x, z)) : 0;
             });
-            return corners * grid.SpacingMm * grid.SpacingMm * distribution.profile.DensityKgPerM3 / 6_000_000;
+            return corners * grid.SpacingMm * grid.SpacingMm * state.DensityKgPerM3 / 6_000_000;
         }
 
-        private static long MineralValue(SedimentRegionDefinition distribution, long grams) =>
-            distribution.yields.Sum(yield => grams * (1000 - distribution.wastePermille) * yield.unitsPerKiloLitre /
-                (distribution.profile.DensityKgPerM3 * 1_000_000L) * yield.mineral.price);
-
-        private static long SpendBudget(GameContent content, long income)
+        private static void SpendBudget(GameContent content, long litres, long income)
         {
+            var diggers = content.creatureGrowth.Where(growth => growth.role == CreatureRole.Digger).ToArray();
+            var upgrades = diggers.Select(growth => growth.ownership)
+                .Where(ownership => ownership != null)
+                .Append(content.FindUpgrade(UpgradeStat.SedimentCarry))
+                .Distinct()
+                .ToArray();
+            var ship = content.ship;
+            long cost = upgrades.Sum(upgrade => upgrade.levels.Skip(1).Sum(level => (long)level.price)) +
+                diggers.Sum(growth => growth.levels.Skip(1).Sum(level => (long)level.price)) +
+                ship.levels.Skip(1).Sum(level => (long)level.price);
+            TestContext.WriteLine($"Finite v2 sand: {litres:N0} L, delivery income {income:N0}, shop cost {cost:N0}, " +
+                $"margin {income - cost:N0}.");
             var economy = new OperationEconomy();
-            Sell(economy, "test.budget", checked((int)income));
-            foreach (var upgrade in content.upgrades.Where(upgrade => upgrade.stat != UpgradeStat.DigPower))
+            Assert.That(economy.CreditIncome(income), Is.True);
+            foreach (var upgrade in upgrades)
                 for (int level = 2; level <= upgrade.MaxLevel; level++)
                     BuyEquipment(economy, upgrade, level);
-            foreach (var growth in content.creatureGrowth.Where(growth => growth.role == CreatureRole.Digger))
+            foreach (var growth in diggers)
                 for (int level = 2; level <= growth.MaxLevel; level++)
                     Assert.That(growth.TryPurchase(economy, level), Is.EqualTo(EconomyResult.Success), $"{growth.id} {level}");
+            for (int level = 2; level <= ship.MaxLevel; level++)
+                Assert.That(ship.TryUpgrade(economy), Is.EqualTo(EconomyResult.Success), $"{ship.id} {level}");
+            Assert.That(economy.Balance, Is.EqualTo(income - cost));
             Assert.That(economy.Balance, Is.Positive);
-            return economy.Balance;
         }
 
         private static void BuyEquipment(OperationEconomy economy, EquipmentUpgradeDefinition upgrade, int level) =>

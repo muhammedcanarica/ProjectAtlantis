@@ -761,13 +761,16 @@ namespace Atlantis.Tests.PlayMode
             var whale = inventory.Content.FindGrowth(FleetCreature.WhaleSpeciesId);
             Assert.That(whale, Is.Not.Null, "Run Atlantis > Setup Whale.");
             var ship = inventory.Content.ship;
-            Assert.That(titles, Is.EquivalentTo(new[] { crab.displayName, snail.displayName, carry.displayName,
-                $"Yeni {crab.displayName}", $"Yeni {whale.displayName}", $"Gemi · {ship.At(1).name} (Sv 1)" }));
+            var octopus = inventory.Content.FindGrowth(CreatureGrowthDefinition.OctopusId);
+            var lobster = inventory.Content.FindGrowth(CreatureGrowthDefinition.LobsterId);
+            Assert.That(titles, Is.EquivalentTo(new[] { crab.displayName, snail.displayName, octopus.displayName,
+                lobster.displayName, carry.displayName, $"Yeni {crab.displayName}", $"Yeni {whale.displayName}",
+                $"Gemi · {ship.At(1).name} (Sv 1)" }));
             reader.CloseMenu(PlayerMenu.Terminal);
             Assert.That(shop.Buy(inventory, inventory.Content.FindUpgrade(UpgradeStat.DetectorRange)),
                 Is.EqualTo(EconomyResult.UnknownItem));
 
-            Assert.That(dig.EquipmentSlotCount, Is.EqualTo(2));
+            Assert.That(dig.EquipmentSlotCount, Is.EqualTo(4));
             Assert.That(dig.EquipmentSlotKind(0), Is.EqualTo(EquipmentKind.Shovel));
             Assert.That(dig.EquipmentSlotKind(1), Is.EqualTo(EquipmentKind.Vacuum));
             Assert.That(dig.SelectEquipmentSlot(1), Is.False);
@@ -785,7 +788,9 @@ namespace Atlantis.Tests.PlayMode
                     Assert.That(Gear.Allows(tool), Is.False);
                     Gear.Select(tool);
                 }
-            Assert.That(dig.SelectEquipmentSlot(2), Is.False);
+            Assert.That(dig.SelectEquipmentSlot(dig.EquipmentSlotForSpecies(octopus.id)), Is.False);
+            Assert.That(dig.SelectEquipmentSlot(dig.EquipmentSlotForSpecies(lobster.id)), Is.False);
+            Assert.That(dig.SelectEquipmentSlot(4), Is.False);
             Assert.That(dig.ActiveTool.kind, Is.EqualTo(ExcavationToolKind.Vacuum));
             Assert.That(vitals.GetComponent<DiverInstruments>().Scan(), Is.EqualTo(SonarScanResult.Unavailable));
 

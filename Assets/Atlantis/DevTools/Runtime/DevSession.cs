@@ -227,7 +227,7 @@ namespace Atlantis.DevTools
             if (!OwnsCreature(growth))
                 return DevResult.Failed($"Önce {growth.displayName} açılmalı");
             int previous = Economy.Level(growth.id);
-            var companion = excavation?.ExistingCompanions?.Get(growth.kind);
+            var companion = excavation?.ExistingCompanions?.Get(growth.id);
             var target = growth.At(level);
             if (level < CreatureGrowthDefinition.CommandLevel)
             {
@@ -257,6 +257,11 @@ namespace Atlantis.DevTools
             if (Array.IndexOf(args, DevLaunchOptions.ShipCaptureArgument) >= 0)
             {
                 StartShipCapture(args);
+                return;
+            }
+            if (Array.IndexOf(args, DevLaunchOptions.DiggerCaptureArgument) >= 0)
+            {
+                StartDiggerCapture(args);
                 return;
             }
             // A successful lookAt already sets the camera for this capture.

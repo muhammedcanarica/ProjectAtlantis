@@ -18,6 +18,23 @@ namespace Atlantis.DevTools
         private const string FleetOutput = "Builds/ATL-C02/ProjectAtlantis.exe";
         private const string WhaleOutput = "Builds/ATL-C03/ProjectAtlantis.exe";
         private const string ShipOutput = "Builds/ATL-C04/ProjectAtlantis.exe";
+        private const string DiggerOutput = "Builds/ATL-C05-A/ProjectAtlantis.exe";
+        private const string DiggerLauncher = @"@echo off
+setlocal
+rem Ahtapot ve Istakoz Testi - ATL-C05-A (iki yeni kazici: cok kollu ahtapot, agir istakoz)
+rem Ahtapot ve istakoz gemideki magazadan alinir. R / ekipman carki: eldeki canliyi sec. Sol tik kaz.
+rem Ahtapot Sv1-3: 1/2/4 kol ayni anda kazar, Sv4 otomatik cok noktali alan kazisi, Sv5 sekiz kol ve binek.
+rem Istakoz: tek vurusta cok kum, Sv3 cift kiskac, Sv4 otomatik, Sv5 binek. G (kumanda LB+Y): canli filosu.
+rem F10 gelistirici paneli > Canlilar: ucretsiz ac / seviye; Ekonomi: Gemi Sv 1-5. Temiz baslangic icin AhtapotKayit klasorunun adini degistir.
+pushd ""%~dp0"" || exit /b 1
+if not exist ""%~dp0ProjectAtlantis.exe"" (
+    echo ProjectAtlantis.exe bulunamadi. Once ATL-C05-A gelistirici build'ini alin.
+    popd
+    exit /b 1
+)
+start """" ""%~dp0ProjectAtlantis.exe"" -atlantisSaveRoot ""%~dp0AhtapotKayit""
+popd
+";
         private const string ShipLauncher = @"@echo off
 setlocal
 rem Gemi Gelisimi Testi - ATL-C04 (gemi seviyesi filo kapasitesini belirler: 3 / 8 / 16 / 32 / 64)
@@ -211,6 +228,14 @@ popd
             BuildWindows64(WhaleOutput, "ATL-C03");
             string launcher = Path.Combine(Path.GetDirectoryName(WhaleOutput), "Balina_Tasima_Testi.cmd");
             File.WriteAllText(launcher, WhaleLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+        }
+
+        [MenuItem("Atlantis/Build Developer Build (C05-A Octopus & Lobster)")]
+        public static void BuildWindows64C05A()
+        {
+            BuildWindows64(DiggerOutput, "ATL-C05-A");
+            string launcher = Path.Combine(Path.GetDirectoryName(DiggerOutput), "Ahtapot_Istakoz_Testi.cmd");
+            File.WriteAllText(launcher, DiggerLauncher.Replace("\r\n", "\n").Replace("\n", "\r\n"));
         }
 
         [MenuItem("Atlantis/Build Developer Build (C04 Ship)")]

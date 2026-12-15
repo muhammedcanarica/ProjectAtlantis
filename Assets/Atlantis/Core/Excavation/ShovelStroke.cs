@@ -14,10 +14,10 @@ namespace Atlantis.Core
             (float)Math.Clamp((now - started) / interval, 0d, 1d);
 
         // A press still starts a stroke if the button was released between frames.
-        public bool Tick(double now, double interval, bool pressed, bool held, bool canStart)
+        public bool Tick(double now, double interval, bool pressed, bool held, bool canStart, float biteProgress = BiteProgress)
         {
             float progress = Progress(now, interval);
-            bool bite = !double.IsNegativeInfinity(started) && !bit && progress >= BiteProgress;
+            bool bite = !double.IsNegativeInfinity(started) && !bit && progress >= biteProgress;
             bit |= bite;
             if (progress >= 1f)
             {

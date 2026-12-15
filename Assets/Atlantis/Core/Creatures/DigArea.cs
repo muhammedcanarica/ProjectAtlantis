@@ -14,6 +14,7 @@ namespace Atlantis.Core
         {
             public string Claimant;
             public bool Done;
+            public double RetryAt;
             // Worked passes: the area is dug layer by layer, because a deep single pit slows each stroke.
             public int Visits;
         }
@@ -65,28 +66,67 @@ namespace Atlantis.Core
             (X - SizeX * 0.5f + (index % columns + 0.5f) * stepX,
                 Z - SizeZ * 0.5f + (index / columns + 0.5f) * stepZ);
 
-        public int ClaimNearest(string creatureId, float x, float z)
+        public int ClaimNearest(string creatureId, float x, float z, double now = double.PositiveInfinity) =>
+            ClaimNearest(creatureId, x, z, float.PositiveInfinity, now, reuseClaim: true);
+
+        // The caller releases the returned indices individually. A saturated neighbourhood gives a partial group.
+        public int ClaimGroup(string creatureId, float x, float z, int limit, float reach, Span<int> claims,
+            double now = double.PositiveInfinity)
+        {
+            limit = Math.Min(limit, claims.Length);
+            if (limit <= 0)
+                return 0;
+            int anchor = ClaimNearest(creatureId, x, z, float.PositiveInfinity, now, reuseClaim: false);
+            if (anchor < 0)
+                return 0;
+            claims[0] = anchor;
+            var (anchorX, anchorZ) = CentreOf(anchor);
+            int count = 1;
+            while (count < limit && reach > 0f)
+            {
+                int neighbour = ClaimNearest(creatureId, anchorX, anchorZ, reach, now, reuseClaim: false);
+                if (neighbour < 0)
+                    break;
+                claims[count++] = neighbour;
+            }
+            return count;
+        }
+
+        private int ClaimNearest(string creatureId, float x, float z, float reach, double now, bool reuseClaim)
         {
             if (string.IsNullOrEmpty(creatureId))
                 return -1;
             int nearest = -1, fewest = int.MaxValue;
             float best = float.PositiveInfinity;
-            for (int i = 0; i < cells.Length; i++)
+            float reachSquared = reach * reach;
+            int firstColumn = 0, firstRow = 0, lastColumn = columns - 1, lastRow = rows - 1;
+            if (float.IsFinite(reach))
             {
-                ref var cell = ref cells[i];
-                if (cell.Claimant == creatureId)
-                    return i;
-                if (cell.Done || cell.Claimant != null)
-                    continue;
-                var (cellX, cellZ) = CentreOf(i);
-                float dx = cellX - x, dz = cellZ - z;
-                float distance = dx * dx + dz * dz;
-                if (cell.Visits > fewest || cell.Visits == fewest && distance >= best)
-                    continue;
-                fewest = cell.Visits;
-                best = distance;
-                nearest = i;
+                float gridX = x - (X - SizeX * 0.5f);
+                float gridZ = z - (Z - SizeZ * 0.5f);
+                firstColumn = Math.Clamp((int)Math.Floor((gridX - reach) / stepX), 0, lastColumn);
+                lastColumn = Math.Clamp((int)Math.Floor((gridX + reach) / stepX), 0, lastColumn);
+                firstRow = Math.Clamp((int)Math.Floor((gridZ - reach) / stepZ), 0, lastRow);
+                lastRow = Math.Clamp((int)Math.Floor((gridZ + reach) / stepZ), 0, lastRow);
             }
+            for (int row = firstRow; row <= lastRow; row++)
+                for (int column = firstColumn; column <= lastColumn; column++)
+                {
+                    int i = row * columns + column;
+                    ref var cell = ref cells[i];
+                    if (reuseClaim && cell.Claimant == creatureId)
+                        return i;
+                    if (cell.Done || cell.Claimant != null || now < cell.RetryAt)
+                        continue;
+                    var (cellX, cellZ) = CentreOf(i);
+                    float dx = cellX - x, dz = cellZ - z;
+                    float distance = dx * dx + dz * dz;
+                    if (distance > reachSquared || cell.Visits > fewest || cell.Visits == fewest && distance >= best)
+                        continue;
+                    fewest = cell.Visits;
+                    best = distance;
+                    nearest = i;
+                }
             if (nearest >= 0)
             {
                 cells[nearest].Claimant = creatureId;
@@ -95,12 +135,13 @@ namespace Atlantis.Core
             return nearest;
         }
 
-        public bool Release(string creatureId, int index, bool done = false, bool worked = false)
+        public bool Release(string creatureId, int index, bool done = false, bool worked = false, double retryAt = 0d)
         {
             if (string.IsNullOrEmpty(creatureId) || index < 0 || index >= cells.Length ||
                 cells[index].Claimant != creatureId)
                 return false;
             cells[index].Claimant = null;
+            cells[index].RetryAt = retryAt;
             if (worked)
                 cells[index].Visits++;
             ClaimCount--;

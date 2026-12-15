@@ -228,9 +228,13 @@ namespace Atlantis.Player
 
         internal ExcavationState CreateState()
         {
+            // An authored ocean patch also uses C when read in Edit Mode before Initialize.
+            var profile = Profile != null ? Profile : IsOceanPatch ? simpleArcadeProfile : null;
+            var choice = Profile == null && IsOceanPatch ? DigProfileChoice.C : ProfileChoice;
+            bool arcade = profile != null && choice == DigProfileChoice.C;
             int[] floors = floorHeightsMm;
             int[] hard = hardTopsMm?.Length > 0 ? hardTopsMm : null;
-            if (UsesArcadeMasks)
+            if (arcade)
             {
                 int cellsX = chunksX * ExcavationGrid.ChunkCells, cellsZ = chunksZ * ExcavationGrid.ChunkCells;
                 int width = cellsX + 1, count = width * (cellsZ + 1);
@@ -265,15 +269,15 @@ namespace Atlantis.Player
                     {
                         int i = z * width + x;
                         hard[i] = baseHeightsMm[i];
-                        floors[i] = Mathf.Max(floors[i], hard[i] - Profile.HardBandDepthMm);
+                        floors[i] = Mathf.Max(floors[i], hard[i] - profile.HardBandDepthMm);
                     }
                 }
             }
             var grid = new ExcavationGrid(chunksX, chunksZ, spacingMm, baseHeightsMm, floors, hard);
-            return Profile == null ? new ExcavationState(regionId, gridVersion, grid, densityKgPerM3,
+            return profile == null ? new ExcavationState(regionId, gridVersion, grid, densityKgPerM3,
                     discardOverflow: discardOverflow) :
-                new ExcavationState(regionId, UsesArcadeMasks && !IsOceanPatch ? ArcadeGridVersion : gridVersion,
-                    grid, Profile.DensityKgPerM3, ProfileChoice.ToString(), Profile.SlopePercent, discardOverflow);
+                new ExcavationState(regionId, arcade && !IsOceanPatch ? ArcadeGridVersion : gridVersion,
+                    grid, profile.DensityKgPerM3, choice.ToString(), profile.SlopePercent, discardOverflow);
         }
 
         // Also called by editor tools (benchmark) where Awake does not run.
@@ -495,8 +499,9 @@ namespace Atlantis.Player
             if (!GameplayRules.LegacySystems && outcome.Result == DigResult.Dug &&
                 SalvageWorld.Find(gameObject.scene) is { } operation)
             {
-                operation.Goals.Mark("dig");
-                if (definition.kind == ExcavationToolKind.Vacuum)
+                if (!operation.Goals.IsDone("dig"))
+                    operation.Goals.Mark("dig");
+                if (definition.kind == ExcavationToolKind.Vacuum && !operation.Goals.IsDone("dig_snail"))
                     operation.Goals.Mark("dig_snail");
             }
             return outcome;

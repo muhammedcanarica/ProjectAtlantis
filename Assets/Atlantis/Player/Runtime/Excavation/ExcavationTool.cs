@@ -52,7 +52,7 @@ namespace Atlantis.Player
         private PlayerVitals vitals;
         private PlayerInventory inventory;
         private readonly ShovelStroke shovelStroke = new();
-        private readonly Dictionary<(ExcavationToolKind Kind, int Level), ExcavationToolDefinition> growthTools = new();
+        private readonly Dictionary<(string SpeciesId, int Level), ExcavationToolDefinition> growthTools = new();
         private ExcavationToolDefinition[] tools;
         private int diverToolCount;
         private OperationEconomy economy;
@@ -77,7 +77,7 @@ namespace Atlantis.Player
         public CreatureCompanionCommands ExistingCompanions => companionCommands;
         internal OperationEconomy Economy => economy;
         internal ExcavationToolDefinition CompanionTool(CreatureGrowthDefinition growth, CreatureGrowthLevel level) =>
-            (growth.kind == ExcavationToolKind.Shovel ? shovel : vacuum)?.CopyForGrowth(level);
+            (growth.kind == ExcavationToolKind.Shovel ? shovel : vacuum)?.CopyForGrowth(level, growth);
 
         public ExcavationSite HomeSite => site;
         public ExcavationSite Site => targetSite != null ? targetSite : site;
@@ -105,7 +105,18 @@ namespace Atlantis.Player
         public int EquipmentSlot => equipment != null && equipment.Selected != DiverTool.Excavation
             ? tools.Length + (int)equipment.Selected - 1 : selectedTool;
         public string SelectedToolId => equipment != null && equipment.Selected != DiverTool.Excavation
-            ? equipment.Selected.ToString() : activeTool?.kind.ToString();
+            ? equipment.Selected.ToString() : activeTool == null ? null : SlotId(selectedTool);
+        public CreatureGrowthDefinition ActiveSpecies => ActiveTool?.Species;
+        public CreatureGrowthDefinition EquipmentSlotSpecies(int slot) =>
+            slot >= 0 && slot < tools.Length ? SlotGrowth(tools[slot]) : null;
+
+        public int EquipmentSlotForSpecies(string id) =>
+            Array.FindIndex(tools, tool => SlotGrowth(tool)?.id == id);
+
+        private CreatureGrowthDefinition SlotGrowth(ExcavationToolDefinition definition) =>
+            definition.Species != null ? definition.Species : inventory?.Content?.FindGrowth(definition.kind);
+
+        private string SlotId(int slot) => SlotGrowth(tools[slot])?.SelectionId ?? tools[slot].kind.ToString();
         public string SelectedToolForSave => savedLegacySelection ?? SelectedToolId;
         public bool CanSelectEquipment => CanSelectEquipmentSlot(ignoreMenu: false);
         public ExcavationTarget Target { get; private set; }
@@ -138,6 +149,7 @@ namespace Atlantis.Player
         public bool IsWorking { get; private set; }
         public event Action<ExcavationToolDefinition, DigOutcome, Vector3> Dug;
         public event Action<CreatureCompanion, DigOutcome, Vector3, Vector3> RideDug;
+        public event Action<DigOutcome, Vector3, bool> CreatureContactDug;
         public event Action<bool> WorkingChanged;
         public event Action<CreatureGrowthDefinition, int, int> CreatureGrowthPurchased;
 
@@ -146,6 +158,9 @@ namespace Atlantis.Player
 
         internal void NotifyRideDig(CreatureCompanion actor, DigOutcome result, Vector3 point, Vector3 normal) =>
             RideDug?.Invoke(actor, result, point, normal);
+
+        internal void NotifyCreatureContact(DigOutcome result, Vector3 point, bool first) =>
+            CreatureContactDug?.Invoke(result, point, first);
 
         internal void ResetAfterMountChange()
         {
@@ -187,6 +202,14 @@ namespace Atlantis.Player
             tools = Array.FindAll(allTools ? new[] { shovel, vacuum, jet, drill } :
                 new[] { shovel, vacuum },
                 definition => definition != null);
+            if (!GameplayRules.LegacySystems && shovel != null && inventory?.Content?.creatureGrowth is { } growthTracks)
+            {
+                var slots = new List<ExcavationToolDefinition>(tools);
+                foreach (var growth in growthTracks)
+                    if (growth is { UsesContactRig: true } && growth.At(1) is { } level)
+                        slots.Add(GrowthTool(growth, 1, level));
+                tools = slots.ToArray();
+            }
             diverToolCount = equipment == null || !GameplayRules.LegacySystems ? 0 : allTools ? (int)DiverTool.Winch : (int)DiverTool.Detector;
             selectedTool = 0;
             ActiveTool = tools.Length == 0 ? null : tools[0];
@@ -213,29 +236,36 @@ namespace Atlantis.Player
 
             for (int i = 0; i < tools.Length; i++)
             {
-                var kind = tools[i].kind;
-                CreatureGrowthDefinition growth = content.FindGrowth(kind);
+                CreatureGrowthDefinition growth = SlotGrowth(tools[i]);
                 if (growth == null)
                     continue;
                 // A mid-size creature still uses the level-three hand model and tool while held.
                 int level = Mathf.Min(CreatureLevel(growth), CreatureGrowthDefinition.LastHandLevel);
                 if (growth.At(level) is not CreatureGrowthLevel stats)
                     continue;
-                if (!growthTools.TryGetValue((kind, level), out ExcavationToolDefinition copy))
-                {
-                    var source = kind == ExcavationToolKind.Shovel ? shovel : vacuum;
-                    copy = source.CopyForGrowth(stats);
-                    growthTools.Add((kind, level), copy);
-                }
-                tools[i] = copy;
+                tools[i] = GrowthTool(growth, level, stats);
             }
 
             // Finish a started crab stroke with its current timing. Snail stats can change between fixed ticks.
             if (tools.Length > 0 && double.IsNegativeInfinity(shovelStroke.Started))
-                ActiveTool = OutOfHand(tools[selectedTool].kind) ? null : tools[selectedTool];
+                ActiveTool = OutOfHand(tools[selectedTool]) ? null : tools[selectedTool];
             // A creature that grew to mid size leaves the hand; pick the next usable tool.
-            if (tools.Length > 0 && IsFieldOnly(tools[selectedTool].kind))
-                CompanionAvailabilityChanged(tools[selectedTool].kind, false);
+            if (tools.Length > 0 && SlotGrowth(tools[selectedTool]) is { } selected &&
+                (IsFieldOnly(selected) || OwnershipLocked(tools[selectedTool])))
+                CompanionAvailabilityChanged(selected, false);
+        }
+
+        private ExcavationToolDefinition GrowthTool(CreatureGrowthDefinition growth, int level, CreatureGrowthLevel stats)
+        {
+            var key = (growth.id, level);
+            if (!growthTools.TryGetValue(key, out var copy))
+            {
+                copy = CompanionTool(growth, stats);
+                if (growth.UsesContactRig)
+                    copy.displayName = growth.displayName;
+                growthTools.Add(key, copy);
+            }
+            return copy;
         }
 
         private void OnEnable()
@@ -279,7 +309,8 @@ namespace Atlantis.Player
 
         private void StartDigProbe(string[] args)
         {
-            var available = vacuumAvailable ? tools : Array.FindAll(tools, tool => tool.kind != ExcavationToolKind.Vacuum);
+            var available = Array.FindAll(tools, tool => !tool.UsesContactRig &&
+                (vacuumAvailable || tool.kind != ExcavationToolKind.Vacuum));
             if (probe?.RefreshComparisonTools(available) == true)
                 return;
 
@@ -331,8 +362,7 @@ namespace Atlantis.Player
             if (slot >= tools.Length)
                 return DiverEquipment.ToolName((DiverTool)(slot - tools.Length + 1));
             ExcavationToolDefinition tool = tools[slot];
-            CreatureGrowthDefinition growth = inventory != null && inventory.Content != null
-                ? inventory.Content.FindGrowth(tool.kind) : null;
+            CreatureGrowthDefinition growth = SlotGrowth(tool);
             if (growth == null)
                 return tool.displayName;
             string deployed = IsEquipmentSlotDeployed(slot) ? " · Sahada" : "";
@@ -346,7 +376,7 @@ namespace Atlantis.Player
         public int CreatureLevel(CreatureGrowthDefinition growth, ExcavationToolDefinition tool)
         {
             // A held tool or a queued bite can still use the definition from before a purchase.
-            if (tool?.kind == growth.kind && tool.Growth is CreatureGrowthLevel stats)
+            if (tool != null && SlotGrowth(tool) == growth && tool.Growth is CreatureGrowthLevel stats)
                 return Array.IndexOf(growth.levels, stats) + 1;
             return Mathf.Min(CreatureLevel(growth), CreatureGrowthDefinition.LastHandLevel);
         }
@@ -356,7 +386,7 @@ namespace Atlantis.Player
             GameContent content = inventory != null ? inventory.Content : null;
             if (content == null)
                 return null;
-            CreatureGrowthDefinition growth = slot < tools.Length ? content.FindGrowth(tools[slot].kind) : null;
+            CreatureGrowthDefinition growth = EquipmentSlotSpecies(slot);
             Texture2D icon = null;
             if (growth != null)
             {
@@ -367,6 +397,8 @@ namespace Atlantis.Player
             }
             return icon != null ? icon : content.EquipmentIcon(EquipmentSlotKind(slot));
         }
+
+        public float CreatureBaseWidth(CreatureGrowthDefinition growth) => CreatureBaseWidth(growth.kind);
 
         internal float CreatureBaseWidth(ExcavationToolKind kind)
         {
@@ -397,40 +429,52 @@ namespace Atlantis.Player
             };
         }
 
-        public bool IsEquipmentSlotDeployed(int slot) => slot >= 0 && slot < tools.Length && IsDeployed(tools[slot].kind);
+        public bool IsEquipmentSlotDeployed(int slot) =>
+            slot >= 0 && slot < tools.Length && IsDeployed(tools[slot]);
 
         public const string FieldOnlyReason = "Orta boy · G ile sahaya koy";
 
-        public string EquipmentSlotLockReason(int slot) =>
-            IsEquipmentSlotDeployed(slot) ? "Sahada" :
-                slot >= 0 && slot < tools.Length && IsFieldOnly(tools[slot].kind) ? FieldOnlyReason :
-                IsLockedSlot(slot) ? vacuumLockReason : null;
-
-        private bool IsDeployed(ExcavationToolKind kind) => companionCommands != null && companionCommands.IsDeployed(kind);
-
-        // Mid-size creatures are too big to hold: they only work in the field by command.
-        public bool IsFieldOnly(ExcavationToolKind kind)
+        public string EquipmentSlotLockReason(int slot)
         {
-            GameContent content = inventory != null ? inventory.Content : null;
-            CreatureGrowthDefinition growth = content != null ? content.FindGrowth(kind) : null;
-            return growth != null && CreatureLevel(growth) >= CreatureGrowthDefinition.CommandLevel;
+            if (!IsLockedSlot(slot))
+                return null;
+            if (IsEquipmentSlotDeployed(slot))
+                return "Sahada";
+            CreatureGrowthDefinition growth = EquipmentSlotSpecies(slot);
+            if (IsFieldOnly(growth))
+                return FieldOnlyReason;
+            return growth is { UsesContactRig: true }
+                ? $"Terminal: {growth.ownership?.At(CreatureGrowthDefinition.OwnershipLevel)?.price ?? 0}"
+                : vacuumLockReason;
         }
 
-        private bool OutOfHand(ExcavationToolKind kind) => IsDeployed(kind) || IsFieldOnly(kind);
+        private bool IsDeployed(ExcavationToolDefinition tool) =>
+            companionCommands != null && companionCommands.Get(SlotGrowth(tool)?.id) is { IsHeld: false };
+
+        public bool IsFieldOnly(ExcavationToolKind kind) => IsFieldOnly(inventory?.Content?.FindGrowth(kind));
+
+        private bool IsFieldOnly(CreatureGrowthDefinition growth) =>
+            growth != null && CreatureLevel(growth) >= CreatureGrowthDefinition.CommandLevel;
+
+        private bool OwnershipLocked(ExcavationToolDefinition tool) =>
+            tool.Species is { UsesContactRig: true } growth && !growth.IsOwned(economy);
+
+        private bool OutOfHand(ExcavationToolDefinition tool) =>
+            IsDeployed(tool) || IsFieldOnly(SlotGrowth(tool)) || OwnershipLocked(tool);
 
         private bool IsLockedSlot(int slot, bool ignoreVacuumLock = false) => slot >= 0 && slot < tools.Length &&
-            (OutOfHand(tools[slot].kind) || (!ignoreVacuumLock && !vacuumAvailable && tools[slot].kind == ExcavationToolKind.Vacuum));
+            (OutOfHand(tools[slot]) || (!ignoreVacuumLock && !vacuumAvailable && tools[slot].kind == ExcavationToolKind.Vacuum));
 
-        internal void CompanionAvailabilityChanged(ExcavationToolKind kind, bool held)
+        internal void CompanionAvailabilityChanged(CreatureGrowthDefinition growth, bool held)
         {
-            int slot = Array.FindIndex(tools, tool => tool.kind == kind);
+            int slot = EquipmentSlotForSpecies(growth.id);
             if (slot < 0 || equipment != null && equipment.Selected != DiverTool.Excavation || slot != selectedTool)
                 return;
             if (!held)
             {
                 // Deploy can be issued from a menu, where the normal wheel is suspended.
-                int replacement = Array.FindIndex(tools, candidate => candidate.kind != kind &&
-                    !OutOfHand(candidate.kind) && (candidate.kind != ExcavationToolKind.Vacuum || vacuumAvailable));
+                int replacement = Array.FindIndex(tools, candidate => SlotGrowth(candidate) != growth &&
+                    !OutOfHand(candidate) && (candidate.kind != ExcavationToolKind.Vacuum || vacuumAvailable));
                 if (replacement >= 0)
                 {
                     SelectExcavationTool(replacement);
@@ -463,8 +507,7 @@ namespace Atlantis.Player
             }
             if (IsLockedSlot(slot))
             {
-                string reason = IsDeployed(tools[slot].kind) ? "Sahada" :
-                    IsFieldOnly(tools[slot].kind) ? FieldOnlyReason : $"kilitli · {vacuumLockReason}";
+                string reason = EquipmentSlotLockReason(slot);
                 inventory?.Report($"{tools[slot].displayName} · {reason}");
                 return false;
             }
@@ -488,7 +531,8 @@ namespace Atlantis.Player
             if (!GameplayRules.LegacySystems)
             {
                 int creature = Array.FindIndex(tools, candidate =>
-                    string.Equals(candidate.kind.ToString(), id, StringComparison.OrdinalIgnoreCase));
+                    string.Equals(SlotGrowth(candidate)?.SelectionId ?? candidate.kind.ToString(), id,
+                        StringComparison.OrdinalIgnoreCase));
                 savedLegacySelection = creature < 0 ? id : null;
                 SelectExcavationTool(creature);
                 return;
@@ -539,7 +583,7 @@ namespace Atlantis.Player
         {
             Stop();
             selectedTool = Mathf.Max(0, index);
-            ActiveTool = tools.Length == 0 || OutOfHand(tools[selectedTool].kind) ? null : tools[selectedTool];
+            ActiveTool = tools.Length == 0 || OutOfHand(tools[selectedTool]) ? null : tools[selectedTool];
         }
 
         public void SetVacuumReachAnimation(bool enabled)
@@ -578,7 +622,7 @@ namespace Atlantis.Player
             targetSite = null;
             SetWorking(false);
             if (tools is { Length: > 0 })
-                ActiveTool = OutOfHand(tools[selectedTool].kind) ? null : tools[selectedTool];
+                ActiveTool = OutOfHand(tools[selectedTool]) ? null : tools[selectedTool];
         }
 
         private void Update()
@@ -652,9 +696,18 @@ namespace Atlantis.Player
             if (ActiveTool.mode == ExcavationToolMode.Press)
             {
                 bool finishing = ActiveTool != tools[selectedTool];
+                bool contacts = ActiveTool.UsesContactRig;
+                float bite = contacts
+                    ? CreatureDigStroke.Bite(ActiveSpecies.id, ActiveTool.Growth.DigPoints, field: false)
+                    : ShovelStroke.BiteProgress;
                 if (shovelStroke.Tick(Time.timeAsDouble, Site.IntervalSeconds(ActiveTool), press, acceptedHold,
-                    !finishing && Target == ExcavationTarget.Diggable) && Target == ExcavationTarget.Diggable)
-                    ApplyDig(point, null);
+                    !finishing && Target == ExcavationTarget.Diggable, bite) && Target == ExcavationTarget.Diggable)
+                {
+                    if (contacts)
+                        DigCreatureContacts(Site, point);
+                    else
+                        ApplyDig(point, null);
+                }
                 if (finishing && double.IsNegativeInfinity(shovelStroke.Started))
                     ActiveTool = tools[selectedTool];
             }
@@ -740,6 +793,25 @@ namespace Atlantis.Player
             return changed;
         }
 
+        private void DigCreatureContacts(ExcavationSite owner, Vector3 point)
+        {
+            Span<CreatureDigStroke.Contact> contacts = stackalloc CreatureDigStroke.Contact[CreatureGrowthLevel.MaxDigPoints];
+            contacts = contacts[..CreatureDigStroke.Layout(point, view.forward, ActiveTool.Growth, contacts)];
+            Target = Describe(CreatureDigStroke.Evaluate(owner, ActiveTool, view.forward, owner.Stock,
+                contacts, commit: true, handOrigin: view.position));
+            bool first = true;
+            foreach (var contact in contacts)
+            {
+                DigOutcome result = contact.Outcome;
+                if (result.Result != DigResult.Dug || result.ChangedSamples == 0)
+                    continue;
+                ShowDiscardedSediment(result);
+                NotifyCreatureContact(result, contact.Point, first);
+                Dug?.Invoke(ActiveTool, result, contact.Point);
+                first = false;
+            }
+        }
+
         private void ShowDiscardedSediment(DigOutcome outcome)
         {
             if (outcome.DiscardedGrams > 0)
@@ -765,7 +837,16 @@ namespace Atlantis.Player
 #endif
             ExcavationTarget result = DescribeAim(hit, ActiveTool, out rock, out owner, out point);
             if (owner != null)
+            {
                 AimNormal = hit.normal;
+                if (ActiveTool.UsesContactRig && result is not (ExcavationTarget.TooFar or ExcavationTarget.Locked))
+                {
+                    Span<CreatureDigStroke.Contact> contacts = stackalloc CreatureDigStroke.Contact[CreatureGrowthLevel.MaxDigPoints];
+                    contacts = contacts[..CreatureDigStroke.Layout(point, view.forward, ActiveTool.Growth, contacts)];
+                    result = Describe(CreatureDigStroke.Evaluate(owner, ActiveTool, view.forward, owner.Stock,
+                        contacts, commit: false, handOrigin: view.position));
+                }
+            }
             else
                 point = default;
             return result;

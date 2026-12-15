@@ -9,7 +9,7 @@ namespace Atlantis.Presentation
 {
     public sealed class CreatureToolVisual : MonoBehaviour, ICreatureCompanionVisual
     {
-        private enum Pose { Idle, Equip, Start, Loop, Stop, Walk, Swim }
+        private enum Pose { Idle, Equip, Start, Loop, Stop, Walk, Swim, Multi2, Multi4, Multi8, Transfer }
 
         private const float StrikeContact = 11f / 30f;
         private const float HoldContact = 8f / 30f;
@@ -29,6 +29,10 @@ namespace Atlantis.Presentation
         [SerializeField] private Animator rig;
         [SerializeField] private Transform effectSocket, leftGrip, rightGrip;
         [SerializeField] private AnimationClip idle, equip, start, loop, stop, walk, swim;
+        [SerializeField] private string contactSpecies;
+        [SerializeField] private Transform[] contactSockets;
+        [SerializeField] private Transform mouthSocket;
+        [SerializeField] private AnimationClip multi2, multi4, multi8, transfer;
 
         private PlayableGraph graph;
         private AnimationPlayableOutput output;
@@ -57,6 +61,9 @@ namespace Atlantis.Presentation
         public Transform LeftGrip => leftGrip;
         public Transform RightGrip => rightGrip;
         public bool IsSnail => stop != null;
+        public bool UsesContactRig => !string.IsNullOrEmpty(contactSpecies);
+        public Transform MouthSocket => mouthSocket;
+        public System.Collections.Generic.IReadOnlyList<Transform> ContactSockets => contactSockets;
         public AnimationClip IdleClip => idle;
         public AnimationClip WalkClip => walk;
         public AnimationClip SwimClip => swim;
@@ -87,15 +94,28 @@ namespace Atlantis.Presentation
             stop = stopClip;
         }
 
+        public void ConfigureContacts(string species, Transform[] tips, Transform mouth,
+            AnimationClip two, AnimationClip four, AnimationClip eight, AnimationClip transferClip)
+        {
+            contactSpecies = species;
+            contactSockets = tips;
+            mouthSocket = mouth;
+            multi2 = two;
+            multi4 = four;
+            multi8 = eight;
+            transfer = transferClip;
+        }
+
         private void Awake()
         {
             modelOrientation = rig.transform.parent;
             modelRestRotation = modelOrientation.localRotation;
-            MeasureHold();
+            if (!UsesContactRig || !SupportsCompanion)
+                MeasureHold();
             graph = PlayableGraph.Create(name);
             graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
             output = AnimationPlayableOutput.Create(graph, "Creature Tool", rig);
-            poses = new AnimationClipPlayable[7];
+            poses = new AnimationClipPlayable[(int)Pose.Transfer + 1];
             Add(Pose.Idle, idle);
             Add(Pose.Equip, equip);
             Add(Pose.Start, start);
@@ -106,11 +126,20 @@ namespace Atlantis.Presentation
                 releaseMixer = AnimationMixerPlayable.Create(graph, 2);
                 graph.Connect(poses[(int)Pose.Stop], 0, releaseMixer, 1);
             }
+            if (UsesContactRig)
+            {
+                Add(Pose.Multi2, multi2);
+                if (multi4 != null)
+                    Add(Pose.Multi4, multi4);
+                if (multi8 != null)
+                    Add(Pose.Multi8, multi8);
+                Add(Pose.Transfer, transfer);
+            }
             if (SupportsCompanion)
             {
                 Add(Pose.Walk, walk);
                 Add(Pose.Swim, swim);
-                if (!IsSnail)
+                if (!IsSnail && !UsesContactRig)
                     ConfigureLegs();
             }
             graph.Play();
@@ -128,7 +157,8 @@ namespace Atlantis.Presentation
 
         // Replace the authored side sockets with palm supports on the lower flanks, measured from this model's rest mesh.
         // The supports ride the body bone, so the palms follow the creature's own animation.
-        private void MeasureHold()
+        // Field companions skip this in Awake; the diver's hand copies of contact rigs measure here (ATL-C05-A).
+        internal void MeasureHold()
         {
             var skin = rig.GetComponentInChildren<SkinnedMeshRenderer>(true);
             if (skin == null || leftGrip == null || rightGrip == null || leftGrip.parent == null)
@@ -143,11 +173,33 @@ namespace Atlantis.Presentation
                 Matrix4x4 toRoot = transform.worldToLocalMatrix * skin.transform.localToWorldMatrix;
                 for (int i = 0; i < vertices.Length; i++)
                     vertices[i] = toRoot.MultiplyPoint3x4(vertices[i]);
-                var bounds = new Bounds(vertices[0], Vector3.zero);
-                foreach (Vector3 vertex in vertices)
-                    bounds.Encapsulate(vertex);
+                // Thin lobster antennae would otherwise set the hold size and push the body out of the hands.
+                bool[] skip = null;
+                BoneWeight[] weights = null;
+                if (UsesContactRig && skin.sharedMesh != null && skin.sharedMesh.vertexCount == vertices.Length)
+                {
+                    skip = Array.ConvertAll(skin.bones, bone => bone != null && bone.name.StartsWith("Antenna", StringComparison.Ordinal));
+                    weights = Array.Exists(skip, value => value) ? skin.sharedMesh.boneWeights : null;
+                }
+                Bounds bounds = default;
+                bool any = false;
+                for (int i = 0; i < vertices.Length; i++)
+                {
+                    if (weights != null && weights.Length == vertices.Length && skip[weights[i].boneIndex0])
+                        continue;
+                    if (any)
+                        bounds.Encapsulate(vertices[i]);
+                    else
+                        bounds = new Bounds(vertices[i], Vector3.zero);
+                    any = true;
+                }
+                if (!any)
+                    return;
                 holdCenter = bounds.center;
                 holdSpan = Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z);
+
+                if (UsesContactRig)
+                    return;
 
                 Transform body = leftGrip.parent;
                 Vector3 bodyCenter = transform.InverseTransformPoint(body.position);
@@ -186,6 +238,8 @@ namespace Atlantis.Presentation
         // The outset moves both palms past the flanks so the fingers show around the body from above.
         internal void SetGripSpacing(float minimumHalfWidth, float outset)
         {
+            if (UsesContactRig)
+                return;
             Transform body = leftGrip.parent;
             Vector3 left = body.TransformPoint(leftSupport), right = body.TransformPoint(rightSupport);
             Vector3 axis = right - left;
@@ -275,6 +329,36 @@ namespace Atlantis.Presentation
             Sample(dig, sample);
         }
 
+        public void PoseContactStroke(int points, float progress, bool field)
+        {
+            var (pose, clip) = CreatureDigStroke.Clip(contactSpecies, points, field) switch
+            {
+                "DigHold" => (Pose.Loop, loop),
+                "MultiDig2" or "DualDig" => (Pose.Multi2, multi2),
+                "MultiDig4" => (Pose.Multi4, multi4),
+                "MultiDig8" => (Pose.Multi8, multi8),
+                _ => (Pose.Start, start)
+            };
+            SetModelFacing(transform.rotation);
+            Sample(pose, Mathf.Clamp01(progress) * clip.length);
+        }
+
+        internal void PoseHeldContacts(int points, float progress, bool contact, float deltaTime)
+        {
+            if (contact || progress < 1f)
+                PoseContactStroke(points, progress, field: false);
+            else
+                PoseRest(deltaTime);
+        }
+
+        public void PoseTransfer(float elapsed)
+        {
+            SetModelFacing(transform.rotation);
+            float opening = contactSpecies == CreatureGrowthDefinition.LobsterId ? 25f / 30f : 21f / 30f;
+            float sample = opening + Mathf.Max(0f, elapsed) * 0.65f;
+            Sample(Pose.Transfer, Mathf.Min(sample, transfer.length));
+        }
+
         public bool PoseCompanionWork(float progress, double started, bool contact, Vector3 target, float deltaTime,
             (float forwardDistance, float yawDegrees)? rideMotion = null)
         {
@@ -333,8 +417,8 @@ namespace Atlantis.Presentation
             if (distance > 0.0001f)
             {
                 // The crab's Walk take is a sideways scuttle. Keep the actor's heading for navigation.
-                SetModelFacing(IsSnail ? transform.rotation : transform.rotation * Quaternion.Euler(0f, -90f, 0f));
-                gaitPhase = Mathf.Repeat(gaitPhase + distance / (IsSnail ? SnailStride : CrabStride), 1f);
+                SetModelFacing(IsSnail || UsesContactRig ? transform.rotation : transform.rotation * Quaternion.Euler(0f, -90f, 0f));
+                gaitPhase = Mathf.Repeat(gaitPhase + distance / (UsesContactRig ? Mathf.Max(0.6f, walk.length) : IsSnail ? SnailStride : CrabStride), 1f);
                 Sample(Pose.Walk, gaitPhase * walk.length);
                 if (legs != null)
                     foreach (var leg in legs)
@@ -352,6 +436,11 @@ namespace Atlantis.Presentation
 
         public void PoseRideMotion(float forwardDistance, float yawDegrees, float deltaTime)
         {
+            if (UsesContactRig)
+            {
+                PoseCompanionMotion(Mathf.Abs(forwardDistance) + Mathf.Abs(yawDegrees) * 0.015f, false, deltaTime);
+                return;
+            }
             BeginRideMotion();
             SetModelFacing(transform.rotation);
             strokeStart = double.NegativeInfinity;

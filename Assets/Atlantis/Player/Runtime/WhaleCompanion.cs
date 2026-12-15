@@ -120,7 +120,7 @@ namespace Atlantis.Player
             _ => "Bekliyor"
         });
 
-        private bool Ridden => riderCapsule != null;
+        internal bool Ridden => riderCapsule != null;
         private float SurfaceLimit => owner.WaterSurfaceY - (0.35f + stats.size * 0.292f);
         private float CruiseHeight => SurfaceLimit - CruiseSurfaceMargin;
         private float FloorClearance => 0.25f + stats.size * 0.046f;
@@ -664,7 +664,10 @@ namespace Atlantis.Player
             long intended = (long)(pickupBudget * Math.Clamp((elapsed - CollectOpen) / CollectTransferSeconds, 0d, 1d));
             long moved = target.Stock.TransferTo(Stock, intended - movedInPickup);
             movedInPickup += moved;
-            EmitSand(ServicePort(point, false), MouthPosition, moved);
+            if (moved > 0)
+                target.NotifyWhaleTransfer(MouthPosition);
+            EmitSand(target.TransferSocket != null ? target.TransferSocket.position : ServicePort(point, false),
+                MouthPosition, moved);
             nextTransfer = Now + TransferInterval;
             if (movedInPickup >= pickupBudget || Stock.Free == 0 || target.Stock.Grams == 0)
                 pickupClosingAt = Now;

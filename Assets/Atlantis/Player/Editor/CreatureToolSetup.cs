@@ -118,6 +118,8 @@ namespace Atlantis.Player.Editor
                 AssetDatabase.SaveAssetIfDirty(content);
             }
 
+            SetupContactDiggers();
+
             static CreatureGrowthLevel Level(string name, int price, float power = 1f, float width = 1f,
                 float speed = 1f, float size = 1f) => new()
                 { name = name, price = price, power = power, width = width, speed = speed, size = size };
@@ -460,7 +462,133 @@ namespace Atlantis.Player.Editor
             }
         }
 
-        private static void ConfigureModel(string path, string loop)
+        public static void SetupContactDiggers()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode || PrefabStageUtility.GetCurrentPrefabStage() != null)
+                throw new InvalidOperationException("Set up contact diggers in Edit Mode with Prefab Mode closed.");
+
+            var content = AssetDatabase.LoadAssetAtPath<GameContent>("Assets/Atlantis/Content/Data/GameContent.asset");
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit");
+            if (content == null || lit == null)
+                throw new InvalidOperationException("Missing GameContent or URP Lit.");
+
+            var preview = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                BuildSpecies(content.FindGrowth(CreatureGrowthDefinition.OctopusId), "Octopus");
+                BuildSpecies(content.FindGrowth(CreatureGrowthDefinition.LobsterId), "Lobster");
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(preview);
+            }
+
+            void BuildSpecies(CreatureGrowthDefinition growth, string species)
+            {
+                if (growth == null || growth.MaxLevel != CreatureGrowthDefinition.RideLevel)
+                    throw new InvalidOperationException($"Missing five-level {species} growth asset.");
+
+                bool octopus = growth.id == CreatureGrowthDefinition.OctopusId;
+                for (int level = 1; level <= growth.MaxLevel; level++)
+                {
+                    bool field = level >= CreatureGrowthDefinition.CommandLevel;
+                    string suffix = level == 1 ? "" : $"_L{level}";
+                    string folder = Content + species;
+                    string modelPath = $"{folder}/Creature_{species}{suffix}";
+                    string prefabPath = $"{folder}/Tool_{species}{suffix}.prefab";
+                    ConfigureModel(modelPath + ".fbx", "DigHold", contactRig: true);
+                    var asset = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath + ".fbx");
+                    var clips = AssetDatabase.LoadAllAssetsAtPath(modelPath + ".fbx").OfType<AnimationClip>().ToArray();
+                    AnimationClip Clip(string name) => clips.Single(clip => clip.name == name);
+                    var material = SetUpMaterial(modelPath, lit);
+
+                    var root = new GameObject(Path.GetFileNameWithoutExtension(prefabPath));
+                    UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(root, preview);
+                    var orientation = new GameObject("Model Orientation").transform;
+                    orientation.SetParent(root.transform, false);
+                    var model = (GameObject)PrefabUtility.InstantiatePrefab(asset, orientation);
+                    var bones = model.GetComponentsInChildren<Transform>(true);
+                    Transform Bone(string name) => bones.Single(bone => bone.name == name);
+                    Transform grip = Bone("Grip");
+                    Transform mouth = Bone("MouthTip");
+                    Transform[] tips = octopus
+                        ? Enumerable.Range(1, 8).Select(number => Bone($"ArmTip.{number}")).ToArray()
+                        : new[] { Bone("ClawTip_R"), Bone("ClawTip_L") };
+                    Vector3 forward = (tips[0].position + tips[1].position) * 0.5f - grip.position;
+                    if (octopus)
+                        forward = tips[0].position - tips[4].position;
+                    orientation.rotation = Quaternion.Inverse(
+                        Quaternion.LookRotation(Vector3.ProjectOnPlane(forward, Vector3.up), Vector3.up));
+                    if (level == CreatureGrowthDefinition.RideLevel)
+                        _ = Bone("Seat");
+
+                    if (!model.TryGetComponent(out Animator animator))
+                        animator = model.AddComponent<Animator>();
+                    animator.applyRootMotion = false;
+                    animator.fireEvents = false;
+                    animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                    animator.runtimeAnimatorController = ContactController($"{folder}/Tool_{species}{suffix}.controller", clips);
+
+                    var skins = model.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                    foreach (var skin in skins)
+                    {
+                        skin.sharedMaterial = material;
+                        skin.shadowCastingMode = ShadowCastingMode.Off;
+                        skin.receiveShadows = false;
+                    }
+                    if (field)
+                    {
+                        var low = skins.Where(skin => skin.name.EndsWith("_LOD1", StringComparison.Ordinal)).ToArray();
+                        var high = skins.Except(low).ToArray();
+                        if (low.Length != 1 || high.Length != 1)
+                            throw new InvalidOperationException($"Expected one primary and one _LOD1 renderer in {modelPath}.");
+                        var lod = root.AddComponent<LODGroup>();
+                        lod.SetLODs(new[] { new LOD(0.12f, high), new LOD(0.01f, low) });
+                        lod.RecalculateBounds();
+                    }
+                    else if (skins.Length != 1)
+                        throw new InvalidOperationException($"Expected one skinned renderer in {modelPath}.");
+
+                    var tool = root.AddComponent<CreatureToolVisual>();
+                    tool.Configure(animator, tips[0], Clip("Idle"), Clip("Equip"), Clip("DigStrike"),
+                        Clip("DigHold"), leftHand: Bone("Grip_L"), rightHand: Bone("Grip_R"),
+                        walkClip: field ? Clip("Walk") : null, swimClip: field ? Clip("Swim") : null);
+                    tool.ConfigureContacts(growth.id, tips, mouth, Clip(octopus ? "MultiDig2" : "DualDig"),
+                        octopus ? Clip("MultiDig4") : null, octopus && field ? Clip("MultiDig8") : null, Clip("Transfer"));
+                    var prefab = PrefabUtility.SaveAsPrefabAsset(root, prefabPath);
+                    if (prefab == null)
+                        throw new InvalidOperationException($"Could not save {prefabPath}.");
+                    growth.At(level).prefab = prefab;
+                    Object.DestroyImmediate(root);
+                }
+                EditorUtility.SetDirty(growth);
+                AssetDatabase.SaveAssetIfDirty(growth);
+            }
+        }
+
+        private static AnimatorController ContactController(string path, AnimationClip[] clips)
+        {
+            var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(path);
+            if (controller == null)
+                controller = AnimatorController.CreateAnimatorControllerAtPath(path);
+            var states = controller.layers[0].stateMachine;
+            foreach (var clip in clips.Where(clip => !clip.name.StartsWith("__preview__", StringComparison.Ordinal)))
+            {
+                var state = states.states.FirstOrDefault(entry => entry.state.name == clip.name).state;
+                if (state == null)
+                    state = states.AddState(clip.name);
+                state.motion = clip;
+                if (clip.name == "Idle")
+                    states.defaultState = state;
+                EditorUtility.SetDirty(state);
+            }
+            EditorUtility.SetDirty(states);
+            EditorUtility.SetDirty(controller);
+            AssetDatabase.SaveAssetIfDirty(controller);
+            return controller;
+        }
+
+        private static void ConfigureModel(string path, string loop, bool contactRig = false)
         {
             if (AssetImporter.GetAtPath(path) is not ModelImporter model)
                 throw new InvalidOperationException($"Missing creature model {path}.");
@@ -485,7 +613,8 @@ namespace Atlantis.Player.Editor
             {
                 // The FBX takes already carry the inclusive ranges from the art README.
                 clip.name = clip.takeName.Split('|')[^1];
-                clip.loopTime = clip.name is "Idle" or "Walk" or "Swim" || clip.name == loop;
+                clip.loopTime = clip.name is "Idle" or "Walk" or "Swim" || clip.name == loop ||
+                    contactRig && clip.name is ("MultiDig2" or "MultiDig4" or "MultiDig8" or "DualDig");
             }
             if (!configured.Select(ClipSettings).SequenceEqual(clips.Select(ClipSettings)))
             {

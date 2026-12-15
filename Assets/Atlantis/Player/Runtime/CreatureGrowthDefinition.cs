@@ -7,6 +7,8 @@ namespace Atlantis.Player
     [Serializable]
     public sealed class CreatureGrowthLevel
     {
+        public const int MaxDigPoints = 8;
+
         public string name;
         [Min(0)] public int price;
         [Min(0.01f)] public float power = 1f;
@@ -23,6 +25,10 @@ namespace Atlantis.Player
         [Min(0f)] public float walkSpeed;
         [Min(0f)] public float digInterval;
         [Min(0)] public int companionCapacityLitres;
+        [Range(1, MaxDigPoints)] public int digPoints = 1;
+        [Min(0f)] public float digReach;
+
+        public int DigPoints => Mathf.Clamp(digPoints, 1, MaxDigPoints);
 
         // Project Atlantis uses profile C (1,000 grams per litre) for companion storage.
         public long CompanionCapacityGrams => companionCapacityLitres * 1000L;
@@ -31,6 +37,8 @@ namespace Atlantis.Player
     [CreateAssetMenu(menuName = "Atlantis/Creature Growth", fileName = "Growth")]
     public sealed class CreatureGrowthDefinition : ScriptableObject
     {
+        public const string OctopusId = "creature.octopus";
+        public const string LobsterId = "creature.lobster";
         public const int OwnershipLevel = 2;
         public const int LastHandLevel = 3;
         public const int CommandLevel = CompanionOrders.MinimumLevel;
@@ -45,6 +53,7 @@ namespace Atlantis.Player
         public string workVerb = "kaz";
         [Min(0.01f)] public float rideTurnSpeed = 95f;
         [Min(0.01f)] public float rideBodyRadius = 1.25f;
+        [Min(0f)] public float rideExitClearance;
         public bool deployOnLeft = true;
         public Color workMarkerColor = new(1f, 0.47f, 0.14f);
         public ExcavationToolKind kind;
@@ -57,6 +66,9 @@ namespace Atlantis.Player
         public int MaxLevel => Math.Min(levels?.Length ?? 0, RideLevel);
 #endif
         public CreatureGrowthLevel At(int level) => level >= 1 && level <= MaxLevel ? levels[level - 1] : null;
+        public bool UsesContactRig => id is OctopusId or LobsterId;
+        public string SelectionId => UsesContactRig ? id : kind.ToString();
+
         public bool IsOwned(OperationEconomy economy) => ownership == null || economy?.Level(ownership.id) >= OwnershipLevel;
         public int FleetStartLevel => role == CreatureRole.Hauler ? 1 : CommandLevel;
         public bool HasFleetOffer => fleetPrice > 0 && (role == CreatureRole.Hauler

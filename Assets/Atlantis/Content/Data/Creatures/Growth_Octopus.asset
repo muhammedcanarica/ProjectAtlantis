@@ -1,0 +1,120 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3c3bedeaab829cc4495ab120caddf74a, type: 3}
+  m_Name: Growth_Octopus
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.CreatureGrowthDefinition
+  id: creature.octopus
+  displayName: Ahtapot
+  shortName: Ahtapot
+  role: 0
+  fleetPrice: 9000
+  haulFillThreshold: 0.5
+  haulWaitSeconds: 20
+  workVerb: kaz
+  rideTurnSpeed: 78
+  rideBodyRadius: 2.15
+  rideExitClearance: 1
+  deployOnLeft: 1
+  workMarkerColor: {r: 0.73, g: 0.47, b: 1, a: 1}
+  kind: 0
+  ownership: {fileID: 11400000, guid: 3a528560023940ef85ad26b70141ccb6, type: 2}
+  levels:
+  - name: Ahtapot Sv 1
+    price: 0
+    power: 1
+    width: 1
+    speed: 1
+    size: 1
+    prefab: {fileID: 5540829731158436015, guid: 3af9ad8d73e9a6e4590567fe891f4545, type: 3}
+    icon: {fileID: 2800000, guid: 715be807b755edd49b658927dec67114, type: 3}
+    commandable: 0
+    rideable: 0
+    multiPickup: 0
+    autoHaul: 0
+    swimSpeed: 0
+    walkSpeed: 0
+    digInterval: 0
+    companionCapacityLitres: 0
+    digPoints: 1
+    digReach: 0.29
+  - name: Ahtapot Sv 2
+    price: 3000
+    power: 1.1
+    width: 1.05
+    speed: 1.03
+    size: 1
+    prefab: {fileID: 4488433942255636075, guid: d1cb7bac384819f438d21f8e514df340, type: 3}
+    icon: {fileID: 2800000, guid: 7c3e6b84c7b5de44aa3c49facdcb7fd2, type: 3}
+    commandable: 0
+    rideable: 0
+    multiPickup: 0
+    autoHaul: 0
+    swimSpeed: 0
+    walkSpeed: 0
+    digInterval: 0
+    companionCapacityLitres: 0
+    digPoints: 2
+    digReach: 0.34
+  - name: Ahtapot Sv 3
+    price: 5000
+    power: 1.25
+    width: 1.1
+    speed: 1.1
+    size: 1
+    prefab: {fileID: 7227430725057421277, guid: 09baad83898561f44a5d08612957d0d9, type: 3}
+    icon: {fileID: 2800000, guid: 56ecfa94a40b3db48808610afe248bc1, type: 3}
+    commandable: 0
+    rideable: 0
+    multiPickup: 0
+    autoHaul: 0
+    swimSpeed: 0
+    walkSpeed: 0
+    digInterval: 0
+    companionCapacityLitres: 0
+    digPoints: 4
+    digReach: 0.43
+  - name: Ahtapot Sv 4
+    price: 8000
+    power: 1.58
+    width: 1.2
+    speed: 1
+    size: 1
+    prefab: {fileID: 3782251141024481537, guid: ca8986ee1f46d3a4e889c1647e5bd609, type: 3}
+    icon: {fileID: 2800000, guid: 1df80f4803791c54e9ac5bdb0e7abcdc, type: 3}
+    commandable: 1
+    rideable: 0
+    multiPickup: 0
+    autoHaul: 0
+    swimSpeed: 0
+    walkSpeed: 3.2
+    digInterval: 0.8
+    companionCapacityLitres: 9000
+    digPoints: 4
+    digReach: 1.04
+  - name: Ahtapot Sv 5
+    price: 18000
+    power: 1.83
+    width: 1.5
+    speed: 1
+    size: 1
+    prefab: {fileID: 5278375201114113088, guid: 791aa2381fc62ed47a5c66fad5761486, type: 3}
+    icon: {fileID: 2800000, guid: ea7870b63e3c2f1438c527ce0257a66a, type: 3}
+    commandable: 1
+    rideable: 1
+    multiPickup: 0
+    autoHaul: 0
+    swimSpeed: 0
+    walkSpeed: 3.8
+    digInterval: 0.9
+    companionCapacityLitres: 24000
+    digPoints: 8
+    digReach: 4.83

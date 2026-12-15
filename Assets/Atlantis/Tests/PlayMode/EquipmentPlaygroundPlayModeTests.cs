@@ -2611,7 +2611,7 @@ namespace Atlantis.Tests.PlayMode
 
         private bool HasGroundBelow(CreatureCompanion actor, float maxDistance)
         {
-            var isPlaygroundGround = typeof(EquipmentPlayground).GetMethod("IsGround",
+            var isPlaygroundGround = typeof(EquipmentPlayground).GetMethod("IsPlaygroundFloor",
                 System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
             Assert.That(isPlaygroundGround, Is.Not.Null);
             Physics.SyncTransforms();

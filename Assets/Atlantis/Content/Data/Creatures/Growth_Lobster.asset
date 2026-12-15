@@ -1,0 +1,120 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3c3bedeaab829cc4495ab120caddf74a, type: 3}
+  m_Name: Growth_Lobster
+  m_EditorClassIdentifier: Atlantis.Player::Atlantis.Player.CreatureGrowthDefinition
+  id: creature.lobster
+  displayName: Istakoz
+  shortName: Istakoz
+  role: 0
+  fleetPrice: 10000
+  haulFillThreshold: 0.5
+  haulWaitSeconds: 20
+  workVerb: kaz
+  rideTurnSpeed: 62
+  rideBodyRadius: 2.4
+  rideExitClearance: 1.25
+  deployOnLeft: 1
+  workMarkerColor: {r: 0.25, g: 0.72, b: 0.87, a: 1}
+  kind: 0
+  ownership: {fileID: 11400000, guid: 553682bd359b40c2a7bc26886d548a34, type: 2}
+  levels:
+  - name: Istakoz Sv 1
+    price: 0
+    power: 2
+    width: 1.4
+    speed: 0.65
+    size: 1
+    prefab: {fileID: 8876270516944105300, guid: 0b6b1a1f8e5fd9b489202e751f03c53e, type: 3}
+    icon: {fileID: 2800000, guid: 6840972eed26ba9478b667a2ba527675, type: 3}
+    commandable: 0
+    rideable: 0
+    multiPickup: 0
+    autoHaul: 0
+    swimSpeed: 0
+    walkSpeed: 0
+    digInterval: 0
+    companionCapacityLitres: 0
+    digPoints: 1
+    digReach: 0.25
+  - name: Istakoz Sv 2
+    price: 3500
+    power: 2.2
+    width: 1.47
+    speed: 0.68
+    size: 1
+    prefab: {fileID: 4576764521565692844, guid: 5f8b4ceb4866d5d4f87d3a045f754e59, type: 3}
+    icon: {fileID: 2800000, guid: b9c2fe06c60aa7744902e39ddc45cb52, type: 3}
+    commandable: 0
+    rideable: 0
+    multiPickup: 0
+    autoHaul: 0
+    swimSpeed: 0
+    walkSpeed: 0
+    digInterval: 0
+    companionCapacityLitres: 0
+    digPoints: 1
+    digReach: 0.34
+  - name: Istakoz Sv 3
+    price: 6000
+    power: 2.5
+    width: 1.54
+    speed: 0.72
+    size: 1
+    prefab: {fileID: 5988193948581180068, guid: ce11abeeac9af5342af72297b85563e7, type: 3}
+    icon: {fileID: 2800000, guid: 3e52430ed17863349a8353645756387a, type: 3}
+    commandable: 0
+    rideable: 0
+    multiPickup: 0
+    autoHaul: 0
+    swimSpeed: 0
+    walkSpeed: 0
+    digInterval: 0
+    companionCapacityLitres: 0
+    digPoints: 2
+    digReach: 0.42
+  - name: Istakoz Sv 4
+    price: 9000
+    power: 3.16
+    width: 1.68
+    speed: 1
+    size: 1
+    prefab: {fileID: 3785325672645173271, guid: b3eb301532a65554c813561db790a595, type: 3}
+    icon: {fileID: 2800000, guid: 2496499023352fa448370de2c73d72a4, type: 3}
+    commandable: 1
+    rideable: 0
+    multiPickup: 0
+    autoHaul: 0
+    swimSpeed: 0
+    walkSpeed: 2.6
+    digInterval: 1.3
+    companionCapacityLitres: 10000
+    digPoints: 2
+    digReach: 0.9
+  - name: Istakoz Sv 5
+    price: 20000
+    power: 3.66
+    width: 2.1
+    speed: 1
+    size: 1
+    prefab: {fileID: 6286318626027723297, guid: 912ded3599851a243ae156e4b8720251, type: 3}
+    icon: {fileID: 2800000, guid: 70eccad7e9dacb3429227569af5951ef, type: 3}
+    commandable: 1
+    rideable: 1
+    multiPickup: 0
+    autoHaul: 0
+    swimSpeed: 0
+    walkSpeed: 3.2
+    digInterval: 1.5
+    companionCapacityLitres: 28000
+    digPoints: 2
+    digReach: 2.6

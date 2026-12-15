@@ -59,6 +59,8 @@ Başlangıç (ATL-C01): oyuncu gemide 0 parayla ve elinde Sv 1 Kazıcı Yengeçl
 | Kazıcı Yengeç | Kıskaçla ritmik, dar ve derin kazı | Oyunda, 5 seviye |
 | Emici Salyangoz | Basılı tutunca sürekli, geniş emme | Oyunda, 5 seviye; satın alınır |
 | Balina | Kazıcıların deposundaki kumu toplayıp gemiye taşır; kazmaz | C03, 5 seviye; satın alınır |
+| Ahtapot | Çok noktalı, eş zamanlı kazı: Sv 1–3 elde 1/2/4 kol, Sv 4 otomatik çok noktalı alan kazısı, Sv 5 sekiz kolla geniş kazı ve binek | C05-A, 5 seviye; satın alınır |
+| Istakoz | Ağır kazıcı: yengeçten yavaş, tek hamlede çok daha fazla kum; Sv 3'ten itibaren çift kıskaç, Sv 4 otomatik, Sv 5 dev binek | C05-A, 5 seviye; satın alınır |
 | Yeni kazıcı/taşıyıcı türler | Doğal özellikleriyle farklı iş makinesi görevleri | Aday, tür listesi açık karar |
 
 - Seviye yolu: Sv 1–3 elde kullanılır; Sv 4 orta boy, sahaya konup komutla çalışır; Sv 5 dev, üzerine binilir ve elle sürülür. Seviye kazı gücünü, genişliğini, hızını, boyu ve depo kapasitesini büyütür.

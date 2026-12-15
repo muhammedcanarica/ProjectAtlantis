@@ -126,9 +126,11 @@ namespace Atlantis.Player
 
         public CreatureGrowthDefinition FindGrowth(ExcavationToolKind kind)
         {
+            if (kind == ExcavationToolKind.Shovel && FindGrowth("creature.crab") is { } crab)
+                return crab;
             if (creatureGrowth != null)
                 foreach (CreatureGrowthDefinition growth in creatureGrowth)
-                    if (growth != null && growth.role == Atlantis.Core.CreatureRole.Digger && growth.kind == kind)
+                    if (growth != null && growth.role == Atlantis.Core.CreatureRole.Digger && growth.kind == kind && !growth.UsesContactRig)
                         return growth;
             return null;
         }

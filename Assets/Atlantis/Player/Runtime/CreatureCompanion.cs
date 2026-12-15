@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Atlantis.Core;
 using UnityEngine;
 
@@ -13,6 +14,9 @@ namespace Atlantis.Player
             (float forwardDistance, float yawDegrees)? rideMotion = null);
         void PoseCompanionMotion(float distance, bool swimming, float deltaTime);
         void PoseRideMotion(float forwardDistance, float yawDegrees, float deltaTime);
+        void PoseContactStroke(int points, float progress, bool field);
+        void PoseTransfer(float elapsed);
+        Transform MouthSocket { get; }
     }
 
     // The player's visual layer reports its seated proportions; gameplay never reads character bones directly.
@@ -89,11 +93,17 @@ namespace Atlantis.Player
         private CompanionState? retryPhase;
         private double retryAt, nextGroundCheck;
         private int claimedCell = -1;
+        private readonly List<int> claimedCells = new(CreatureGrowthLevel.MaxDigPoints);
+        private int workedClaims, doneClaims, blockedClaims;
+        // A cell under a movable obstruction is retried after this delay instead of being retired.
+        private const double ObstructionRetrySeconds = 6d;
+        private double transferStarted = double.NegativeInfinity, lastTransfer = double.NegativeInfinity;
         private double nextClaim;
         private Vector3 burrowTarget;
         private GameObject sandMound;
         private BoatSedimentProcessor deliveryBoat;
         private CapsuleCollider interaction;
+        private BoxCollider rideInteraction;
         private CreatureGrowthLevel stats;
         private GameObject model;
         private ICreatureCompanionVisual visual;
@@ -138,13 +148,14 @@ namespace Atlantis.Player
 
         public CreatureGrowthDefinition Growth { get; private set; }
         public string CreatureId => creature.Id;
-        public string DisplayName => creature.DisplayName(Growth.displayName);
+        public string DisplayName { get; private set; }
         public int Level => creature.ResolveLevel(owner.Tool.Economy);
         public string AreaId => workArea?.Grid.Id;
         public string AreaName => workArea?.Name;
         internal (CompanionState Phase, Vector3 Position, float Yaw) SavePose =>
             suspendedArea ?? (retryPhase ?? State, transform.position, transform.eulerAngles.y);
         public int ClaimedCell => claimedCell;
+        public IReadOnlyList<int> ClaimedCells => claimedCells;
         internal bool IsIdleForArea => IsHeld ||
             State == CompanionState.Waiting && (workArea == null || workArea.Grid.IsComplete);
         public bool IsBurrowing => State is CompanionState.BurrowingToCell or CompanionState.GoingToDelivery or
@@ -153,11 +164,12 @@ namespace Atlantis.Player
         public CompanionState State { get; private set; }
         public string Reason { get; private set; }
         internal ExcavationToolDefinition Tool { get; private set; }
-        internal Collider Interaction => interaction;
+        internal Collider Interaction => IsRideable && rideInteraction != null ? (Collider)rideInteraction : interaction;
         internal bool IsHeld => State == CompanionState.Held;
         public bool IsRidden => State == CompanionState.Ridden;
         public bool IsRideable => stats?.rideable == true;
         public Transform WorkSocket => visual?.CompanionToolSocket;
+        public Transform TransferSocket => Growth.UsesContactRig && model != null ? visual?.MouthSocket : null;
         public bool RideSuctionActive { get; private set; }
 #if UNITY_EDITOR
         // The balance report only skips a stalled strip for an obstacle hit by the actual drive sweep.
@@ -170,7 +182,24 @@ namespace Atlantis.Player
         private float CollisionRadius => IsRideable ? Growth.rideBodyRadius : BodyRadius;
         private float CollisionHeight => IsRideable ? 2.6f : BodyHeight;
         private string Species => creature.IsPrimary && !string.IsNullOrEmpty(Growth.shortName) ? Growth.shortName : DisplayName;
-        public string FillText => $"{Stock.Grams / 1000f:0.#}/{Stock.CapacityGrams / 1000f:0.#} L";
+        private long displayedGrams = -1, displayedCapacity = -1;
+        private int displayedLevel;
+        private string fillText, hudText, displayedStatus, displayedFill;
+        public string FillText
+        {
+            get
+            {
+                long grams = Stock.Grams;
+                long capacity = Stock.CapacityGrams;
+                if (displayedGrams != grams || displayedCapacity != capacity)
+                {
+                    fillText = $"{grams / 1000f:0.#}/{capacity / 1000f:0.#} L";
+                    displayedGrams = grams;
+                    displayedCapacity = capacity;
+                }
+                return fillText;
+            }
+        }
         internal bool WaitingForWhale => whaleWaitUntil > Time.timeAsDouble;
         public string Status => suspendedArea.HasValue ? "Alan askıda" : WaitingForWhale ?
             "Balina bekleniyor" : State switch
@@ -190,12 +219,30 @@ namespace Atlantis.Player
             _ => "Yanında"
         };
         public string Summary => $"{Species} · {Status} · {FillText}";
+        public string HudSummary
+        {
+            get
+            {
+                int level = Level;
+                string status = Status;
+                string fill = FillText;
+                if (displayedLevel != level || displayedStatus != status || displayedFill != fill)
+                {
+                    hudText = $"Sv {level} · {Species} · {status} · {fill}";
+                    displayedLevel = level;
+                    displayedStatus = status;
+                    displayedFill = fill;
+                }
+                return hudText;
+            }
+        }
 
         internal void Initialize(CreatureCompanionCommands commands, CreatureGrowthDefinition growth, FleetCreature identity)
         {
             owner = commands;
             creature = identity;
             Growth = growth;
+            DisplayName = creature.DisplayName(growth.displayName);
             Stock = new SedimentStock(0, allowsOverflow: false);
             interaction = gameObject.AddComponent<CapsuleCollider>();
             interaction.isTrigger = true;
@@ -227,6 +274,20 @@ namespace Atlantis.Player
             interaction.radius = CollisionRadius + 0.12f;
             interaction.height = Mathf.Max(interaction.radius * 2f, BodyHeight + 0.2f);
             interaction.center = Vector3.up * (interaction.height * 0.5f - 0.1f);
+            if (Growth.UsesContactRig && IsRideable)
+            {
+                if (rideInteraction == null)
+                {
+                    rideInteraction = gameObject.AddComponent<BoxCollider>();
+                    rideInteraction.isTrigger = true;
+                    rideInteraction.enabled = false;
+                }
+                // Keep the interaction target over the body, including the sides swimmers mount from.
+                float width = 2f * CollisionRadius;
+                float length = Growth.id == CreatureGrowthDefinition.LobsterId ? width + 0.7f : width;
+                rideInteraction.size = new Vector3(width, CollisionHeight, length);
+                rideInteraction.center = Vector3.up * (0.5f * CollisionHeight);
+            }
             if (assignment != null && Level >= CreatureGrowthDefinition.CommandLevel)
                 RestoreArea(assignment, position, yaw, previous);
             else if (!creature.IsPrimary && previous != CompanionState.Held)
@@ -363,6 +424,7 @@ namespace Atlantis.Player
             pickupOnArrival = false;
             DetachArea();
             site = null;
+            transferStarted = lastTransfer = double.NegativeInfinity;
             ChangeState(CompanionState.Held);
         }
 
@@ -492,15 +554,27 @@ namespace Atlantis.Player
 
         private void ReleaseCell(bool done = false, bool worked = false)
         {
-            if (workArea.Grid.Release(CreatureId, claimedCell, done, worked))
-                owner.AreaCompleted(workArea);
+            bool completed = false;
+            for (int i = 0; i < claimedCells.Count; i++)
+            {
+                int bit = 1 << i;
+                bool blocked = (blockedClaims & bit) != 0;
+                completed |= workArea.Grid.Release(CreatureId, claimedCells[i],
+                    !blocked && (done || (doneClaims & bit) != 0),
+                    (worked && !Growth.UsesContactRig) || (workedClaims & bit) != 0,
+                    blocked ? Time.timeAsDouble + ObstructionRetrySeconds : 0d);
+            }
+            claimedCells.Clear();
+            workedClaims = doneClaims = blockedClaims = 0;
             claimedCell = -1;
+            if (completed)
+                owner.AreaCompleted(workArea);
         }
 
         private void FinishCell()
         {
             ReleaseCell(done: true);
-            if (workArea.Grid.IsComplete)
+            if (workArea.Grid.IsComplete && (!Growth.UsesContactRig || Stock.Grams == 0))
                 ChangeState(CompanionState.Waiting, "Alan tamamlandı", report: false);
             else
                 ChangeState(CompanionState.Assigned);
@@ -510,6 +584,11 @@ namespace Atlantis.Player
         {
             if (workArea.Grid.IsComplete)
             {
+                if (Growth.UsesContactRig && Stock.Grams > 0)
+                {
+                    StartDelivery(allowHaulWait: false);
+                    return;
+                }
                 if (Mathf.Abs(transform.position.x - workArea.Grid.X) > workArea.Grid.SizeX * 0.5f ||
                     Mathf.Abs(transform.position.z - workArea.Grid.Z) > workArea.Grid.SizeZ * 0.5f)
                     BeginBurrow(workArea.Centre, CompanionState.ReturningToArea);
@@ -522,10 +601,27 @@ namespace Atlantis.Player
                 StartDelivery();
                 return;
             }
+            // Stay put and claim-free while a whale is taking this creature's load (it frees space as it goes).
+            if (owner.IsCollectingFrom(this))
+                return;
             whaleWaitUntil = 0d;
             if (now < nextClaim)
                 return;
-            claimedCell = workArea.Grid.ClaimNearest(CreatureId, transform.position.x, transform.position.z);
+            if (Growth.UsesContactRig && stats.DigPoints > 1)
+            {
+                Span<int> group = stackalloc int[CreatureGrowthLevel.MaxDigPoints];
+                int count = workArea.Grid.ClaimGroup(CreatureId, transform.position.x, transform.position.z,
+                    stats.DigPoints, stats.digReach, group, now);
+                for (int i = 0; i < count; i++)
+                    claimedCells.Add(group[i]);
+                claimedCell = count > 0 ? group[0] : -1;
+            }
+            else
+            {
+                claimedCell = workArea.Grid.ClaimNearest(CreatureId, transform.position.x, transform.position.z, now);
+                if (claimedCell >= 0)
+                    claimedCells.Add(claimedCell);
+            }
             if (claimedCell < 0)
             {
                 nextClaim = now + 0.3d;
@@ -545,6 +641,11 @@ namespace Atlantis.Player
                 if (Time.timeAsDouble < whaleWaitUntil)
                 {
                     idleSince = Time.timeAsDouble;
+                    if (Growth.UsesContactRig && claimedCell >= 0)
+                    {
+                        ReleaseCell(worked: workTicks > 0);
+                        ChangeState(CompanionState.Assigned);
+                    }
                     return;
                 }
             }
@@ -684,9 +785,13 @@ namespace Atlantis.Player
                 model.SetActive(!IsHeld && !IsBurrowing);
             if (sandMound != null)
                 sandMound.SetActive(IsBurrowing);
-            interaction.enabled = !IsHeld && !IsBurrowing;
+            bool canInteract = !IsHeld && !IsBurrowing;
+            Collider target = Interaction;
+            interaction.enabled = canInteract && target == interaction;
+            if (rideInteraction != null)
+                rideInteraction.enabled = canInteract && target == rideInteraction;
             if (creature.IsPrimary && (previous == CompanionState.Held) != IsHeld && owner != null && owner.Tool != null)
-                owner.Tool.CompanionAvailabilityChanged(Growth.kind, IsHeld);
+                owner.Tool.CompanionAvailabilityChanged(Growth, IsHeld);
             if (reason != null && report)
                 owner.Report(reason == "Dolu" ? $"{Species} dolu · {FillText}" : $"{Species} · {reason}");
 #if UNITY_EDITOR || ATLANTIS_DEV
@@ -734,6 +839,12 @@ namespace Atlantis.Player
             else
                 UpdateGroundOrder(now);
 
+            if (Growth.UsesContactRig && !IsHeld && !IsRidden && !IsBurrowing &&
+                now - transferStarted < (Growth.id == CreatureGrowthDefinition.LobsterId ? 1.9d : 1.6d))
+            {
+                visual.PoseTransfer((float)(now - transferStarted));
+                posedWork = true;
+            }
             if (!IsHeld && !IsRidden && !IsBurrowing && !posedWork)
             {
                 Vector3 travelled = transform.position - previous;
@@ -997,7 +1108,7 @@ namespace Atlantis.Player
         private bool FindExit(CharacterController capsule, out Vector3 position)
         {
             Vector3 origin = seat != null ? seat.position : transform.position + Vector3.up * 1.2f;
-            float reach = CollisionRadius + capsule.radius + 0.75f;
+            float reach = CollisionRadius + capsule.radius + 0.75f + Growth.rideExitClearance;
             Quaternion yaw = Quaternion.LookRotation(Flat(transform.forward));
             foreach (Vector3 direction in ExitDirections)
             {
@@ -1380,6 +1491,11 @@ namespace Atlantis.Player
                 contact = false;
             }
             float stroke = (float)Math.Clamp((now - strikeStart) / stats.digInterval, 0d, 1d);
+            if (Growth.UsesContactRig)
+            {
+                TickContactRide(stroke);
+                return;
+            }
             bool bite = crab && !contact && stroke >= ShovelStroke.BiteProgress;
             Vector3 ahead = transform.position + Flat(transform.forward).normalized * (CollisionRadius + 0.65f);
             Vector3 work = ahead;
@@ -1432,6 +1548,52 @@ namespace Atlantis.Player
                 ReportRideFull();
             else
                 ReportRideWork(owner.Tool.TargetHint(ExcavationTool.Describe(result.Result)));
+        }
+
+        private void TickContactRide(float stroke)
+        {
+            float bite = CreatureDigStroke.Bite(Growth.id, stats.DigPoints, field: true);
+            posedWork = true;
+            visual.PoseContactStroke(stats.DigPoints, !contact && stroke >= bite ? bite : stroke, field: true);
+            if (contact || stroke < bite)
+                return;
+
+            contact = true;
+            Vector3 heading = Flat(transform.forward).normalized;
+            Vector3 aim = Growth.id == CreatureGrowthDefinition.LobsterId
+                ? transform.position + heading * (stats.digReach * 1.8f) : transform.position;
+            Span<CreatureDigStroke.Contact> contacts = stackalloc CreatureDigStroke.Contact[CreatureGrowthLevel.MaxDigPoints];
+            contacts = contacts[..CreatureDigStroke.Layout(aim, heading, stats, contacts)];
+            // Each arm or claw resolves its own patch: the body may stand outside while a contact reaches sand.
+            ExcavationSite patch = null;
+            DigResult result = DigResult.NothingToDig;
+            for (int i = 0; i < contacts.Length; i++)
+            {
+                ExcavationSite contactPatch = owner.Boundary?.ExcavationAt(contacts[i].Point);
+                if (contactPatch == null && TryGround(contacts[i].Point + Vector3.up * 1.1f, 4f, out var hit))
+                    contactPatch = ExcavationSite.OwnerOf(hit.collider);
+                if (contactPatch?.State == null)
+                {
+                    contacts[i].Outcome = new DigOutcome(DigResult.NothingToDig);
+                    continue;
+                }
+                patch = contactPatch;
+                DigResult cut = CreatureDigStroke.Evaluate(patch, Tool, heading, Stock, contacts.Slice(i, 1), commit: true);
+                if (cut == DigResult.Dug || result == DigResult.NothingToDig)
+                    result = cut;
+            }
+            if (patch == null)
+            {
+                ReportRideWork(owner.Tool.TargetHint(ExcavationTarget.Outside));
+                return;
+            }
+            PublishContactCuts(contacts, ridden: true);
+            if (!patch.State.HasDigCapacity(Stock))
+                ReportRideFull();
+            else if (result == DigResult.Dug)
+                rideFeedback = null;
+            else
+                ReportRideWork(owner.Tool.TargetHint(ExcavationTool.Describe(result)));
         }
 
         private void ReportRideFull()
@@ -1818,6 +1980,11 @@ namespace Atlantis.Player
                 return;
             }
             whaleWaitUntil = 0d;
+            if (Growth.UsesContactRig)
+            {
+                TickContactDig(now);
+                return;
+            }
             if (workArea != null && now - idleSince >= MaxIdleSeconds)
             {
                 FinishCell();
@@ -1901,6 +2068,106 @@ namespace Atlantis.Player
                 _ => "Çalışma alanı tamamlandı"
             };
             ChangeState(CompanionState.Waiting, reason);
+        }
+
+        private void TickContactDig(double now)
+        {
+            int points = workArea != null ? claimedCells.Count : stats.DigPoints;
+            if (points == 0)
+            {
+                ChangeState(CompanionState.Assigned);
+                return;
+            }
+
+            // Hold position for the handoff. Resume from a fresh stroke after its last transfer tick.
+            if (now - lastTransfer < 0.2d)
+            {
+                strikeStart = now;
+                contact = false;
+                return;
+            }
+            if (contact && now >= strikeStart + stats.digInterval)
+            {
+                if (workTicks >= 3 && AdvanceWorkPoint())
+                    return;
+                strikeStart = now;
+                contact = false;
+            }
+            float progress = Mathf.Clamp01((float)((now - strikeStart) / stats.digInterval));
+            float bite = CreatureDigStroke.Bite(Growth.id, points, field: true);
+            // A late frame still shows the contact pose on the frame that commits the cut.
+            if (!contact && progress >= bite)
+                progress = bite;
+            posedWork = true;
+            visual.PoseContactStroke(points, progress, field: true);
+            if (contact || progress < bite)
+                return;
+
+            contact = true;
+            Span<CreatureDigStroke.Contact> contacts = stackalloc CreatureDigStroke.Contact[CreatureGrowthLevel.MaxDigPoints];
+            if (workArea != null)
+            {
+                contacts = contacts[..points];
+                for (int i = 0; i < points; i++)
+                    contacts[i] = new CreatureDigStroke.Contact { Point = workArea.CellCentre(claimedCells[i]) };
+            }
+            else
+                contacts = contacts[..CreatureDigStroke.Layout(workPoint, transform.forward, stats, contacts)];
+
+            DigResult result = CreatureDigStroke.Evaluate(site, Tool, transform.forward, Stock, contacts, commit: true);
+            for (int i = 0; i < contacts.Length && workArea != null; i++)
+            {
+                var cut = contacts[i].Outcome;
+                if (cut.ChangedSamples > 0)
+                    workedClaims |= 1 << i;
+                else if (contacts[i].Obstructed)
+                    blockedClaims |= 1 << i;
+                else if (cut.Result is DigResult.NothingToDig or DigResult.HardLayer or DigResult.Protected or DigResult.Locked)
+                    doneClaims |= 1 << i;
+            }
+
+            int cuts = PublishContactCuts(contacts, ridden: false);
+            if (cuts > 0)
+                workTicks++;
+            if (cuts > 0 || double.IsNaN(idleSince))
+                idleSince = now;
+            if (!site.State.HasDigCapacity(Stock))
+                StopAtFullStock();
+            else if (cuts == 0 && (result != DigResult.Dug || now - idleSince >= MaxIdleSeconds))
+            {
+                if (workArea != null)
+                    FinishCell();
+                else if (!AdvanceWorkPoint())
+                    ChangeState(CompanionState.Waiting, "Çalışma alanı tamamlandı");
+            }
+        }
+
+        private int PublishContactCuts(ReadOnlySpan<CreatureDigStroke.Contact> contacts, bool ridden)
+        {
+            int cuts = 0;
+            foreach (var cut in contacts)
+            {
+                if (cut.Outcome.Result != DigResult.Dug || cut.Outcome.ChangedSamples == 0)
+                    continue;
+                owner.Tool.NotifyCreatureContact(cut.Outcome, cut.Point, first: cuts == 0);
+                if (ridden)
+                    owner.Tool.NotifyRideDig(this, cut.Outcome, cut.Point, Vector3.up);
+                cuts++;
+            }
+            return cuts;
+        }
+
+        internal void NotifyWhaleTransfer(Vector3 destination)
+        {
+            if (!Growth.UsesContactRig || visual == null)
+                return;
+            double now = Time.timeAsDouble;
+            if (now - lastTransfer > 0.3d)
+                transferStarted = now;
+            lastTransfer = now;
+            Vector3 facing = Flat(destination - transform.position);
+            if (facing.sqrMagnitude > 0.01f)
+                transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(facing), 360f * Time.deltaTime);
         }
 
         private void StopAtFullStock()

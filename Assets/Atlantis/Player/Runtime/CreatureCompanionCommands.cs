@@ -28,6 +28,7 @@ namespace Atlantis.Player
         private PlayerInputReader input;
         private PlayerVitals vitals;
         private WorldBoundary boundary;
+        private bool isEquipmentPlayground;
         private int selectedCreature;
         private int firstVisible, pastVisible;
         private Vector2 fleetScroll;
@@ -39,6 +40,8 @@ namespace Atlantis.Player
         public ExcavationTool Tool { get; private set; }
         public CreatureCompanion Mounted { get; internal set; }
         public bool IsPlacingArea { get; private set; }
+        public CreatureCompanion SelectedDigger => selectedCreature >= 0 && selectedCreature < menuCreatures.Count
+            ? Get(menuCreatures[selectedCreature].Creature.Id) : null;
         internal WorldBoundary Boundary => boundary;
         private CreatureDigArea SelectedArea => areas.Count > 0 ? areas[selectedArea] : null;
         private BoatSedimentDefinition AreaSettings
@@ -99,6 +102,7 @@ namespace Atlantis.Player
             input = GetComponent<PlayerInputReader>();
             vitals = GetComponent<PlayerVitals>();
             boundary = GetComponent<WorldBoundary>();
+            isEquipmentPlayground = EquipmentPlayground.IsPlayground(gameObject.scene);
         }
 
         public bool CanCommand(CreatureGrowthDefinition growth) =>
@@ -482,8 +486,9 @@ namespace Atlantis.Player
         }
 
         internal bool IsGround(Collider collider) => collider.gameObject.scene == gameObject.scene &&
-            (EquipmentPlayground.IsGround(collider) || (boundary != null ? boundary.IsSeabed(collider) :
-                collider is TerrainCollider || ExcavationSite.OwnerOf(collider) != null));
+            (isEquipmentPlayground && EquipmentPlayground.IsPlaygroundFloor(collider) ||
+                (boundary != null ? boundary.IsSeabed(collider) :
+                    collider is TerrainCollider || ExcavationSite.OwnerOf(collider) != null));
 
         internal long ResetPracticeSediment(ExcavationSite patch)
         {
@@ -525,7 +530,8 @@ namespace Atlantis.Player
         {
             var content = inventory?.Content;
             foreach (var growth in content?.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>())
-                if (growth is { role: CreatureRole.Digger } && growth.IsOwned(Tool.Economy))
+                if (growth is { role: CreatureRole.Digger } && growth.IsOwned(Tool.Economy) &&
+                    (!GameplayRules.LegacySystems || !growth.UsesContactRig))
                     yield return (FleetCreature.Primary(growth.id), growth);
             foreach (var creature in fleet.Extras)
                 if (content?.FindGrowth(creature.SpeciesId) is CreatureGrowthDefinition growth)
@@ -542,7 +548,7 @@ namespace Atlantis.Player
                 return false;
 
             string preferred = MountedWhale?.CreatureId ?? Mounted?.CreatureId ??
-                (Tool.ActiveTool != null ? inventory.Content.FindGrowth(Tool.ActiveTool.kind)?.id : null);
+                Tool.ActiveSpecies?.id;
             selectedCreature = menuCreatures.FindIndex(row =>
                 row.Creature.Id == preferred && (row.Growth.role == CreatureRole.Hauler ||
                     CanCommand(row.Growth, row.Creature.ResolveLevel(Tool.Economy))));
@@ -1172,21 +1178,10 @@ namespace Atlantis.Player
 
         internal int DeveloperAssignFleet(ExcavationSite site, int count)
         {
-            if (site?.State?.Grid is not ExcavationGrid grid)
-                return 0;
             var crab = inventory.Content.FindGrowth("creature.crab");
             var snail = inventory.Content.FindGrowth("creature.snail");
             bool includeSnail = snail != null && snail.IsOwned(Tool.Economy);
-            Vector3 centre = site.transform.position +
-                new Vector3(grid.CellsX * 0.5f, 0f, grid.CellsZ * 0.5f) * grid.Spacing;
-            if (crab == null)
-                return 0;
-            float size = MaxDigAreaSize;
-            int existing = areas.FindIndex(area => area.IsAvailable && area.Site == site &&
-                area.Grid.X == centre.x && area.Grid.Z == centre.z && area.Grid.SizeX == size && area.Grid.SizeZ == size);
-            if (existing >= 0)
-                selectedArea = existing;
-            else if (!TryCreateArea(site, centre, Vector2.one * size, out _))
+            if (crab == null || !DeveloperSelectFleetArea(site))
                 return 0;
 
             int assigned = 0;
@@ -1202,6 +1197,109 @@ namespace Atlantis.Player
                 assigned++;
             }
             return assigned;
+        }
+
+        public bool DeveloperAssignMixedFleet(ExcavationSite site, int total, out string message)
+        {
+            message = "Filo testi için Sv 5 gemi ve uygun kazı alanı gerekli";
+            if (GameplayRules.LegacySystems || Ship == null || ShipLevel < Ship.MaxLevel ||
+                total < 5 || total > FleetCapacity || Tool.Economy == null || site?.State?.Grid == null)
+                return false;
+
+            GameContent content = inventory.Content;
+            var diggers = new[]
+            {
+                content.FindGrowth("creature.crab"), content.FindGrowth("creature.snail"),
+                content.FindGrowth(CreatureGrowthDefinition.OctopusId), content.FindGrowth(CreatureGrowthDefinition.LobsterId)
+            };
+            if (Array.Exists(diggers, growth => growth == null || !growth.HasFleetOffer ||
+                growth.At(CreatureGrowthDefinition.CommandLevel)?.prefab == null))
+            {
+                message = "Dört kazıcı türünün Sv 4 kurulumu gerekli";
+                return false;
+            }
+
+            int whaleCount = Mathf.Clamp(total / 8, 1, 8);
+            int autoWhales = 0;
+            foreach (var row in OwnedCreatures())
+            {
+                if (row.Growth.role != CreatureRole.Hauler)
+                    continue;
+                if (GetWhale(row.Creature.Id) is not { AutoHaul: true, isActiveAndEnabled: true, Ridden: false })
+                {
+                    message = "Karışık filo testindeki mevcut balinalar otomatik taşıma yapmalı";
+                    return false;
+                }
+                autoWhales++;
+            }
+            int whalesToAdd = Mathf.Max(0, whaleCount - autoWhales);
+            int missing = Array.FindAll(diggers, growth => !growth.IsOwned(Tool.Economy)).Length;
+            if (FleetCount + missing + whalesToAdd > total)
+            {
+                message = "Mevcut filo seçilen toplam için çok büyük";
+                return false;
+            }
+            if (!DeveloperSelectFleetArea(site))
+                return false;
+            foreach (var growth in diggers)
+            {
+                if (!growth.IsOwned(Tool.Economy) &&
+                    Tool.Economy.TryPurchase(growth.ownership.id, CreatureGrowthDefinition.OwnershipLevel,
+                        growth.ownership.MaxLevel, 0) != EconomyResult.Success)
+                {
+                    message = $"{growth.displayName} açılamadı";
+                    return false;
+                }
+                for (int level = Tool.Economy.Level(growth.id) + 1; level <= CreatureGrowthDefinition.CommandLevel; level++)
+                    if (Tool.Economy.TryPurchase(growth.id, level, growth.MaxLevel, 0) != EconomyResult.Success)
+                    {
+                        message = $"{growth.displayName} geliştirilemedi";
+                        return false;
+                    }
+            }
+            if (whalesToAdd > 0 && DeveloperAddAutoWhales(whalesToAdd) != whalesToAdd)
+            {
+                message = "Otomatik balinalar oluşturulamadı";
+                return false;
+            }
+
+            int remaining = total - FleetCount;
+            for (int i = 0; i < remaining; i++)
+            {
+                var growth = diggers[i % diggers.Length];
+                if (DeveloperAddCreature(growth) != EconomyResult.Success)
+                {
+                    message = "Kazıcı filo kopyası oluşturulamadı";
+                    return false;
+                }
+            }
+
+            int assigned = 0;
+            foreach (var row in OwnedCreatures())
+            {
+                if (row.Growth.role == CreatureRole.Hauler)
+                    continue;
+                if (!TryAssignArea(row.Creature.Id, SelectedArea, out message, atArea: true))
+                    return false;
+                assigned++;
+            }
+            message = $"{assigned} kazıcı ve {autoWhales + whalesToAdd} otomatik balina görevlendirildi";
+            return true;
+        }
+
+        private bool DeveloperSelectFleetArea(ExcavationSite site)
+        {
+            if (site?.State?.Grid is not ExcavationGrid grid)
+                return false;
+            Vector3 centre = site.transform.position +
+                new Vector3(grid.CellsX * 0.5f, 0f, grid.CellsZ * 0.5f) * grid.Spacing;
+            float size = MaxDigAreaSize;
+            int existing = areas.FindIndex(area => area.IsAvailable && area.Site == site &&
+                area.Grid.X == centre.x && area.Grid.Z == centre.z && area.Grid.SizeX == size && area.Grid.SizeZ == size);
+            if (existing < 0)
+                return TryCreateArea(site, centre, Vector2.one * size, out _);
+            selectedArea = existing;
+            return true;
         }
 #endif
 

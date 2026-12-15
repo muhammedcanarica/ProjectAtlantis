@@ -105,6 +105,7 @@ Multiplayer kapsam dışı; ağ paketi eklenmez. Low Poly URP, mevcut ModelKit/V
 | C02 Canlı filosu ve kazı otomasyonu | Tür–alet ayrımı, kalıcı kimlik, aynı türden çok canlı, kazı alanı, otomatik teslim/dönüş, yönetim ekranı, kayıt; 1–50 canlı stres testi (§35). |
 | C03 Balina taşıma ve lojistik | Balina modeli ve 5 seviye, toplama/teslim, hedef paylaşımı, binek, kayıt, balinalı/balinasız verimlilik ve 10/25/50 kazıcı performansı (§36). |
 | C04 Gemi gelişimi ve filo kapasitesi | Beş gemi seviyesi ve modeli, ortak filo kapasitesi, yükseltme, kayıt, 64 canlı stres (§37). |
+| C05-A Ahtapot ve Istakoz | İki yeni kazıcı tür, çok temaslı kazı yardımcısı, grup hücre rezervasyonu, binek, balina aktarımı, karma filo stresi (§38). |
 | C05 Atlantis ilerlemesi | Kumun altındaki şehir bölümleri, açığa çıkma ölçümü, alan açılması. |
 | C06 Final | Şehir görünümü sinematiği, final müziği, credits; tek sefer. |
 | C07 Denge ve cozy görsel bütünlük | Fiyat/kapasite/süre ayarı oynanış testinden; low poly okunabilirlik; performans. |
@@ -972,3 +973,26 @@ Durum: kullanıcı manuel kabul verdi (14.12.2026), push edildi. Kaynak: kullan�
 **Sonuç (14.12.2026).** Testler: EditMode 484/484 (+1 atlandı), PlayMode 481/487 (+1 atlandı); 5 başarısız test bilinen batchmode `Cursor.lockState` testleri, pencereli koşuda 5/5 geçti. Yüzme hız testi bu tam koşuda geçti. Yeni: `ShipGrowthTests` (veri, tek ücret, kayıt), `CoralGardensPlayModeTests.Ships` (kapasite/bildirim/tek ücret, eski fazla filo ve kayıt/yükleme, gövde içi oyuncu taşıma, 64 canlı koşusunun ortasında Sv5'e yükseltme: canlı durumları birebir aynı, teslim sürüyor, kum ve para korunuyor). PlayMode 55 kazıcı + 8 balina (64): ort. 8,4 ms, p99 13,7 ms. Build (1600×900, 20 s, Sv5): 0 canlı 458 FPS; 10+2 400; 25+4 344; 50+8 206; 54+8 (+yengeç, salyangoz = 64) 198 FPS, p99 8,6 ms; istisna yok. Görsel: Blender karşılaştırma görüntüleri `Art/Ships/Renders`, oyun içi 15 görüntü `-atlantisShipCapture`. İnceleme: Codex kredisi yok; inceleme ve doğrulama Claude tarafından.
 
 Bilinen sorunlar: Sv5 mağaza görüntüsünde kamera terminal gövdesine yakın; Sv 1 teknesi platformdan dar olduğu için platform kenarları görünür; build performansı makine yüküne göre gürültülü; fiyatlar taslak.
+
+## 38 | ATL-C05-A: Ahtapot ve Istakoz (14.12.2026)
+Durum: uygulandı, manuel kabul bekliyor (push yok). Kaynak: kullanıcı görevi ATL-C05-A, GDD §04.
+
+**Kimlik ve veri.** `creature.octopus` ve `creature.lobster` birer `Digger` büyüme tanımıdır (`Growth_Octopus.asset`, `Growth_Lobster.asset`); her birinin kendi sahiplik yükseltmesi vardır (eski kayıtlarda kilitli). İlk alım Sv 1 ana canlıyı açar; ek kopyalar Sv 4 başlar ve ayrı gelişir; hepsi gemi kapasitesine sayılır (§37). Canlı seçimi tür kimliğiyle yapılır; `Shovel` → yengeç, `Vacuum` → salyangoz eski kimlikleri korunur. `CreatureGrowthLevel` iki alan kazandı: `digPoints` (vuruş başına eş zamanlı temas; varsayılan 1) ve `digReach` (temas yerleşimi ve alan rezervasyon menzili). Ahtapot temasları 1/2/4/4/8, ıstakoz 1/1/2/2/2. Fiyat, güç, genişlik, hız, yürüyüş, vuruş aralığı ve depo veridedir (taslak): ahtapot sahiplik 8.000 / kopya 9.000, Sv 2–5 3.000/5.000/8.000/18.000; ıstakoz 9.000 / 10.000, 3.500/6.000/9.000/20.000; ıstakoz gücü yengecin 2 katı, genişliği 1,4 katı, el hızı 0,65–0,72, Sv 4/5 yürüyüş 2,6/3,2 m/sn (yengeç 3,6/4,5).
+
+**Kazı.** El, saha ve binek aynı `CreatureDigStroke` yolunu kullanır: temaslar sıralı olarak mevcut `ExcavationSite.Dig` ile işlenir, her temas güncellenmiş ızgarayı okur (kütle bir kez sayılır); engelli temas diğerlerini durdurmaz; depo dolunca vuruş durur. Binekte her temas kendi kazı alanını bulur. Taşınabilir bir collider'ın kapattığı temas `Obstructed` işaretlenir; hücre bitmiş sayılmaz, 6 s sonra yeniden denenir (`DigArea.RetryAt`).
+
+**Rezervasyon.** `DigArea.ClaimGroup` bir ankraj ve erişimdeki boş komşuları ayırır; başka canlının veya aynı canlının diğer kolunun hücresi asla dönmez; kenarda kısmi grup olur. Bütün hücreler geri çağırma, alma, yeniden görev, binme, kapatma, alan askıya alma, yok olma, yükleme ve balina beklemesinde bırakılır. Balina bir canlıdan kum alırken o canlı yerinde kalır ve yeni hücre ayırmaz.
+
+**Sunum.** `Tool_Octopus*`/`Tool_Lobster*` prefabları (Setup Creature Growth / `SetupContactDiggers`), L4/L5 LODGroup, L5 Seat ve gövdeyi kapsayan biniş kutusu. Animasyon gerçek temas sayısına göre seçilir (DigStrike/DigHold, MultiDig2/4/8, DualDig) ve vuruş, README'deki temas karesinde işlenir; geç karede temas pozu gösterilir. Kum efekti her gerçek temas noktasında; balina aktarımında `Transfer` ve `MouthTip`. İkonlar `BakeContactDiggers`. Geliştirici: `fleet.mixed.N`, `-atlantisDiggerCapture`.
+
+**Kayıt.** Şema 7 değişmez; tür, kopya, seviye, depo ve görev mevcut alanlarla saklanır; rezervasyonlar geçicidir.
+
+**Sonuç (15.12.2026).** Testler: EditMode 489/489 (+1 atlandı); PlayMode 497/503 (+1 atlandı), 5 başarısız test bilinen batchmode `Cursor.lockState` testleri, pencereli koşuda 5/5 geçti. Yeni: satın alma + kapasite + tek ücret, elde 1/2/4 temas ve kütle korunumu, engelli kol, kol başına benzersiz rezervasyon ve tek ödemeli teslim, engelli hücrenin yeniden denenmesi, balina aktarımı (ahtapot ve ıstakoz; dolu kazıcı aktarım boyunca yerinde), Sv 5 binek kazısı ve iniş, kayıt/yükleme, karma filo stresi 10/25/50/64.
+
+Verim (PlayMode, Sv 4, 3 kazıcı, 8 × 8 m alan, 240 s; taslak veri; L/dk kazılan / teslim): yengeç 4.898 / 3.000, +1 balina 5.510 / 2.566; salyangoz 9.233 / 5.400, +1 balina 19.693 / 15.602; ahtapot 11.349 / 6.750, +1 balina 14.989 / 12.125; ıstakoz 13.313 / 7.500, +1 balina 13.952 / 8.210. Hiçbir alan 240 s içinde tamamlanmadı. Ahtapot ve ıstakoz yengeçten 2,3–2,7 kat fazla kazıyor; ıstakozun düşük vuruş hızı tek balinanın etkisini sınırlıyor.
+
+Performans: karma filo PlayMode (editör) 64 canlı ort. 6,7 ms, p99 10,1 ms; kare başına GC medyanı 7,4 KB; 15–65 MB'lık kareler yalnız mevcut kayıt yolunda (her sıçrama bir kayıtla çakışıyor, kayıt dışı sıçrama 0). Build (1600×900, Sv 5 gemi, `fleet.mixed.N`): 0 canlı 343 FPS, 10 → 224, 25 → 177, 50 → 124, 64 → 119 FPS (p99 19,7 ms, %1 düşük 35 FPS); makine yükü önceki ölçümlerden yüksek (C04'te 0 canlı 458 FPS). CPU/GPU ayrımı ölçülmedi (Frame Timing Stats kapalı).
+
+İnceleme: Codex Developer (sanat ve oyun), Codex Reviewer; Codex 3. düzeltme turunda kredisi bitti, inceleme düzeltmelerini Claude tamamladı. Oyun içi görüntüler `-atlantisDiggerCapture` (Builds/Reports/C05-A).
+
+Bilinen sorunlar: saha ve binekte kol uçları rezerve hücrelere IK ile eşlenmez (hücreler kol erişimi içinde seçilir); ahtapot Sv 1–3 ve L4 öncesi biçim farkı küçük; ıstakoz L5 anteni kıskacın önünden geçebilir; elde nişan her karede çift ön izleme yapar (inceleme maddesi 7, yapılmadı); 64 canlıda build p99 ~20 ms; fiyatlar taslak.

@@ -187,6 +187,7 @@ namespace Atlantis.Presentation
                 excavatedEntrance.Revealed += OnRevealed;
             tool.Dug += OnDug;
             tool.RideDug += OnRideDug;
+            tool.CreatureContactDug += OnCreatureContact;
             tool.WorkingChanged += OnWorkingChanged;
             if (growthParticles != null)
                 viewModel.GrowthFeedbackStarted += OnCreatureGrowth;
@@ -202,6 +203,7 @@ namespace Atlantis.Presentation
                 excavatedEntrance.Revealed -= OnRevealed;
             tool.Dug -= OnDug;
             tool.RideDug -= OnRideDug;
+            tool.CreatureContactDug -= OnCreatureContact;
             tool.WorkingChanged -= OnWorkingChanged;
             if (growthParticles != null)
             {
@@ -223,6 +225,8 @@ namespace Atlantis.Presentation
 
         private void OnDug(ExcavationToolDefinition definition, DigOutcome outcome, Vector3 point)
         {
+            if (definition.Species is { UsesContactRig: true })
+                return;
             bool arcade = tool.Site.UsesArcadeMasks;
             if (definition.mode == ExcavationToolMode.Press)
             {
@@ -272,8 +276,22 @@ namespace Atlantis.Presentation
             }
         }
 
+        private void OnCreatureContact(DigOutcome outcome, Vector3 point, bool first)
+        {
+            if (first)
+            {
+                crabContactAudio.transform.position = point;
+                crabContactAudio.PlayOneShot(crabClack, 0.65f);
+            }
+            if (AwayFromEye(point))
+                Burst(point, Mathf.Clamp(outcome.ChangedSamples, 4, 12), new Color(0.82f, 0.66f, 0.41f, 0.48f),
+                    0.04f, 0.36f, 0.28f, spread: 0.28f);
+        }
+
         private void OnRideDug(CreatureCompanion actor, DigOutcome outcome, Vector3 point, Vector3 normal)
         {
+            if (actor.Growth.UsesContactRig)
+                return;
             if (actor.Growth.kind == ExcavationToolKind.Vacuum)
                 QueueSnailSand(point, normal);
             else

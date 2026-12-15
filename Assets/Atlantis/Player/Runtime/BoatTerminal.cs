@@ -150,7 +150,7 @@ namespace Atlantis.Player
         public EconomyResult Buy(PlayerInventory actor, EquipmentUpgradeDefinition upgrade)
         {
             if (!TryEconomy(actor, out OperationEconomy economy, out GameContent content) ||
-                kind != BoatTerminalKind.Shop || !CanStock(upgrade) || content.upgrades == null ||
+                kind != BoatTerminalKind.Shop || !CanStock(upgrade, content) || content.upgrades == null ||
                 Array.IndexOf(content.upgrades, upgrade) < 0)
                 return EconomyResult.UnknownItem;
 
@@ -453,7 +453,7 @@ namespace Atlantis.Player
             var creatureOwnership = new HashSet<EquipmentUpgradeDefinition>();
             foreach (var growth in content.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>())
             {
-                if (growth == null || growth.At(1) == null)
+                if (growth == null || growth.At(1) == null || GameplayRules.LegacySystems && growth.UsesContactRig)
                     continue;
                 if (growth.role == CreatureRole.Digger)
                     AddCreatureRow(economy, actor, excavation, growth);
@@ -476,7 +476,7 @@ namespace Atlantis.Player
                 return;
             foreach (EquipmentUpgradeDefinition upgrade in content.upgrades)
             {
-                if (!CanStock(upgrade) || creatureOwnership.Contains(upgrade))
+                if (!CanStock(upgrade, content) || creatureOwnership.Contains(upgrade))
                     continue;
                 int current = ShopLevel(actor, economy, upgrade);
                 UpgradeLevel next = upgrade.At(current + 1);
@@ -503,7 +503,7 @@ namespace Atlantis.Player
         private void AddCreatureRow(OperationEconomy economy, PlayerInventory actor, ExcavationTool excavation,
             CreatureGrowthDefinition growth)
         {
-            float baseWidth = excavation != null && growth.role == CreatureRole.Digger ? excavation.CreatureBaseWidth(growth.kind) : 0f;
+            float baseWidth = excavation != null && growth.role == CreatureRole.Digger ? excavation.CreatureBaseWidth(growth) : 0f;
             if (!growth.IsOwned(economy))
             {
                 EquipmentUpgradeDefinition ownership = growth.ownership;
@@ -542,20 +542,28 @@ namespace Atlantis.Player
             CreatureGrowthLevel stats = growth.At(level);
             string width = baseWidth > 0f ? string.Format(Turkish, "{0:0.##} m", baseWidth * stats.width) :
                 string.Format(Turkish, "×{0:0.##}", stats.width);
+            string contacts = growth.UsesContactRig ? $" · {stats.DigPoints} kazı noktası" : "";
             if (stats.rideable)
-                return $"Sv {level} · Binilebilir · {stats.name}\nSahada komut alır · Tortu {stats.companionCapacityLitres} L";
+                return $"Sv {level} · Binilebilir · {stats.name}\nSahada komut alır · Tortu {stats.companionCapacityLitres} L{contacts}";
             if (stats.commandable)
-                return $"Seviye {level}/{growth.MaxLevel} · {stats.name} · Orta boy\nSahada komut alır · Tortu {stats.companionCapacityLitres} L";
-            return $"Seviye {level}/{growth.MaxLevel} · {stats.name}\n" +
+                return $"Seviye {level}/{growth.MaxLevel} · {stats.name} · Orta boy\nSahada komut alır · Tortu {stats.companionCapacityLitres} L{contacts}";
+            return $"Seviye {level}/{growth.MaxLevel} · {stats.name}{contacts}\n" +
                 string.Format(Turkish, "Kazı gücü ×{0:0.##} · Genişlik {1} · Hız ×{2:0.##} · Boy ×{3:0.##}",
                     stats.power, width, stats.speed, stats.size);
         }
 
-        private bool CanStock(EquipmentUpgradeDefinition upgrade) => upgrade != null && upgrade.MaxLevel > 0 &&
-            (GameplayRules.LegacySystems
-                ? upgrade.stat != UpgradeStat.DigPower &&
+        private bool CanStock(EquipmentUpgradeDefinition upgrade, GameContent content)
+        {
+            if (upgrade == null || upgrade.MaxLevel == 0)
+                return false;
+            bool creatureOwnership = Array.Exists(content.creatureGrowth ?? Array.Empty<CreatureGrowthDefinition>(),
+                growth => growth is { role: CreatureRole.Digger } && growth.ownership == upgrade &&
+                    (!GameplayRules.LegacySystems || growth.UsesContactRig));
+            return GameplayRules.LegacySystems
+                ? !creatureOwnership && upgrade.stat != UpgradeStat.DigPower &&
                     (upgrade.stat != UpgradeStat.SedimentProcessing || (sedimentProcessor != null && upgrade == sedimentProcessor.Equipment))
-                : upgrade.stat is UpgradeStat.Vacuum or UpgradeStat.SedimentCarry);
+                : creatureOwnership || upgrade.stat is UpgradeStat.Vacuum or UpgradeStat.SedimentCarry;
+        }
 
         private static int ShopLevel(PlayerInventory actor, OperationEconomy economy, EquipmentUpgradeDefinition upgrade)
         {
