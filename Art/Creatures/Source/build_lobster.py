@@ -11,10 +11,11 @@ from mathutils import Vector
 import numpy as np
 
 from creature_pipeline import TAU, band, chain_weights, color, curve, eye_paint, flecks, smooth, spline
-from build_octopus import UP, add_chain, blink_pose, chain_solver, dish, ellipsoid, eye, pose, run, with_tip
+from build_octopus import UP, add_chain, blink_pose, chain_solver, dish, ellipsoid, eye, local_transform, pose, run, with_tip
 
 SPECIES = "Lobster"
 LENGTHS = (.50, .62, .75, 1.60, 5.50)
+WALK_STRIDE_RATIO = .352  # Full cycle distance as a fraction of body length.
 CRUSHER = (.265, .300, .338, .391, .443)
 CUTTER = (.230, .267, .301, .354, .404)
 ANTENNA = (1.34, 1.26, 1.19, 1.10, .99)
@@ -27,6 +28,7 @@ COLORS = (
 )
 CLIPS = {
     "Idle": (121, True, {}, ()),
+    "Wait": (109, True, {}, ()),
     "Equip": (25, False, {}, ()),
     "DigStrike": (53, False, {24: (1,)}, ()),
     "DigHold": (45, True, {20: (1,)}, ()),
@@ -34,11 +36,14 @@ CLIPS = {
     "Transfer": (58, False, {}, (26, 35, 45)),
     "Walk": (61, True, {}, ()),
     "Swim": (55, True, {}, ()),
+    "Turn": (65, True, {}, ()),
+    "TurnRight": (65, True, {}, ()),
+    "Carry": (67, True, {}, ()),
 }
 
 
 def clip_spec(level):
-    return {k: v for k, v in CLIPS.items() if level >= 4 or k not in ("Walk", "Swim")}
+    return {k: v for k, v in CLIPS.items() if level >= 4 or k not in ("Walk", "Swim", "Turn", "TurnRight", "Carry")}
 
 
 def palette(level):
@@ -181,13 +186,18 @@ def build_face(creature, level, size):
         heft = (.016+.0022*(level-1))*size
         sections = [(*p, heft*w, heft*w*.84) for p,w in zip(coords, (1, .67, .40, .022))]
         creature.tube(8, 10, sections, chain_weights(names, (1/3, 2/3), .101), steps=7, across=UP)
+        antennule = "Antennule."+part
+        creature.bone(antennule, (side*.045*size, .348*size, .210*size),
+                      (side*.120*size, .520*size, .246*size), "Carapace", UP)
         for offset in (0, .020):
             short = [(side*size*x, size*y, size*(z+offset), size*r, size*r) for x,y,z,r in
                      ((.045, .348, .210, .012), (.062, .425, .223, .010),
                       (.098+offset, .483, .255, .006), (.120+offset, .520, .246, .001))]
-            creature.tube(8, 8, short, "Carapace", steps=3, across=UP)
+            creature.tube(8, 8, short, antennule, steps=3, across=UP)
         lip = (side*.027*size, .369*size, .175*size)
-        ellipsoid(creature, 3, lip, (.030*size, .036*size, .026*size), "Carapace", 14, 9)
+        palp = "Mouthpart."+part
+        creature.bone(palp, (side*.045*size, .345*size, .183*size), lip, "Carapace", UP)
+        ellipsoid(creature, 3, lip, (.030*size, .036*size, .026*size), palp, 14, 9)
     creature.socket("MouthTip", (0, .398*size, .174*size), "Carapace")
     creature.socket("RostrumLength", (0, .430*size, .206*size), "Carapace")
 
@@ -300,59 +310,114 @@ def claw_joint(hip, neutral, target, upper, lower):
     return hip+axis*stride+pole*sqrt(max(0, upper**2-stride**2)), hip+axis*reach
 
 
+def walk_foot(wave):
+    """Return fore-aft offset in body lengths and normalized swing height."""
+    cycle = (wave/TAU+.25)%1
+    travel = WALK_STRIDE_RATIO*.25
+    if cycle < .5:
+        return travel*(1-4*cycle), 0
+    t = 2*cycle-1
+    # Match the linear stance velocity at both ends of the swing.
+    return travel*(-1-2*t+12*t*t-8*t*t*t), sin(pi*t)**2
+
+
 def lobster_animation(rig, level, data):
     length = data["size"]
     legs, claws = data["legs"], data["claws"]
     solve_legs = {n: chain_solver(rig, n, path) for n, path in legs.items()}
     solve_claws = {side: chain_solver(rig, row[0][:3]) for side, row in claws.items()}
 
+    carapace_rest = rig.data.bones["Carapace"].matrix_local.copy()
+    carapace_inverse = carapace_rest.inverted()
+    specs = clip_spec(level)
+
     def sample(clip, frame):
-        end, loop, contacts, transfer = clip_spec(level)[clip]
+        end, loop, contacts, transfer = specs[clip]
         phase = TAU*(0 if loop and frame == end else (frame-1)/(end-1))
-        poses = {}
+        walk, carry, swim, wait = (clip == name for name in ("Walk", "Carry", "Swim", "Wait"))
+        turn = clip in ("Turn", "TurnRight")
+        direction = -1 if clip == "TurnRight" else 1
+        gait = walk or turn or carry
+        weight = sin(phase)
+        effort = max((curve(frame, [(1, 0), (hit-7, -.42), (hit, 1), (hit+9, -.63), (end, 0)])
+                      for hit in contacts), default=0)
+        dump = curve(frame, [(1, 0), (transfer[0], -.43), (transfer[1], 1),
+                             (transfer[2], 0)]) if transfer else 0
+        jet = (.5+.5*cos(phase))**4 if swim else 0
+        body = pose((1.15*weight-8.5*effort-9.5*dump+7*jet,
+                     direction*(3.5*weight*gait+1.6*weight*wait), 8*direction if turn else 0),
+                    length*Vector((direction*.012*weight*(gait or wait), .035*effort-.041*jet,
+                                   .018*gait+.021*wait+.045*swim+
+                                   (.018 if gait else .004)*sin(phase)**2-.021*effort)))
+        parent = local_transform(carapace_rest, body)
+        movement = parent @ carapace_inverse
+        poses = {"Carapace": body}
         for i in range(1, 7):
-            flex = 1.8*sin(phase-i*.32)
-            if clip == "Swim":
-                flex = 8+15*sin(phase-i*.37)
-            poses[f"Tail.{i}"] = pose((flex, .45*sin(phase+i*.5), 0))
-        poses["TailFan"] = pose((1.2*sin(phase-.9), 0, 0))
+            flex = 2.5+2.0*sin(phase-i*.31)
+            if swim:
+                flex += 14*jet+6*sin(phase-i*.37)
+            poses[f"Tail.{i}"] = pose((flex, direction*.9*sin(phase+i*.5), -direction*.65*weight*gait))
+        poses["TailFan"] = pose((2.5*sin(phase-.9)+14*jet, 0, direction*1.2*weight))
         for side, suffix in ((-1, "L"), (1, "R")):
+            phase_side = side*direction
             for i in range(1, 4):
-                poses[f"Antenna.{suffix}.{i}"] = pose((2.2*sin(phase-side*.85-i*.28), 0,
-                    side*3.8*sin(phase+side*.45-i*.64)))
-            poses[f"Blink.{suffix}"] = pose(blink_pose(frame, 59) if clip == "Idle" else (0, 0, 0))
+                lift = (25, 8, 0)[i-1] if carry else 0
+                poses[f"Antenna.{suffix}.{i}"] = pose((lift+3.5*sin(phase-phase_side*.85-i*.28), 0,
+                    side*(4.8*sin(phase+phase_side*.45-i*.64)+(9 if wait and i == 1 else 0))))
+            poses[f"Antennule.{suffix}"] = pose((12*sin(2*phase+phase_side*.9), 0,
+                                                side*(7+4*sin(phase)) if wait else direction*4*weight))
+            flick = (.5+.5*cos(3*phase+phase_side*.85))**5
+            poses[f"Mouthpart.{suffix}"] = pose((1+18*flick, side*5*flick, 0))
+            poses[f"EyeStalk.{suffix}"] = pose((3.8*sin(phase+phase_side*.7), 0, 6.5*weight if wait else direction*2*weight))
+            if clip in ("Idle", "Wait"):
+                poses[f"Blink.{suffix}"] = pose(blink_pose(frame, 59 if clip == "Idle" else 76))
 
         for j, (names, path) in enumerate(legs.items()):
             side = -1 if j < 4 else 1
             i = j%4
-            wave = phase+(i%2+(j>=4))*pi
-            if clip == "Walk":
-                gait = (1-cos(wave))*.5
-                stride = .093*length*sin(wave)
-                lift = length*(.0026-.009+.082*max(0, -cos(wave)))
-                foot = path[-1]+Vector((side*.012*length*gait, stride, lift))
-            elif clip == "Swim":
-                foot = path[-1]+Vector((-side*.096*length, -.035*length+.031*length*sin(phase-i*.65),
-                                        length*(.075+.026*cos(phase-i*.65))))
+            if gait:
+                if turn:
+                    inside = side*direction < 0
+                    wave = phase+(i%2+(not inside))*pi
+                    stride = .088*length*sin(wave)
+                    stride *= .26 if inside else -.87
+                    lift = max(0, -cos(wave))**2
+                    lift *= .40 if inside else 1.10
+                else:
+                    wave = phase+(i%2+(j>=4))*pi
+                    stride, lift = walk_foot(wave)
+                foot = path[-1]+length*Vector((side*.025*lift, stride, -.0015+.095*lift))
+            elif swim:
+                foot = path[-1]+length*Vector((-side*.089, -.047+.037*sin(phase-i*.65),
+                                               .081+.030*cos(phase-i*.65)))
             else:
-                foot = path[-1]+Vector((0, .010*length*sin(phase-i*.35), 0))
+                foot = path[-1]+length*Vector((side*.024*abs(effort), -.016*effort, 0))
             bend = foot-path[-1]
-            points = [path[0], path[1]+bend*.23, path[2]+bend*.55, foot]
-            solve_legs[names](poses, with_tip(rig, names, points, foot))
+            points = [movement @ path[0], (movement @ path[1]).lerp(path[1], .40)+bend*.23,
+                      (movement @ path[2]).lerp(path[2], .72)+bend*.55, foot]
+            solve_legs[names](poses, with_tip(rig, names, points, foot), parent)
 
         for index, suffix in ((1, "R"), (2, "L")):
             sign = 1 if suffix == "R" else -1
+            phase_side = sign*direction
             names, (hip, elbow, wrist, tip), span = claws[suffix]
-            wrist_target = wrist+Vector((0, .011*length*sin(phase+sign*.7), .008*length*sin(phase)**2))
+            upper, lower = (elbow-hip).length, (wrist-elbow).length
+            hip, elbow, wrist, tip = (movement @ p for p in (hip, elbow, wrist, tip))
+            wrist_target = wrist+Vector((0, .011*length*sin(phase+phase_side*.7), .008*length*sin(phase)**2))
             axis = (tip-wrist).normalized()
             open_angle = 3.8+1.9*sin(phase)
             if clip == "Equip":
                 rise = curve(frame, [(1, .64), (13, -.13), (end, 0)])
                 wrist_target += Vector((-sign*.061*length*rise, -.067*length*rise, .090*length*rise))
                 axis = axis.lerp(Vector((sign*.15, .93, .34)).normalized(), max(0, rise))
-            if clip == "Walk":
-                wrist_target.z += length*(.034+.008*sin(phase+sign))
-                axis.z += .08
+            if gait:
+                wrist_target += length*Vector((0, .031*sin(phase+phase_side*pi/2), .034+.012*sin(phase+phase_side)))
+                axis.z += .11
+            if carry or wait:
+                wrist_target += length*Vector((-sign*(.108 if carry else .050), .022,
+                                               .096 if carry else .139+.022*sin(phase+sign)))
+                axis = Vector((-sign*.28, .91, .28 if carry else .53))
+                open_angle = -2.5 if carry else 8+1.9*sin(phase+sign)
             if clip == "Swim":
                 wrist_target += Vector((-sign*.055*length, -.045*length, .050*length))
                 axis = Vector((sign*.10, .92, .37))
@@ -364,30 +429,31 @@ def lobster_animation(rig, level, data):
                 axis = axis.lerp(Vector((-sign*.10, .78, .62)), gather)
                 axis = axis.lerp(Vector((-sign*.11, .92, -.39)), dump*.77)
                 open_angle += (16 if index == 1 else 22)*dump-4*gather
+            close = 0
             for hit, active in contacts.items():
                 if index not in active:
                     continue
-                load = curve(frame, [(1, 0), (hit-6, 1), (hit, 0), (end, 0)])
+                load = curve(frame, [(1, 0), (hit-6-(index-1)*2, 1), (hit, 0), (end, 0)])
                 dig = curve(frame, [(1, 0), (hit-4, .49), (hit, 1), (hit+3, .63),
                                     (hit+9, .16), (end, 0)])
                 lift = curve(frame, [(1, 0), (hit, 0), (hit+10, 1), (end, 0)])
-                axis = axis.lerp(Vector((sign*.12, .94, -.22)).normalized(), dig)
+                axis = axis.lerp(Vector((sign*.12, .94, -.12)).normalized(), dig)
                 axis = axis.lerp(Vector((sign*.12, .86, .44)).normalized(), .77*lift)
                 wrist_target += length*Vector((sign*.015*dig, .023*dig-.037*load, .074*lift+.066*load))
                 # Select a reachable, exact ground pose and blend during the impact beat.
                 impact_wrist = wrist+length*Vector((sign*.006, .015, 0))
-                impact_wrist.z = min(wrist.z+.016*length, hip.z+.060*length)
-                impact_axis_z = (.00045*length-impact_wrist.z)/span
-                planar = Vector((sign*.105, 1, 0)).normalized()*sqrt(max(.02, 1-impact_axis_z**2))
-                impact_axis = (planar+UP*impact_axis_z).normalized()
-                close = curve(frame, [(1, 0), (hit-3, .16), (hit-1, .62), (hit, 1), (hit+1, .47), (hit+3, .24), (hit+6, 0)])
+                impact_wrist.z = max(wrist.z, .48*span)
+                close = curve(frame, [(1, 0), (hit-3, .16), (hit-1, .21), (hit, 1), (hit+1, .14), (hit+3, .08), (hit+6, 0)])
                 wrist_target = wrist_target.lerp(impact_wrist, close)
-                axis = axis.lerp(impact_axis, close)
                 open_angle = 7+19*load+9*dig-10*lift
-            upper, lower = (elbow-hip).length, (wrist-elbow).length
             elbow_at, wrist_at = claw_joint(hip, elbow, wrist_target, upper, lower)
+            if close:
+                vertical = (.00045*length-wrist_at.z)/span
+                planar = Vector((sign*.105, 1, 0)).normalized()*sqrt(max(.02, 1-vertical**2))
+                impact_axis = (planar+UP*vertical).normalized()
+                axis = axis.lerp(impact_axis, close)
             points = [hip, elbow_at, wrist_at, wrist_at+span*axis.normalized()]
-            solve_claws[suffix](poses, points)
+            solve_claws[suffix](poses, points, parent)
             poses[names[3]] = pose((0, 0, -sign*open_angle))
         return poses
 

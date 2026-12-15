@@ -42,8 +42,8 @@ LODGroup:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 3785325672645173271}
   serializedVersion: 3
-  m_LocalReferencePoint: {x: -0.019807816, y: 0.43817344, z: 0.28663403}
-  m_Size: 3.163354
+  m_LocalReferencePoint: {x: 0.018348455, y: 0.7880536, z: 0.25293496}
+  m_Size: 2.7368312
   m_FadeMode: 0
   m_AnimateCrossFading: 0
   m_LastLODIsBillboard: 0
@@ -90,6 +90,10 @@ MonoBehaviour:
   multi4: {fileID: 0}
   multi8: {fileID: 0}
   transfer: {fileID: -1669801294322116388, guid: c1596c6f1afb1e54f958e32a6509f7fb, type: 3}
+  wait: {fileID: 4900612546973382406, guid: c1596c6f1afb1e54f958e32a6509f7fb, type: 3}
+  turn: {fileID: -3078399842097998278, guid: c1596c6f1afb1e54f958e32a6509f7fb, type: 3}
+  carry: {fileID: 8717656216351741112, guid: c1596c6f1afb1e54f958e32a6509f7fb, type: 3}
+  turnRight: {fileID: -5152273350727707897, guid: c1596c6f1afb1e54f958e32a6509f7fb, type: 3}
 --- !u!1 &6235108007195308585
 GameObject:
   m_ObjectHideFlags: 0
@@ -114,7 +118,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 6235108007195308585}
   serializedVersion: 2
-  m_LocalRotation: {x: -0, y: -0.9999968, z: -0, w: -0.0025367672}
+  m_LocalRotation: {x: -0, y: -0.9999942, z: -0, w: 0.0034044469}
   m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0

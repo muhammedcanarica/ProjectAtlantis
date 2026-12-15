@@ -97,6 +97,10 @@ MonoBehaviour:
   multi4: {fileID: 0}
   multi8: {fileID: 0}
   transfer: {fileID: -1669801294322116388, guid: dfee49653e6ca9b4db303d0f827f9778, type: 3}
+  wait: {fileID: 4900612546973382406, guid: dfee49653e6ca9b4db303d0f827f9778, type: 3}
+  turn: {fileID: 0}
+  carry: {fileID: 0}
+  turnRight: {fileID: 0}
 --- !u!1001 &8100895721755907195
 PrefabInstance:
   m_ObjectHideFlags: 0

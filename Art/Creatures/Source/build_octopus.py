@@ -16,12 +16,13 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bpy
-from mathutils import Matrix, Quaternion, Vector
+from mathutils import Euler, Matrix, Quaternion, Vector
+from mathutils.bvhtree import BVHTree
 import numpy as np
 
 from creature_pipeline import (
     ART, PROJECT, SOURCE, TAU, Creature, aim_camera, band, chain_weights,
-    color, curve, eye_paint, flecks, make_action, make_atlas, render_settings,
+    color, curve, eye_paint, flecks, make_action, make_atlas,
     render_still, review_ink, review_label, set_pose, smooth, spline, studio, point_at,
 )
 
@@ -44,6 +45,7 @@ ARM_ANGLES = tuple((-22.5 + 45 * i) * pi / 180 for i in range(8))
 # frame end, loops, dig contacts, transfer window (start/peak/end)
 CLIPS = {
     "Idle": (121, True, {}, ()),
+    "Wait": (109, True, {}, ()),
     "Equip": (22, False, {}, ()),
     "DigStrike": (36, False, {16: (1,)}, ()),
     "DigHold": (31, True, {13: (1,)}, ()),
@@ -53,11 +55,14 @@ CLIPS = {
     "Transfer": (49, False, {}, (22, 29, 38)),
     "Walk": (49, True, {}, ()),
     "Swim": (55, True, {}, ()),
+    "Turn": (57, True, {}, ()),
+    "TurnRight": (57, True, {}, ()),
+    "Carry": (61, True, {}, ()),
 }
 
 
 def clip_spec(level):
-    return {k: v for k, v in CLIPS.items() if level >= 4 or k not in ("MultiDig8", "Walk", "Swim")}
+    return {k: v for k, v in CLIPS.items() if level >= 4 or k not in ("MultiDig8", "Walk", "Swim", "Turn", "TurnRight", "Carry")}
 
 
 def palette(level):
@@ -121,11 +126,15 @@ def ellipsoid(creature, chart, center, radii, weight, sides=24, rows=14, front=F
     creature.surface(chart, sides, rows, shape, weight)
 
 
-def eye(creature, center, radius, parent, side, width=1):
+def eye(creature, center, radius, parent, side, width=1, gaze=False):
     x, y, z = center
     lid = "Blink." + side
     creature.bone(lid, center, (x, y+radius, z), parent, UP)
-    ellipsoid(creature, 2, center, (radius*width, radius, radius), parent, front=True)
+    globe = parent
+    if gaze:
+        globe = "Eye." + side
+        creature.bone(globe, center, (x, y+radius, z), parent, UP)
+    ellipsoid(creature, 2, center, (radius*width, radius, radius), globe, front=True)
     ellipsoid(creature, 6, (x, y-.27*radius, z-.05*radius),
               (radius*width*1.12, radius*.79, radius*1.10), parent, 20, 12, front=True)
 
@@ -165,83 +174,119 @@ def add_chain(creature, names, path, parent, up=UP, translating=False):
         parent = name
 
 
+ARM_BONES = 10
+ARM_RINGS = (41, 41, 41, 51, 61)
+ARM_SIDES = (10, 10, 10, 11, 12)
+
+
 def arm_names(index):
-    return tuple(f"Arm.{index}.{part:02d}" for part in range(1, 6))
+    return tuple(f"Arm.{index}.{part:02d}" for part in range(1, ARM_BONES+1))
 
 
 def arm_path(level, index, radius):
     i = index-1
     growth = level-1
     a = ARM_ANGLES[i]
-    radii = (.255-.022*growth, .37, .52, .69, .88, 1)
-    heights = (.266, .205, .174, .150, .103, .116)
-    offset = (0, -.038, -.025, .036, .125, .34+.027*growth)
     length = radius*(1-.048*(i in (2, 5))-.032*(i in (3, 4)))
-    return [Vector((sin(a+s)*r*length, cos(a+s)*r*length,
-                    radius*h*(1+(i%3-1)*.075 if j >= 3 else 1)))
-            for j, (r, h, s) in enumerate(zip(radii, heights, offset))]
+    curl = .34+.027*growth
+    bias = (.09, -.09, .13, -.07, .08, -.13, .065, -.06)[i]
+    z_tip = .116*(1+(i%3-1)*.075)
+    cage = tuple((sin(a+offset)*r*length, cos(a+offset)*r*length, radius*z)
+                 for r, z, offset in (
+                     (.052, .302, 0),
+                     (.255-.022*growth, .266, 0),
+                     (.35, .221, -.04+bias*.25),
+                     (.49, .155, -.069+bias*.55),
+                     (.63, .109, -.080+bias),
+                     (.76, .099, -.016+bias),
+                     (.87, .112, .103+bias*.60),
+                     (.97, .133, .235+bias*.30),
+                     (1, z_tip, curl),
+                 ))
+    dense = list(spline(cage, 20))
+    arc = np.cumsum([0]+[(b-a).length for a, b in zip(dense, dense[1:])])
+    samples = np.column_stack([np.interp(np.linspace(0, arc[-1], ARM_RINGS[growth]), arc, row)
+                               for row in np.array(dense).T])
+    return [Vector(p) for p in samples]
 
 
-def tube_with_suckers(creature, level, index, path, radius):
-    angle = ARM_ANGLES[index-1]
-    across = Vector((cos(angle), -sin(angle), 0))
-    size = radius*(.133+.012*(level-1))
-    widths = (1, 1.01, .82, .57, .32, .026)
-    heights = (.83, .72, .68, .60, .48, .60)
-    cage = [(*p, size*w, size*w*h) for p, w, h in zip(path, widths, heights)]
-    weights = chain_weights(arm_names(index), (.2, .4, .6, .8), .082)
-    creature.tube(1, 12 if level <= 3 else 14 if level == 4 else 16, cage, weights, steps=4 if level <= 4 else 5,
-                  across=across)
-    # Both rows stay on the ventral surface as the limb curls, with a narrow row at the tip.
-    sample = list(spline(cage, 40))
-    for i in range(5+level):
-        t = .095 + i*.80/(4+level)
+def arm_weights(names, t):
+    """Quadratic B-spline weights over two or three adjacent bone centres."""
+    position = .04+t*(ARM_BONES-.08)-.5
+    nearest = round(position)
+    offset = position-nearest
+    weights = {}
+    for index, weight in ((nearest-1, .5*(.5-offset)**2), (nearest, .75-offset**2),
+                          (nearest+1, .5*(.5+offset)**2)):
+        bone = names[min(max(index, 0), ARM_BONES-1)]
+        weights[bone] = weights.get(bone, 0)+weight
+    return weights
+
+
+def tube_with_suckers(creature, level, index, path, base_radius):
+    names = arm_names(index)
+    rings = []
+    for j, center in enumerate(path):
+        t = j/(len(path)-1)
+        tangent = (path[min(j+1, len(path)-1)]-path[max(j-1, 0)]).normalized()
+        lateral = tangent.cross(UP).normalized()
+        top = lateral.cross(tangent)
+        body = .72+.28*float(smooth(0, .19, t))
+        taper = (1-max(0, (t-.16)/.84))**.89
+        width = base_radius*(.023+.977*taper)*body
+        thickness = width*(.84-.19*t)
+        rings.append((center, lateral, top, tangent, width, thickness))
+
+    def skin(row, angle, _v):
+        center, lateral, top, _, width, thickness = rings[row]
+        return center+lateral*(width*cos(angle))+top*(thickness*sin(angle))
+
+    creature.surface(1, ARM_SIDES[level-1], len(rings), skin, lambda t, _u: arm_weights(names, t))
+    cups = 5+level
+    profile = ((.50, -.18), (1.0, .38), (.71, .61), (.24, -.02))
+    for i in range(cups):
         for side in (-1, 1):
-            j = round((t + side*.009)*(len(sample)-1))
-            x, y, z, width, height = map(float, sample[j])
-            tangent = Vector(sample[j+1][:3]-sample[j-1][:3]).normalized()
-            lateral = (across-tangent*tangent.dot(across)).normalized()
-            lower = -lateral.cross(tangent)
-            normal = (.39*side*lateral+.92*lower).normalized()
-            center = Vector((x, y, z)) + side*.40*width*lateral + .88*height*lower
-            cup = min(.37*width, .0186*radius)
-            profile = ((.44, -.28), (.84, -.08), (1.0, .43), (.69, .64), (.24, -.015))
-
-            if level <= 3:
-                profile = profile[:1]+profile[2:]
+            j = round((.107+i*.79/(cups-1)+side*.012)*(len(rings)-1))
+            center, lateral, top, tangent, width, thickness = rings[j]
+            normal = (.39*side*lateral-.92*top).normalized()
+            center = center+side*.43*width*lateral-.85*thickness*top
+            cup = .43*width
+            rim = normal.cross(tangent)
 
             def cup_shape(row, radians, _v):
                 r, h = profile[row]
-                return center + cup*(normal*h+r*(cos(radians)*tangent+sin(radians)*normal.cross(tangent)))
+                return center+cup*(normal*h+r*(cos(radians)*tangent+sin(radians)*rim))
 
-            creature.surface(3, 5 if level <= 3 else 7, len(profile), cup_shape, lambda _v, _u: weights(t, 0))
+            weights = arm_weights(names, j/(len(rings)-1))
+            creature.surface(3, 5, len(profile), cup_shape, lambda _v, _u: weights)
 
 
 def webbing(creature, paths, radius):
-    for i, path in enumerate(paths):
+    for i, left_path in enumerate(paths):
         left, right = arm_names(i+1), arm_names((i+1)%8+1)
-        next_path = paths[(i+1)%8]
-        left_edge = [path[0], path[1], path[2].lerp(path[3], .43)]
-        right_edge = [next_path[0], next_path[1], next_path[2].lerp(next_path[3], .43)]
-        left_edge, right_edge = [list(spline(edge, 6)) for edge in (left_edge, right_edge)]
+        right_path = paths[(i+1)%8]
+        rows = 13
 
         def shape(row, theta, v):
-            fraction = .5 + .50*cos(theta)
-            scallop = sin(pi*fraction)*(.48+.09*cos(TAU*3*fraction))
-            a, b = left_edge[row], right_edge[row]
-            start = left_edge[0].lerp(right_edge[0], fraction)
-            end = a.lerp(b, fraction)
-            edge = end.lerp(start, scallop*v**2)
-            edge.z += radius*(.071*sin(pi*v)*sin(pi*fraction) + .010*sin(theta))
-            return edge
+            across = .5+.5*cos(theta)
+            distal = v*(.38-.105*sin(pi*across))
+            row_at = distal*(len(left_path)-1)
+            index = int(row_at)
+            a = left_path[index].lerp(left_path[index+1], row_at-index)
+            b = right_path[index].lerp(right_path[index+1], row_at-index)
+            point = a.lerp(b, across)
+            point.z += radius*(.019+.025*sin(pi*across)*sin(pi*v)+.009*sin(theta))
+            return point
 
         def weights(v, u):
-            f = .5+.5*cos(TAU*u)
-            distal = float(smooth(.12, .83, v))
-            return {left[0]: (1-f)*(1-distal), right[0]: f*(1-distal),
-                    left[1]: (1-f)*distal, right[1]: f*distal}
+            across = .5+.5*cos(TAU*u)
+            position = max(.025, v*(.38-.105*sin(pi*across))*ARM_BONES-.5)
+            joint = int(position)
+            distal = position-joint
+            return {left[joint]: (1-across)*(1-distal), right[joint]: across*(1-distal),
+                    left[joint+1]: (1-across)*distal, right[joint+1]: across*distal}
 
-        creature.surface(4, 15, len(left_edge), shape, weights)
+        creature.surface(4, 16, rows, shape, weights)
 
 
 def build(creature, level):
@@ -257,17 +302,19 @@ def build(creature, level):
                   (0, .04*height, .70*height), "Head", UP)
     shell_width = height*(.481+.012*level)
     head = (0, -.011*height, .39*height)
-    ellipsoid(creature, 0, head, (shell_width*.80, .361*height, .245*height), "Head", 28, 16)
+    ellipsoid(creature, 0, head, (shell_width*.80, .361*height, .245*height), "Head", 24, 14)
 
     # The mantle flares above the neck, has a soft rearward lean, and narrows over the crown.
     profile = list(spline([(.02, -.02, .14), (.58, -.10, .23), (.90, -.14, .40),
                            (1, -.19, .58), (.93, -.24, .78), (.63, -.27, .93),
-                           (.025, -.25, 1.0)], 4))
+                           (.025, -.25, 1.0)], 3))
+
+    mantle_span = (.70, .76, .81, .86, 1.0)[level-1]
 
     def mantle_shape(row, angle, _v):
         r, y, z = profile[row]
-        if level == 5:
-            z = .14+(z-.14)/.86
+        crown = 1.14 if level == 5 else 1.0
+        z = crown-(1-z)*mantle_span/.86
         return (shell_width*r*cos(angle), height*y+shell_width*.85*r*sin(angle),
                 height*(z+.092))
 
@@ -276,7 +323,7 @@ def build(creature, level):
     for sign, side in ((-1, "L"), (1, "R")):
         eye_height = (.508, .512, .520, .605, .735)[level-1]
         center = (sign*shell_width*.58, (.270 if level <= 3 else .300)*height, eye_height*height)
-        eye(creature, center, height*(.160-.004*(level-1)), "Head", side, 1.10)
+        eye(creature, center, height*(.160-.004*(level-1)), "Head", side, 1.10, gaze=True)
         creature.socket(f"Grip_{side}", (sign*shell_width*.74, -.02*height, .18*height), "Head")
 
     siphon_start = (.24*height, .10*height, .29*height)
@@ -293,16 +340,19 @@ def build(creature, level):
     ellipsoid(creature, 5, mouth, (.116*height, .100*height, .060*height), "Head", 18, 9)
     creature.socket("MouthTip", (0, .025*height, .083*height), "Head")
 
-    for index, path in enumerate(paths, 1):
+    bone_paths = []
+    for index, rings in enumerate(paths, 1):
+        path = rings[::(len(rings)-1)//ARM_BONES]
+        bone_paths.append(path)
         names = arm_names(index)
         add_chain(creature, names, path, "Head", translating=True)
         creature.socket(f"ArmTip.{index}", path[-1], names[-1], (path[-1]-path[-2]).normalized())
-        tube_with_suckers(creature, level, index, path, radius)
+        tube_with_suckers(creature, level, index, rings, shell_width*(.28+.008*level))
     if level >= 4:
         webbing(creature, paths, radius)
     if level == 5:
         dish(creature, (0, -.25*height, height*1.244), (.39, .54, .145), "Mantle")
-    return {"paths": paths, "radius": radius, "height": height}
+    return {"paths": bone_paths, "radius": radius, "height": height}
 
 
 def pose(rotation=(0, 0, 0), translation=(0, 0, 0), scale=(1, 1, 1)):
@@ -321,10 +371,14 @@ def chain_solver(rig, names, guide=None):
                  else [matrix.to_3x3().col[1] for matrix in rest])
     rest_q = [matrix.to_quaternion() for matrix in rest]
 
-    def solve(poses, targets, parent=parent_rest):
+    rest_frames = [axis.to_track_quat("Y", "Z").inverted() for axis in rest_axes]
+
+    def solve(poses, targets, parent=parent_rest, keep_up=False):
         for i, name in enumerate(names):
             axis = targets[i+1]-targets[i]
-            rotation = rest_axes[i].rotation_difference(axis) @ rest_q[i]
+            transport = (axis.to_track_quat("Y", "Z") @ rest_frames[i] if keep_up
+                         else rest_axes[i].rotation_difference(axis))
+            rotation = transport @ rest_q[i]
             desired = Matrix.LocRotScale(targets[i], rotation, None)
             local = (parent @ local_rest[i]).inverted() @ desired
             angles = tuple(v*180/pi for v in local.to_euler())
@@ -351,86 +405,164 @@ def blink_pose(frame, closed, width=5):
     return (curve(frame, [(1, 0), (closed-width, 0), (closed, -111), (closed+width, 0)]), 0, 0)
 
 
+def local_transform(rest, values):
+    rotation, translation, scale = values
+    angles = Vector(rotation)*(pi/180)
+    return rest @ Matrix.LocRotScale(translation, Euler(angles).to_quaternion(), scale)
+
+
 def octopus_animation(rig, level, data):
     radius = data["radius"]
     paths = data["paths"]
     names = [arm_names(i) for i in range(1, 9)]
     solves = [chain_solver(rig, chain, path) for chain, path in zip(names, paths)]
+    head_rest = rig.data.bones["Head"].matrix_local.copy()
+    head_inverse = head_rest.inverted()
+    specs = clip_spec(level)
 
     def sample(clip, frame):
-        end, loop, contacts, transfer = clip_spec(level)[clip]
-        phase = TAU * (0 if loop and frame == end else (frame-1)/(end-1))
-        idle = clip == "Idle"
-        blink = blink_pose(frame, 60) if idle else (0, 0, 0)
+        end, loop, contacts, transfer = specs[clip]
+        phase = TAU*(0 if loop and frame == end else (frame-1)/(end-1))
         breath = sin(phase)
-        poses = {f"Blink.{side}": pose(blink) for side in ("L", "R")}
-        mantle_pulse = .019*breath
-        siphon = 2.2*breath
-        if clip == "Equip":
-            settle = curve(frame, [(1, 1), (12, -.17), (22, 0)])
-            mantle_pulse += -.11*settle
-        if clip == "Swim":
-            mantle_pulse = .083*breath
-            siphon = -11-8*breath
+        swim, walk, carry, wait = (clip == name for name in ("Swim", "Walk", "Carry", "Wait"))
+        turn = clip in ("Turn", "TurnRight")
+        direction = -1 if clip == "TurnRight" else 1
+        pulse = (.5+.5*sin(phase))**4 if swim else 0
+        settled = curve(frame, [(1, 1), (12, -.17), (22, 0)]) if clip == "Equip" else 0
+        gather = gush = 0
         if transfer:
             start, peak, finish = transfer
-            gather = curve(frame, [(1, 0), (start, 1), (peak, .25), (finish, 0)])
+            gather = curve(frame, [(1, 0), (start, 1), (peak, .53), (finish, 0)])
             gush = curve(frame, [(1, 0), (start, 0), (peak, 1), (finish, 0)])
-            mantle_pulse += .11*gather-.13*gush
-            siphon = -23*gush
-        poses["Mantle"] = pose((0, 0, 0), scale=(1+mantle_pulse, 1-.4*mantle_pulse, 1+mantle_pulse))
-        poses["Siphon"] = pose((siphon, 0, 0))
+        effort = max((curve(frame, [(1, 0), (hit-5, .48), (hit, 1), (hit+5, .32), (end, 0)])
+                      for hit in contacts), default=0)
+        crawl = walk or carry or turn
+        head = pose((2.8*breath+6*effort+9*pulse+3*gush, 0, direction*(10+6*breath) if turn else 0),
+                    radius*Vector((direction*.012*sin(phase), .045*pulse+.023*effort,
+                                   .048*wait+.105*swim+.013*breath+.025*crawl-.014*effort)))
+        parent = local_transform(head_rest, head)
+        movement = parent @ head_inverse
+        blink = (blink_pose(frame, 60 if clip == "Idle" else 74)
+                 if clip in ("Idle", "Wait") else (0, 0, 0))
+        poses = {"Head": head}
+        for side in ("L", "R"):
+            poses[f"Blink.{side}"] = pose(blink)
+            poses[f"Eye.{side}"] = pose((4*sin(phase+.4), 0, 16*sin(phase-.6))) if wait else pose()
+        mantle_pulse = .034*breath-.14*pulse-.10*settled+.095*gather-.16*gush
+        poses["Mantle"] = pose((4*breath-6*pulse, 0, direction*2.7*sin(phase-.8)),
+                                scale=(1+mantle_pulse, 1+.7*mantle_pulse, 1-.41*mantle_pulse))
+        poses["Siphon"] = pose((3.3*breath-19*pulse-23*gush, 0, 0))
 
         for i, (path, solve) in enumerate(zip(paths, solves)):
-            angle = ARM_ANGLES[i]
-            direction = Vector((sin(angle), cos(angle), 0))
-            lateral = Vector((cos(angle), -sin(angle), 0))
-            points = []
-            for j, p in enumerate(path):
-                u = j/5
-                z = .019*u*sin(phase-i*.56-j*.49)
-                spread = .025*u*u*sin(phase-i*.65)
-                shift = .008*u*sin(phase-i*.57)
-                if clip == "Walk":
-                    wave = sin(phase-i*TAU/8-j*.55)
-                    z = .090*u*max(0, wave)-.055*u*max(0, -wave)
-                    shift = .075*u*cos(phase-i*TAU/8-j*.3)
-                elif clip == "Swim":
-                    z = u*(.26+.11*sin(phase-j*.70-i*.44))
-                    shift = -.34*u**1.7
-                    spread = -.10*u
-                elif clip == "Equip":
-                    z += .25*u*u*settle
-                    spread -= .25*u*u*settle
-                elif transfer:
-                    side = -1 if direction.x < 0 else 1
-                    z += .24*u*gather + .24*u*gush
-                    spread -= .46*u*gather
-                    shift += u*(.23*gather+.27*gush)*(1 if direction.y > -.5 else .18)
-                    p = p + lateral*(side*.063*radius*u*gush)
-                points.append(p+radius*(direction*spread+Vector((0, shift, z))))
-            for hit_frame, active in contacts.items():
-                if i+1 not in active:
-                    continue
-                stretch = curve(frame, [(1, 0), (hit_frame-5, .72), (hit_frame, 1),
-                                         (hit_frame+5, .68), (end, 0)])
-                lift = curve(frame, [(1, 0), (hit_frame-5, .14), (hit_frame-1, .049), (hit_frame, 0), (hit_frame+1, .062),
-                                      (hit_frame+5, .24), (end, 0)])
-                a = angle + (.14 if i == 0 else -.14 if i == 1 else 0)
-                reach = 1.13 if clip != "MultiDig8" else 1.25
-                hit = Vector((sin(a)*radius*reach, cos(a)*radius*reach, radius*.0005))
-                for j in range(2, 6):
-                    u = j/5
-                    low = hit*u
-                    low.z = radius*((.240, .195, .145, .113, .074, .0005)[j]+u*lift)
-                    low += lateral*(radius*.041*sin(pi*u))
-                    points[j] = points[j].lerp(low, stretch*u**.35)
-                points[-1] = points[-1].lerp(hit+UP*(radius*lift), 1 if frame == hit_frame else 0)
-            if clip == "Walk":
-                step = sin(phase-i*TAU/8)
-                points[-1].z = radius*(.012+.19*max(0, -step))
-            points = with_tip(rig, names[i], points, points[-1])
-            solve(poses, points)
+            angle = (ARM_ANGLES[i]+pi)%TAU-pi
+            radial = Vector((sin(angle), cos(angle), 0))
+            cross = Vector((cos(angle), -sin(angle), 0))
+            sign = -1 if angle < 0 else 1
+            phase_arm = (1-i)%8 if direction < 0 else i
+            rhythm = phase-phase_arm*TAU/8
+            work = next((hit for hit, active in contacts.items() if i+1 in active), 0)
+            reach = scoop = press = 0
+            if work:
+                reach = curve(frame, [(1, 0), (work-8, .18), (work-3, .88), (work, 1),
+                                      (work+6, .60), (end, 0)])
+                press = curve(frame, [(1, 0), (work-4, .22), (work, 1),
+                                      (work+1, .55), (work+4, 0)])
+                scoop = curve(frame, [(1, 0), (work, 0), (work+7, 1), (end, 0)])
+            tips = []
+            for j, rest in enumerate(path):
+                u = j/ARM_BONES
+                lag = rhythm-4.9*u
+                z = (.017+.061*u)*u*sin(lag)
+                out = .048*u*u*cos(lag+.4)
+                across = .064*u*u*sin(lag+.6)
+                front = 0
+                if crawl:
+                    support = cos(rhythm)
+                    pickup = max(0, -support)**2
+                    trailing = sin(rhythm-1.5*u*(1-pickup))
+                    z = (.19*pickup-.057*(1-pickup))*u**1.7+.028*u*sin(lag)
+                    front = .105*u*u*trailing
+                    if turn:
+                        front *= .32
+                        outside = sign*direction > 0
+                        sweep = (.103 if outside else .061)*u*u*(.5+.5*sin(rhythm-u))
+                        across = direction*(.60*across-sweep)
+                        out -= .017*u if outside else .17*u*u
+                if wait and i < 2:
+                    tap = .5+.5*sin(phase*2-i*pi-4*u)
+                    z += (.12+.25*tap)*u**2
+                    out -= (.08+.115*tap)*u**2
+                    across -= sign*.095*u**2
+                if carry and i < 2:
+                    z = (.18+.023*sin(phase-.4))*u**2
+                    out = -.41*u**2
+                    across = -sign*.14*u**2
+                    front = -.11*u**2
+                if transfer and i in (0, 1):
+                    z += u**3*(.22*gather+.39*gush)
+                    out -= u**3*(.56*gather+.36*gush)
+                    across -= sign*u**3*(.19*gather+.10*gush)
+                    front += u*u*(.20*gush+.055*gather)
+                if settled:
+                    z += .30*u*u*settled+.052*u
+                    out -= .24*u*u*settled
+                point = rest+radius*(out*radial+across*cross+Vector((0, front, z)))
+                if swim:
+                    target = sign*(1.76+.46*abs(angle))
+                    bank = .14*sin(pi*u)**2 if level == 4 and i == 2 else 0
+                    if bank:
+                        target -= .105
+                    sweep = float(smooth(.02, .92, u))
+                    a = angle+(target-angle)*sweep
+                    a += u*u*.035*sin(lag)
+                    radial_span = path[-1].xy.length-path[0].xy.length
+                    length = (path[0].xy.length+u*radial_span)*(1-.10*u*(1-pulse))
+                    point = Vector((sin(a)*length, cos(a)*length,
+                                    rest.z+radius*(.10*u+.09*u*u*sin(lag)+.035*u*pulse+bank)))
+                point += (movement @ rest-rest)*(1-u)**2
+                floor = radius*(.022+.105*(1-u)**1.2)
+                point.z = max(floor, point.z)
+                tips.append(point)
+            if work:
+                target_angle = angle + (.14 if i == 0 else -.14 if i == 1 else 0)
+                target_range = 1.25 if clip == "MultiDig8" else 1.13
+                forward = Vector((sin(target_angle), cos(target_angle), 0))
+                hit = target_range*radius*forward
+                hit.z = radius*(.00045+.108*(1-press)+.185*scoop)
+                tip = tips[-1].lerp(hit, reach)
+                shovel = (forward+UP*(.45*scoop-.78*press)).normalized()
+                rest_span = rig.data.bones[names[i][-1]].length
+                joint = hit-rest_span*shovel
+
+                # Blend segment directions before reconstructing the chain.
+                # Spread the placement correction upstream so the tip keeps its
+                # length and tangent through the strike and recovery.
+                neutral = with_tip(rig, names[i], tips, tips[-1])
+                shoulder = neutral[2]
+                length = (joint-shoulder).length
+                out = shoulder+length*.34*forward+radius*.087*UP
+                into = joint-length*.28*shovel
+                into.z = max(radius*.061, into.z)
+                guide = [*neutral[:3]]
+                for j in range(3, ARM_BONES-1):
+                    t = (j-2)/(ARM_BONES-3)
+                    s = 1-t
+                    guide.append(s**3*shoulder+3*s*s*t*out+3*s*t*t*into+t**3*joint)
+                guide.extend((joint, hit))
+
+                tips = [*neutral[:3]]
+                for j in range(2, ARM_BONES):
+                    a = neutral[j+1]-neutral[j]
+                    b = guide[j+1]-guide[j]
+                    axis = a.normalized().slerp(b.normalized(), reach)
+                    length = a.length+(b.length-a.length)*reach
+                    tips.append(tips[-1]+length*axis)
+                correction = tip-tips[-1]
+                for j in range(3, ARM_BONES+1):
+                    tips[j] += correction*float(smooth(2, ARM_BONES-1, j))
+            elif not swim:
+                tips = with_tip(rig, names[i], tips, tips[-1])
+            solve(poses, tips, parent, keep_up=swim)
         return poses
 
     return sample
@@ -444,8 +576,11 @@ def metrics(rig, level):
     tips = [rig.matrix_world @ rig.pose.bones[tip_name(i)].head for i in range(1, 9)]
     span = max((a.xy-b.xy).length for a in tips for b in tips)
     assert abs(span-SIZES[level-1]) < .012*SIZES[level-1], (level, span)
-    mantle = MANTLES[level-1]*(1 if level == 5 else .86)
-    return f"idle_span={span:.6f} mantle={mantle:.6f}"
+    mantle = MANTLES[level-1]*(.70, .76, .81, .86, 1.0)[level-1]
+    lengths = [sum(rig.data.bones[name].length for name in arm_names(i)) for i in range(1, 9)]
+    return (f"idle_span={span:.6f} mantle={mantle:.6f} "
+            f"arm_length={min(lengths):.6f}-{max(lengths):.6f} "
+            f"arm_to_mantle={min(lengths)/mantle:.3f}-{max(lengths)/mantle:.3f}")
 
 
 def asset_name(species, level):
@@ -528,9 +663,12 @@ def export_level(species, level, build_model, charts, specs, sample_poses):
     folder = output_dir(species)
     folder.mkdir(parents=True, exist_ok=True)
     (SOURCE/"textures").mkdir(exist_ok=True)
-    creature = Creature(f"Creature_{species}", level)
+    # These rigs have their own budgets. The shared L5 assembly tier has
+    # a legacy 60-bone cap for the crab and snail.
+    creature = Creature(f"Creature_{species}", min(max(level, 2), 4))
     data = build_model(creature, level)
     rig, mesh = creature.assemble(make_atlas(name, folder, charts(level)))
+    assert triangle_count(mesh) <= BUDGET[level-1], (species, level, triangle_count(mesh))
     assert max(map(len, creature.weights)) <= 4
     lod = lod_mesh(mesh) if level >= 4 else None
     sample = sample_poses(rig, level, data)
@@ -598,6 +736,37 @@ def triangle_count(mesh):
 
 def fmt(values):
     return ",".join(f"{value:.6f}" for value in values)
+
+
+def octopus_surfaces(mesh):
+    """Tag LOD0 faces for the overlap check by their skinning influences."""
+    names = [group.name for group in mesh.vertex_groups]
+    tags = []
+    for vertex in mesh.data.vertices:
+        weights = [(names[g.group], g.weight) for g in vertex.groups]
+        arms = {name.split(".")[1] for name, _ in weights if name.startswith("Arm.")}
+        if len(arms) == 1 and all(name.startswith("Arm.") for name, _ in weights):
+            segment = sum(int(name.rsplit(".", 1)[1])*weight for name, weight in weights)
+            # The first four segments emerge through the head and web seam.
+            tags.append(int(arms.pop()) if segment >= 4.15 else None)
+        elif all(name in ("Head", "Mantle") for name, _ in weights):
+            tags.append(0)
+        else:
+            tags.append(None)
+    surfaces = [[] for _ in range(9)]
+    for polygon in mesh.data.polygons:
+        ids = {tags[index] for index in polygon.vertices}
+        if len(ids) == 1 and None not in ids:
+            surfaces[ids.pop()].append(tuple(polygon.vertices))
+    assert all(surfaces)
+    return surfaces
+
+
+def octopus_overlaps(vertices, surfaces):
+    points = vertices.tolist()
+    trees = [BVHTree.FromPolygons(points, faces) for faces in surfaces]
+    return {(i, j): len(matches) for i, a in enumerate(trees)
+            for j, b in enumerate(trees[i+1:], i+1) if (matches := a.overlap(b))}
 
 
 def verify(species, level, specs, tip, measure):
@@ -676,21 +845,33 @@ def verify(species, level, specs, tip, measure):
 
         pose_at(rig, actions["Idle"], 1)
         print(f"MEASURE {kind} L{level} {measure(rig, level)}")
+        check_surfaces = octopus_surfaces(mesh) if kind == "BLEND" and species == "Octopus" else None
         for clip, (end, loop, contacts, transfer) in specs(level).items():
             action = actions[clip]
             assert np.allclose(tuple(action.frame_range), (1, end), atol=.001), (clip, action.frame_range[:])
+            if kind == "BLEND":
+                expected_markers = set(contacts) | set(transfer)
+                assert {marker.frame for marker in action.pose_markers} == expected_markers
             pose_at(rig, action, 1)
             origin = {p.name: np.array(rig.matrix_world @ p.matrix) for p in rig.pose.bones}
             assert np.linalg.norm(origin["Grip"][:3, 3]) < .00001
             floors = []
             reaches = []
             contact_z = []
+            overlaps = []
             for tick in range(2, 2*end+1):
                 frame = tick/2
                 pose_at(rig, action, frame)
                 grip = np.array(rig.matrix_world @ rig.pose.bones["Grip"].matrix)
                 assert np.max(abs(grip-origin["Grip"])) < .0001, (kind, level, clip, frame)
-                z_values = [float(points_world(obj, True)[:, 2].min()) for obj in (mesh, lod) if obj]
+                vertices = points_world(mesh, True)
+                z_values = [float(vertices[:, 2].min())]
+                if lod:
+                    z_values.append(float(points_world(lod, True)[:, 2].min()))
+                if check_surfaces and (frame == 1 or frame % 3 == 0 or frame in contacts or frame in transfer):
+                    pairs = octopus_overlaps(vertices, check_surfaces)
+                    if pairs:
+                        overlaps.append((frame, pairs))
                 if frame in contacts:
                     active = contacts[frame]
                     ids = range(1, 9) if species == "Octopus" else range(1, 3)
@@ -704,6 +885,8 @@ def verify(species, level, specs, tip, measure):
                     reaches.append(f"{frame:g}:{fmt(reach)}")
                 else:
                     floors.append((min(z_values), frame, *z_values))
+            if check_surfaces:
+                print(f"OVERLAP L{level} {clip} frames={len(overlaps)} first={overlaps[:3]}", flush=True)
             worst = min(floors)
             loop_error = 0
             if loop:
@@ -756,10 +939,53 @@ def sand_spray(rig, anchors, radius, transfer):
     return particles
 
 
+def carry_bundle(rig, species, size):
+    """Stage a small sand bundle between the two carrying appendages for review."""
+    scene = bpy.context.scene
+    anchor = bpy.data.objects.new("Sand bundle anchor", None)
+    scene.collection.objects.link(anchor)
+    sockets = ("ArmTip.1", "ArmTip.2") if species == "Octopus" else ("ClawTip_R", "ClawTip_L")
+    for i, socket in enumerate(sockets):
+        constraint = anchor.constraints.new("COPY_LOCATION")
+        constraint.target, constraint.subtarget = rig, socket
+        constraint.influence = 1/(i+1)
+    material = bpy.data.materials.new("Packed sand")
+    material.diffuse_color = (.49, .30, .14, 1)
+    material.use_nodes = True
+    shader = material.node_tree.nodes["Principled BSDF"]
+    shader.inputs["Base Color"].default_value = material.diffuse_color
+    shader.inputs["Roughness"].default_value = .88
+    texture = material.node_tree.nodes.new("ShaderNodeTexNoise")
+    texture.inputs["Scale"].default_value = 32
+    bump = material.node_tree.nodes.new("ShaderNodeBump")
+    bump.inputs["Distance"].default_value = .012*size
+    bump.inputs["Strength"].default_value = .36
+    material.node_tree.links.new(texture.outputs["Fac"], bump.inputs["Height"])
+    material.node_tree.links.new(bump.outputs["Normal"], shader.inputs["Normal"])
+    objects = []
+    for offset, radii in (((0, -.042, .019), (.098, .054, .043)),
+                          ((-.040, -.053, .028), (.052, .043, .043)),
+                          ((.037, -.048, .025), (.050, .046, .041))):
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2)
+        grain = bpy.context.object
+        grain.name = "Packed sand"
+        grain.parent = anchor
+        grain.location, grain.scale = Vector(offset)*size, Vector(radii)*size
+        grain.data.materials.append(material)
+        for polygon in grain.data.polygons:
+            polygon.use_smooth = True
+        objects.append(grain)
+    return [*objects, anchor]
+
+
 def prepare_render(scene, preview):
-    render_settings(scene, preview)
-    if scene.cycles.device == "CPU":
-        scene.cycles.samples = 12 if not preview else 6
+    import gpu
+
+    gpu.init()
+    print("REVIEW GPU", gpu.platform.renderer_get(), flush=True)
+    scene.render.engine = "BLENDER_EEVEE"
+    scene.eevee.taa_render_samples = 8 if preview else 32
+    scene.render.resolution_percentage = 55 if preview else 100
 
 
 def level_stills(species, level, rig, mesh, actions, specs, tip, preview):
@@ -774,11 +1000,11 @@ def level_stills(species, level, rig, mesh, actions, specs, tip, preview):
     frame_mesh(camera, mesh, direction=review_direction)
     render_still(scene, folder/(prefix+"_ThreeQuarter.png"))
     # L3 shows the hand-scale work poses, L5 shows the world-scale repertoire.
-    if level not in (3, 5):
+    if level not in (3, 4, 5):
         return
     sand_color(floor)
     size = max(np.ptp(points_world(mesh), axis=0))
-    selected = ("DigStrike", "MultiDig4", "MultiDig8", "DualDig", "Transfer", "Walk")
+    selected = ("DigStrike", "MultiDig4", "MultiDig8", "DualDig", "Transfer", "Walk", "Swim", "Turn", "Carry", "Wait")
     for clip in selected:
         if clip not in actions:
             continue
@@ -789,6 +1015,8 @@ def level_stills(species, level, rig, mesh, actions, specs, tip, preview):
         if transfer:
             anchors = ["MouthTip"] if species == "Octopus" else ["ClawTip_R", "ClawTip_L"]
         particles = sand_spray(rig, anchors, size, bool(transfer)) if anchors else []
+        if clip == "Carry":
+            particles = carry_bundle(rig, species, size)
         view = (1, .64, .68 if contacts else .56) if species == "Lobster" else (.66, 1, .71 if contacts else .48)
         frame_mesh(camera, mesh, direction=view,
                    margin=1.40 if transfer else 1.19)
@@ -800,6 +1028,121 @@ def level_stills(species, level, rig, mesh, actions, specs, tip, preview):
         seat = rig.matrix_world @ rig.pose.bones["Seat"].head
         frame_mesh(camera, mesh, direction=(.70, .70, 1.00), aim=seat-UP*.17, frame_size=1.72)
         render_still(scene, folder/(prefix+"_Seat.png"))
+
+
+def video_output(render, path):
+    render.image_settings.media_type = "VIDEO"
+    render.ffmpeg.format = "MPEG4"
+    render.ffmpeg.codec = "H264"
+    render.ffmpeg.constant_rate_factor = "HIGH"
+    render.filepath = str(path.with_suffix(""))
+
+
+def preview_camera(scene, mesh, species):
+    size = float(max(np.ptp(points_world(mesh), axis=0)))
+    direction = (1, .72, .58) if species == "Lobster" else (.62, 1, .69)
+    aim = (0, .06*size, .15*size) if species == "Lobster" else (0, 0, .17*size)
+    frame_mesh(scene.camera, mesh, direction=direction, aim=aim, frame_size=1.49*size)
+
+
+def clip_video(scene, rig, action, path, end, loop):
+    """Bake the review timing in an NLA strip while leaving the source take untouched."""
+    animation = rig.animation_data
+    animation.action = None
+    track = animation.nla_tracks.new()
+    strip = track.strips.new(action.name, 1, action)
+    strip.action_slot = action.slots[0]
+    duration = end-1
+    strip.extrapolation = "HOLD"
+    if loop:
+        strip.repeat = max(1, 105/duration)
+    scene.frame_start, scene.frame_end = 1, max(105, duration)
+    scene.frame_step = 2
+    scene.render.fps = 15
+    render = scene.render
+    video_output(render, path)
+    try:
+        bpy.ops.render.render(animation=True)
+        path.with_name(f"{path.stem}0001-{scene.frame_end:04d}.mp4").replace(path)
+    finally:
+        animation.nla_tracks.remove(track)
+        scene.frame_step = 1
+        render.fps = 30
+        render.image_settings.media_type = "IMAGE"
+        render.image_settings.file_format = "PNG"
+
+
+def prepare_clip_stage(scene, mesh, species):
+    prepare_render(scene, True)
+    scene.render.resolution_x, scene.render.resolution_y = 640, 480
+    scene.render.resolution_percentage = 100
+    scene.render.use_persistent_data = True
+    preview_camera(scene, mesh, species)
+
+COMPARE_FRAMES = {"Idle": 38, "Walk": 15, "Swim": 18, "MultiDig8": 22}
+
+
+def render_clips(species, level, rig, mesh, actions, specs):
+    scene = bpy.context.scene
+    prepare_clip_stage(scene, mesh, species)
+    folder = ART/"Renders"/species/"Clips"
+    folder.mkdir(parents=True, exist_ok=True)
+    prefix = f"{species}_L{level}"
+    for clip, (end, loop, _, _) in specs(level).items():
+        action = actions[clip]
+        if species == "Octopus" and level == 5 and clip in COMPARE_FRAMES:
+            frame = COMPARE_FRAMES[clip]
+            set_pose(rig, action, frame)
+            render_still(scene, folder/f"{prefix}_{clip}_F{frame:02d}.png")
+        props = carry_bundle(rig, species, max(np.ptp(points_world(mesh), axis=0))) if clip == "Carry" else []
+        try:
+            clip_video(scene, rig, action, folder/f"{prefix}_{clip}.mp4", end, loop)
+        finally:
+            for prop in props:
+                bpy.data.objects.remove(prop, do_unlink=True)
+
+
+def compare_octopus():
+    folder = ART/"Renders"/"Octopus"
+    output = folder/"R01_Compare"
+    output.mkdir(exist_ok=True)
+    for clip, frame in COMPARE_FRAMES.items():
+        for video in (False, True):
+            bpy.ops.wm.read_factory_settings(use_empty=True)
+            scene = bpy.context.scene
+            scene.view_settings.view_transform = "Standard"
+            scene.render.resolution_x, scene.render.resolution_y = 1280, 480
+            scene.render.resolution_percentage = 100
+            scene.render.fps = 15
+            scene.frame_start = 1
+            prefix = f"Octopus_L5_{clip}"
+            strips = scene.sequence_editor_create().strips
+            scene.render.use_sequencer = True
+            filename = f"{prefix}.mp4" if video else f"{prefix}_F{frame:02d}.png"
+            durations = []
+            for side, (source, caption) in enumerate((("R01_Before", "BEFORE"), ("Clips", "AFTER"))):
+                path = folder/source/filename
+                if video:
+                    strip = strips.new_movie(caption, str(path), side+1, 1)
+                    durations.append(round(15*strip.content_duration/strip.fps))
+                else:
+                    strip = strips.new_image(caption, str(path), side+1, 1)
+                strip.blend_type = "ALPHA_OVER"
+                strip.transform.offset_x = -320 if side == 0 else 320
+                label = strips.new_effect(caption, "TEXT", side+3, 1, length=122)
+                label.text = caption
+                label.font_size = 22
+                label.location = (.052+.50*side, .92)
+                label.alignment_x = "LEFT"
+                label.use_shadow = True
+            path = output/filename
+            if video:
+                scene.frame_end = min(durations)
+                video_output(scene.render, path)
+                bpy.ops.render.render(animation=True)
+                path.with_name(f"{path.stem}0001-{scene.frame_end:04d}.mp4").replace(path)
+            else:
+                render_still(scene, path)
 
 
 def load_idle(species, level):
@@ -883,30 +1226,47 @@ def run(species, build_model, charts, specs, sample_poses, tip, measure):
     cli = argparse.ArgumentParser(description=f"Generate and verify {species} growth assets.")
     cli.add_argument("--level", type=int, choices=range(1, 6))
     cli.add_argument("--preview", action="store_true")
+    cli.add_argument("--clip", action="append", help="Limit --clips to the named take. Repeat for multiple takes.")
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--no-render", action="store_true")
+    mode.add_argument("--clips", action="store_true", help="Render MP4 previews from the saved source.")
+    mode.add_argument("--compare", action="store_true", help="Compose the octopus before/after previews.")
     mode.add_argument("--verify", action="store_true")
     mode.add_argument("--growth-renders", action="store_true")
     mode.add_argument("--review", action="store_true", help="Render a level from its saved source.")
     args = cli.parse_args(sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else [])
+    if args.clip and not args.clips:
+        cli.error("--clip requires --clips")
     if args.verify:
         failures = []
         for level in [args.level] if args.level else range(1, 6):
             failures.extend(verify(species, level, specs, tip, measure))
         assert not failures, failures
         print(f"PASS {species} source and FBX verification", flush=True)
+    elif args.compare:
+        if species != "Octopus":
+            cli.error("--compare is available in build_octopus.py")
+        compare_octopus()
     elif args.growth_renders:
         render_lineup(species, args.level or 5, args.preview)
     else:
         level = args.level or 1
-        if args.review:
+        if args.review or args.clips:
             bpy.ops.wm.open_mainfile(filepath=str(SOURCE/(asset_name(species, level)+".blend")))
             rig = bpy.data.objects[f"Creature_{species}"]
             mesh = bpy.data.objects[rig.name+"_Mesh"]
             actions = {a.name: a for a in bpy.data.actions if a.slots}
         else:
             rig, mesh, actions = export_level(species, level, build_model, charts, specs, sample_poses)
-        if not args.no_render:
+        if args.clips:
+            selected = specs(level)
+            if args.clip:
+                missing = set(args.clip)-selected.keys()
+                if missing:
+                    cli.error(f"Unknown clips at L{level}: {', '.join(sorted(missing))}")
+                selected = {name: selected[name] for name in args.clip}
+            render_clips(species, level, rig, mesh, actions, lambda _: selected)
+        elif not args.no_render:
             level_stills(species, level, rig, mesh, actions, specs, tip, args.preview)
 
 

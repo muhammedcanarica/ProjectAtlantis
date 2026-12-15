@@ -68,9 +68,12 @@ namespace Atlantis.DevTools
                     if (!excavation.SelectEquipmentSlot(excavation.EquipmentSlotForSpecies(growth.id)))
                         Debug.LogError($"[DiggerCapture] Cannot hold {name}.");
                     // Re-apply the view while the equip pose settles; dig only once the aim is on sand.
+                    // The aim ray leaves the camera, so the camera itself looks at the sand (the look pitch can be overridden).
+                    look.enabled = false;
                     for (int i = 0; i < 40 && (i < 30 || excavation.Target != ExcavationTarget.Diggable); i++)
                     {
                         PlaceEye(sand + new Vector3(-0.9f, 1.4f, -0.4f), sand);
+                        Aim(camera.transform.position, sand);
                         yield return null;
                     }
                     if (excavation.Target != ExcavationTarget.Diggable)
@@ -91,6 +94,7 @@ namespace Atlantis.DevTools
                     for (int i = 0; i < 25; i++)
                         yield return null;
                     PlaceEye(sand + new Vector3(-0.3f, 1.9f, -0.2f), sand);
+                    Aim(camera.transform.position, sand);
                     yield return null;
                     yield return new WaitForEndOfFrame();
                     written += Write($"{s + 1}2_{name}_hand_L3_pits") ? 1 : 0;
@@ -98,10 +102,12 @@ namespace Atlantis.DevTools
                     for (int i = 0; i < 20; i++)
                     {
                         PlaceEye(sand + new Vector3(-3f, 1.6f, 0f), sand + new Vector3(6f, 1.4f, 0f));
+                        Aim(camera.transform.position, sand + new Vector3(6f, 1.4f, 0f));
                         yield return null;
                     }
                     yield return new WaitForEndOfFrame();
                     written += Write($"{s + 1}2_{name}_hand_L3_ahead") ? 1 : 0;
+                    camera.transform.SetLocalPositionAndRotation(cameraPose.Item1, cameraPose.Item2);
 
                     // 2. Sv4 in a dig area: several reserved cells dug by the arms or both claws.
                     if (!SetCreatureLevel(growth, 4).Success)
@@ -132,6 +138,14 @@ namespace Atlantis.DevTools
                         for (int i = 0; i < 9; i++)
                             yield return null;
                     }
+                    // Short in-game clips (PNG sequences; Claude converts them to MP4): area digging, waiting for
+                    // orders, and walking after the diver.
+                    yield return Burst($"{s + 1}6_{name}_clip_field_dig_L4", 60, () => Frame(actor.transform, 3.2f, 0.55f));
+                    commands.TryOrder(growth.id, CompanionOrder.Wait, out _);
+                    yield return Burst($"{s + 1}7_{name}_clip_wait_L4", 50, () => Frame(actor.transform, 3f, 0.45f));
+                    Teleport(actor.transform.position + actor.transform.right * 9f + Vector3.up * 1.2f);
+                    commands.TryOrder(growth.id, CompanionOrder.Follow, out _);
+                    yield return Burst($"{s + 1}8_{name}_clip_walk_L4", 70, () => Frame(actor.transform, 4f, 0.4f));
 
                     // 3. A whale takes the creature's sand; the creature plays Transfer from its mouth.
                     var whaleGrowth = Content.FindGrowth(FleetCreature.WhaleSpeciesId);
@@ -187,6 +201,8 @@ namespace Atlantis.DevTools
                         yield return new WaitForEndOfFrame();
                         written += Write($"{s + 1}5_{name}_ride_L5_{(char)('a' + shot)}") ? 1 : 0;
                     }
+                    actor.DeveloperAutoDrive(6f);
+                    yield return Burst($"{s + 1}9_{name}_clip_ride_L5", 70, null);
                     actor.TryDismount(force: true);
                     for (int i = 0; i < 5; i++)
                         yield return null;
@@ -230,6 +246,22 @@ namespace Atlantis.DevTools
                 foreach (var renderer in arms)
                     if (renderer != null)
                         renderer.forceRenderingOff = hidden;
+            }
+
+            // Frames go to <directory>/<name>/frame_###.png; a failed frame is logged, not counted as a shot.
+            IEnumerator Burst(string name, int frames, Action beforeFrame)
+            {
+                string folder = Path.Combine(directory, name);
+                Directory.CreateDirectory(folder);
+                for (int i = 0; i < frames; i++)
+                {
+                    beforeFrame?.Invoke();
+                    yield return new WaitForEndOfFrame();
+                    if (!GameViewCapture.TryWriteFrame(Path.Combine(folder, $"frame_{i:000}.png")))
+                        Debug.LogError($"[DiggerCapture] Failed burst frame {name} {i}.");
+                    yield return null;
+                }
+                Debug.Log($"[DiggerCapture] {folder} ({frames} frames)");
             }
 
             bool Write(string name)

@@ -7,20 +7,31 @@ namespace Atlantis.Player
     // Timing uses the authored FBX frame range, with frame 1 at time zero.
     public static class CreatureDigStroke
     {
+        public const float BlendSeconds = 0.2f;
+
         public static string Clip(string species, int points, bool field) =>
             points <= 1 ? (field ? "DigHold" : "DigStrike") :
             species == CreatureGrowthDefinition.LobsterId ? "DualDig" :
             points <= 2 ? "MultiDig2" : points <= 4 ? "MultiDig4" : "MultiDig8";
 
-        public static float Bite(string species, int points, bool field) => Clip(species, points, field) switch
+        private static (int bite, int length) Frames(string species, int points, bool field) => Clip(species, points, field) switch
         {
-            "DigStrike" => species == CreatureGrowthDefinition.LobsterId ? 23f / 52f : 15f / 35f,
-            "DigHold" => species == CreatureGrowthDefinition.LobsterId ? 19f / 44f : 12f / 30f,
-            "DualDig" => 24f / 54f,
-            "MultiDig2" => 15f / 36f,
-            "MultiDig4" => 18f / 42f,
-            _ => 21f / 48f
+            "DigStrike" => species == CreatureGrowthDefinition.LobsterId ? (23, 52) : (15, 35),
+            "DigHold" => species == CreatureGrowthDefinition.LobsterId ? (19, 44) : (12, 30),
+            "DualDig" => (24, 54),
+            "MultiDig2" => (15, 36),
+            "MultiDig4" => (18, 42),
+            _ => (21, 48)
         };
+
+        public static float Bite(string species, int points, bool field)
+        {
+            var (bite, length) = Frames(species, points, field);
+            return (float)bite / length;
+        }
+
+        internal static float FieldSeconds(string species, CreatureGrowthLevel level, int points) => level.digInterval *
+            ((float)Frames(species, points, field: true).length / Frames(species, level.DigPoints, field: true).length);
 
         internal struct Contact
         {

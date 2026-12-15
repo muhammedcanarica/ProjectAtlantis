@@ -1,3 +1,4 @@
+using Atlantis.Player;
 using UnityEngine;
 
 namespace Atlantis.Presentation
@@ -256,22 +257,27 @@ namespace Atlantis.Presentation
                 }
             }
 
-            // The claw arm carries both jaws; the snail's funnel pivots on its own joint.
-            Transform joint = snail ? tip.parent : tip.parent.parent.parent;
-            aimedJoint = joint;
-            unsteeredRotation = joint.localRotation;
-            unsteeredPosition = joint.localPosition;
-            if (hasTarget)
+            // Aim the crusher at its arm bone. The octopus follows its authored arm motion.
+            Transform joint = tool.UsesContactRig ? tip.parent?.parent?.parent : snail ? tip.parent : tip.parent.parent.parent;
+            if (tool.UsesContactRig && (tool.ContactSpecies != CreatureGrowthDefinition.LobsterId || joint?.name != "Claw.R.Arm"))
+                joint = null;
+            if (joint != null)
             {
-                float share = snail ? (working ? 1f : RestAimShare) : Mathf.Lerp(RestAimShare, 1f, strikeReach);
-                Vector3 axis = snail ? tip.forward : tip.position - joint.position;
-                Vector3 goal = target - (snail ? tip.position : joint.position);
-                if (axis.sqrMagnitude > 0.000001f && goal.sqrMagnitude > 0.000001f)
-                    joint.rotation = Quaternion.RotateTowards(Quaternion.identity, Quaternion.FromToRotation(axis, goal),
-                        (snail ? MaxSnailAim : MaxCrabAim) * share) * joint.rotation;
+                aimedJoint = joint;
+                unsteeredRotation = joint.localRotation;
+                unsteeredPosition = joint.localPosition;
+                if (hasTarget)
+                {
+                    float share = snail ? (working ? 1f : RestAimShare) : Mathf.Lerp(RestAimShare, 1f, strikeReach);
+                    Vector3 axis = snail ? tip.forward : tip.position - joint.position;
+                    Vector3 goal = target - (snail ? tip.position : joint.position);
+                    if (axis.sqrMagnitude > 0.000001f && goal.sqrMagnitude > 0.000001f)
+                        joint.rotation = Quaternion.RotateTowards(Quaternion.identity, Quaternion.FromToRotation(axis, goal),
+                            (snail ? MaxSnailAim : MaxCrabAim) * share) * joint.rotation;
+                }
             }
 
-            if (nerisi && !snail && elevation < 40f)
+            if (nerisi && !snail && joint != null && elevation < 40f)
             {
                 Vector3 center = root.TransformPoint(tool.HoldCenter);
                 float shellRadius = tool.HoldSpan * 0.34f;

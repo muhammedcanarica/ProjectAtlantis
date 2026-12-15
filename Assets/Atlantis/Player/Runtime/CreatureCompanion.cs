@@ -5,6 +5,8 @@ using UnityEngine;
 
 namespace Atlantis.Player
 {
+    public enum ContactMotion { Idle, Wait, Walk, Swim, Turn, Carry }
+
     public interface ICreatureCompanionVisual
     {
         bool SupportsCompanion { get; }
@@ -14,7 +16,10 @@ namespace Atlantis.Player
             (float forwardDistance, float yawDegrees)? rideMotion = null);
         void PoseCompanionMotion(float distance, bool swimming, float deltaTime);
         void PoseRideMotion(float forwardDistance, float yawDegrees, float deltaTime);
-        void PoseContactStroke(int points, float progress, bool field);
+        void PoseContactMotion(ContactMotion intent, float distance, float yawDegrees, float stride, float deltaTime);
+        void PoseContactStroke(int points, float progress, bool field, float strokeSeconds, float deltaTime,
+            bool recovering = false);
+        float TransferSeconds { get; }
         void PoseTransfer(float elapsed);
         Transform MouthSocket { get; }
     }
@@ -105,6 +110,7 @@ namespace Atlantis.Player
         private CapsuleCollider interaction;
         private BoxCollider rideInteraction;
         private CreatureGrowthLevel stats;
+        private ExcavationToolDefinition[] partialStrokeTools;
         private GameObject model;
         private ICreatureCompanionVisual visual;
         private LineRenderer ring, beacon;
@@ -201,6 +207,8 @@ namespace Atlantis.Player
             }
         }
         internal bool WaitingForWhale => whaleWaitUntil > Time.timeAsDouble;
+        private bool PreserveFieldWindupOnHandoff =>
+            workArea != null && Growth.UsesContactRig && Growth.waitForCurrentHaulRoundOnly;
         public string Status => suspendedArea.HasValue ? "Alan askıda" : WaitingForWhale ?
             "Balina bekleniyor" : State switch
         {
@@ -268,6 +276,7 @@ namespace Atlantis.Player
             seat = null;
             if (Tool != null)
                 Destroy(Tool);
+            ClearPartialStrokeTools();
             stats = next;
             Stock.CapacityGrams = stats.CompanionCapacityGrams;
             Tool = owner.Tool.CompanionTool(Growth, stats);
@@ -355,7 +364,11 @@ namespace Atlantis.Player
 
             Issue(CompanionOrder.Dig, digSite, target, inRange: false);
             if (phase == CompanionState.Digging && Flat(target - transform.position).sqrMagnitude <= DigArrival * DigArrival)
+            {
                 ChangeState(CompanionState.Digging);
+                if (Growth.UsesContactRig)
+                    visual.PoseContactStroke(stats.DigPoints, 0f, field: true, stats.digInterval, 0f);
+            }
         }
 
         private bool EnsureModel()
@@ -424,7 +437,6 @@ namespace Atlantis.Player
             pickupOnArrival = false;
             DetachArea();
             site = null;
-            transferStarted = lastTransfer = double.NegativeInfinity;
             ChangeState(CompanionState.Held);
         }
 
@@ -446,6 +458,8 @@ namespace Atlantis.Player
                 if (IsHeld)
                     return false;
             }
+            if (Growth.UsesContactRig)
+                owner.CancelHaulFor(this);
             AttachArea(area);
             return true;
         }
@@ -811,12 +825,14 @@ namespace Atlantis.Player
                 {
                     if (!suspendedArea.HasValue)
                         SuspendArea(SavePose);
+                    PoseSuspendedArea();
                     return;
                 }
                 if (suspendedArea is { } pose)
                 {
                     if (now >= retryAt)
                         RestoreArea(workArea, pose.Position, pose.Yaw, pose.Phase);
+                    PoseSuspendedArea();
                     return;
                 }
             }
@@ -830,26 +846,47 @@ namespace Atlantis.Player
 
             posedWork = false;
             Vector3 previous = transform.position;
+            float previousYaw = Growth.UsesContactRig ? transform.eulerAngles.y : 0f;
             bool wasHopping = hopping;
             AnimatePlacement(now);
-            if (IsRidden)
+            float transferAge = (float)(now - transferStarted);
+            bool showTransfer = Growth.UsesContactRig && !IsRidden && !hopping && transferAge < visual.TransferSeconds;
+            bool preserveWindup = PreserveFieldWindupOnHandoff;
+            if (preserveWindup && !hopping && (owner.IsCollectingFrom(this) || now - lastTransfer < 0.2d))
+            {
+                PauseFieldWindup(now);
+                if (showTransfer)
+                    visual.PoseTransfer(transferAge);
+                else
+                    PoseContactMotion(0f, 0f, false, waiting: true);
+                posedWork = true;
+            }
+            else if (showTransfer && !preserveWindup)
+            {
+                // Finish the visible handoff before starting a new wind-up or leaving on a new route.
+                strikeStart = now;
+                contact = false;
+                visual.PoseTransfer(transferAge);
+                posedWork = true;
+            }
+            else if (IsRidden)
                 UpdateRide(now, previous, wasHopping);
             else if (hopping)
                 AdvanceHop(now);
             else
                 UpdateGroundOrder(now);
 
-            if (Growth.UsesContactRig && !IsHeld && !IsRidden && !IsBurrowing &&
-                now - transferStarted < (Growth.id == CreatureGrowthDefinition.LobsterId ? 1.9d : 1.6d))
-            {
-                visual.PoseTransfer((float)(now - transferStarted));
-                posedWork = true;
-            }
             if (!IsHeld && !IsRidden && !IsBurrowing && !posedWork)
             {
                 Vector3 travelled = transform.position - previous;
-                float distance = Flat(travelled).sqrMagnitude > 0.000001f ? travelled.magnitude : 0f;
-                visual.PoseCompanionMotion(distance, wasHopping || IsShortSwimming, Time.deltaTime);
+                bool swimming = wasHopping || IsShortSwimming;
+                if (Growth.UsesContactRig)
+                    PoseContactMotion(Flat(travelled).magnitude, Mathf.DeltaAngle(previousYaw, transform.eulerAngles.y), swimming,
+                        waiting: State is CompanionState.Waiting or CompanionState.Assigned || whaleWaitUntil > now ||
+                            owner.IsCollectingFrom(this));
+                else
+                    visual.PoseCompanionMotion(Flat(travelled).sqrMagnitude > 0.000001f ? travelled.magnitude : 0f,
+                        swimming, Time.deltaTime);
             }
             if (IsRidden)
             {
@@ -861,6 +898,52 @@ namespace Atlantis.Player
                 ProjectRing();
                 nextMarkerUpdate = now + 0.2d;
             }
+        }
+
+        private void PauseFieldWindup(double now)
+        {
+            int points = claimedCells.Count;
+            if (points == 0)
+                return;
+            if (!site.State.HasDigCapacity(Stock))
+            {
+                ReleaseCell(worked: workTicks > 0);
+                ChangeState(CompanionState.Assigned);
+                return;
+            }
+            if (State != CompanionState.Digging || contact)
+                return;
+
+            // Preserve the unfinished wind-up with enough lead time to blend before the bite.
+            float duration = CreatureDigStroke.FieldSeconds(Growth.id, stats, points);
+            float biteSeconds = CreatureDigStroke.Bite(Growth.id, points, field: true) * duration;
+            double earliestStart = now - Mathf.Max(0f, biteSeconds - CreatureDigStroke.BlendSeconds);
+            strikeStart = Math.Clamp(strikeStart + Time.deltaTime, earliestStart, now);
+        }
+
+        private void PoseSuspendedArea()
+        {
+            if (Growth.UsesContactRig && suspendedArea.HasValue && !IsHeld)
+                PoseContactMotion(0f, 0f, false, waiting: true);
+        }
+
+        private void PoseContactMotion(float distance, float yaw, bool swimming, bool waiting = false)
+        {
+            float dt = Time.deltaTime;
+            ContactMotion intent;
+            if (waiting)
+                intent = ContactMotion.Wait;
+            else if (swimming)
+                intent = ContactMotion.Swim;
+            else if (Mathf.Abs(distance) <= 0.10f * dt && Mathf.Abs(yaw) >= 12f * dt)
+                intent = ContactMotion.Turn;
+            else if (Mathf.Abs(distance) > 0.0001f)
+                intent = Stock.Grams > 0 && Stock.Grams >= Stock.Free
+                    ? ContactMotion.Carry : ContactMotion.Walk;
+            else
+                intent = ContactMotion.Idle;
+            float stride = stats.walkStride > 0f ? stats.walkStride : stats.walkSpeed / 0.8f;
+            visual.PoseContactMotion(intent, distance, yaw, stride, dt);
         }
 
         private void UpdateGroundOrder(double now)
@@ -901,7 +984,7 @@ namespace Atlantis.Player
             Vector3 facing = State == CompanionState.Digging && Flat(workPoint - transform.position).sqrMagnitude > 0.01f
                 ? workPoint - transform.position : transform.forward;
             if (TryGround(transform.position + Vector3.up * MaxStep, 120f, out var ground))
-                PlaceOn(ground, facing);
+                PlaceOn(ground, facing, preserveBearing: Growth.UsesContactRig && State == CompanionState.Following);
             else if (State != CompanionState.Waiting)
             {
                 AbortRoute();
@@ -921,6 +1004,16 @@ namespace Atlantis.Player
                     if (far && TryPlace())
                         break;
                     bool arrived = MoveTo(PlayerGroundGoal(FollowDistance), now);
+                    if (arrived && Growth.UsesContactRig)
+                    {
+                        Vector3 bearing = Flat(owner.transform.position - transform.position);
+                        if (bearing.sqrMagnitude > 0.01f)
+                        {
+                            float yaw = Mathf.MoveTowardsAngle(transform.eulerAngles.y,
+                                Mathf.Atan2(bearing.x, bearing.z) * Mathf.Rad2Deg, 120f * Time.deltaTime);
+                            PlaceOn(ground, Quaternion.Euler(0f, yaw, 0f) * Vector3.forward, preserveBearing: true);
+                        }
+                    }
                     if (arrived || Flat(transform.position - followCheck).sqrMagnitude > FollowStallDistance * FollowStallDistance)
                     {
                         followCheck = transform.position;
@@ -1318,7 +1411,9 @@ namespace Atlantis.Player
                 rideStrike = rideSuctionHeld = RideSuctionActive = false;
             if (!IsRidden || posedWork)
                 return;
-            if (swimming)
+            if (Growth.UsesContactRig)
+                PoseContactMotion(forwardDistance, yawDegrees, swimming);
+            else if (swimming)
                 visual.PoseCompanionMotion(0f, true, Time.deltaTime);
             else
                 visual.PoseRideMotion(forwardDistance, yawDegrees, Time.deltaTime);
@@ -1554,7 +1649,8 @@ namespace Atlantis.Player
         {
             float bite = CreatureDigStroke.Bite(Growth.id, stats.DigPoints, field: true);
             posedWork = true;
-            visual.PoseContactStroke(stats.DigPoints, !contact && stroke >= bite ? bite : stroke, field: true);
+            visual.PoseContactStroke(stats.DigPoints, !contact && stroke >= bite ? bite : stroke, field: true,
+                stats.digInterval, Time.deltaTime);
             if (contact || stroke < bite)
                 return;
 
@@ -2080,26 +2176,29 @@ namespace Atlantis.Player
             }
 
             // Hold position for the handoff. Resume from a fresh stroke after its last transfer tick.
-            if (now - lastTransfer < 0.2d)
+            bool preserveWindup = PreserveFieldWindupOnHandoff;
+            if (!preserveWindup && (now - lastTransfer < 0.2d || owner.IsCollectingFrom(this)))
             {
                 strikeStart = now;
                 contact = false;
                 return;
             }
-            if (contact && now >= strikeStart + stats.digInterval)
+            float duration = CreatureDigStroke.FieldSeconds(Growth.id, stats, points);
+            if (contact && now >= strikeStart + duration)
             {
                 if (workTicks >= 3 && AdvanceWorkPoint())
                     return;
                 strikeStart = now;
                 contact = false;
             }
-            float progress = Mathf.Clamp01((float)((now - strikeStart) / stats.digInterval));
+            float progress = Mathf.Clamp01((float)((now - strikeStart) / duration));
             float bite = CreatureDigStroke.Bite(Growth.id, points, field: true);
             // A late frame still shows the contact pose on the frame that commits the cut.
             if (!contact && progress >= bite)
                 progress = bite;
             posedWork = true;
-            visual.PoseContactStroke(points, progress, field: true);
+            visual.PoseContactStroke(points, progress, field: true, duration, Time.deltaTime,
+                recovering: preserveWindup && contact);
             if (contact || progress < bite)
                 return;
 
@@ -2114,7 +2213,15 @@ namespace Atlantis.Player
             else
                 contacts = contacts[..CreatureDigStroke.Layout(workPoint, transform.forward, stats, contacts)];
 
-            DigResult result = CreatureDigStroke.Evaluate(site, Tool, transform.forward, Stock, contacts, commit: true);
+            var strokeTool = Tool;
+            if (duration < stats.digInterval)
+            {
+                // Partial groups use a shorter authored stroke and proportionally less power per bite.
+                partialStrokeTools ??= new ExcavationToolDefinition[stats.DigPoints];
+                strokeTool = partialStrokeTools[points] ??=
+                    owner.Tool.CompanionTool(Growth, stats.WithPowerScale(duration / stats.digInterval));
+            }
+            DigResult result = CreatureDigStroke.Evaluate(site, strokeTool, transform.forward, Stock, contacts, commit: true);
             for (int i = 0; i < contacts.Length && workArea != null; i++)
             {
                 var cut = contacts[i].Outcome;
@@ -2156,6 +2263,8 @@ namespace Atlantis.Player
             }
             return cuts;
         }
+
+        internal void CancelWhaleTransfer() => transferStarted = lastTransfer = double.NegativeInfinity;
 
         internal void NotifyWhaleTransfer(Vector3 destination)
         {
@@ -2320,6 +2429,17 @@ namespace Atlantis.Player
                 Destroy(markerMaterial);
             if (Tool != null)
                 Destroy(Tool);
+            ClearPartialStrokeTools();
+        }
+
+        private void ClearPartialStrokeTools()
+        {
+            if (partialStrokeTools == null)
+                return;
+            foreach (var tool in partialStrokeTools)
+                if (tool != null)
+                    Destroy(tool);
+            partialStrokeTools = null;
         }
     }
 }

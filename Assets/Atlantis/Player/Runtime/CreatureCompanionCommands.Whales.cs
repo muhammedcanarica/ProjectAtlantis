@@ -67,14 +67,18 @@ namespace Atlantis.Player
             return haulReservations.TryReserve(digger, whale);
         }
 
-        internal void ReleaseDigger(CreatureCompanion digger, WhaleCompanion whale)
+        internal void ReleaseDigger(CreatureCompanion digger, WhaleCompanion whale, bool cancelled)
         {
-            if (!ReferenceEquals(digger, null))
-                haulReservations.Release(digger, whale);
+            if (ReferenceEquals(digger, null) || !haulReservations.TryGet(digger, out var reserved) || !ReferenceEquals(reserved, whale))
+                return;
+            haulReservations.Release(digger, whale);
+            if (cancelled)
+                digger.CancelWhaleTransfer();
         }
 
         internal void CancelHaulFor(CreatureCompanion digger)
         {
+            digger.CancelWhaleTransfer();
             if (haulReservations.Cancel(digger, out var whale) && whale != null)
                 whale.OnDiggerUnavailable(digger);
         }
@@ -85,14 +89,21 @@ namespace Atlantis.Player
 
         internal bool TryGetHaulWait(CreatureCompanion digger, out float seconds)
         {
+            bool currentRoundOnly = digger.Growth.waitForCurrentHaulRoundOnly;
             seconds = 0f;
             if (haulReservations.TryGet(digger, out var reserved) && HasRoom(reserved))
                 seconds = reserved.Growth.haulWaitSeconds;
             if (seconds <= 0f)
                 foreach (var whale in whales.Values)
-                    if (HasRoom(whale) && whale.AutoHaul)
+                    if (HasRoom(whale) && whale.AutoHaul && (!currentRoundOnly || HasPickupInThisRound(whale)))
                         seconds = Mathf.Max(seconds, whale.Growth.haulWaitSeconds);
+            if (currentRoundOnly)
+                seconds = Mathf.Min(seconds, digger.Growth.haulWaitSeconds);
             return seconds > 0f;
+
+            bool HasPickupInThisRound(WhaleCompanion whale) =>
+                whale.Phase is (WhalePhase.Waiting or WhalePhase.GoingToDigger or WhalePhase.Collecting) &&
+                whale.CanVisit(digger, newRound: whale.Phase == WhalePhase.Waiting);
 
             static bool HasRoom(WhaleCompanion whale) =>
                 whale != null && whale.isActiveAndEnabled && whale.CanReachWater && whale.Stock.Free > 0;

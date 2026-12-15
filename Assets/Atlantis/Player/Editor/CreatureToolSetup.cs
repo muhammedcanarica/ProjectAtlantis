@@ -554,7 +554,11 @@ namespace Atlantis.Player.Editor
                         Clip("DigHold"), leftHand: Bone("Grip_L"), rightHand: Bone("Grip_R"),
                         walkClip: field ? Clip("Walk") : null, swimClip: field ? Clip("Swim") : null);
                     tool.ConfigureContacts(growth.id, tips, mouth, Clip(octopus ? "MultiDig2" : "DualDig"),
-                        octopus ? Clip("MultiDig4") : null, octopus && field ? Clip("MultiDig8") : null, Clip("Transfer"));
+                        octopus ? Clip("MultiDig4") : null, octopus && field ? Clip("MultiDig8") : null, Clip("Transfer"),
+                        clips.SingleOrDefault(clip => clip.name == "Wait"),
+                        field ? clips.SingleOrDefault(clip => clip.name == "Turn") : null,
+                        field ? clips.SingleOrDefault(clip => clip.name == "Carry") : null,
+                        field ? clips.SingleOrDefault(clip => clip.name == "TurnRight") : null);
                     var prefab = PrefabUtility.SaveAsPrefabAsset(root, prefabPath);
                     if (prefab == null)
                         throw new InvalidOperationException($"Could not save {prefabPath}.");
@@ -614,7 +618,7 @@ namespace Atlantis.Player.Editor
                 // The FBX takes already carry the inclusive ranges from the art README.
                 clip.name = clip.takeName.Split('|')[^1];
                 clip.loopTime = clip.name is "Idle" or "Walk" or "Swim" || clip.name == loop ||
-                    contactRig && clip.name is ("MultiDig2" or "MultiDig4" or "MultiDig8" or "DualDig");
+                    contactRig && clip.name is ("MultiDig2" or "MultiDig4" or "MultiDig8" or "DualDig" or "Wait" or "Turn" or "TurnRight" or "Carry");
             }
             if (!configured.Select(ClipSettings).SequenceEqual(clips.Select(ClipSettings)))
             {

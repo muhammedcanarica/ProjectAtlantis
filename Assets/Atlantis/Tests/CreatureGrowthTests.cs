@@ -130,8 +130,12 @@ namespace Atlantis.Tests.EditMode
             Assert.That(growth.At(5).digReach, Is.GreaterThan(growth.At(4).digReach));
             Assert.That(growth.At(4).walkSpeed, Is.EqualTo(octopus ? 3.2f : 2.6f));
             Assert.That(growth.At(5).walkSpeed, Is.EqualTo(octopus ? 3.8f : 3.2f));
-            Assert.That(growth.At(4).digInterval, Is.EqualTo(octopus ? 0.8f : 1.3f));
-            Assert.That(growth.At(5).digInterval, Is.EqualTo(octopus ? 0.9f : 1.5f));
+            Assert.That(growth.At(4).digInterval, Is.EqualTo(octopus ? 1.4f : 1.8f));
+            Assert.That(growth.At(5).digInterval, Is.EqualTo(octopus ? 1.6f : 1.8f));
+            Assert.That(growth.At(4).power / growth.At(4).digInterval,
+                Is.EqualTo(octopus ? 2.5f / 1.4f : 3.16f / 1.3f).Within(0.00001f));
+            Assert.That(growth.At(5).power / growth.At(5).digInterval,
+                Is.EqualTo(octopus ? 1.83f / 0.9f : 3.66f / 1.5f).Within(0.00001f));
             Assert.That(growth.At(4).companionCapacityLitres, Is.EqualTo(octopus ? 9000 : 10000));
             Assert.That(growth.At(5).companionCapacityLitres, Is.EqualTo(octopus ? 24000 : 28000));
             Assert.That(growth.levels.Select(level => level.commandable), Is.EqualTo(new[] { false, false, false, true, true }));

@@ -196,213 +196,124 @@ The 16 review images are in `Renders/Whale/`. The front, side and three-quarter 
 
 Blender 5.3.1 verified all five sources and all five FBXs. Unity import, in-game scale, transfer effects and riding await the integration check.
 
-## ATL-C05-A · Octopus (Ahtapot) and Lobster (Istakoz)
+## ATL-C05-A-R01 · Octopus (Ahtapot) and Lobster (Istakoz)
 
-L1–L3 are two-hand creatures, L4 is deployed on the seabed, and L5 carries a rider. Model coordinates are metres with Blender +Y forward and Z = 0 at the sand. All takes are sampled at 30 fps, and Blender frame 1 is FBX time zero. Set Unity Loop Time on the loop takes.
+L1–L3 are held with two hands, L4 works on the seabed, and L5 carries a rider. The model units are metres, +Y points forward in Blender, and the sand surface is Z = 0. All source actions and FBX takes run at 30 fps. Blender frame 1 corresponds to FBX time zero.
 
-The two builders reuse the existing loft, skinning, atlas and FBX conventions. Every level ships one material and three 2048 × 2048 RGB PNGs. BaseColor is sRGB, Normal is tangent-space +Y, and Roughness is linear. Each source packs the three PNGs and refers to them with relative `//textures/` paths. FBX 7.4 exports with −Z Forward, Y Up, applied units, scale 1, tangents, no generated leaf bones and Apply Transform disabled. L4 and L5 each ship a skinned `_LOD1` mesh and share their rig and material between LODs. Take names start with `Creature_Octopus|` or `Creature_Lobster|`.
+Both builders export one material and three packed 2048 × 2048 PNG atlases per level with relative `//textures/` paths. The FBX uses −Z Forward, Y Up, applied units, tangents and no generated leaf bones. L4 and L5 include a skinned `_LOD1` mesh. The existing FBX names and take prefixes, `Creature_Octopus|` and `Creature_Lobster|`, are retained.
 
 ### Octopus
 
-The hatchling has a round lavender mantle, pale-pink undersides and short, upturned arms. L2 adds longer tapered arms, a rose shift on the underside and stronger turquoise markings. L3 increases reach relative to mantle height and adds denser sucker rows and more teal chevrons. L4 adds a scalloped membrane between each pair of proximal arms and deeper purple markings. The L5 mantle is 2.20 m tall and carries a small fluted saddle on its crown. Sucker rims run in two shrinking geometric rows per arm. The mantle/head chain, siphon and two lids are independently animated.
+Each arm is a smoothly shaded loft with 41 rings on L1–L3, 51 on L4 and 61 on L5. A quadratic B-spline blends each ring and its paired underside suckers across adjacent bones. The centres are sampled at equal arc-length intervals to keep bends distributed along the taper. L4 and L5 have scalloped webbing between the proximal arms. Growth changes the mantle proportions, taper, sucker count and markings.
 
-Arm numbers run clockwise when viewed from +Z, with the head toward the top of the view (+Y). Arm 1 starts at front-left (−X, +Y), then arms 2–8 follow around the body toward +X first. Each arm has five deform bones named `Arm.<1–8>.<01–05>` and ends in the non-deforming `ArmTip.<1–8>` socket. `MouthTip` is the central underside outlet for the sand handoff. `Grip` is the root. `Grip_L` and `Grip_R` follow `Head`. L5 `Seat` follows `Mantle`.
+Arm numbering starts front-left (−X, +Y) and runs clockwise around the mantle when viewed from above with +Y at the top. The ten deform bones per arm are `Arm.<1–8>.<01–10>`. `ArmTip.1` through `ArmTip.8` retain their bind positions. `Grip` is the stationary root, `Grip_L` and `Grip_R` follow `Head`, `MouthTip` is the central underside outlet, and L5 `Seat` follows `Mantle`.
 
 | Clip | Levels | Frames | Playback | Contact or action cue |
 | --- | --- | --- | --- | --- |
-| Idle | L1–L5 | 1–121 | Loop | Curl wave and blink on 60 |
+| Idle | L1–L5 | 1–121 | Loop | Mantle breath, blink at 60, phase-offset waves down each arm |
+| Wait | L1–L5 | 1–109 | Loop | Alert mantle, glances and alternating curled taps from the front pair |
 | Equip | L1–L5 | 1–22 | Once | Arms gather and settle |
-| DigStrike | L1–L5 | 1–36 | Once | ArmTip.1 on **16** (0.500 s), followed by a lifted scoop |
-| DigHold | L1–L5 | 1–31 | Loop | ArmTip.1 on **13** (0.400 s) |
-| MultiDig2 | L1–L5 | 1–37 | Loop | ArmTip.1–2 together on **16** (0.500 s) |
-| MultiDig4 | L1–L5 | 1–43 | Loop | ArmTip.1–4 together on **19** (0.600 s) |
-| MultiDig8 | L4–L5 | 1–49 | Loop | ArmTip.1–8 together on **22** (0.700 s) |
-| Transfer | L1–L5 | 1–49 | Once | Start **22**, peak **29**, end **38** (0.700 / 0.933 / 1.233 s) |
-| Walk | L4–L5 | 1–49 | Loop | Eight phased crawling steps. Each arm supports the body during the first half of its wave, staggered by six frames from arm 1. |
-| Swim | L4–L5 | 1–55 | Loop | Mantle pulse and siphon motion with arms swept backward |
+| DigStrike | L1–L5 | 1–36 | Once | ArmTip.1 presses at **16** (0.500 s), then scoops |
+| DigHold | L1–L5 | 1–31 | Loop | ArmTip.1 at **13** (0.400 s) |
+| MultiDig2 | L1–L5 | 1–37 | Loop | ArmTip.1–2 at **16** (0.500 s) |
+| MultiDig4 | L1–L5 | 1–43 | Loop | ArmTip.1–4 at **19** (0.600 s) |
+| MultiDig8 | L4–L5 | 1–49 | Loop | ArmTip.1–8 at **22** (0.700 s) |
+| Transfer | L1–L5 | 1–49 | Once | Gather at **22**, gush at **29**, finish at **38** (0.700 / 0.933 / 1.233 s) |
+| Walk | L4–L5 | 1–49 | Loop | Staggered reach, support and recovery on eight arms |
+| Swim | L4–L5 | 1–55 | Loop | Mantle contracts ahead of the trailing arms' recovery |
+| Turn | L4–L5 | 1–57 | Loop | Left turn with wider sweeps on the outside arms |
+| TurnRight | L4–L5 | 1–57 | Loop | Right turn with the wider sweeps and body motion mirrored |
+| Carry | L4–L5 | 1–61 | Loop | Front pair curl around the cargo during the crawl |
 
 ### Lobster
 
-The body has a rostrum, a low carapace and six overlapping tail segments. The five-lobed fan includes the central telson and paired uropod surfaces. There are two long antennae, short bifurcated antennules, eight walking legs and two stalked eyes with upper lids. The left claw is the narrow cutter and the right claw is the rounded crusher. L1 has a blue-grey shell and apricot claw tips. L2 adds a broader taper to the claws and the first rounded carapace spines. L3 develops a dorsal ridge, warmer claw edges and stronger jade mottling. L4 adds broader digging faces and deeper teal shell bands. At L5 the crusher is 44.3% and the cutter 40.4% of the body length. A coral-tinted hinge and a small folded-tissue saddle break up the blue-teal silhouette.
+The six tail segments and fan, the antennae and antennules, mouthparts, eye stalks and dactyls move independently. The right crusher is broad and rounded, and the left cutter is narrower. The walking legs are paired into alternating tetrapods. The body shifts over the bracing legs before the claw load and recoils on the scoop.
 
-`Grip` is the root. `Grip_L`, `Grip_R`, `MouthTip` and the L5 `Seat` follow `Carapace`. `ClawTip_L` and `ClawTip_R` follow their respective palms. `RostrumLength` and `TailLength` are non-deforming measurements at the body endpoints. The walking legs have three bones each, the antennae have three bones each, and each claw has arm, wrist, palm and dactyl bones. The tail has six articulations plus `TailFan`.
+`Grip` is the stationary root. `Grip_L`, `Grip_R`, `MouthTip` and L5 `Seat` follow `Carapace`. `ClawTip_L` and `ClawTip_R` follow their palms. `RostrumLength` and `TailLength` mark the body length at bind. Each walking leg has three bones, each long antenna has three, and each claw has arm, wrist, palm and dactyl bones.
 
 | Clip | Levels | Frames | Playback | Contact or action cue |
 | --- | --- | --- | --- | --- |
-| Idle | L1–L5 | 1–121 | Loop | Antenna sway, soft tail flex and blink on 59 |
-| Equip | L1–L5 | 1–25 | Once | Claws tuck and then settle in front |
-| DigStrike | L1–L5 | 1–53 | Once | Crusher (ClawTip_R) on **24** (0.767 s), with a slower load and lift |
-| DigHold | L1–L5 | 1–45 | Loop | Crusher on **20** (0.633 s) |
-| DualDig | L1–L5 | 1–55 | Loop | Both ClawTip sockets together on **25** (0.800 s) |
-| Transfer | L1–L5 | 1–58 | Once | Start **26**, peak **35**, end **45** (0.833 / 1.133 / 1.467 s) |
-| Walk | L4–L5 | 1–61 | Loop | Eight-leg walk. L1/L3 and R2/R4 support on frames 1–16 and 46–61. The opposite legs support on 16–46. |
-| Swim | L4–L5 | 1–55 | Loop | Tail-flap propulsion implies backward travel, with the legs tucked into a small paddle. |
+| Idle | L1–L5 | 1–121 | Loop | Antenna sway, mouthpart flicks, tail flex and blink at 59 |
+| Wait | L1–L5 | 1–109 | Loop | Claws lift toward the front, antennae sweep and the body shifts |
+| Equip | L1–L5 | 1–25 | Once | Claws tuck and settle |
+| DigStrike | L1–L5 | 1–53 | Once | Crusher hits at **24** (0.767 s) and lifts |
+| DigHold | L1–L5 | 1–45 | Loop | Crusher hits at **20** (0.633 s) |
+| DualDig | L1–L5 | 1–55 | Loop | Staggered wind-up, both claws hit at **25** (0.800 s) |
+| Transfer | L1–L5 | 1–58 | Once | Gather at **26**, dump at **35**, finish at **45** (0.833 / 1.133 / 1.467 s) |
+| Walk | L4–L5 | 1–61 | Loop | L1/L3 and R2/R4 alternate with the opposite tetrapod. Planted toes move backward at constant speed. |
+| Swim | L4–L5 | 1–55 | Loop | Backward tail-flip propulsion with legs tucked |
+| Turn | L4–L5 | 1–65 | Loop | Left pivot with the outside tetrapods taking longer steps |
+| TurnRight | L4–L5 | 1–65 | Loop | Right pivot with the longer steps and body lean mirrored |
+| Carry | L4–L5 | 1–67 | Loop | Both claws gather around the cargo during the same tetrapod gait |
 
-The anatomy references informed the mantle, arm and siphon layout, and the lobster's long body, tail fan and asymmetric claws. [Monterey Bay Aquarium](https://www.montereybayaquarium.org/animals-the-ocean/animals-a-to-z/giant-pacific-octopus) · [NOAA Fisheries](https://www.fisheries.noaa.gov/species/american-lobster)
+The anatomy references informed the mantle, arm and siphon layout and the lobster's tail fan and asymmetric claws. [Monterey Bay Aquarium](https://www.montereybayaquarium.org/animals-the-ocean/animals-a-to-z/giant-pacific-octopus) · [NOAA Fisheries](https://www.fisheries.noaa.gov/species/american-lobster)
+
+### Lobster stride and turn playback
+
+Walk and Carry travel 0.352 body lengths per full cycle. On flat ground, the model advances by that full stride while each planted toe moves backward by half the stride during its half-cycle stance. The authored stride is **0.5632 m for L4** and **1.936 m for L5**. Use these values in Unity's `Growth_Lobster` `walkStride` fields to match the authored contacts. The current asset uses 3.25 m and 4 m respectively.
+
+The table measures all eight toes over 61 samples per stance. World drift is the maximum 3D displacement from touchdown after adding constant forward ground travel at the authored stride in both versions. L1–L3 use in-memory Walk and Carry test takes. They ship no locomotion takes. L4–L5 include the saved actions and a check of the revised FBX takes.
+
+| Level | Before toe travel, Walk / Carry (m) | After toe travel, Walk / Carry (m) | Before peak world drift (mm) | After peak world drift (mm) | Full walk stride (m) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| L1 | +0.044 / +0.044 | -0.088 / -0.088 | 132.00 | 0.12 | 0.17600 |
+| L2 | +0.068 / +0.068 | -0.109 / -0.109 | 176.77 | 0.15 | 0.21824 |
+| L3 | +0.099 / +0.099 | -0.132 / -0.132 | 231.00 | 0.18 | 0.26400 |
+| L4 | +0.451 / +0.450 | -0.282 / -0.281 | 732.16 | 0.39 | 0.56320 |
+| L5 | +5.324 / +5.318 | -0.968 / -0.967 | 6292.00 | 1.34 | 1.93600 |
+
+The FBXs contain independent left `Turn` and right `TurnRight` takes. Unity needs to import the new take and select it for right yaw, advancing it forward at the corresponding turn rate.
 
 ### Rebuild and review
 
-Run both builders from the project root in Blender 5.3. `--verify` defaults to all five levels. Add `--level N` to verify one source and FBX. `--review` renders the saved source, and `--growth-renders` defaults to the complete growth lineup and character comparison.
+Run from the project root in Blender 5.3. The review renderer uses EEVEE on Vulkan. `--verify` reopens the five sources and reimports the five FBXs for each species. Add `--level N` to limit verification to one level. Use `--level 4 --clips --clip TurnRight` to render the L4 right turn. Repeat `--clip` to select multiple takes.
 
 ```powershell
-$atlantisBlender = 'C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe'
-foreach ($species in 'octopus', 'lobster') {
+$atlantisBlender = "C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe"
+$atlantisFlags = @("--background", "--factory-startup", "--gpu-backend", "vulkan", "--python-exit-code", "1")
+foreach ($species in "octopus", "lobster") {
     $builder = "Art/Creatures/Source/build_$species.py"
     foreach ($level in 1..5) {
-        & $atlantisBlender --background --factory-startup --python-exit-code 1 --python $builder -- --level $level --no-render
+        & $atlantisBlender @atlantisFlags --python $builder -- --level $level --no-render
         if ($LASTEXITCODE -ne 0) { throw "$species L$level export failed" }
     }
-    & $atlantisBlender --background --factory-startup --python-exit-code 1 --python $builder -- --verify
+    & $atlantisBlender @atlantisFlags --python $builder -- --verify
     if ($LASTEXITCODE -ne 0) { throw "$species verification failed" }
     foreach ($level in 1..5) {
-        & $atlantisBlender --background --factory-startup --python-exit-code 1 --python $builder -- --level $level --review
-        if ($LASTEXITCODE -ne 0) { throw "$species L$level review failed" }
+        & $atlantisBlender @atlantisFlags --python $builder -- --level $level --review
+        if ($LASTEXITCODE -ne 0) { throw "$species L$level stills failed" }
     }
-    & $atlantisBlender --background --factory-startup --python-exit-code 1 --python $builder -- --growth-renders
-    if ($LASTEXITCODE -ne 0) { throw "$species lineup failed" }
+    & $atlantisBlender @atlantisFlags --python $builder -- --growth-renders
+    if ($LASTEXITCODE -ne 0) { throw "$species lineups failed" }
+    foreach ($level in 3, 5) {
+        & $atlantisBlender @atlantisFlags --python $builder -- --level $level --clips
+        if ($LASTEXITCODE -ne 0) { throw "$species L$level MP4 export failed" }
+    }
 }
+& $atlantisBlender @atlantisFlags --python Art/Creatures/Source/build_octopus.py -- --compare
+if ($LASTEXITCODE -ne 0) { throw "Octopus comparison export failed" }
 ```
 
-The [Octopus](Renders/Octopus/) and [Lobster](Renders/Lobster/) review sets include five three-quarter stills, three growth lineups at a common scale across views, a comparison with the existing Atlantean, L5 crab, L5 snail and L3 whale FBXs, sand contact and transfer-peak stills, and an L5 walk pose and saddle close-up. Sand grains and the backdrop are studio geometry. Use the transfer window and outlet sockets for the game-side sand effect.
+- [Octopus stills](Renders/Octopus/) · [L3 and L5 clips](Renders/Octopus/Clips/) · [Before captures](Renders/Octopus/R01_Before/) · [Side-by-side comparisons](Renders/Octopus/R01_Compare/)
+- [Lobster stills](Renders/Lobster/) · [L3 and L5 clips](Renders/Lobster/Clips/) · [Before captures](Renders/Lobster/R01_Before/)
 
+The 640 × 480 reviews play at 15 fps and preserve the action timing. Loop takes repeat for review and one-shot takes hold their final pose. The sand bundle, grains and backdrop belong to the review stage. In-game effects use the existing sockets and contact or transfer timing. The Unity FBX importer has explicit clip lists. The L4 and L5 review folders include right-turn previews for both species and the revised lobster Walk and Carry previews.
 
-### Verified geometry and motion
+### Blender 5.3.1 verification
 
-Blender 5.3.1 reopened all ten sources and reimported all ten FBXs. The checks passed for mesh counts, UV and material counts, LOD ratios, skin weights, socket positions, the ground clearance at frame and half-frame samples, stationary Grip and matching loop endpoints. The verifier compares the packed atlas hashes with the source and Unity copies. It reports clip floors and contact reach as separate measurements. SHA-256 matched all 524 pre-existing files checked under the protected creature, character and ship directories. Unity import, held pose fit, in-game effects and Seat alignment await integration.
+The builders reopened all ten sources and reimported all ten FBXs. The checks passed for clip names and ranges, contact timing, socket placement, stationary Grip, loop endpoints, skin weights, triangle budgets and packed atlas SHA-256. The 102 documented socket bind positions match ATL-C05-A within 0.000002 m. The skin clearance column is the smallest vertex Z across Blender and FBX, including LOD1 when present, sampled at whole and half frames outside the declared dig-contact frames.
 
-#### Octopus measurements
+| Creature | Level | LOD0 triangles | LOD1 triangles | Bones | Bind X × Y × Z (m) | Min Z (m) |
+| --- | --- | ---: | ---: | ---: | --- | ---: |
+| Octopus | L1 | 16,472 | — | 99 | 0.496 × 0.501 × 0.213 | 0.001282 |
+| Octopus | L2 | 17,188 | — | 99 | 0.596 × 0.601 × 0.239 | 0.001786 |
+| Octopus | L3 | 17,904 | — | 99 | 0.746 × 0.752 × 0.281 | 0.001805 |
+| Octopus | L4 | 24,364 | 11,644 | 99 | 1.789 × 1.804 × 0.667 | 0.000691 |
+| Octopus | L5 | 28,776 | 13,754 | 100 | 7.546 × 7.608 × 2.744 | 0.021235 |
+| Lobster | L1 | 14,404 | — | 62 | 1.110 × 0.844 × 0.279 | 0.004116 |
+| Lobster | L2 | 14,684 | — | 62 | 1.300 × 1.017 × 0.334 | 0.005045 |
+| Lobster | L3 | 15,652 | — | 62 | 1.492 × 1.199 × 0.393 | 0.00603 |
+| Lobster | L4 | 24,752 | 11,830 | 62 | 2.961 × 2.473 × 0.805 | 0.009668 |
+| Lobster | L5 | 26,348 | 12,594 | 63 | 9.246 × 8.146 × 2.626 | 0.011690 |
 
-| Level | FBX | LOD0 triangles | LOD1 triangles | Bones | Bind X × Y × Z (m) | Idle span (m) |
-| --- | --- | --- | --- | --- | --- | --- |
-| L1 | `Creature_Octopus.fbx` | 14,600 | — | 57 | 0.496566 × 0.500628 × 0.206179 | 0.502719 |
-| L2 | `Creature_Octopus_L2.fbx` | 15,340 | — | 57 | 0.596694 × 0.601577 × 0.230791 | 0.603343 |
-| L3 | `Creature_Octopus_L3.fbx` | 16,080 | — | 57 | 0.746305 × 0.752419 × 0.273296 | 0.754275 |
-| L4 | `Creature_Octopus_L4.fbx` | 24,932 | 11,916 | 57 | 1.790428 × 1.805143 × 0.643731 | 1.810483 |
-| L5 | `Creature_Octopus_L5.fbx` | 29,064 | 13,892 | 58 | 7.549182 × 7.611165 × 2.706711 | 7.645176 |
-
-Idle span is the largest horizontal socket-to-socket distance at frame 1. The L5 mantle loft spans 2.200 m vertically. Bind dimensions include the arm curls and saddle.
-
-Socket heads are in Blender local metres, ordered X, Y, Z. L and R correspond to −X and +X at bind.
-
-| Socket | L1 | L2 | L3 | L4 | L5 |
-| --- | --- | --- | --- | --- | --- |
-| `Grip` | 0.000000, 0.000000, 0.000000 | 0.000000, 0.000000, 0.000000 | 0.000000, 0.000000, 0.000000 | 0.000000, 0.000000, 0.000000 | 0.000000, 0.000000, 0.000000 |
-| `Grip_L` | -0.074423, -0.004080, 0.036720 | -0.085204, -0.004560, 0.041040 | -0.103297, -0.005400, 0.048600 | -0.248577, -0.012700, 0.114300 | -0.880748, -0.044000, 0.396000 |
-| `Grip_R` | 0.074423, -0.004080, 0.036720 | 0.085204, -0.004560, 0.041040 | 0.103297, -0.005400, 0.048600 | 0.248577, -0.012700, 0.114300 | 0.880748, -0.044000, 0.396000 |
-| `MouthTip` | 0.000000, 0.005100, 0.016932 | 0.000000, 0.005700, 0.018924 | 0.000000, 0.006750, 0.022410 | 0.000000, 0.015875, 0.052705 | 0.000000, 0.055000, 0.182600 |
-| `ArmTip.1` | -0.013383, 0.253712, 0.027261 | -0.007834, 0.304777, 0.032713 | 0.000496, 0.381097, 0.040892 | 0.025882, 0.914268, 0.098140 | 0.213451, 3.855886, 0.414369 |
-| `ArmTip.2` | 0.169939, 0.188865, 0.029471 | 0.209971, 0.221050, 0.035366 | 0.269827, 0.269126, 0.044207 | 0.664786, 0.628184, 0.106097 | 2.877456, 2.575589, 0.447967 |
-| `ArmTip.3` | 0.241534, 0.012740, 0.031682 | 0.290148, 0.007458, 0.038018 | 0.362805, -0.000472, 0.047523 | 0.870383, -0.024639, 0.114055 | 3.670802, -0.203206, 0.481565 |
-| `ArmTip.4` | 0.182821, -0.164501, 0.027261 | 0.213976, -0.203252, 0.032713 | 0.260514, -0.261193, 0.040892 | 0.608082, -0.643513, 0.098140 | 2.493170, -2.785377, 0.414370 |
-| `ArmTip.5` | 0.012955, -0.245594, 0.029472 | 0.007584, -0.295025, 0.035366 | -0.000480, -0.368902, 0.044207 | -0.025054, -0.885012, 0.106098 | -0.206622, -3.732497, 0.447968 |
-| `ArmTip.6` | -0.161782, -0.179799, 0.031682 | -0.199892, -0.210439, 0.038018 | -0.256875, -0.256208, 0.047523 | -0.632876, -0.598031, 0.114055 | -2.739338, -2.451961, 0.481565 |
-| `ArmTip.7` | -0.253712, -0.013383, 0.027261 | -0.304777, -0.007834, 0.032713 | -0.381097, 0.000496, 0.040892 | -0.914268, 0.025882, 0.098140 | -3.855886, 0.213452, 0.414370 |
-| `ArmTip.8` | -0.188865, 0.169939, 0.029472 | -0.221050, 0.209971, 0.035366 | -0.269126, 0.269827, 0.044207 | -0.628184, 0.664786, 0.106097 | -2.575589, 2.877456, 0.447967 |
-| `Seat` | — | — | — | — | -0.000000, -0.549999, 2.736800 |
-
-Horizontal distances from Grip at each simultaneous dig contact, in metres. Unused arms are included to make the working pattern explicit.
-
-| Level | Clip | Frame | ArmTip.1 | ArmTip.2 | ArmTip.3 | ArmTip.4 | ArmTip.5 | ArmTip.6 | ArmTip.7 | ArmTip.8 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| L1 | MultiDig2 | 16 | 0.287093 | 0.287094 | 0.247808 | 0.248585 | 0.245370 | 0.238682 | 0.248403 | 0.247131 |
-| L1 | MultiDig4 | 19 | 0.287093 | 0.287094 | 0.287093 | 0.287093 | 0.245676 | 0.238942 | 0.248540 | 0.247013 |
-| L2 | MultiDig2 | 16 | 0.344512 | 0.344512 | 0.297238 | 0.298220 | 0.294442 | 0.286450 | 0.298104 | 0.296577 |
-| L2 | MultiDig4 | 19 | 0.344512 | 0.344512 | 0.344512 | 0.344512 | 0.294803 | 0.286761 | 0.298272 | 0.296437 |
-| L3 | MultiDig2 | 16 | 0.430640 | 0.430640 | 0.371377 | 0.372671 | 0.368050 | 0.358106 | 0.372664 | 0.370754 |
-| L3 | MultiDig4 | 19 | 0.430640 | 0.430640 | 0.430640 | 0.430640 | 0.368495 | 0.358493 | 0.372875 | 0.370583 |
-| L4 | MultiDig2 | 16 | 1.033537 | 1.033537 | 0.890881 | 0.894153 | 0.883316 | 0.859569 | 0.894488 | 0.889906 |
-| L4 | MultiDig4 | 19 | 1.033536 | 1.033537 | 1.033537 | 1.033537 | 0.884365 | 0.860492 | 0.895000 | 0.889504 |
-| L4 | MultiDig8 | 22 | 1.143292 | 1.143293 | 1.143293 | 1.143293 | 1.143292 | 1.143293 | 1.143293 | 1.143293 |
-| L5 | MultiDig2 | 16 | 4.363821 | 4.363821 | 3.759646 | 3.774200 | 3.729548 | 3.629805 | 3.777191 | 3.757868 |
-| L5 | MultiDig4 | 19 | 4.363820 | 4.363822 | 4.363820 | 4.363817 | 3.733901 | 3.633680 | 3.779372 | 3.756207 |
-| L5 | MultiDig8 | 22 | 4.827236 | 4.827234 | 4.827234 | 4.827232 | 4.827237 | 4.827235 | 4.827235 | 4.827236 |
-
-Minimum skinned vertex Z in metres across both LODs and both formats. The verifier samples every frame and half frame and excludes the listed dig contact frames.
-
-| Clip | L1 | L2 | L3 | L4 | L5 |
-| --- | --- | --- | --- | --- | --- |
-| Idle | 0.013116 | 0.013789 | 0.015924 | 0.035936 | 0.145561 |
-| Equip | 0.007981 | 0.007297 | 0.007389 | 0.014216 | 0.050471 |
-| DigStrike | 0.006022 | 0.007134 | 0.008727 | 0.020068 | 0.083569 |
-| DigHold | 0.006007 | 0.007116 | 0.008704 | 0.020012 | 0.083333 |
-| MultiDig2 | 0.005988 | 0.007062 | 0.008645 | 0.020049 | 0.082638 |
-| MultiDig4 | 0.005944 | 0.007024 | 0.008591 | 0.019176 | 0.082305 |
-| Transfer | 0.013299 | 0.014066 | 0.016295 | 0.036949 | 0.150109 |
-| MultiDig8 | — | — | — | 0.019180 | 0.082340 |
-| Walk | — | — | — | 0.004143 | 0.007668 |
-| Swim | — | — | — | 0.053963 | 0.186959 |
-
-| Level | BaseColor packed bytes | Normal packed bytes | Roughness packed bytes |
-| --- | --- | --- | --- |
-| L1 | 526,781 | 518,105 | 89,092 |
-| L2 | 599,507 | 524,380 | 89,092 |
-| L3 | 656,600 | 522,841 | 89,092 |
-| L4 | 728,913 | 525,200 | 89,092 |
-| L5 | 804,023 | 525,188 | 89,092 |
-
-#### Lobster measurements
-
-| Level | FBX | LOD0 triangles | LOD1 triangles | Bones | Bind X × Y × Z (m) | Body (m) | Crusher (m) | Cutter (m) | Antenna (m) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| L1 | `Creature_Lobster.fbx` | 14,404 | — | 58 | 1.110061 × 0.843669 × 0.278797 | 0.500000 | 0.132500 | 0.115000 | 0.687205 |
-| L2 | `Creature_Lobster_L2.fbx` | 14,684 | — | 58 | 1.300029 × 1.016832 × 0.334407 | 0.620000 | 0.186000 | 0.165540 | 0.801261 |
-| L3 | `Creature_Lobster_L3.fbx` | 15,652 | — | 58 | 1.491753 × 1.199049 × 0.392656 | 0.750000 | 0.253500 | 0.225750 | 0.915419 |
-| L4 | `Creature_Lobster_L4.fbx` | 24,752 | 11,830 | 58 | 2.960716 × 2.473201 × 0.804687 | 1.600000 | 0.625600 | 0.566400 | 1.805196 |
-| L5 | `Creature_Lobster_L5.fbx` | 26,348 | 12,594 | 59 | 9.246003 × 8.145988 × 2.626315 | 5.500000 | 2.436500 | 2.222000 | 5.584826 |
-
-Body length is the rostrum-to-tail-fan distance along +Y. Claw length is the wrist-to-scoop-tip distance. Antenna length follows the three rest chain segments. Bind dimensions include both antennae and claws.
-
-Socket heads are in Blender local metres, ordered X, Y, Z. L and R correspond to −X and +X at bind.
-
-| Socket | L1 | L2 | L3 | L4 | L5 |
-| --- | --- | --- | --- | --- | --- |
-| `Grip` | 0.000000, 0.000000, 0.000000 | 0.000000, 0.000000, 0.000000 | 0.000000, 0.000000, 0.000000 | 0.000000, 0.000000, 0.000000 | 0.000000, 0.000000, 0.000000 |
-| `Grip_L` | -0.059500, -0.016000, 0.062000 | -0.073780, -0.019840, 0.076880 | -0.089250, -0.024000, 0.093000 | -0.190400, -0.051200, 0.198400 | -0.654500, -0.176000, 0.682000 |
-| `Grip_R` | 0.059500, -0.016000, 0.062000 | 0.073780, -0.019840, 0.076880 | 0.089250, -0.024000, 0.093000 | 0.190400, -0.051200, 0.198400 | 0.654500, -0.176000, 0.682000 |
-| `MouthTip` | 0.000000, 0.199000, 0.087000 | 0.000000, 0.246760, 0.107880 | 0.000000, 0.298500, 0.130500 | 0.000000, 0.636800, 0.278400 | 0.000000, 2.189000, 0.957000 |
-| `ClawTip_R` | 0.196641, 0.327514, 0.060256 | 0.259910, 0.428201, 0.079960 | 0.333040, 0.547142, 0.103410 | 0.752108, 1.253301, 0.233869 | 2.712299, 4.600995, 0.856640 |
-| `ClawTip_L` | -0.191735, 0.310870, 0.062533 | -0.254645, 0.408583, 0.082418 | -0.326549, 0.520334, 0.106457 | -0.739683, 1.195719, 0.239748 | -2.672524, 4.391073, 0.875643 |
-| `RostrumLength` | 0.000000, 0.215000, 0.103000 | 0.000000, 0.266600, 0.127720 | 0.000000, 0.322500, 0.154500 | 0.000000, 0.688000, 0.329600 | 0.000000, 2.365000, 1.133000 |
-| `TailLength` | 0.000000, -0.285000, 0.076500 | -0.000000, -0.353400, 0.094860 | 0.000000, -0.427500, 0.114750 | 0.000000, -0.912000, 0.244800 | -0.000000, -3.135000, 0.841501 |
-| `Seat` | — | — | — | — | 0.000000, 0.236500, 2.249500 |
-
-Horizontal distances from Grip at the claw contact beats, in metres. In the single-claw clips, only the crusher is the active contact.
-
-| Level | Clip | Frame | ClawTip_R | ClawTip_L |
-| --- | --- | --- | --- | --- |
-| L1 | DigStrike | 24 | 0.354925 | 0.369342 |
-| L1 | DigHold | 20 | 0.354925 | 0.369483 |
-| L1 | DualDig | 25 | 0.354925 | 0.332767 |
-| L2 | DigStrike | 24 | 0.468025 | 0.486506 |
-| L2 | DigHold | 20 | 0.468025 | 0.486681 |
-| L2 | DualDig | 25 | 0.468025 | 0.443790 |
-| L3 | DigStrike | 24 | 0.601890 | 0.620430 |
-| L3 | DigHold | 20 | 0.601890 | 0.620642 |
-| L3 | DualDig | 25 | 0.601890 | 0.570414 |
-| L4 | DigStrike | 24 | 1.385003 | 1.419112 |
-| L4 | DigHold | 20 | 1.385003 | 1.419565 |
-| L4 | DualDig | 25 | 1.385003 | 1.320943 |
-| L5 | DigStrike | 24 | 5.096156 | 5.185637 |
-| L5 | DigHold | 20 | 5.096156 | 5.187201 |
-| L5 | DualDig | 25 | 5.096156 | 4.870530 |
-
-Minimum skinned vertex Z in metres across both LODs and both formats. The verifier samples every frame and half frame and excludes the listed dig contact frames.
-
-| Clip | L1 | L2 | L3 | L4 | L5 |
-| --- | --- | --- | --- | --- | --- |
-| Idle | 0.004180 | 0.005122 | 0.006120 | 0.012507 | 0.042556 |
-| Equip | 0.004180 | 0.005122 | 0.006120 | 0.012507 | 0.042557 |
-| DigStrike | 0.004180 | 0.005122 | 0.006120 | 0.012507 | 0.040440 |
-| DigHold | 0.004180 | 0.005122 | 0.006120 | 0.012507 | 0.041079 |
-| DualDig | 0.004180 | 0.005122 | 0.006120 | 0.012507 | 0.040318 |
-| Transfer | 0.004180 | 0.005122 | 0.006120 | 0.012507 | 0.042556 |
-| Walk | — | — | — | 0.001818 | 0.005516 |
-| Swim | — | — | — | 0.007690 | 0.024461 |
-
-| Level | BaseColor packed bytes | Normal packed bytes | Roughness packed bytes |
-| --- | --- | --- | --- |
-| L1 | 491,690 | 451,015 | 171,953 |
-| L2 | 530,636 | 451,015 | 171,953 |
-| L3 | 562,035 | 451,015 | 171,953 |
-| L4 | 600,429 | 451,015 | 171,953 |
-| L5 | 645,809 | 451,015 | 171,953 |
+The octopus arm chains measure 1.84–2.35 times mantle height across the five levels. The triangle overlap check compares distal arm surfaces with one another and with the head and mantle on LOD0. It samples frame 1, every third frame, and all contact and transfer beats. The check found zero intersections outside the proximal head and web joins in those samples. A separate per-frame rig check confirmed two or three influences on the octopus arms and a maximum deform-bone rotation of 36° between consecutive frames in the source actions.

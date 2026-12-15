@@ -694,7 +694,8 @@ namespace Atlantis.Presentation
                     int level = CrabContact ? crabContactLevel : excavation.HeldCreatureLevel(species);
                     int points = species.At(level)?.DigPoints ?? 1;
                     float bite = CreatureDigStroke.Bite(species.id, points, field: false);
-                    press.PoseHeldContacts(points, CrabContact ? bite : progress, CrabContact, Time.deltaTime);
+                    float duration = excavation.Site != null ? excavation.Site.IntervalSeconds(excavation.ActiveTool) : 1f;
+                    press.PoseHeldContacts(points, CrabContact ? bite : progress, CrabContact, duration, Time.deltaTime);
                 }
                 else
                     press.PoseCrab(progress, showExcavation ? excavation.ShovelStarted : double.NegativeInfinity,

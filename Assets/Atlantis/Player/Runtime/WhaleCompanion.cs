@@ -313,15 +313,15 @@ namespace Atlantis.Player
             cruising = false;
         }
 
-        private void ReleaseTarget()
+        private void ReleaseTarget(bool cancelled = false)
         {
-            owner.ReleaseDigger(target, this);
+            owner.ReleaseDigger(target, this, cancelled);
             target = null;
         }
 
         private void ResetRoute()
         {
-            ReleaseTarget();
+            ReleaseTarget(cancelled: true);
             visited.Clear();
             autoRound = false;
             boat = null;
@@ -335,18 +335,18 @@ namespace Atlantis.Player
                 diggerCooldowns[target.CreatureId] = Now + Math.Max(RouteRetrySeconds, Growth.haulWaitSeconds);
             if (!Ridden && !autoRound && !stats.multiPickup && movedInPickup == 0)
             {
-                ReleaseTarget();
+                ReleaseTarget(cancelled: true);
                 if (FindPickup(first: true))
                     return;
             }
-            FinishPickup();
+            FinishPickup(cancelled: true);
         }
 
-        private void FinishPickup()
+        private void FinishPickup(bool cancelled = false)
         {
             if (target != null)
                 visited.Add(target);
-            ReleaseTarget();
+            ReleaseTarget(cancelled);
             if (Ridden)
                 SetPhase(WhalePhase.Ridden);
             else if ((autoRound || stats.multiPickup) && Stock.Free > 0 && FindPickup(first: !stats.multiPickup))
@@ -600,7 +600,7 @@ namespace Atlantis.Player
                 if (Now - pickupClosingAt >= CollectCloseSeconds)
                 {
                     PoseServiceAnimation(CollectClip, CollectClipSeconds, CollectClipSeconds);
-                    FinishPickup();
+                    FinishPickup(cancelled: movedInPickup < pickupBudget);
                 }
                 return;
             }
@@ -614,7 +614,7 @@ namespace Atlantis.Player
                 if (Phase == WhalePhase.Collecting)
                     pickupClosingAt = Now;
                 else
-                    FinishPickup();
+                    FinishPickup(cancelled: true);
                 return;
             }
 
@@ -646,7 +646,7 @@ namespace Atlantis.Player
                 RouteMetrics = metrics;
 #endif
                 if (Ridden)
-                    FinishPickup();
+                    FinishPickup(cancelled: true);
                 else if (movedInPickup > 0)
                     pickupClosingAt = Now; // Keep the collected load and service another digger.
                 else if (retriedPickupPose)

@@ -9,6 +9,7 @@ using Atlantis.Presentation;
 using NUnit.Framework;
 using Unity.Profiling;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.TestTools;
 
@@ -100,6 +101,13 @@ namespace Atlantis.Tests.PlayMode
                 Assert.That(tool.SelectEquipmentSlot(tool.EquipmentSlotForSpecies(species.id)), Is.True);
                 yield return null;
                 Assert.That(tool.Target, Is.EqualTo(ExcavationTarget.Diggable));
+                CreatureToolVisual visual = null;
+                if (species.UsesContactRig)
+                {
+                    visual = player.GetComponentsInChildren<CreatureToolVisual>().Single(rig => rig.UsesContactRig);
+                    yield return ClipAdvances(visual, "Equip");
+                    yield return ClipAdvances(visual, "Idle");
+                }
                 long stockBefore = tool.Stock.Grams;
                 long removedBefore = site.State.RemovedGrams;
                 var frames = new List<int>();
@@ -109,9 +117,20 @@ namespace Atlantis.Tests.PlayMode
                     tool.SetEquipmentProbeUse(true);
                     yield return null;
                     tool.SetEquipmentProbeUse(false);
+                    if (visual != null)
+                        yield return ClipAdvances(visual, CreatureDigStroke.Clip(species.id, expected, field: false));
                     yield return FleetWait(() => frames.Count > 0, 4d, species.id);
+                    if (visual != null)
+                    {
+                        // The hand rig pins the bite in LateUpdate after the gameplay commit.
+                        if (Time.frameCount == frames[0])
+                            yield return null;
+                        AssertBite(visual, species.id, expected, field: false);
+                    }
                     for (int i = 0; i < 55; i++)
                         yield return null;
+                    if (visual != null)
+                        yield return ClipAdvances(visual, "Idle");
                 }
                 finally
                 {
@@ -261,31 +280,60 @@ namespace Atlantis.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator FullAssignedContactDiggerStaysForTheWholeWhaleHandoff()
+        public IEnumerator FullAssignedContactDiggerStaysForTheWholeWhaleHandoff([ValueSource(nameof(ContactSpecies))] string species)
         {
             GameplayRules.LegacySystems = false;
-            Time.captureDeltaTime = 0.1f;
+            Time.captureDeltaTime = 0.11f; // Both authored bite times fall between these updates.
             yield return Load(Prototype);
             var tool = player.GetComponent<ExcavationTool>();
             var commands = tool.Companions;
             var site = RequireLargeDig();
             var economy = SalvageWorld.Find(scene).Economy;
-            string species = CreatureGrowthDefinition.OctopusId;
-            BuyDiggerLevel(economy, inventory.Content.FindGrowth(species), 4);
+            var growth = inventory.Content.FindGrowth(species);
+            BuyDiggerLevel(economy, growth, 4);
             var grid = site.State.Grid;
             Vector3 centre = site.transform.position +
                 new Vector3(grid.CellsX * 0.5f, 0f, grid.CellsZ * 0.5f) * grid.Spacing;
             PlaceForFleet(site, centre);
             Assert.That(commands.TryCreateArea(site, centre, Vector2.one * commands.MaxDigAreaSize, out string area), Is.True);
+            var whale = BuyWhale(commands, economy, 4);
             Assert.That(commands.TryAssignArea(species, area, out string message), Is.True, message);
             var digger = commands.Get(species);
-            digger.Stock.CapacityGrams = 8_000;
-            var whale = BuyWhale(commands, economy, 4);
+            var visual = digger.GetComponentInChildren<CreatureToolVisual>(true);
+            site.enabled = false;
+            try
+            {
+                yield return ClipAdvances(visual, "Wait");
+                Assert.That(digger.ClaimedCells, Is.Empty);
+            }
+            finally
+            {
+                site.enabled = true;
+            }
+            int points = growth.At(4).DigPoints;
+            string digClip = CreatureDigStroke.Clip(species, points, field: true);
+            var cutPoints = new HashSet<Vector3>();
+            int cuts = 0, biteFrame = -1;
+            site.Dug += FirstAreaBite;
+            try
+            {
+                yield return ClipAdvances(visual, digClip, 35d);
+                yield return FleetWait(() => cuts > 0, 4d, "The worker reaches the first bite with all contacts.");
+                Assert.That(cuts, Is.EqualTo(points));
+                Assert.That(cutPoints, Has.Count.EqualTo(points));
+            }
+            finally
+            {
+                site.Dug -= FirstAreaBite;
+            }
+            PlaceWhaleAtService(whale, digger.transform.position, shell: false);
             Assert.That(commands.TryWhaleOrder(whale.CreatureId, WhaleOrder.ToggleAutoHaul, out message), Is.True, message);
+            digger.Stock.CapacityGrams = digger.Stock.Grams;
+            yield return ClipAdvances(visual, "Wait", 5d);
 
             // The area keeps claimable cells, so a released worker could walk off while the whale is still loading.
             yield return FleetWait(() => whale.Phase == WhalePhase.Collecting && whale.TargetDiggerId == digger.CreatureId,
-                240d, "A whale started collecting from the full octopus.");
+                240d, "A whale started collecting from the full digger.");
             long load = digger.Stock.Grams;
             Assert.That(load, Is.Positive);
             Vector3 handoff = digger.transform.position;
@@ -297,7 +345,58 @@ namespace Atlantis.Tests.PlayMode
             }
             Assert.That(digger.Stock.Grams, Is.Zero, "The whale took the whole load before the worker resumed.");
             Assert.That(whale.Stock.Grams, Is.GreaterThanOrEqualTo(load));
+            site.Dug += ResumedBite;
+            try
+            {
+                yield return FleetWait(() => digger.Stock.Grams > 0, 25d, "The first stroke after Transfer commits.");
+            }
+            finally
+            {
+                site.Dug -= ResumedBite;
+            }
             AssertFleetMass(tool, InScene<BoatSedimentProcessor>().Single(), economy);
+
+            void FirstAreaBite(DigOutcome result, Vector3 point)
+            {
+                AssertBite(visual, species, points, field: true);
+                if (biteFrame < 0)
+                    biteFrame = Time.frameCount;
+                Assert.That(Time.frameCount, Is.EqualTo(biteFrame));
+                cutPoints.Add(point);
+                cuts++;
+            }
+
+            void ResumedBite(DigOutcome result, Vector3 point) =>
+                AssertBite(visual, species, digger.ClaimedCells.Count, field: true);
+        }
+
+        [UnityTest]
+        public IEnumerator FullOctopusDeliversWhenTheAutoWhaleIsAlreadyDelivering()
+        {
+            GameplayRules.LegacySystems = false;
+            Time.captureDeltaTime = 0.1f;
+            yield return Load(Prototype);
+            var commands = player.GetComponent<ExcavationTool>().Companions;
+            var site = RequireLargeDig();
+            var economy = SalvageWorld.Find(scene).Economy;
+            var octopus = inventory.Content.FindGrowth(CreatureGrowthDefinition.OctopusId);
+            BuyDiggerLevel(economy, octopus, 4);
+            Vector3 centre = site.transform.position + new Vector3(10f, 0f, 49f);
+            PlaceForFleet(site, centre);
+            Assert.That(commands.TryCreateArea(site, centre, Vector2.one * 8f, out string area), Is.True);
+            var whale = BuyWhale(commands, economy, 4);
+            var cut = new DigBrush(8f, 51f, 0.8f, 0.15f, targetGrams: 25_000, mask: DigMask.Disc);
+            Assert.That(site.State.Dig(site.State.NextCommandId, cut, whale.Stock).Result, Is.EqualTo(DigResult.Dug));
+            Assert.That(whale.Stock.Free, Is.Positive);
+            Assert.That(commands.TryWhaleOrder(whale.CreatureId, WhaleOrder.ToggleAutoHaul, out string message), Is.True, message);
+            yield return FleetWait(() => whale.Phase == WhalePhase.GoingToShip, 3d, "The whale is carrying a partial load to the ship.");
+
+            Assert.That(commands.TryAssignArea(octopus.id, area, out message), Is.True, message);
+            var digger = commands.Get(octopus.id);
+            LoadFleetSand(site, digger, 10f, 51f, 25_000);
+            digger.Stock.CapacityGrams = digger.Stock.Grams;
+            yield return FleetWait(() => digger.State == CompanionState.GoingToDelivery, 1d,
+                "The full octopus starts its own delivery while the whale is outbound.");
         }
 
         [UnityTest]
@@ -323,11 +422,106 @@ namespace Atlantis.Tests.PlayMode
             yield return FleetWait(() => whale.Stock.Grams > 0, 12d, "Whale received sand.");
             yield return null;
             Assert.That(digger.TransferSocket.name, Is.EqualTo("MouthTip"));
-            Assert.That(digger.GetComponentInChildren<CreatureToolVisual>().CurrentClip.name, Is.EqualTo("Transfer"));
+            var visual = digger.GetComponentInChildren<CreatureToolVisual>();
+            Assert.That(visual.CurrentClip.name, Is.EqualTo("Transfer"));
+            yield return ClipAdvances(visual, "Transfer");
             yield return FleetWait(() => digger.Stock.Grams == 0, 6d, "Whale received the full load.");
+            yield return ClipAdvances(visual, "Wait");
             Assert.That(whale.Stock.Grams, Is.EqualTo(cargo));
             Assert.That(WhaleEffect(whale, "EmittedSandGrams"), Is.EqualTo(cargo));
             AssertFleetMass(tool, InScene<BoatSedimentProcessor>().Single(), economy);
+        }
+
+        [UnityTest]
+        public IEnumerator RecallCancelsContactDiggerTransferOnTheNextUpdate([ValueSource(nameof(ContactSpecies))] string species)
+        {
+            GameplayRules.LegacySystems = false;
+            Time.captureDeltaTime = 0.05f;
+            yield return Load(Prototype);
+            var tool = player.GetComponent<ExcavationTool>();
+            var commands = tool.Companions;
+            var site = RequireLargeDig();
+            var economy = SalvageWorld.Find(scene).Economy;
+            BuyDiggerLevel(economy, inventory.Content.FindGrowth(species), 4);
+            PlaceForFleet(site, site.transform.position + new Vector3(8f, 0f, 51f));
+            Assert.That(commands.TryDeploy(species, out string message), Is.True, message);
+            Assert.That(commands.TryOrder(species, CompanionOrder.Wait, out message), Is.True, message);
+            var digger = commands.Get(species);
+            LoadFleetSand(site, digger, 8f, 51f, 25_350);
+            var whale = BuyWhale(commands, economy, 1);
+            PlaceWhaleAtService(whale, digger.transform.position, shell: false);
+            Assert.That(commands.TryWhaleOrder(whale.CreatureId, WhaleOrder.Collect, out message, species), Is.True, message);
+            yield return FleetWait(() => whale.Stock.Grams > 0, 12d, "The first transfer tick moves sand.");
+            Assert.That(digger.Stock.Grams, Is.Positive, "The handoff is still in progress.");
+
+            PlaceForFleet(site, site.transform.position + new Vector3(13f, 0f, 49f));
+            Vector3 start = digger.transform.position;
+            long collected = whale.Stock.Grams;
+            Assert.That(commands.TryOrder(species, CompanionOrder.Recall, out message), Is.True, message);
+            Assert.That(digger.State, Is.EqualTo(CompanionState.Returning));
+            yield return null;
+
+            Vector3 step = Vector3.ProjectOnPlane(digger.transform.position - start, Vector3.up);
+            Assert.That(step.sqrMagnitude > 0.000001f || digger.IsShortSwimming, Is.True, "Recall starts on the next update.");
+            Assert.That(digger.GetComponentInChildren<CreatureToolVisual>().CurrentClip.name, Is.Not.EqualTo("Transfer"));
+            Assert.That(whale.Stock.Grams, Is.EqualTo(collected));
+            AssertFleetMass(tool, InScene<BoatSedimentProcessor>().Single(), economy);
+        }
+
+        [UnityTest]
+        public IEnumerator ContactDiggerFollowsTurnsCarriesAndRestoresWait([ValueSource(nameof(ContactSpecies))] string species)
+        {
+            GameplayRules.LegacySystems = false;
+            yield return Load(Prototype);
+            var commands = player.GetComponent<ExcavationTool>().Companions;
+            var site = RequireLargeDig();
+            var economy = SalvageWorld.Find(scene).Economy;
+            BuyDiggerLevel(economy, inventory.Content.FindGrowth(species), 4);
+            PlaceForFleet(site, site.transform.position + new Vector3(10f, 0f, 49f));
+            Assert.That(commands.TryDeploy(species, out string message), Is.True, message);
+            var actor = commands.Get(species);
+            var visual = actor.GetComponentInChildren<CreatureToolVisual>();
+            Vector3 heading = Vector3.ProjectOnPlane(actor.transform.forward, Vector3.up).normalized;
+            PlaceFollowGoal(actor.transform.position);
+            yield return ClipAdvances(visual, "Idle");
+
+            actor.transform.Rotate(Vector3.up, 65f, Space.World);
+            yield return ClipAdvances(visual, "Turn");
+            yield return ClipAdvances(visual, "Idle");
+
+            PlaceFollowGoal(actor.transform.position + heading * 3f);
+            yield return ClipAdvances(visual, "Walk");
+            LoadFleetSand(site, actor, 8f, 51f, 25_000);
+            actor.Stock.CapacityGrams = actor.Stock.Grams * 2;
+            yield return ClipAdvances(visual, "Carry");
+
+            Assert.That(commands.TryOrder(species, CompanionOrder.Wait, out message), Is.True, message);
+            yield return ClipAdvances(visual, "Wait");
+            Vector3 centre = site.transform.position + new Vector3(9f, 0f, 45f);
+            Assert.That(commands.TryCreateArea(site, centre, Vector2.one * 4f, out string area), Is.True);
+            Assert.That(commands.TryAssignArea(species, area, out message), Is.True, message);
+            yield return ClipAdvances(visual, "Carry");
+            Assert.That(actor.AreaId, Is.EqualTo(area));
+            Assert.That(actor.ClaimedCell, Is.GreaterThanOrEqualTo(0));
+            Assert.That(actor.State, Is.EqualTo(CompanionState.MovingToTarget));
+
+            Assert.That(commands.TryOrder(species, CompanionOrder.Wait, out message), Is.True, message);
+            yield return ClipAdvances(visual, "Wait");
+            Assert.That(visual.CurrentClipWeight, Is.GreaterThan(0f).And.LessThan(1f));
+            yield return FleetWait(() => visual.CurrentClipWeight >= 0.9999f, 1d, "Wait completes its crossfade.");
+            Saves.SaveOnExit();
+            yield return Load(Prototype);
+            Assert.That(Saves.LoadResult, Is.EqualTo(SaveLoadResult.LoadedMain));
+            actor = player.GetComponent<ExcavationTool>().Companions.Get(species);
+            Assert.That(actor.State, Is.EqualTo(CompanionState.Waiting));
+            yield return ClipAdvances(actor.GetComponentInChildren<CreatureToolVisual>(), "Wait");
+
+            void PlaceFollowGoal(Vector3 goal)
+            {
+                Quaternion facing = Quaternion.LookRotation(heading);
+                player.GetComponent<FirstPersonLook>().SetView(facing.eulerAngles.y, 20f);
+                Place(goal + heading * 2.5f + Vector3.up * 1.3f, facing);
+            }
         }
 
         [UnityTest]
@@ -365,13 +559,38 @@ namespace Atlantis.Tests.PlayMode
             swim.enabled = true;
             interactor.Interact();
             Assert.That(tool.Companions.Mounted, Is.SameAs(actor));
+            var visual = actor.GetComponentInChildren<CreatureToolVisual>();
+            yield return ClipAdvances(visual, "Idle");
+            Vector3 posePosition = actor.transform.position;
+            Quaternion poseRotation = actor.transform.rotation;
+            try
+            {
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.W));
+                yield return null;
+                yield return ClipAdvances(visual, "Walk");
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.A));
+                yield return null;
+                yield return ClipAdvances(visual, "Turn");
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.D));
+                yield return null;
+                yield return ClipAdvances(visual, "TurnRight");
+            }
+            finally
+            {
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            }
+            yield return ClipAdvances(visual, "Idle");
+            actor.transform.SetPositionAndRotation(posePosition, poseRotation);
+            Physics.SyncTransforms();
             int contacts = 0;
             long removed = site.State.RemovedGrams;
             tool.RideDug += CountCut;
             try
             {
                 yield return Click(MouseButton.Left);
+                yield return ClipAdvances(visual, CreatureDigStroke.Clip(species, growth.At(5).DigPoints, field: true));
                 yield return FleetWait(() => contacts > 0, 4d, "Mounted strike contacts.");
+                yield return ClipAdvances(visual, "Idle");
                 Assert.That(contacts, Is.EqualTo(growth.At(5).DigPoints));
                 Assert.That(site.State.RemovedGrams - removed, Is.EqualTo(actor.Stock.Grams));
                 Assert.That(actor.TryDismount(), Is.True);
@@ -386,7 +605,10 @@ namespace Atlantis.Tests.PlayMode
             void CountCut(CreatureCompanion ridden, DigOutcome outcome, Vector3 point, Vector3 normal)
             {
                 if (ridden == actor && outcome.ChangedSamples > 0)
+                {
+                    AssertBite(visual, species, growth.At(5).DigPoints, field: true);
                     contacts++;
+                }
             }
         }
 
@@ -440,6 +662,17 @@ namespace Atlantis.Tests.PlayMode
                 Assert.That(actor.AreaId, Is.EqualTo(area));
             }
             AssertExclusiveClaims(ids.Select(tool.Companions.Get).ToArray(), new HashSet<int>());
+            var held = player.GetComponentsInChildren<CreatureToolVisual>().Single(rig => rig.UsesContactRig);
+            yield return ClipAdvances(held, "Idle");
+            foreach (string id in ids)
+            {
+                var actor = tool.Companions.Get(id);
+                var visual = actor.GetComponentInChildren<CreatureToolVisual>(true);
+                yield return FleetWait(() => actor.State == CompanionState.Digging && actor.ClaimedCells.Count > 0 &&
+                    visual.CurrentClip.name == CreatureDigStroke.Clip(actor.Growth.id, actor.ClaimedCells.Count, field: true),
+                    35d, "Restored worker starts the clip for its reclaimed cells.");
+                yield return ClipAdvances(visual, visual.CurrentClip.name);
+            }
         }
 
         [UnityTest]
@@ -555,6 +788,45 @@ namespace Atlantis.Tests.PlayMode
             Debug.Log(FormattableString.Invariant(
                 $"[SpeciesEfficiency] species={species} diggers=3 whales={whales} dugLitresPerMinute={litresDug:F1} deliveredLitresPerMinute={litresDelivered:F1} areaComplete={(double.IsNaN(complete) ? $">{seconds:F0}" : complete.ToString("F0"))}s"));
             Assert.That(litresDug, Is.Positive);
+            // Draft balance after ATL-C05-A-R01 (stroke matches the clip length); +-10% guards later changes.
+            double baseline = species switch
+            {
+                CreatureGrowthDefinition.OctopusId => whales == 0 ? 13_189d : 13_585d,
+                CreatureGrowthDefinition.LobsterId => whales == 0 ? 13_313d : 13_952d,
+                _ => 0d
+            };
+            if (baseline > 0d)
+                Assert.That(litresDug, Is.InRange(baseline * 0.9d, baseline * 1.1d));
+        }
+
+        private static IEnumerator ClipAdvances(CreatureToolVisual visual, string clip, double timeout = 4d)
+        {
+            Assert.That(visual, Is.Not.Null);
+            double end = Time.timeAsDouble + timeout;
+            float previous = float.NaN;
+            while (Time.timeAsDouble < end)
+            {
+                if (visual.isActiveAndEnabled && visual.CurrentClip.name == clip)
+                {
+                    float sample = visual.CurrentClipTime;
+                    Assert.That(sample, Is.InRange(0f, visual.CurrentClip.length));
+                    if (Mathf.Abs(sample - previous) > 0.0001f)
+                        yield break;
+                    previous = sample;
+                }
+                else
+                    previous = float.NaN;
+                yield return null;
+            }
+            Assert.Fail($"{clip} did not advance before the timeout. Current clip: {visual.CurrentClip.name}.");
+        }
+
+        private static void AssertBite(CreatureToolVisual visual, string species, int points, bool field)
+        {
+            Assert.That(visual.CurrentClip.name, Is.EqualTo(CreatureDigStroke.Clip(species, points, field)));
+            Assert.That(visual.CurrentClipTime, Is.EqualTo(CreatureDigStroke.Bite(species, points, field) * visual.CurrentClip.length)
+                .Within(0.0001f));
+            Assert.That(visual.CurrentClipWeight, Is.EqualTo(1f).Within(0.0001f));
         }
 
         private IEnumerator MeasureSpecies(string species, int whaleCount, double seconds, Action<double, double, double> result)

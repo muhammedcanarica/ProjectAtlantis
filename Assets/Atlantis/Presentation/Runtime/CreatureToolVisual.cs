@@ -9,8 +9,12 @@ namespace Atlantis.Presentation
 {
     public sealed class CreatureToolVisual : MonoBehaviour, ICreatureCompanionVisual
     {
-        private enum Pose { Idle, Equip, Start, Loop, Stop, Walk, Swim, Multi2, Multi4, Multi8, Transfer }
+        private enum Pose { Idle, Equip, Start, Loop, Stop, Walk, Swim, Multi2, Multi4, Multi8, Transfer, Wait, Turn, Carry, TurnRight }
 
+        private const float ContactBlendSeconds = CreatureDigStroke.BlendSeconds;
+        private const float MotionHoldSeconds = 0.15f;
+        private const float TurnDegreesPerCycle = 100f;
+        private const float TransferSpeed = 0.65f;
         private const float StrikeContact = 11f / 30f;
         private const float HoldContact = 8f / 30f;
         private const float SuctionReleaseBlend = 0.14f;
@@ -32,11 +36,13 @@ namespace Atlantis.Presentation
         [SerializeField] private string contactSpecies;
         [SerializeField] private Transform[] contactSockets;
         [SerializeField] private Transform mouthSocket;
-        [SerializeField] private AnimationClip multi2, multi4, multi8, transfer;
+        [SerializeField] private AnimationClip multi2, multi4, multi8, transfer, wait, turn, carry, turnRight;
 
         private PlayableGraph graph;
         private AnimationPlayableOutput output;
-        private AnimationMixerPlayable releaseMixer, rideBaseMixer;
+        private AnimationMixerPlayable releaseMixer, rideBaseMixer, contactMixer;
+        private float[] blendFrom, contactRates;
+        private float contactBlendAge, motionHold;
         private AnimationLayerMixerPlayable rideSuctionMixer;
         private AnimationClipPlayable rideGlide, rideRest, rideSuctionGlide;
         private AnimationClipPlayable[] poses;
@@ -62,12 +68,16 @@ namespace Atlantis.Presentation
         public Transform RightGrip => rightGrip;
         public bool IsSnail => stop != null;
         public bool UsesContactRig => !string.IsNullOrEmpty(contactSpecies);
+        internal string ContactSpecies => contactSpecies;
         public Transform MouthSocket => mouthSocket;
         public System.Collections.Generic.IReadOnlyList<Transform> ContactSockets => contactSockets;
         public AnimationClip IdleClip => idle;
         public AnimationClip WalkClip => walk;
         public AnimationClip SwimClip => swim;
         public float CurrentClipTime => elapsed;
+        public float CurrentClipWeight => contactMixer.IsValid() ? contactMixer.GetInputWeight((int)pose) : 1f;
+        private float TransferOpening => contactSpecies == CreatureGrowthDefinition.LobsterId ? 25f / 30f : 21f / 30f;
+        public float TransferSeconds => transfer != null ? (transfer.length - TransferOpening) / TransferSpeed : 0f;
         public bool SupportsCompanion => walk != null && swim != null;
         public Transform CompanionToolSocket => effectSocket;
         public bool FinishingCompanionSuction => IsSnail && FinishingSuction;
@@ -95,7 +105,9 @@ namespace Atlantis.Presentation
         }
 
         public void ConfigureContacts(string species, Transform[] tips, Transform mouth,
-            AnimationClip two, AnimationClip four, AnimationClip eight, AnimationClip transferClip)
+            AnimationClip two, AnimationClip four, AnimationClip eight, AnimationClip transferClip,
+            AnimationClip waitClip = null, AnimationClip turnClip = null, AnimationClip carryClip = null,
+            AnimationClip turnRightClip = null)
         {
             contactSpecies = species;
             contactSockets = tips;
@@ -104,6 +116,10 @@ namespace Atlantis.Presentation
             multi4 = four;
             multi8 = eight;
             transfer = transferClip;
+            wait = waitClip;
+            turn = turnClip;
+            carry = carryClip;
+            turnRight = turnRightClip;
         }
 
         private void Awake()
@@ -115,7 +131,7 @@ namespace Atlantis.Presentation
             graph = PlayableGraph.Create(name);
             graph.SetTimeUpdateMode(DirectorUpdateMode.Manual);
             output = AnimationPlayableOutput.Create(graph, "Creature Tool", rig);
-            poses = new AnimationClipPlayable[(int)Pose.Transfer + 1];
+            poses = new AnimationClipPlayable[(int)Pose.TurnRight + 1];
             Add(Pose.Idle, idle);
             Add(Pose.Equip, equip);
             Add(Pose.Start, start);
@@ -141,6 +157,24 @@ namespace Atlantis.Presentation
                 Add(Pose.Swim, swim);
                 if (!IsSnail && !UsesContactRig)
                     ConfigureLegs();
+            }
+            if (UsesContactRig)
+            {
+                if (wait != null)
+                    Add(Pose.Wait, wait);
+                if (turn != null)
+                    Add(Pose.Turn, turn);
+                if (turnRight != null)
+                    Add(Pose.TurnRight, turnRight);
+                if (carry != null)
+                    Add(Pose.Carry, carry);
+                contactMixer = AnimationMixerPlayable.Create(graph, poses.Length);
+                blendFrom = new float[poses.Length];
+                contactRates = new float[poses.Length];
+                for (int i = 0; i < poses.Length; i++)
+                    if (poses[i].IsValid())
+                        contactMixer.ConnectInput(i, poses[i], 0, 0f);
+                output.SetSourcePlayable(contactMixer);
             }
             graph.Play();
 
@@ -252,7 +286,12 @@ namespace Atlantis.Presentation
             rightGrip.position = right + axis * extra;
         }
 
-        private void OnEnable() => equipped = false;
+        private void OnEnable()
+        {
+            if (UsesContactRig)
+                SampleContact(Pose.Idle, 0f, 0f, 1f, force: true);
+            equipped = false;
+        }
 
         private void OnDisable()
         {
@@ -266,6 +305,14 @@ namespace Atlantis.Presentation
             posingRide = false;
             snailBend = 0f;
             ResetGait();
+            if (UsesContactRig)
+            {
+                motionHold = 0f;
+                Array.Clear(contactRates, 0, contactRates.Length);
+                for (int i = 0; i < poses.Length; i++)
+                    if (poses[i].IsValid())
+                        poses[i].SetTime(0d);
+            }
         }
 
         private void OnDestroy()
@@ -329,7 +376,8 @@ namespace Atlantis.Presentation
             Sample(dig, sample);
         }
 
-        public void PoseContactStroke(int points, float progress, bool field)
+        public void PoseContactStroke(int points, float progress, bool field, float strokeSeconds, float deltaTime,
+            bool recovering = false)
         {
             var (pose, clip) = CreatureDigStroke.Clip(contactSpecies, points, field) switch
             {
@@ -340,23 +388,115 @@ namespace Atlantis.Presentation
                 _ => (Pose.Start, start)
             };
             SetModelFacing(transform.rotation);
-            Sample(pose, Mathf.Clamp01(progress) * clip.length);
+            motionHold = 0f;
+            float bite = CreatureDigStroke.Bite(contactSpecies, points, field);
+            float blendSeconds = Mathf.Min(ContactBlendSeconds, bite * strokeSeconds);
+            // The field clock owns a pending bite. If this pose becomes a blend source, keep its last sample.
+            float outgoingRate = field && progress < bite ? 0f : clip.length / strokeSeconds;
+            SampleContact(pose, Mathf.Clamp01(progress) * clip.length, deltaTime, outgoingRate,
+                force: !recovering && progress >= bite, blendSeconds: blendSeconds);
         }
 
-        internal void PoseHeldContacts(int points, float progress, bool contact, float deltaTime)
+        internal void PoseHeldContacts(int points, float progress, bool contact, float strokeSeconds, float deltaTime)
         {
             if (contact || progress < 1f)
-                PoseContactStroke(points, progress, field: false);
+                PoseContactStroke(points, progress, field: false, strokeSeconds, deltaTime);
+            else if (!equipped)
+                SampleContact(Pose.Equip, 0f, deltaTime, 1f);
+            else if (pose == Pose.Equip && elapsed + deltaTime < equip.length)
+                SampleContact(Pose.Equip, elapsed + deltaTime, deltaTime, 1f);
             else
-                PoseRest(deltaTime);
+                AdvanceContact(Pose.Idle, deltaTime, 1f);
         }
 
         public void PoseTransfer(float elapsed)
         {
             SetModelFacing(transform.rotation);
-            float opening = contactSpecies == CreatureGrowthDefinition.LobsterId ? 25f / 30f : 21f / 30f;
-            float sample = opening + Mathf.Max(0f, elapsed) * 0.65f;
-            Sample(Pose.Transfer, Mathf.Min(sample, transfer.length));
+            motionHold = 0f;
+            float sample = TransferOpening + Mathf.Max(0f, elapsed) * TransferSpeed;
+            SampleContact(Pose.Transfer, Mathf.Min(sample, transfer.length), Time.deltaTime, TransferSpeed);
+        }
+
+        public void PoseContactMotion(ContactMotion intent, float distance, float yawDegrees, float stride, float deltaTime)
+        {
+            SetModelFacing(transform.rotation);
+            if (intent is ContactMotion.Walk or ContactMotion.Carry)
+                motionHold = MotionHoldSeconds;
+            else if (intent == ContactMotion.Idle)
+            {
+                motionHold -= deltaTime;
+                if (motionHold > 0f && pose is (Pose.Walk or Pose.Carry))
+                {
+                    AdvanceContact(pose, deltaTime, 0f);
+                    return;
+                }
+            }
+            else
+                motionHold = 0f;
+
+            Pose next = intent switch
+            {
+                ContactMotion.Wait when wait != null => Pose.Wait,
+                ContactMotion.Swim when swim != null => Pose.Swim,
+                ContactMotion.Turn when yawDegrees > 0f && turnRight != null => Pose.TurnRight,
+                ContactMotion.Turn when yawDegrees <= 0f && turn != null => Pose.Turn,
+                ContactMotion.Carry when carry != null => Pose.Carry,
+                ContactMotion.Turn or ContactMotion.Carry or ContactMotion.Walk when walk != null => Pose.Walk,
+                _ => Pose.Idle
+            };
+            AnimationClip clip = poses[(int)next].GetAnimationClip();
+            float rate = intent switch
+            {
+                ContactMotion.Turn when next != Pose.Idle => Mathf.Abs(yawDegrees) * clip.length / (TurnDegreesPerCycle * deltaTime),
+                ContactMotion.Walk or ContactMotion.Carry when next != Pose.Idle => distance * clip.length / (stride * deltaTime),
+                _ => 1f
+            };
+            AdvanceContact(next, deltaTime, rate);
+        }
+
+        private void AdvanceContact(Pose next, float deltaTime, float rate) =>
+            SampleContact(next, AdvanceClip(next, rate * deltaTime), deltaTime, rate);
+
+        private float AdvanceClip(Pose slot, float step)
+        {
+            var playable = poses[(int)slot];
+            AnimationClip clip = playable.GetAnimationClip();
+            float time = (float)playable.GetTime() + step;
+            return clip.isLooping ? Mathf.Repeat(time, clip.length) : Mathf.Clamp(time, 0f, clip.length);
+        }
+
+        private void SampleContact(Pose next, float seconds, float deltaTime, float rate, bool force = false,
+            float blendSeconds = ContactBlendSeconds)
+        {
+            if (!equipped)
+                force = true;
+            if (next != pose && !force)
+            {
+                // Capture the live mix so an interrupted fade keeps the visible pose continuous.
+                for (int i = 0; i < poses.Length; i++)
+                    blendFrom[i] = contactMixer.GetInputWeight(i);
+                contactBlendAge = 0f;
+            }
+            int target = (int)next;
+            if (!equipped || next != pose || contactBlendAge < ContactBlendSeconds)
+            {
+                contactBlendAge = force ? ContactBlendSeconds : contactBlendAge + deltaTime;
+                float weight = Mathf.SmoothStep(0f, 1f, contactBlendAge / blendSeconds);
+                if (weight >= 1f)
+                    contactBlendAge = ContactBlendSeconds;
+                for (int i = 0; i < poses.Length; i++)
+                {
+                    if (i != target && contactRates[i] != 0f && contactMixer.GetInputWeight(i) > 0f && weight < 1f)
+                        poses[i].SetTime(AdvanceClip((Pose)i, contactRates[i] * deltaTime));
+                    contactMixer.SetInputWeight(i, Mathf.Lerp(blendFrom[i], i == target ? 1f : 0f, weight));
+                }
+            }
+            pose = next;
+            elapsed = seconds;
+            equipped = true;
+            contactRates[target] = rate;
+            poses[target].SetTime(seconds);
+            graph.Evaluate(0f);
         }
 
         public bool PoseCompanionWork(float progress, double started, bool contact, Vector3 target, float deltaTime,
@@ -417,8 +557,8 @@ namespace Atlantis.Presentation
             if (distance > 0.0001f)
             {
                 // The crab's Walk take is a sideways scuttle. Keep the actor's heading for navigation.
-                SetModelFacing(IsSnail || UsesContactRig ? transform.rotation : transform.rotation * Quaternion.Euler(0f, -90f, 0f));
-                gaitPhase = Mathf.Repeat(gaitPhase + distance / (UsesContactRig ? Mathf.Max(0.6f, walk.length) : IsSnail ? SnailStride : CrabStride), 1f);
+                SetModelFacing(IsSnail ? transform.rotation : transform.rotation * Quaternion.Euler(0f, -90f, 0f));
+                gaitPhase = Mathf.Repeat(gaitPhase + distance / (IsSnail ? SnailStride : CrabStride), 1f);
                 Sample(Pose.Walk, gaitPhase * walk.length);
                 if (legs != null)
                     foreach (var leg in legs)
@@ -436,11 +576,6 @@ namespace Atlantis.Presentation
 
         public void PoseRideMotion(float forwardDistance, float yawDegrees, float deltaTime)
         {
-            if (UsesContactRig)
-            {
-                PoseCompanionMotion(Mathf.Abs(forwardDistance) + Mathf.Abs(yawDegrees) * 0.015f, false, deltaTime);
-                return;
-            }
             BeginRideMotion();
             SetModelFacing(transform.rotation);
             strokeStart = double.NegativeInfinity;
@@ -733,6 +868,11 @@ namespace Atlantis.Presentation
 
         private void Sample(Pose next, float seconds, bool riding = false)
         {
+            if (UsesContactRig)
+            {
+                SampleContact(next, seconds, 0f, 1f, force: true);
+                return;
+            }
             if (pose == Pose.Stop && next != Pose.Stop)
                 DisconnectReleaseSource();
             Evaluate(next, seconds, riding);
